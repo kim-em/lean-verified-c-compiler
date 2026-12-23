@@ -74,8 +74,8 @@ theorem Wrongs.op2Ls {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a
 
 /-- **A load with no lowered step**: C's `Red.load` would give it one. -/
 theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
-    {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al)) (hcr : ChunkR c t)
-    (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m')
+    {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (c, al)) (hcr : ChunkR c t)
+    (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m')
     (hva : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) : Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m := by
   refine Wrongs.op1Ls hk fun q fp hq hs => ?_
   have hin := inSlice1 (L := L) (n := .conv .lvalue e cf fe rp) (ty := ty) (k := .loc q fp) rfl ⟨hv, by rw [hacc]; rfl⟩
@@ -95,7 +95,7 @@ theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : 
 /-- **`-e`, `~e` with no lowered step**: C's `Red.unary` would give it
 one. -/
 theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
-    {v : Expr (.int w s)} {n₁ : Nat} (hn : C.NodeInSlice L.target (.unary op ak e) ty) (hka : KindR ak (.int w s))
+    {v : Expr (.int w s)} {n₁ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.unary op ak e) ty) (hka : KindR ak (.int w s))
     (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ
       (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v)) m ρ' m') :
@@ -113,7 +113,7 @@ theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty :
 /-- **An integer comparison with no lowered step**: the operands are not
 both integers, and C's redex has no rule either. -/
 theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s}
-    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
+    {ea eb : Expr (.int w s)} {n₂ : Nat} (hck : C.cmpIsInt ck = true) (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') :
     Wrongs L a (.op (.cmp op ck x y fe) ty [ka, kb]) m := by
@@ -134,7 +134,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
 /-- **A pointer comparison with no lowered step**: C's `Red.ptrEq` or
 `Red.ptrRel` would give it one. -/
 theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
-    {n₂ : Nat} (hn : C.NodeInSlice L.target (.cmp op .pointer x y fe) ty)
+    {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op .pointer x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') :
     Wrongs L a (.op (.cmp op .pointer x y fe) ty [ka, kb]) m := by
@@ -163,7 +163,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
 `Conv.intToPtr` would give it one. -/
 theorem step_intToPtr_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat}
     {q : QualType} (hty : ty.ty = .pointer q) (hq : ∀ f, q.ty ≠ .function f)
-    (hn : C.NodeInSlice L.target (.conv .intToPointer e cf fe rp) ty) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .intToPointer e cf fe rp) ty) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') :
     Wrongs L a (.op (.conv .intToPointer e cf fe rp) ty [k]) m := by
   refine Wrongs.op1 hk fun x fp hx => Wrongs.of_nored (inSlice1 rfl hn) ?_
@@ -183,13 +183,13 @@ theorem step_intToPtr_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {
 it one. -/
 theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr}
     {v : Expr t} {al : Nat} {c : C.Chunk} (hv : lv.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target lv.ty = some (c, al)) (hcr : ChunkR c t)
+    (hacc : C.accessOf L.target (L.enums a.unit) lv.ty = some (c, al)) (hcr : ChunkR c t)
     (hkl : CUL L a G ρ kl m pa) (hkr : CU L a G ρ kr m (some ⟨t, v⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m')
     (hva : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m) :
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m := by
   refine Wrongs.op2Ls hkl hkr fun q fx y fy hq hy hs => ?_
-  have hin : C.RedInSlice L.target (.op (.assign lv rv) ty [.loc q fx, .val y fy]) :=
+  have hin : C.RedInSlice L.target (L.enums a.unit) (.op (.assign lv rv) ty [.loc q fx, .val y fy]) :=
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
       hv, by rw [hacc]; rfl⟩
   by_cases hu : C.RedUB ⟨L, a⟩ (.op (.assign lv rv) ty [.loc q fx, .val y fy]) m

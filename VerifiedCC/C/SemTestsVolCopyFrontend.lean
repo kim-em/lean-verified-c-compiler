@@ -273,7 +273,7 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
     · rcases hv with h | h
       · cases h.1
       · obtain ⟨r, hr, -⟩ := h
-        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) (ctxF.L.enums ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
         cases hr
 
@@ -477,7 +477,7 @@ theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ Red
     · rcases hv with h | h
       · cases h.1
       · obtain ⟨r, hr, -⟩ := h
-        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) (ctxF.L.enums ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
         cases hr
 

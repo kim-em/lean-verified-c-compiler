@@ -38,7 +38,7 @@ chunk of its storage size (a 3-bit `unsigned` holds 0 to 7, C17 6.2.6.1p3,
 indeterminate-read rule's pick of any byte (`Mem.LoadChar.pick`) a value
 of it. Bit-field members are read and written by `BFRead`/`BFWrite`,
 never through a chunk; the intake refuses the type (`slice.type`). -/
-def chunkOf (T : Target) : CType → Option Chunk
+def chunkOf (T : Target) (es : Array EnumInfo) : CType → Option Chunk
   | .int .bool => some .bool
   | .int (.bits ..) => none
   | .int k => some (.int (T.intLayout k).size (T.isSigned k))
@@ -496,7 +496,7 @@ alignment the frontend keeps on an element type at any depth
 extension). -/
 def rowAlign (T : Target) (P : Program) : CType → Nat
   | .array (.mk t q _) _ => max q.align (rowAlign T P t)
-  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1
+  | t => ((objAlign T P.composites P.enums t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1
   termination_by structural t => t
 
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7), with the
@@ -712,7 +712,7 @@ def CastSame (src dst : CType) : Prop :=
 
 /-- The conversions the slice covers: every conversion in this domain
 either has a result (`Conv`) or is undefined. -/
-def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
+def ConvInSlice (T : Target) (es : Array EnumInfo) (k : ConvKind) (src dst : CType) : Prop :=
   match k with
   | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast =>
       ((∃ k₁, src = .int k₁) ∧ ∃ k₂, dst = .int k₂) ∨
@@ -790,7 +790,7 @@ def AbiVal.isUnread : AbiVal → Bool
 (class INTEGER, `AbiVal.mk`). -/
 def abiWidth (T : Target) (t : CType) : Option Nat :=
   match t with
-  | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
+  | .int _ | .pointer _ => (scalarSize T #[] t).map (8 * ·)
   -- Floating values cross the boundary in SSE registers (`AbiVal.sse`,
   -- `fltFmt`): none.
   | _ => none
@@ -815,9 +815,9 @@ calls an unspecified value indeterminate too (3.19.2); this semantics
 chooses a concrete integer byte for it, which later reads use, so
 reading it through a character type is defined whatever happens later
 (C17 6.2.6.1p6 leaves the padding unspecified, so the choice is free). -/
-def PadStore (T : Target) (cs : Array Composite) (t : CType) (bs bs' : List AByte) : Prop :=
-  LaidOut T cs t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
-    (b' = b ∧ (PadAt T cs t i → ∃ v, b = .int v)) ∨ (PadAt T cs t i ∧ ∃ v, b' = .int v)
+def PadStore (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) (bs bs' : List AByte) : Prop :=
+  LaidOut T cs es t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
+    (b' = b ∧ (PadAt T cs es t i → ∃ v, b = .int v)) ∨ (PadAt T cs es t i ∧ ∃ v, b' = .int v)
 
 /-- The type `q` has a volatile part: it is volatile-qualified, or an
 element or member of it at any depth is (`cs` is the unit's table). A
@@ -845,7 +845,7 @@ double` has none (`noAbiTy`). An indeterminate value has none: passing
 one to the environment is undefined (docs/C-SEMANTICS.md,
 *Restrictions*). -/
 inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs es m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | int {k v n} : scalarSize T es (.int k) = some n → ToAbi T cs es m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs es m (.pointer q) (.ptr p) m' (.mk 64 a)
   -- The floats slice, the C side of the ABI: SSE values.
   | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs es m (.float k) (.f32 b) m (.sse 32 b)
@@ -868,8 +868,8 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   pointer the subobject represents is itself to the dead object, so that
   its value is indeterminate (6.2.4p2), it is one of the bytes C17
   allows. -/
-  | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
-      PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
+  | agg {c bs bs' m' vs} : objSize T cs es (.composite c) = some vs.length →
+      PadStore T cs es (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
       ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)
   -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
   /-- A value of the enumerated type of entry `e` of the unit's enum
@@ -897,7 +897,7 @@ from a volatile object does not let the environment use its object
 pointer to a dead object, has none (an explicit restriction, as for
 `ToAbi`). -/
 inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | int {k v n} : scalarSize T #[] (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
       VolAbi T m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
   /-- A floating value as its bit pattern (the access's full width; the
@@ -929,7 +929,7 @@ included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
 leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
 integer or a pointer. -/
 inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → AbiVal → Mem → Val → Prop
-  | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
+  | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T es (.int k) = some n →
       OfAbi T cs es m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
   | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs es m (.int .bool) (.mk 8 v) m (.int v.toNat)
   | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs es m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
@@ -946,7 +946,7 @@ inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   `_Bool` member's non-value representation (written through a character
   type) is no trap representation (6.2.6.1p6), and reading the member is
   what is undefined (`Mem.Decode`). -/
-  | agg {c vs} : objSize T cs (.composite c) = some vs.length →
+  | agg {c vs} : objSize T cs es (.composite c) = some vs.length →
       OfAbi T cs es m (.composite c) (.agg vs) m (.agg (vs.map .int))
   -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
   /-- A result or parameter of the enumerated type of entry `e` of the

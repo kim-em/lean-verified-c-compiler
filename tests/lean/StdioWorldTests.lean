@@ -665,12 +665,12 @@ over its byte. (The types themselves are not compared: `QualType`'s equality doe
 kernel.) -/
 def namedAt0 (e : Ast.Expr) : Option (Bool × Bool × Option (Nat × Option Nat) × List (Nat × Nat)) :=
   (namedObj XV e).map fun x =>
-    (x.2.1, hasLayout XV x.1, x.2.2.2 0, volRanges XV.L.target (XV.L.comps XV.act.unit) 1 x.1)
+    (x.2.1, hasLayout XV x.1, x.2.2.2 0, volRanges XV.L.target (XV.L.comps XV.act.unit) (XV.L.enums XV.act.unit) 1 x.1)
 
 theorem named_of {e : Ast.Expr} {v hl : Bool} {r : Nat × Option Nat} {vr : List (Nat × Nat)}
     (h' : (namedAt0 e == some (v, hl, some r, vr)) = true) :
     ∃ t pk loc, namedObj XV e = some (t, v, pk, loc) ∧ hasLayout XV t = hl ∧ loc 0 = some r ∧
-      volRanges XV.L.target (XV.L.comps XV.act.unit) 1 t = vr := by
+      volRanges XV.L.target (XV.L.comps XV.act.unit) (XV.L.enums XV.act.unit) 1 t = vr := by
   have h := eq_of_beq h'
   unfold namedAt0 at h
   cases hn : namedObj XV e with
@@ -850,7 +850,7 @@ adds. -/
 theorem volTouch_array_member_today : ¬ VolTouch XVA (some membA) blkUA 0 1 (fun _ => 255) := by
   have hvb : ¬ blkUA.VolBits 0 1 (fun _ => 255) := Block.not_volBits_of_noVolBitsB (by decide +kernel)
   have hn : ((namedObj XVA membA).map fun x =>
-      (x.2.1, hasLayout XVA x.1, x.2.2.2 0, volRanges XVA.L.target (XVA.L.comps XVA.act.unit) 2 x.1)) ==
+      (x.2.1, hasLayout XVA x.1, x.2.2.2 0, volRanges XVA.L.target (XVA.L.comps XVA.act.unit) (XVA.L.enums XVA.act.unit) 2 x.1)) ==
         some (false, true, some (0, some 2), [(0, 2)]) := by decide +kernel
   cases h : namedObj XVA membA with
   | none => rw [h] at hn; cases hn

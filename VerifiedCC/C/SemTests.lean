@@ -179,8 +179,8 @@ theorem clz_zero_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp :
 /-- A builtin of the slice with no value for its operand is undefined: the
 redex is in the slice (`RedInSlice`) and has no step (`Step.exprUB`). -/
 theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint)
-    (m : Mem) (hs : NodeInSlice T (.builtin b args "" false) ty) (hb : bitBuiltin b a = none) :
-    RedInSlice T (.op (.builtin b args "" false) ty [.val (.int a) fp]) ∧
+    (m : Mem) (hs : NodeInSlice T #[] (.builtin b args "" false) ty) (hb : bitBuiltin b a = none) :
+    RedInSlice T #[] (.op (.builtin b args "" false) ty [.val (.int a) fp]) ∧
       ¬ ∃ r m', Red X (.op (.builtin b args "" false) ty [.val (.int a) fp]) m r m' := by
   refine ⟨⟨by simp [RExpr.done], hs⟩, ?_⟩
   rintro ⟨r, m', h⟩
@@ -190,13 +190,13 @@ theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (t
 
 /-- `__builtin_clzll(0)` (64 bits) is undefined. -/
 theorem clz64_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
-    RedInSlice T (.op (.builtin (.clz 64) args "" false) ty [.val (.int 0) fp]) ∧
+    RedInSlice T #[] (.op (.builtin (.clz 64) args "" false) ty [.val (.int 0) fp]) ∧
       ¬ ∃ r m', Red X (.op (.builtin (.clz 64) args "" false) ty [.val (.int 0) fp]) m r m' :=
   bit_none_ub X args ty fp m rfl (by decide)
 
 /-- `__builtin_ctz(0)` (32 bits) is undefined. -/
 theorem ctz32_zero_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
-    RedInSlice T (.op (.builtin (.ctz 32) args "" false) ty [.val (.int 0) fp]) ∧
+    RedInSlice T #[] (.op (.builtin (.ctz 32) args "" false) ty [.val (.int 0) fp]) ∧
       ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args "" false) ty [.val (.int 0) fp]) m r m' :=
   bit_none_ub X args ty fp m rfl (by decide)
 
@@ -207,7 +207,7 @@ zero, so the call is undefined although `1ULL << 32` is not zero. At
 value is undefined too. -/
 theorem ctz32_high_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Footprint) (m : Mem) :
     convInt T .uint (2 ^ 32) = 0 ∧ bitBuiltin (.ctz 64) (2 ^ 32) = some 32 ∧
-      (RedInSlice T (.op (.builtin (.ctz 32) args "" false) ty [.val (.int (2 ^ 32)) fp]) ∧
+      (RedInSlice T #[] (.op (.builtin (.ctz 32) args "" false) ty [.val (.int (2 ^ 32)) fp]) ∧
         ¬ ∃ r m', Red X (.op (.builtin (.ctz 32) args "" false) ty [.val (.int (2 ^ 32)) fp]) m r m') :=
   ⟨by decide, by decide, bit_none_ub X args ty fp m rfl (by decide)⟩
 
@@ -219,7 +219,7 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
   | pendLift _ hi => cases hi
 
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
-    RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
+    RedInSlice T #[] (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
 /-- A builtin without a semantics (here `__builtin_va_arg_pack`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
@@ -245,7 +245,7 @@ evaluated operand it is not a redex of the slice (`RedInSlice`), so
 theorem bswap128_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
     kidsOf (.builtin (.bswap 128) args "" false) = none ∧
-      ¬ RedInSlice T (.op (.builtin (.bswap 128) args "" false) ty [.val (.int 1) fp]) ∧
+      ¬ RedInSlice T #[] (.op (.builtin (.bswap 128) args "" false) ty [.val (.int 1) fp]) ∧
       ¬ Red X (.src (.mk (.builtin (.bswap 128) args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
   intro h
@@ -260,7 +260,7 @@ a redex of the slice. -/
 theorem clz16_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (fp : Footprint) (m m' : Mem) (r : RExpr) :
     kidsOf (.builtin (.clz 16) args "" false) = none ∧
-      ¬ RedInSlice T (.op (.builtin (.clz 16) args "" false) ty [.val (.int 1) fp]) ∧
+      ¬ RedInSlice T #[] (.op (.builtin (.clz 16) args "" false) ty [.val (.int 1) fp]) ∧
       ¬ Red X (.src (.mk (.builtin (.clz 16) args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice, bitWidthOk] at h, ?_⟩
   intro h
@@ -275,8 +275,8 @@ def tableTy : QualType := .mk (.array intTy (.fixed 4)) {} none
 
 /-- `int table[4]` has 16 bytes, alignment 4; `table[2]` is at offset
 8; there is no `table[4]` to initialise. -/
-theorem table_layout : sizeOf T tableTy.ty = some 16 ∧ alignOf T tableTy.ty = some 4 ∧
-    subobject T #[] tableTy [.element 2] = some (8, intTy) ∧ subobject T #[] tableTy [.element 4] = none :=
+theorem table_layout : sizeOf T #[] tableTy.ty = some 16 ∧ alignOf T #[] tableTy.ty = some 4 ∧
+    subobject T #[] #[] tableTy [.element 2] = some (8, intTy) ∧ subobject T #[] #[] tableTy [.element 4] = none :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ### Linking: two units. The first declares `int counter` without defining
@@ -537,7 +537,7 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) ∧
+    RedInSlice T #[] (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) ∧
     ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
@@ -589,7 +589,7 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | assignNullptr _ ht => cases ht
   | assign _ hacc _ hs hcl =>
-    have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
     cases hs with
     | mk hr _ _ _ =>

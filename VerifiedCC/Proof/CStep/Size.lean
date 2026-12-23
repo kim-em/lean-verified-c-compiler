@@ -17,19 +17,19 @@ namespace VerifiedCC.Proof.CStep
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- A scalar's size. -/
-theorem objSize_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : scalarSize T t = some n) : objSize T cs t = some n := by
+theorem objSize_scalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : scalarSize T es t = some n) : objSize T cs es t = some n := by
   cases t <;> simp_all [objSize, scalarSize]
   all_goals (obtain ⟨h1, rfl⟩ := h; exact h1)
 
 /-- A scalar's alignment. -/
-theorem objAlign_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : scalarAlign T t = some n) : objAlign T cs t = some n := by
+theorem objAlign_scalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : scalarAlign T es t = some n) : objAlign T cs es t = some n := by
   cases t <;> simp_all [objAlign, scalarAlign]
 
 /-- `objSize` is `sizeOf` where that has a size. -/
-theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : C.sizeOf T t = some n) : objSize T cs t = some n := by
+theorem objSize_of_sizeOf {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : C.sizeOf T es t = some n) : objSize T cs es t = some n := by
   match t, h with
   | .array (.mk e _ _) (.fixed k), h =>
     simp only [C.sizeOf, objSize] at h ⊢
@@ -43,8 +43,8 @@ theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : N
     simp [C.sizeOf, scalarSize] at h
 
 /-- `objAlign` is `alignOf` where that has an alignment. -/
-theorem objAlign_of_alignOf {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : alignOf T t = some n) : objAlign T cs t = some n := by
+theorem objAlign_of_alignOf {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : alignOf T es t = some n) : objAlign T cs es t = some n := by
   match t, h with
   | .array (.mk e _ _) (.fixed k), h =>
     simp only [alignOf, objAlign] at h ⊢
@@ -71,8 +71,8 @@ theorem enums_of_unit {L : Linked} {u : Nat} {P : Program} (h : L.units[u]? = so
 
 /-- A local's block alignment (`C.localAlign`) is positive and divides 16
 when the frontend's is and does. -/
-theorem localAlign_ok {T : Target} {cs : Array Composite} {lv : LocalVar} (h0 : 0 < lv.align)
-    (h16 : 16 % lv.align = 0) : 0 < C.localAlign T cs lv ∧ 16 % C.localAlign T cs lv = 0 := by
+theorem localAlign_ok {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {lv : LocalVar} (h0 : 0 < lv.align)
+    (h16 : 16 % lv.align = 0) : 0 < C.localAlign T cs es lv ∧ 16 % C.localAlign T cs es lv = 0 := by
   have hle : lv.align ≤ 16 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h16)
   unfold C.localAlign
   split
@@ -82,8 +82,8 @@ theorem localAlign_ok {T : Target} {cs : Array Composite} {lv : LocalVar} (h0 : 
   · exact ⟨h0, h16⟩
 
 /-- An object of no array type has the frontend's alignment. -/
-theorem localAlign_of_not_array {T : Target} {cs : Array Composite} {lv : LocalVar}
-    (h : ∀ e n, lv.type.ty ≠ .array e n) : C.localAlign T cs lv = lv.align := by
+theorem localAlign_of_not_array {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {lv : LocalVar}
+    (h : ∀ e n, lv.type.ty ≠ .array e n) : C.localAlign T cs es lv = lv.align := by
   unfold C.localAlign
   split
   · rename_i heq _; exact absurd heq (h _ _)

@@ -54,7 +54,7 @@ theorem objDefs_letters : (linked o).objDefs ⟨some 0, "letters"⟩ = [(0, stat
 
 theorem funDecls_letters : (linked o).funDecls ⟨some 0, "letters"⟩ = [] := by rfl
 
-theorem objSize_letters : objSize (linked o).target ((linked o).comps 0) (staticDef "letters").type.ty = some 8 := by
+theorem objSize_letters {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "letters").type.ty = some 8 := by
   rfl
 
 theorem initBytes_letters : initBytes (linked o) 0 (staticDef "letters") 8 = some lrBytes := by rfl

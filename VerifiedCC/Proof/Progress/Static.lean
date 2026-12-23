@@ -96,8 +96,8 @@ theorem ctype_sliceVP {t : CType} {τ : Slice.Ty} (h : Slice.CType.sliceV? t = s
     exact .inr ⟨_, σ, rfl, h.symm⟩
   · cases h
 
-theorem scalar_access {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
-    q.quals.volatile = false ∧ (accessOf Target.x86_64_linux q).isSome = true := by
+theorem scalar_access {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    q.quals.volatile = false ∧ (accessOf Target.x86_64_linux es q).isSome = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, hn, ht⟩ := slice_ty hτ
   refine ⟨?_, ?_⟩
@@ -221,8 +221,8 @@ theorem isFlt_inv {e : Ast.Expr} (h : Typed.isFlt e = true) :
   exact ⟨k, hk, flt?_inv hk⟩
 
 /-- A floating type of the slice has an access, on x86-64. -/
-theorem flt_access {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    (accessOf Target.x86_64_linux q).isSome = true := by
+theorem flt_access {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+    (accessOf Target.x86_64_linux es q).isSome = true := by
   obtain ⟨ht, hk, -⟩ := flt?_inv h
   unfold accessOf; rw [ht]; rcases hk with rfl | rfl <;> rfl
 
@@ -282,8 +282,8 @@ theorem dstInt_int64 {q : QualType}
     | _ => rw [hq] at h; cases h
 
 /-- The conversions of the floats slice are the semantics'. -/
-theorem fltConvOk_inSlice {k : ConvKind} {src dst : QualType} (h : Slice.fltConvOk k src dst = true) :
-    ConvInSlice Target.x86_64_linux k src.ty dst.ty := by
+theorem fltConvOk_inSlice {es : Array LeanCFrontend.Ast.EnumInfo} {k : ConvKind} {src dst : QualType} (h : Slice.fltConvOk k src dst = true) :
+    ConvInSlice Target.x86_64_linux es k src.ty dst.ty := by
   have hb : ∀ a b : ConvKind, (a == b) = true ↔ a = b := by intro a b; cases a <;> cases b <;> decide
   unfold Slice.fltConvOk at h
   simp only [Bool.or_eq_true, Bool.and_eq_true, hb] at h
@@ -317,7 +317,7 @@ theorem fltQ_notComp {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q =
 `chunkOf`): an integer type of the slice is at most 8 bytes, a pointer
 is 8. -/
 theorem slice_va {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
-    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux q.ty).isSome = true := by
+    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] q.ty).isSome = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
@@ -327,7 +327,7 @@ theorem slice_va {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
 
 /-- So does a floating type of the slice (`float`, `double`). -/
 theorem fltQ_va {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux q.ty).isSome = true := by
+    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] q.ty).isSome = true := by
   obtain ⟨ht, hk, -⟩ := flt?_inv h; rw [ht]; rcases hk with rfl | rfl <;> exact ⟨rfl, rfl⟩
 
 
@@ -371,8 +371,8 @@ theorem sliceAt_notAtomicCplx {vo : Bool} {q : QualType} (h : (Slice.QualType.sl
   rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro fk sz al he <;> cases he
 
 /-- A slice type at the flag `vo` has an access (`accessOf`). -/
-theorem sliceAt_access {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
-    (accessOf Target.x86_64_linux q).isSome = true := by
+theorem sliceAt_access {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
+    (accessOf Target.x86_64_linux es q).isSome = true := by
   obtain ⟨t, qs, w⟩ := q
   rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> simp only [QualType.ty] at ht <;> subst ht
   · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
@@ -382,7 +382,7 @@ theorem sliceAt_access {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? 
 /-- A slice type at the flag `vo` has a `va_list` class and a chunk, as
 `slice_va`. -/
 theorem sliceAt_va {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? vo q).isSome = true) :
-    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux q.ty).isSome = true := by
+    (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] q.ty).isSome = true := by
   rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> rw [ht]
   · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, rfl⟩
   · obtain ⟨t', qs', w'⟩ := q'
@@ -435,7 +435,7 @@ theorem funType_retNotCompNA {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk 
 class and a chunk: their types are of the slice, or floating at `true`. -/
 theorem argList_vaAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
     Typed.argList X es qs fl false vo = true → ∀ x ∈ es,
-      (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux x.ty.ty).isSome = true
+      (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true
   | _, [], [], _, x, hx => by cases hx
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
@@ -653,12 +653,12 @@ theorem sliceAt_notCplx {T : Target} {vo : Bool} {q : QualType} (h : (Slice.Qual
 (`VolOK`'s facts): at `vo := false` none is typed (`slice?` refuses a
 volatile type); at `true` the node's type and the lvalue's have one
 slice type, as `VolOK` asks. -/
-theorem volOK_facts {vo : Bool} {ty q : QualType} (hs : (Slice.QualType.sliceAt? vo q).isSome = true)
+theorem volOK_facts {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty q : QualType} (hs : (Slice.QualType.sliceAt? vo q).isSome = true)
     (he : Slice.QualType.sliceAt? vo ty = Slice.QualType.sliceAt? vo q) (hv : q.quals.volatile = true) :
     q.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? q = some τ) ∧
-      (accessOf Target.x86_64_linux q).isSome = true ∧ ¬ IsCplx Target.x86_64_linux q.ty := by
+      (accessOf Target.x86_64_linux es q).isSome = true ∧ ¬ IsCplx Target.x86_64_linux q.ty := by
   cases vo with
-  | false => rw [(scalar_access hs).1] at hv; cases hv
+  | false => rw [(scalar_access (es := #[]) hs).1] at hv; cases hv
   | true =>
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
     exact ⟨hv, ⟨τ, he.trans hτ, hτ⟩, sliceAt_access hs, sliceAt_notCplx hs⟩
@@ -677,6 +677,8 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   str : ∀ s, P.strings.any (·.symbol == s) = true → (L.strBlock a.unit s).isSome
   /-- The unit's composite table is the program's. -/
   comps : L.comps a.unit = P.composites
+  /-- And its enum table. -/
+  enums : L.enums a.unit = P.enums
 
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl false vo = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
@@ -689,8 +691,8 @@ theorem refs_sub {xs ys : List String} {P : Program} (h : ∀ s ∈ xs ++ ys, s 
   ⟨fun s hs => h s (List.mem_append_left _ hs), fun s hs => h s (List.mem_append_right _ hs)⟩
 
 /-- A byte swap or bit count the typing accepts is a node of the slice. -/
-theorem bit_nodeInSlice {nm : String} {fe : Bool} {T : Target} {b : Builtin} {args : Array Ast.Expr} {ty : QualType} {arg res}
-    (h : Typed.bitBuiltinOk b arg res = true) : NodeInSlice T (.builtin b args nm fe) ty := by
+theorem bit_nodeInSlice {nm : String} {fe : Bool} {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {b : Builtin} {args : Array Ast.Expr} {ty : QualType} {arg res}
+    (h : Typed.bitBuiltinOk b arg res = true) : NodeInSlice T es (.builtin b args nm fe) ty := by
   cases b <;> simp_all [Typed.bitBuiltinOk, NodeInSlice, bitWidthOk]
 
 /-- A designator `Typed.lvalue` accepts evaluates only to a designator
@@ -714,14 +716,14 @@ theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (h : Typed.e
   cases fl <;> cases vo <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
 
 theorem ge_one {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {e : Ast.Expr}
-    (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
-    (hv : VolOK L.target n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv) :
+    (hk : kidsOf n = some [e]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (he : GE L a e)
+    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src e] := by intro hv; simp [VolOK] at hv) :
     GE L a (.mk n ty c l) :=
   GE.node' hk hn (by simpa using he) (by simp [hs]) (by simpa using hv)
 
 theorem ge_two {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos} {x y : Ast.Expr}
-    (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
-    (hy : GE L a y) (hv : VolOK L.target n ty → VolKids n [.src x, .src y] := by intro hv; simp [VolOK] at hv) :
+    (hk : kidsOf n = some [x, y]) (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hs : seqRest n = []) (hx : GE L a x)
+    (hy : GE L a y) (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n [.src x, .src y] := by intro hv; simp [VolOK] at hv) :
     GE L a (.mk n ty c l) :=
   GE.node' hk hn (by simp [hx, hy]) (by simp [hs]) (by simpa using hv)
 
@@ -747,7 +749,7 @@ theorem ge_convInt {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty :
         (Slice.identityPtrCast k e.ty ty = true ∧ Typed.isPtr e vo = true ∧ Typed.qIsPtr ty vo = true)) := by
     cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
   simp only [scN, Bool.and_eq_true] at h₂
-  have hn' : NodeInSlice L.target (.conv k e cf fe rp) ty := by
+  have hn' : NodeInSlice L.target (L.enums a.unit) (.conv k e cf fe rp) ty := by
     rcases hn.2.2 with hc' | hid
     · have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
         ⟨intTyAt_ty (q := e.ty) hc'.1, intTyAt_ty hc'.2.1⟩
@@ -806,7 +808,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
     | intPromotion | usualArith | nullToPointer | pointerToInt | intToPointer | pointerToPointer | toVoid
     | defaultArgPromotion | assign | cast | toTransparentUnion =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
-      have hs := fltConvOk_inSlice h₁.2
+      have hs := fltConvOk_inSlice (es := L.enums a.unit) h₁.2
       exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact hs)) rfl (ge_expr hc true vo e h₁.1 h₂.2 hr)
   | vo, _, _, _, .unary o k e, h₁, h₂, h₃ => by
     cases o
@@ -883,12 +885,12 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
     obtain ⟨fk, f, hct, hfmt, hf⟩ := fltArithOk_some hk
     obtain ⟨hct', hfk, -⟩ := flt?_inv hct
     have hctF : IsFlt Target.x86_64_linux ct.ty := by rw [hct']; exact flt_isFlt hfk
-    have hlv : x.ty.quals.volatile = false ∧ (accessOf Target.x86_64_linux x.ty).isSome = true ∧
-        ConvInSlice Target.x86_64_linux .usualArith x.ty.ty ct.ty ∧
-        ConvInSlice Target.x86_64_linux (fltBack .assign x.ty.ty) ct.ty x.ty.ty := by
+    have hlv : x.ty.quals.volatile = false ∧ (accessOf Target.x86_64_linux (L.enums a.unit) x.ty).isSome = true ∧
+        ConvInSlice Target.x86_64_linux (L.enums a.unit) .usualArith x.ty.ty ct.ty ∧
+        ConvInSlice Target.x86_64_linux (L.enums a.unit) (fltBack .assign x.ty.ty) ct.ty x.ty.ty := by
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hlt
       rcases hlt with ⟨hix, hnb⟩ | hfx
-      · have ha := scalar_access (isIntTy_scalar hix)
+      · have ha := scalar_access (es := L.enums a.unit) (isIntTy_scalar hix)
         have hint : IsInt64 Target.x86_64_linux x.ty.ty ∧ x.ty.ty ≠ .int .bool := by
           unfold Typed.isIntTy Typed.qIsIntTy at hix
           split at hix
@@ -1099,7 +1101,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       cases ck <;> try (simp at hy; done)
       simp only [Expr.mk.injEq, ExprNode.conv.injEq, true_and] at hy
       obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hy
-      have hok' : Slice.copyOk (L.comps a.unit) k = true := by rw [hc.comps]; exact hok
+      have hok' : Slice.copyOk (L.comps a.unit) (L.enums a.unit) k = true := by rw [hc.comps, hc.enums]; exact hok
       obtain ⟨n, al, hn, -, -, -, hlo, -, hnv⟩ := copyOk_facts hok' hk hvl
       obtain ⟨n', al', hn', -, -, -, -, -, hnv'⟩ := copyOk_facts hok' hek hve
       have hge : GE L a e := ge_lvalue hc fl vo e he (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
@@ -1212,7 +1214,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       split at hok
       · rename_i k pq hov
         simp only [beq_iff_eq] at hok
-        have hs := scalar_access (q := pq) (by rw [hok]; rfl)
+        have hs := scalar_access (es := L.enums a.unit) (q := pq) (by rw [hok]; rfl)
         refine GE.node' rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
         simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
         rcases he with he | he | he <;> rw [he]

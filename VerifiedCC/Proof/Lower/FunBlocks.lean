@@ -306,7 +306,7 @@ theorem funBlocks_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
 /-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
-theorem funBlocks_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m')
+theorem funBlocks_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : FunBlocks L m) : FunBlocks L m' := by
   have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → FunBlocks L m₁ → FunBlocks L m₂ := fun ha hp => by
     cases ha with

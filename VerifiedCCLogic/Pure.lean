@@ -96,7 +96,7 @@ def intTy (t : QualType) : Bool :=
 its cell's (`cellVal`), at the chunk and alignment of `t`. -/
 def readVal (X : Ctx) (m : Mem) (r : VarRef) (t : QualType) : Option Int :=
   if intTy t && !declVol X r then
-    match refBlock X r, accessOf X.L.target t with
+    match refBlock X r, accessOf X.L.target (X.L.enums X.act.unit) t with
     | some b, some (.int n s, al) => cellVal m b n s al
     | _, _ => none
   else none
@@ -113,14 +113,14 @@ type `t`: its cell's whole pointer (`ptrCellAt`, at offset 0 and the
 alignment of `t`). -/
 def readPtr (X : Ctx) (m : Mem) (r : VarRef) (t : QualType) : Option Ptr :=
   if ptrTy t && !declVol X r then
-    match refBlock X r, accessOf X.L.target t with
+    match refBlock X r, accessOf X.L.target (X.L.enums X.act.unit) t with
     | some b, some (.ptr, al) => ptrCellAt m b 0 al
     | _, _ => none
   else none
 
 theorem readVal_eq {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {b : BlockId} {n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hd : declVol X r = false) (hb : refBlock X r = some b)
-    (ha : accessOf X.L.target t = some (.int n s, al)) : readVal X m r t = cellVal m b n s al := by
+    (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)) : readVal X m r t = cellVal m b n s al := by
   simp [readVal, ht, hd, hb, ha]
 
 /-! ### Integer arithmetic within bounds -/
@@ -363,13 +363,13 @@ def pureVal (X : Ctx) (m : Mem) : Ast.Expr → Option Int
   | .mk (.conv .lvalue (.mk (.var r) t .lvalue _) _ _ _) _ _ _ => readVal X m r t
   | .mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) _ _ _) _ _ _ =>
     if intTy t && volFree X (.mk (.deref p sb) t .lvalue l) then
-      match ptrVal X m p, accessOf X.L.target t with
+      match ptrVal X m p, accessOf X.L.target (X.L.enums X.act.unit) t with
       | some (.blk b off _), some (.int n s, al) => cellValAt m b off n s al
       | _, _ => none
     else none
   | .mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) _ _ _) _ _ _ =>
     if intTy t && volFree X (.mk (.member e c i) t .lvalue l) then
-      match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target t with
+      match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target (X.L.enums X.act.unit) t with
       | some (.blk b off _), some (.int n s, al) => cellValAt m b off n s al
       | _, _ => none
     else none
@@ -411,7 +411,7 @@ def ptrVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.conv .lvalue (.mk (.var r) t .lvalue _) _ _ _) _ _ _ => readPtr X m r t
   | .mk (.conv .lvalue (.mk (.member e c i) t .lvalue l) _ _ _) _ _ _ =>
     if ptrTy t && volFree X (.mk (.member e c i) t .lvalue l) then
-      match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target t with
+      match locVal X m (.mk (.member e c i) t .lvalue l), accessOf X.L.target (X.L.enums X.act.unit) t with
       | some (.blk b off _), some (.ptr, al) => ptrCellAt m b off al
       | _, _ => none
     else none
@@ -579,7 +579,7 @@ inductive PE (X : Ctx) (m : Mem) : Ast.Expr → RExpr → Prop
 
 theorem readVal_some {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {v : Int} (h : readVal X m r t = some v) :
     intTy t = true ∧ declVol X r = false ∧ ∃ b n s al, refBlock X r = some b ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellVal m b n s al = some v := by
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ cellVal m b n s al = some v := by
   unfold readVal at h
   split at h
   · rename_i hc
@@ -609,7 +609,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     (∃ p sb t l cst fe rp ty cat loc b off ps n s al,
       e = .mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc ∧ intTy t = true ∧
       volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ptrVal X m p = some (.blk b off ps) ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ op k a ty cat loc s w x, e = .mk (.unary op k a) ty cat loc ∧ intTy a.ty = true ∧
       arithIntOf k = some (s, w) ∧ pureVal X m a = some x ∧ intUnary op s w x = some v) ∨
     (∃ a ty cat loc x, e = .mk (.logNot a) ty cat loc ∧ intTy a.ty = true ∧ pureVal X m a = some x ∧
@@ -619,7 +619,7 @@ theorem pureVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pureVal 
     (∃ a c i t l cst fe rp ty cat loc b off ps n s al,
       e = .mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc ∧ intTy t = true ∧
       volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ t e₁ ty cat loc, ∃ k : Nat, e = .mk (.sizeofType t k e₁) ty cat loc ∧ v = k) := by
   unfold pureVal at h
   split at h
@@ -760,7 +760,7 @@ theorem pureVal_dload_inv {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : Qu
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {v : Int}
     (h : pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc) = some v) :
     intTy t = true ∧ volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ∃ b off ps n s al,
-      ptrVal X m p = some (.blk b off ps) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      ptrVal X m p = some (.blk b off ps) ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   simp only [pureVal] at h
   split at h
@@ -832,7 +832,7 @@ theorem dload_facts {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType
     {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (pureVal X m (.mk (.conv .lvalue (.mk (.deref p sb) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     intTy t = true ∧ volFree X (.mk (.deref p sb) t .lvalue l) = true ∧ ∃ b off ps n s al v,
-      ptrVal X m p = some (.blk b off ps) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      ptrVal X m p = some (.blk b off ps) ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
   obtain ⟨hit, hvf, b, off, ps, n, s, al, hp, ha, hc⟩ := pureVal_dload_inv hv
@@ -848,7 +848,7 @@ theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X 
     (∃ a c i t l cst fe rp ty cat loc b off ps al,
       e = .mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc ∧ ptrTy t = true ∧
       volFree X (.mk (.member a c i) t .lvalue l) = true ∧ locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧
-      accessOf X.L.target t = some (.ptr, al) ∧ ptrCellAt m b off al = some p) ∨
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al) ∧ ptrCellAt m b off al = some p) ∨
     (∃ a cst fe rp ty cat loc q, e = .mk (.conv .pointerToPointer a cst fe rp) ty cat loc ∧ ptrVal X m a = some q ∧
       castPtr X m a.ty.ty ty.ty q = some p) ∨
     (∃ a ty cat loc, e = .mk (.addrOf a) ty cat loc ∧ locVal X m a = some p) ∨
@@ -887,7 +887,7 @@ theorem ptrVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {p : Ptr} (h : ptrVal X 
   · cases h
 
 theorem readPtr_some {X : Ctx} {m : Mem} {r : VarRef} {t : QualType} {p : Ptr} (h : readPtr X m r t = some p) :
-    ptrTy t = true ∧ declVol X r = false ∧ ∃ b al, refBlock X r = some b ∧ accessOf X.L.target t = some (.ptr, al) ∧
+    ptrTy t = true ∧ declVol X r = false ∧ ∃ b al, refBlock X r = some b ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al) ∧
       ptrCellAt m b 0 al = some p := by
   unfold readPtr at h
   split at h
@@ -1528,7 +1528,7 @@ theorem red_dload {X : Ctx} {m : Mem} {p : Ast.Expr} {sb : Bool} {t : QualType} 
   · rw [hp] at hq; cases hq
     cases hr
     case load =>
-      have ha'' : accessOf X.L.target t = _ := ‹accessOf X.L.target _ = some _›
+      have ha'' : accessOf X.L.target (X.L.enums X.act.unit) t = _ := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
       rw [ha] at ha''; cases ha''
       obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_cellAt_inv hc ‹m.LoadV _ _ _ _ _ _ _›
       refine ⟨rfl, .val hv (reads_append hf ?_), by simp [W]⟩
@@ -1630,7 +1630,7 @@ theorem red_mload {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat}
   · rw [hp] at hq; cases hq
     cases hr
     case load =>
-      have ha'' : accessOf X.L.target t = _ := ‹accessOf X.L.target _ = some _›
+      have ha'' : accessOf X.L.target (X.L.enums X.act.unit) t = _ := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
       rw [ha] at ha''; cases ha''
       obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_cellAt_inv hc ‹m.LoadV _ _ _ _ _ _ _›
       refine ⟨rfl, .val hv (reads_append hf ?_), by simp [W]⟩
@@ -1659,7 +1659,7 @@ theorem red_mpload {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Nat
   · rw [hp] at hq; cases hq
     cases hr
     case load =>
-      have ha'' : accessOf X.L.target t = _ := ‹accessOf X.L.target _ = some _›
+      have ha'' : accessOf X.L.target (X.L.enums X.act.unit) t = _ := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
       rw [ha] at ha''; cases ha''
       obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_ptrCellAt_inv hc ‹m.LoadV _ _ _ _ _ _ _›
       refine ⟨rfl, .ptr hv (reads_append hf ?_), by simp [W]⟩
@@ -1817,7 +1817,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
     · rw [hb] at hb'; cases hb'
       cases hr
       case load =>
-        have ha'' : accessOf X.L.target t = _ := ‹accessOf X.L.target _ = some _›
+        have ha'' : accessOf X.L.target (X.L.enums X.act.unit) t = _ := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
         rw [ha] at ha''; cases ha''
         obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_cell_inv hc ‹m.LoadV _ _ _ _ _ _ _›
         refine ⟨rfl, .val hv ?_, by simp [W]⟩
@@ -1834,7 +1834,7 @@ theorem red_op {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType}
     · rw [hb] at hb'; cases hb'
       cases hr
       case load =>
-        have ha'' : accessOf X.L.target t = _ := ‹accessOf X.L.target _ = some _›
+        have ha'' : accessOf X.L.target (X.L.enums X.act.unit) t = _ := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
         rw [ha] at ha''; cases ha''
         obtain ⟨rfl, rfl, rfl, rfl⟩ := loadV_ptrCellAt_inv hc ‹m.LoadV _ _ _ _ _ _ _›
         refine ⟨rfl, .ptr hp ?_, by simp [W]⟩
@@ -2358,7 +2358,7 @@ theorem addPtr_of_le {m : Mem} {ps : PtrSub} {b : BlockId} {blk : Block} {off k 
 /-- **A redex of the slice in a partly evaluated expression has a step**,
 also in a memory with the same cells (one with more addresses revealed). -/
 theorem progress_slice {X : Ctx} {m₁ m : Mem} (hce : CellsEq m₁ m) {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
-    (hs : RedInSlice X.L.target r) : ∃ r' m', Red X r m₁ r' m' := by
+    (hs : RedInSlice X.L.target (X.L.enums X.act.unit) r) : ∃ r' m', Red X r m₁ r' m' := by
   cases h with
   | src => simp [RedInSlice] at hs
   | val => simp [RedInSlice] at hs
@@ -2576,7 +2576,7 @@ theorem src_red {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : ∃ r', R
 
 /-- A partly evaluated node is one of the slice's. -/
 theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualType} {kids : List RExpr}
-    (h : PE X m e (.op n ty kids)) : NodeInSlice X.L.target n ty := by
+    (h : PE X m e (.op n ty kids)) : NodeInSlice X.L.target (X.L.enums X.act.unit) n ty := by
   cases h with
   | load hv hk =>
     obtain ⟨v, hv⟩ := isSome_iff.mp hv
@@ -2655,7 +2655,7 @@ theorem PE.slice {X : Ctx} {m : Mem} {e : Ast.Expr} {n : ExprNode} {ty : QualTyp
     obtain ⟨p, hp⟩ := isSome_iff'.mp hv
     obtain ⟨-, hc⟩ := ptrVal_cast_inv hp
     obtain ⟨q₀, hq₀, htc⟩ := castSameB_iff hc
-    show ConvInSlice X.L.target .cast e.ty.ty ty.ty
+    show ConvInSlice X.L.target (X.L.enums X.act.unit) .cast e.ty.ty ty.ty
     exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨q₀, hq₀, htc⟩⟩))))))
 
 theorem PE.not_builtin {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : r.isBuiltin = false := by
@@ -3035,7 +3035,7 @@ theorem mload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : Na
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (pureVal X m (.mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     intTy t = true ∧ volFree X (.mk (.member a c i) t .lvalue l) = true ∧ ∃ b off ps n s al v,
-      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧ accessOf X.L.target t = some (.int n s, al) ∧
+      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧
       cellValAt m b off n s al = some v := by
   obtain ⟨v, hv⟩ := isSome_iff.mp hv
   simp only [pureVal] at hv
@@ -3053,7 +3053,7 @@ theorem mpload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : N
     {cst fe : Bool} {rp} {ty : QualType} {cat : ValueCat} {loc : SrcPos}
     (hv : (ptrVal X m (.mk (.conv .lvalue (.mk (.member a c i) t .lvalue l) cst fe rp) ty cat loc)).isSome) :
     ptrTy t = true ∧ volFree X (.mk (.member a c i) t .lvalue l) = true ∧ ∃ b off ps al q,
-      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧ accessOf X.L.target t = some (.ptr, al) ∧
+      locVal X m (.mk (.member a c i) t .lvalue l) = some (.blk b off ps) ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al) ∧
       ptrCellAt m b off al = some q := by
   obtain ⟨p, hp⟩ := isSome_iff'.mp hv
   simp only [ptrVal] at hp
@@ -3075,16 +3075,16 @@ theorem PE.accessed_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X 
       readVal X m rr t = some v) ∨
     (∃ q sb ll b off ps n s al v, e' = some (.mk (.deref q sb) t .lvalue ll) ∧ p = .blk b off ps ∧
       volFree X (.mk (.deref q sb) t .lvalue ll) = true ∧ intTy t = true ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ rr ll b al q, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 .whole ∧ refBlock X rr = some b ∧
-      declVol X rr = false ∧ ptrTy t = true ∧ accessOf X.L.target t = some (.ptr, al) ∧
+      declVol X rr = false ∧ ptrTy t = true ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al) ∧
       ptrCellAt m b 0 al = some q) ∨
     (∃ a c i ll b off ps n s al v, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off ps ∧
       volFree X (.mk (.member a c i) t .lvalue ll) = true ∧ intTy t = true ∧
-      accessOf X.L.target t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ cellValAt m b off n s al = some v) ∨
     (∃ a c i ll b off ps al q, e' = some (.mk (.member a c i) t .lvalue ll) ∧ p = .blk b off ps ∧
       volFree X (.mk (.member a c i) t .lvalue ll) = true ∧ ptrTy t = true ∧
-      accessOf X.L.target t = some (.ptr, al) ∧ ptrCellAt m b off al = some q) := by
+      accessOf X.L.target (X.L.enums X.act.unit) t = some (.ptr, al) ∧ ptrCellAt m b off al = some q) := by
   cases h with
   | mload hv hk =>
     obtain ⟨hit, hvf, b, off, _, n, s, al, v, hp, hac, hc⟩ := mload_facts hv

@@ -315,7 +315,7 @@ theorem eS_wf : eS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
 and `coversB` refuses it: the case `volsCoveredAt_of_volScope` covers
 beyond `coversB`. -/
 example : (C.typedSize eS.target (eS.comps 1) (eS.enums 1) volEnumArr.ty).isSome = true ∧
-    Compile.coversB eS.target (eS.comps 1) Compile.constCoverFuel volEnumArr = false := by decide +kernel
+    Compile.coversB eS.target (eS.comps 1) (eS.enums 1) Compile.constCoverFuel volEnumArr = false := by decide +kernel
 
 /-- Unit 2's declaration of unknown length has no size. -/
 example : C.typedSize eS.target (eS.comps 2) (eS.enums 2) volUIntInc.ty = none := by decide
@@ -335,7 +335,7 @@ def xEnumBlk : C.Block :=
 
 theorem xEnumBlk_init : C.InitBlock eS ⟨none, "x"⟩ xEnumBlk := by
   have h8 : ∀ d ∈ eS.objDecls ⟨none, "x"⟩,
-      C.objSize eS.target (eS.comps d.1) d.2.type.ty = some 8 ∨ C.objSize eS.target (eS.comps d.1) d.2.type.ty = none := by
+      C.objSize eS.target (eS.comps d.1) (eS.enums d.1) d.2.type.ty = some 8 ∨ C.objSize eS.target (eS.comps d.1) (eS.enums d.1) d.2.type.ty = none := by
     decide +kernel
   refine C.InitBlock.objEnv (u := 0)
     (Proof.Lower.VolFree.mem_objDecls (u := 0) (P := eS.units[0]) rfl (List.mem_of_getElem? (i := 0) rfl))

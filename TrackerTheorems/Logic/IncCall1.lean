@@ -67,7 +67,7 @@ structure LdC.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) (D : LdC) (n : Nat) 
   tL : S.tL.ty = .int kC
   tC : D.tC.ty = .int kC
   tA : D.tA.ty = .int kA
-  acc : accessOf L.target S.tL = some (.int n sg, al)
+  acc : accessOf L.target (L.enums a.unit) S.tL = some (.int n sg, al)
   cell : ∀ M, S.InM L.target m M → cellValAt M S.bo S.off n sg al = some c
 
 /-! ### The read's node -/
@@ -110,7 +110,7 @@ theorem inert_loadQ (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) {M : M
     notAtomicUBSome := by intro _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn, Ast.Expr.ty, hD.tL] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -219,10 +219,10 @@ theorem inert_convA_op {M : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvK
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .assign e cst fe rp) ty [k]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.conv .assign e cst fe rp) ty [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.conv .assign e cst fe rp) ty [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs

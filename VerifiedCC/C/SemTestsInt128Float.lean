@@ -244,7 +244,7 @@ theorem fcompound_int128_step :
 the range of `__int128`, so converting it back is undefined
 (6.3.1.4p1): the node is in the slice and has no step. -/
 theorem fcompound_int128_range_ub :
-    RedInSlice T (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []]) ∧
+    RedInSlice T #[] (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []]) ∧
       ¬ ∃ r' m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []])
         xObj r' m' := by
   refine ⟨⟨fun k hk => ?_, fcompound_int128_inSlice⟩, ?_⟩
@@ -257,7 +257,7 @@ theorem fcompound_int128_range_ub :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc _ hl hc₁ hk ha hc₂ =>
-    rw [show accessOf ctxA.L.target (lvx i128QT).ty = some (.int 16 true, 16) from rfl] at hacc; cases hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lvx i128QT).ty = some (.int 16 true, 16) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_x_det hl
     rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
     cases hc₁ with

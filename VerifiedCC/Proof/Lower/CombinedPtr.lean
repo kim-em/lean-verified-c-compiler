@@ -344,11 +344,11 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 
 /-- **`p += i` with conflicting operand accesses** (the read of `p`
 against the writes of `i`): undefined. -/
-theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
+theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
-  subst hT
+  subst hT hE
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> rfl
@@ -362,8 +362,8 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
       exact hnc hnc'
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
-theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
+theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
     (hl : m.LoadV .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT
@@ -371,8 +371,8 @@ theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) 
 
 /-- **`++`/`--` on a pointer is undefined** if the load's result has no
 completion. -/
-theorem ptrIncDec_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
+theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   subst hT
@@ -381,9 +381,9 @@ theorem ptrIncDec_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (h
 /-- **The lowered store of `p += i` is the C step**, in the memory before
 the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
-theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
     (hl : m.LoadV .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
@@ -405,9 +405,9 @@ theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m
 /-- **The lowered store of `++`/`--` on a pointer is the C step**, or the
 redex is undefined. The value is the new pointer for a prefix operator,
 the loaded one for a postfix one. -/
-theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :

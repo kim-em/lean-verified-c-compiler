@@ -77,7 +77,7 @@ def atomicScalarOk (T : Target) : CType → Nat → Bool
   | _, _ => false
 
 /-- The size in bytes of a scalar type of the slice. -/
-def scalarSize (T : Target) : CType → Option Nat
+def scalarSize (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .int k => some (T.intLayout k).size
   | .pointer _ => some T.pointer.size
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).size
@@ -90,7 +90,7 @@ def scalarSize (T : Target) : CType → Option Nat
   | _ => none
 
 /-- The alignment in bytes of a scalar type of the slice. -/
-def scalarAlign (T : Target) : CType → Option Nat
+def scalarAlign (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .int k => some (T.intLayout k).align
   | .pointer _ => some T.pointer.align
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).align
@@ -102,22 +102,22 @@ def scalarAlign (T : Target) : CType → Option Nat
   | _ => none
 
 /-- The size in bytes of a scalar whose layout `scalarSize` gives (an
-enumerated type, say, has none: its table is not an argument), or of a one-dimensional
+enumerated type, say, has none: `scalarSize` has no enum arm yet), or of a one-dimensional
 array of a fixed number of them (C11 6.2.5p20: `n` contiguous
 elements); `none` otherwise, also for an array of arrays (`int [2][3]`,
 an object type of the slice since aggregates PR C), which `objSize`
 sizes at any depth where its element's layout is known. -/
-def sizeOf (T : Target) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed n) => (scalarSize T t).map (n * ·)
-  | t => scalarSize T t
+def sizeOf (T : Target) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (scalarSize T es t).map (n * ·)
+  | t => scalarSize T es t
 
 /-- The alignment of a scalar whose layout `scalarAlign` gives (an
 enumerated type, say, has none), or of a one-dimensional array of them (an array's is
 its element type's); `none` otherwise, also for an array of arrays, which
 `objAlign` aligns at any depth where its element's layout is known. -/
-def alignOf (T : Target) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed _) => scalarAlign T t
-  | t => scalarAlign T t
+def alignOf (T : Target) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed _) => scalarAlign T es t
+  | t => scalarAlign T es t
 
 /-! ### Structures and unions
 
@@ -156,19 +156,19 @@ elements). The element may itself be an array (6.7.6.2p3: `int a[2][3]`
 is an array of two arrays of three `int`s), to any depth. It is `sizeOf`
 on the types without structures and unions that `sizeOf` gives a size
 (`Proof.CStep.objSize_of_sizeOf`). -/
-def objSize (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed n) => (objSize T cs t).map (n * ·)
+def objSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (objSize T cs es t).map (n * ·)
   | .composite c => compSize cs c
-  | t => scalarSize T t
+  | t => scalarSize T es t
 
 /-- The alignment of an object type, with the unit's composite table: an
 array's is its element type's, to any depth (C11 6.2.5p20, 6.7.6.2p3;
 System V AMD64 ABI §3.1.2: "an array uses the same alignment as its
 elements"). -/
-def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed _) => objAlign T cs t
+def objAlign (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed _) => objAlign T cs es t
   | .composite c => compAlign cs c
-  | t => scalarAlign T t
+  | t => scalarAlign T es t
 
 /-! ### Padding -/
 
@@ -176,14 +176,14 @@ def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
 target's layout, as the frontend lays out composites, so as `objSize`
 with arrays of any dimension and every floating type (a `long double`
 member occupies its 16 bytes though no rule reads it). -/
-def layoutSize (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed n) => (layoutSize T cs t).map (n * ·)
+def layoutSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (layoutSize T cs es t).map (n * ·)
   | .composite c => compSize cs c
   | .float k => some (T.floatLayout k).size
   | .complex k => some (2 * (T.floatLayout k).size)
   | .atomic _ size _ => some size
   | .nullptr => some T.pointer.size
-  | t => scalarSize T t
+  | t => scalarSize T es t
 
 /-- Member `mb` of a structure or union covers byte `o` of it: a named
 bit-field the bytes holding its bits (an unnamed one none: its bits are
@@ -191,11 +191,11 @@ padding, C17 6.7.2.1p12), another member its bytes (all those from its
 offset on if its size is unknown: a flexible array member's bytes within
 the structure are padding, `PadAt.fam`; `LaidOut` rules out the other
 members of unknown size where padding matters). -/
-def memberCovers (T : Target) (cs : Array Composite) (mb : Member) (o : Nat) : Prop :=
+def memberCovers (T : Target) (cs : Array Composite) (es : Array EnumInfo) (mb : Member) (o : Nat) : Prop :=
   match mb.bitField with
   | some bf => mb.name.isSome = true ∧
       bf.unitOffset + bf.bitPos / 8 ≤ o ∧ o * 8 < bf.unitOffset * 8 + bf.bitPos + bf.width
-  | none => mb.offset ≤ o ∧ ∀ s, layoutSize T cs mb.type.ty = some s → o < mb.offset + s
+  | none => mb.offset ≤ o ∧ ∀ s, layoutSize T cs es mb.type.ty = some s → o < mb.offset + s
 
 /-- The bytes of a floating format's value representation: the x87
 extended format's 80 bits are 10 bytes of the 16 a `long double` takes
@@ -215,16 +215,16 @@ floating object, a byte past its format's value representation (the six
 bytes after an x87 `long double`'s ten, in each part of a complex one). A
 bit-field covers the bytes holding its bits (C11 6.7.2.1p11: the rest of
 its storage unit holds other bit-fields or padding). -/
-inductive PadAt (T : Target) (cs : Array Composite) : CType → Nat → Prop
+inductive PadAt (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Nat → Prop
   | comp {c : CompositeId} {d : Composite} {o : Nat} : cs[c]? = some d → o < d.size →
-      (∀ mb ∈ d.members, memberCovers T cs mb o → mb.bitField = none) →
-      (∀ mb ∈ d.members, memberCovers T cs mb o → PadAt T cs mb.type.ty (o - mb.offset)) →
-      PadAt T cs (.composite c) o
-  | elem {q n i sz o} : layoutSize T cs q.ty = some sz → i < n → o < sz → PadAt T cs q.ty o →
-      PadAt T cs (.array q (.fixed n)) (i * sz + o)
-  | flt {k o} : fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size → PadAt T cs (.float k) o
+      (∀ mb ∈ d.members, memberCovers T cs es mb o → mb.bitField = none) →
+      (∀ mb ∈ d.members, memberCovers T cs es mb o → PadAt T cs es mb.type.ty (o - mb.offset)) →
+      PadAt T cs es (.composite c) o
+  | elem {q n i sz o} : layoutSize T cs es q.ty = some sz → i < n → o < sz → PadAt T cs es q.ty o →
+      PadAt T cs es (.array q (.fixed n)) (i * sz + o)
+  | flt {k o} : fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size → PadAt T cs es (.float k) o
   | cplx {k i o} : i < 2 → fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size →
-      PadAt T cs (.complex k) (i * (T.floatLayout k).size + o)
+      PadAt T cs es (.complex k) (i * (T.floatLayout k).size + o)
   /-- A byte of a structure from a flexible array member's offset on
   (`PadAt.comp` bounds it by the structure's size): a copy ignores the
   member (C11 6.7.2.1p18), so the byte is padding. Elements that lie
@@ -233,7 +233,7 @@ inductive PadAt (T : Target) (cs : Array Composite) : CType → Nat → Prop
   with indeterminate values" (6.7.2.1, EXAMPLE 2); the model takes the
   second, so a pointer element's provenance is not kept (`PadStore`),
   and a compiler that copies the bytes, as GCC does, refines it. -/
-  | fam {q o} : PadAt T cs (.array q .incomplete) o
+  | fam {q o} : PadAt T cs es (.array q .incomplete) o
 
 /-- Where the padding bytes of an object of type `t` are is known: every
 member of a structure or union (at any depth, bit-fields aside, whose
@@ -244,14 +244,14 @@ types out (outside the domain; the intake refuses enumerated members). A
 flexible array member needs no size: the structure is copied without it
 (C11 6.7.2.1p18), and the bytes from its offset to the structure's size
 are padding (`PadAt.fam`). -/
-inductive LaidOut (T : Target) (cs : Array Composite) : CType → Prop
+inductive LaidOut (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Prop
   | comp {c : CompositeId} {d : Composite} : cs[c]? = some d →
       (∀ mb ∈ d.members, mb.bitField = none → (∀ q, mb.type.ty ≠ .array q .incomplete) →
-        (layoutSize T cs mb.type.ty).isSome) →
-      (∀ mb ∈ d.members, mb.bitField = none → LaidOut T cs mb.type.ty) →
-      LaidOut T cs (.composite c)
-  | elem {q n} : LaidOut T cs q.ty → LaidOut T cs (.array q (.fixed n))
-  | leaf {t} : (∀ c, t ≠ .composite c) → (∀ q n, t ≠ .array q (.fixed n)) → LaidOut T cs t
+        (layoutSize T cs es mb.type.ty).isSome) →
+      (∀ mb ∈ d.members, mb.bitField = none → LaidOut T cs es mb.type.ty) →
+      LaidOut T cs es (.composite c)
+  | elem {q n} : LaidOut T cs es q.ty → LaidOut T cs es (.array q (.fixed n))
+  | leaf {t} : (∀ c, t ≠ .composite c) → (∀ q n, t ≠ .array q (.fixed n)) → LaidOut T cs es t
 
 /-! ### Typed blocks: the declared type and its subobjects
 
@@ -314,7 +314,7 @@ def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType 
       | none => none
   | .complex k => some (T.complexLayout k).size
   | .atomic b sz _ => (typedSize T cs es b).map fun _ => sz
-  | t => layoutSize T cs t
+  | t => layoutSize T cs es t
 
 /-- The size of the object type `t` in the tables of `O`. -/
 def ObjType.size (O : ObjType) (t : CType) : Option Nat := typedSize O.target O.comps O.enums t

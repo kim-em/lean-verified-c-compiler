@@ -27,8 +27,8 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem size_int : C.sizeOf L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem access_int {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem size_int {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .int) = some 4 := by rw [hT]; rfl
 theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
 
@@ -42,11 +42,11 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_ull : accessOf L.target tULL = some (.int 8 false, 8) := by rw [hT]; rfl
-theorem size_ull : C.sizeOf L.target (.int .ullong) = some 8 := by rw [hT]; rfl
+theorem access_ull {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tULL = some (.int 8 false, 8) := by rw [hT]; rfl
+theorem size_ull {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .ullong) = some 8 := by rw [hT]; rfl
 theorem signed_ull : L.target.isSigned .ullong = false := by rw [hT]; rfl
 theorem width_ull : L.target.intWidth .ullong = 64 := by rw [hT]; rfl
-theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem scalar_int {es : Array LeanCFrontend.Ast.EnumInfo} : scalarSize L.target es (.int .int) = some 4 := by rw [hT]; rfl
 
 theorem convInt_ull {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) : convInt L.target .ullong x = x :=
   convInt_unsigned (by decide) (signed_ull hT) h0 (by rw [width_ull hT]; exact h1)

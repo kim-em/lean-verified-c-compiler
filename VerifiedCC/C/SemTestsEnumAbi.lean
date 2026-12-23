@@ -388,9 +388,9 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
     (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
+      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
     (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
-    (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
+    (hrm : retInMem L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)

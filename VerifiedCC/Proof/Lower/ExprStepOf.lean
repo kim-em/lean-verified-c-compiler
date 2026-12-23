@@ -342,12 +342,12 @@ code of one volatile instruction is one of them. -/
 theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.instr i] r n')
     (hi : Cfg.isVol i = true) :
     (∃ e cf fe rp ty kid a n₁ t al, k = .op (.conv .lvalue e cf fe rp) ty [kid] ∧ MLAt X G ρ m fl kid n [] a n₁ ∧
-      styOf? X.T ty.ty fl = some t ∧ C.alignOf X.T e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
-      volOk t (readKind X.T e.ty) = true ∧ i = .vload (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty) ∧
+      styOf? X.T ty.ty fl = some t ∧ C.alignOf X.T X.P.enums e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
+      volOk t (readKind X.T X.P.enums e.ty) = true ∧ i = .vload (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty) ∧
       r = some ⟨t, .temp ⟨n₁⟩⟩ ∧ n' = n₁ + 1) ∨
     (∃ lv rv ty kl kr a n₁ t v n₂ al, k = .op (.assign lv rv) ty [kl, kr] ∧ MLAt X G ρ m fl kl n [] a n₁ ∧
       styOf? X.T lv.ty.ty fl = some t ∧ MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ ∧
-      C.alignOf X.T lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T lv.ty) = true ∧
+      C.alignOf X.T X.P.enums lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T X.P.enums lv.ty) = true ∧
       i = .vstore a v al ∧ r = some ⟨t, v⟩ ∧ n' = n₂) := by
   rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩
   · exact absurd hi (by simpa [HeadOf, CodeHead] using hh)
@@ -382,7 +382,7 @@ variable {L : C.Linked} {a : C.Act}
 volatile access of it (`VolOK`): the other alternatives of `NodeOK`
 read only non-volatile lvalues. -/
 theorem gr_volOK_load {e cf fe rp ty kids} (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty kids))
-    (hv : e.ty.quals.volatile = true) : VolOK L.target (.conv .lvalue e cf fe rp) ty := by
+    (hv : e.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.conv .lvalue e cf fe rp) ty := by
   rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
@@ -392,7 +392,7 @@ theorem gr_volOK_load {e cf fe rp ty kids} (hg : GR L a (.op (.conv .lvalue e cf
 
 /-- The same for a simple assignment to a volatile lvalue. -/
 theorem gr_volOK_assign {lv rv ty kids} (hg : GR L a (.op (.assign lv rv) ty kids))
-    (hv : lv.ty.quals.volatile = true) : VolOK L.target (.assign lv rv) ty := by
+    (hv : lv.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.assign lv rv) ty := by
   rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
@@ -407,7 +407,7 @@ position: C makes it (`Step.vol`), with its event, unless a state on the
 way, or the one with the access, has conflicting accesses. -/
 theorem rstar_vol {x r r' : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ m' : C.Mem} {ev : C.Event}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
-    (h : RStar L a x m (K r) m₁) (hv : C.VolStep L r m₁ ev r' m') :
+    (h : RStar L a x m (K r) m₁) (hv : C.VolStep L a r m₁ ev r' m') :
     Plus (C.openLTS L E) (.expr x c k a stk m, log) [ev]
         (.expr (K r') c k a (C.recordEv stk ev) m', log ++ [ev]) ∨
       SilentBad (C.openLTS L E) (.expr x c k a stk m, log) := by
@@ -423,7 +423,7 @@ theorem rstar_vol {x r r' : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m
 evaluable position: C silently goes wrong (`Step.volUB`). -/
 theorem rstar_volUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ : C.Mem}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
-    (h : RStar L a x m (K r) m₁) (hv : VolUBAt L r m₁) :
+    (h : RStar L a x m (K r) m₁) (hv : VolUBAt L a r m₁) :
     SilentBad (C.openLTS L E) (.expr x c k a stk m, log) := by
   obtain ⟨hr, m₂, hp, hn⟩ := hv
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
@@ -508,7 +508,7 @@ theorem exprCode_volStep {vo : Bool}
     obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
     rw [hTL] at hs hal hk hst
     obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
-    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target e'.ty = some (c, al) ∧ ChunkR c t := by
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) e'.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
@@ -520,9 +520,9 @@ theorem exprCode_volStep {vo : Bool}
     rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
     · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
       have hsim : (∃ v fp', ρ' = a'.temps.set ⟨t, ⟨n₁⟩⟩ v ∧
-          C.VolStep (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
+          C.VolStep (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
             (mL'.withExt m.extDefs)) ∨
-          VolUBAt (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
+          VolUBAt (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
         rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
         · rcases vload_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hk hpq hvi' with
             ⟨v, _, _, hρ, hvs⟩ | hub
@@ -559,7 +559,7 @@ theorem exprCode_volStep {vo : Bool}
     obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
     rw [hTL] at hs hal hk
     obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
-    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target lv.ty = some (c, al) ∧ ChunkR c t := by
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) lv.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
@@ -665,7 +665,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
-      (hinv.volAcc.star hrs).ctx hK⟩
+      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst

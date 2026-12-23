@@ -146,7 +146,7 @@ theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n�
 
 /-! ### A conversion to `_Bool` -/
 
-theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e cf fe rp) ty)
+theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .toBool e cf fe rp) ty)
     (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e cf fe rp) ty [.val w fp]) m := by
   refine Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m', hr⟩

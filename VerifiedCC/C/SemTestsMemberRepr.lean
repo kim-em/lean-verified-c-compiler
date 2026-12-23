@@ -230,14 +230,14 @@ abbrev rV : Bool := MemberRepr vMemU 0 4 vbackC
 theorem vback_lvRepr : lvRepr vbackC = true := by decide +kernel
 theorem vback_repr : MemberRepr vMemU 0 4 vbackC = false := by decide +kernel
 
-theorem vback_load_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L (.op (.conv .lvalue vbackC false false []) charTy
+theorem vback_load_pending_wide_ok {a : Act} : ∃ ev m', VolStep SemTestsVolatile.L a (.op (.conv .lvalue vbackC false false []) charTy
     [.loc (.blk 0 4 .whole) [wI4]]) vMemU ev (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .load (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [7]) (SemTestsVolatile.exposeInts _ [7]) rfl)) (by simp))
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (SemTestsVolatile.reveal16 (off := 4)) (.int rfl)⟩
 
-theorem vback_store_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L
+theorem vback_store_pending_wide_ok {a : Act} : ∃ ev m', VolStep SemTestsVolatile.L a
     (.op (.assign vbackC (rv (.intConst 5) charTy)) charTy
       [.loc (.blk 0 4 .whole) [wI4], .val (.int 5) []]) vMemU ev
     (.val (.int 5) [wI4, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
@@ -252,7 +252,7 @@ theorem vback_store_pending_wide_ok : ∃ ev m', VolStep SemTestsVolatile.L
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl)⟩
 
-theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
+theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target #[] (SemTestsVolatile.L.prog 0)
     (.op (.compoundAssign .add (.signed 32) vbackC (rv (.intConst 1) intTy) intTy .intPromotion .assign false) charTy
       [.loc (.blk 0 4 .whole) [], .val (.int 1) [wI4]]) vMemU evs
     (.val (.int 8) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
@@ -265,7 +265,7 @@ theorem vback_compound_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.t
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [vback_repr]; unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
-theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
+theorem vback_incdec_pending_wide_ok : ∃ evs m', VolRMW SemTestsVolatile.L.target #[] (SemTestsVolatile.L.prog 0)
     (.op (.incDec false true vbackC (.signed 32) intTy false) charTy [.loc (.blk 0 4 .whole) [wI4]]) vMemU evs
     (.val (.int 7) [wI4, ⟨false, 0, 4, 1, false, false, rV, .plain⟩, ⟨true, 0, 4, 1, false, false, rV, .plain⟩]) m' :=
   ⟨_, _, .incDec (c := .int 1 true) (al := 1) (b := 0) (off := 4) (base := 16) (kl := .char) (kc := .int) (r := 8)

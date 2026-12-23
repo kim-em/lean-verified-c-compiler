@@ -81,8 +81,8 @@ theorem decl_of_mem_syms {S : Linked} {s : Sym} (hs : s ∈ S.syms) : S.objDecls
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     exact .inr (List.ne_nil_of_mem (mem_funDecls hP (List.mem_filter.1 hf).1))
 
-theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
-    (hn : scalarSize T t = some n) (hn' : scalarSize T t' = some n') : n = n' := by
+theorem scalarSize_compat {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
+    (hn : scalarSize T es t = some n) (hn' : scalarSize T es t' = some n') : n = n' := by
   cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
   · rw [← hn, ← hn', IntKind.eq_of_beq' h]
   · rename_i a b
@@ -98,8 +98,8 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedC
     · rename_i a _ _ _ _ _
       cases a <;> simp_all [atomicScalarOk]
 
-theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
-    (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
+theorem sizeOf_compat {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
+    (hn : C.sizeOf T es t = some n) (hn' : C.sizeOf T es t' = some n') : n = n' := by
   cases t with
   | array e k =>
     cases t' with
@@ -110,12 +110,12 @@ theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedCC.C.
       obtain ⟨⟨-, hc⟩, hk⟩ := h
       have hab : a = b := by simpa [arrayLenCompat] using hk
       obtain ⟨x, hx, rfl⟩ := hn; obtain ⟨y, hy, rfl⟩ := hn'
-      rw [scalarSize_compat hc hx hy, hab]
+      rw [scalarSize_compat (es := es) hc hx hy, hab]
     | _ => simp [tyCompatIn] at h
   | _ =>
     cases t' with
     | array => simp [tyCompatIn] at h
-    | _ => exact scalarSize_compat (T := T) h hn hn'
+    | _ => exact scalarSize_compat (T := T) (es := es) h hn hn'
 
 /-- The declaration with the largest alignment (the first such). -/
 def maxDecl : List (Nat × GlobalVar) → Option (Nat × GlobalVar)
@@ -175,7 +175,7 @@ theorem maxDecl_dvd {ds : List (Nat × GlobalVar)} {d} (h : maxDecl ds = some d)
 /-- The size of the startup block of an object the units declare and no
 unit defines: that of a declaration of complete type. -/
 def envSize (S : Linked) (s : Sym) : Nat :=
-  ((S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) d.2.type.ty).getD 1
+  ((S.objDecls s).findSome? fun d => C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).getD 1
 
 /-- The declaration giving an environment object's alignment and kind. -/
 def envDecl (S : Linked) (s : Sym) : GlobalVar := ((maxDecl (S.objDecls s)).map (·.2)).getD default
@@ -208,7 +208,7 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
         died := none, shared := sh, kind := .function none s.name, owner := .env, ty := .untyped }
     else match S.objDefs s with
     | [(u, g)] =>
-      let n := (C.objSize S.target (S.comps u) g.type.ty).getD 0
+      let n := (C.objSize S.target (S.comps u) (S.enums u) g.type.ty).getD 0
       let bs := (initBytes S u g n).getD []
       { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := revealAt FL sh s, exposed := sh,
         born := 0, died := none, shared := sh, kind := .object true, owner := .unit, ty := S.declTy u g.type }
@@ -249,7 +249,7 @@ structure BlockFacts (S : Linked) : Prop where
   wf : S.WF
   pow2 : ∀ s ∈ S.syms, ∀ d ∈ S.objDecls s, Pow2 d.2.align
   complete : ∀ s ∈ S.syms, S.objDecls s ≠ [] → ∃ d ∈ S.objDecls s, ∃ n,
-    C.objSize S.target (S.comps d.1) d.2.type.ty = some n ∧ 0 < n
+    C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧ 0 < n
   /-- The link lists no loader data objects (`Linked.loaderObjs`), so the
   environment performs neither loader operation (`EnvOp.loaderWrite`,
   `EnvOp.handoff`); its ordinary writes keep their own rules. -/
@@ -278,15 +278,15 @@ theorem findSome_isSome {α β : Type} {f : α → Option β} : ∀ {l : List α
 
 /-- An environment object's size is every complete declaration's, and positive. -/
 theorem envSize_spec {S : Linked} (hF : BlockFacts S) {s : Sym} (hs : s ∈ S.syms) (hd : S.objDecls s ≠ []) :
-    0 < envSize S s ∧ ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n →
+    0 < envSize S s ∧ ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n →
       envSize S s = n := by
   obtain ⟨d₀, hd₀, n₀, hn₀, hpos⟩ := hF.complete s hs hd
   obtain ⟨m, hm⟩ := Option.isSome_iff_exists.1
-    (findSome_isSome (f := fun d : Nat × GlobalVar => C.objSize S.target (S.comps d.1) d.2.type.ty) hd₀
+    (findSome_isSome (f := fun d : Nat × GlobalVar => C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty) hd₀
       (by rw [hn₀]; rfl))
   obtain ⟨d₁, hd₁, hm₁⟩ := findSome_spec hm
   have hsz : envSize S s = m := by unfold envSize; rw [hm]; rfl
-  have heq : ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) d.2.type.ty = some n → m = n :=
+  have heq : ∀ d ∈ S.objDecls s, ∀ n, C.objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n → m = n :=
     fun d hd n hn => hF.wf.sameSize s hs d₁ hd₁ d hd _ _ hm₁ hn
   refine ⟨?_, fun d hd n hn => hsz.trans (heq d hd n hn)⟩
   rw [hsz, heq d₀ hd₀ n₀ hn₀]; exact hpos
@@ -754,7 +754,7 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol || (S.retained u).contains g.symbol) = true →
-      (C.objSize S.target P.composites g.type.ty).any (0 < ·) = true) (hlo : S.loaderObjs = [] := by rfl) :
+      (C.objSize S.target P.composites P.enums g.type.ty).any (0 < ·) = true) (hlo : S.loaderObjs = [] := by rfl) :
     BlockFacts S where
   wf := hwf
   noLoader := hlo
@@ -771,11 +771,11 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
       obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
       have := hpos u P hP g hg hk
-      obtain ⟨n, hn, hn0⟩ : ∃ n, C.objSize S.target P.composites g.type.ty = some n ∧ 0 < n := by
-        cases h' : C.objSize S.target P.composites g.type.ty with
+      obtain ⟨n, hn, hn0⟩ : ∃ n, C.objSize S.target P.composites P.enums g.type.ty = some n ∧ 0 < n := by
+        cases h' : C.objSize S.target P.composites P.enums g.type.ty with
         | none => rw [h'] at this; cases this
         | some n => rw [h'] at this; exact ⟨n, rfl, by simpa using this⟩
-      exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP]; exact hn, hn0⟩
+      exact ⟨(u, g), mem_objDecls hP hg, n, by rw [Proof.CStep.comps_of_unit hP, Proof.CStep.enums_of_unit hP]; exact hn, hn0⟩
     · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
       have hfd := mem_funDecls hP (List.mem_filter.1 hf).1
       have hsm : symOf u f.symbol f.linkage ∈ S.syms := by
@@ -813,7 +813,7 @@ theorem pos_of_units {units : List (Opts × Ast.Program)} {foreign : List Link.C
     (hP : (srcAt .x86_64_linux units foreign).units[u]? = some P) {g : GlobalVar} (hg : g ∈ P.globals.toList)
     (hk : (g.status != .declaration || (usedSyms P).contains g.symbol ||
       ((srcAt .x86_64_linux units foreign).retained u).contains g.symbol) = true) :
-    (C.objSize (srcAt .x86_64_linux units foreign).target P.composites g.type.ty).any (0 < ·) = true := by
+    (C.objSize (srcAt .x86_64_linux units foreign).target P.composites P.enums g.type.ty).any (0 < ·) = true := by
   have hS := Proof.Iface.linkRw_srcAt units foreign
   rw [hS.get] at hP
   obtain ⟨P₀, hP₀, rfl⟩ := Option.map_eq_some_iff.1 hP
@@ -903,19 +903,19 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {foreign : List Link.C
     (hfit : Open.declsFit L (ifaceAt .x86_64_linux units foreign) = true) (hwf : (srcAt .x86_64_linux units foreign).WF) {s : Sym} (hs : s ∈ (srcAt .x86_64_linux units foreign).syms)
     (hdefs : (srcAt .x86_64_linux units foreign).objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ (srcAt .x86_64_linux units foreign).objDecls s)
     (objs : List X64.Obj) (st : Link.Linked.Stack) (a : Nat) (ha : (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).symAddr s = some a) :
-    a % d.2.align = 0 ∧ ∀ n, C.objSize Target.x86_64_linux ((srcAt .x86_64_linux units foreign).comps d.1) d.2.type.ty = some n →
+    a % d.2.align = 0 ∧ ∀ n, C.objSize Target.x86_64_linux ((srcAt .x86_64_linux units foreign).comps d.1) ((srcAt .x86_64_linux units foreign).enums d.1) d.2.type.ty = some n →
       ∃ p ∈ L.pieces, p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
   obtain ⟨hext, rfl⟩ := env_external hwf hs hdefs hd
   have ha' : Open.addrNat L d.2.symbol = some a := ha
   obtain ⟨P, hP, hg, -⟩ := mem_objDecls_iff hd
-  rw [Proof.CStep.comps_of_unit hP]
+  rw [Proof.CStep.comps_of_unit hP, Proof.CStep.enums_of_unit hP]
   have hcond : (d.2.linkage == .external && ((srcAt .x86_64_linux units foreign).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
       (srcAt .x86_64_linux units foreign).syms.contains ⟨none, d.2.symbol⟩) = true := by
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
   obtain ⟨⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩, -⟩ := hfit
-  cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
+  cases hn : C.objSize Target.x86_64_linux P.composites P.enums d.2.type.ty with
   | some n =>
     have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceAt .x86_64_linux units foreign).objs := by
       show _ ∈ Open.objsOf (srcAt .x86_64_linux units foreign)
@@ -935,7 +935,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {foreign : List Link.C
       refine List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg, ?_⟩⟩
       have hc : (d.2.linkage == .external && ((srcAt .x86_64_linux units foreign).objDefs ⟨none, d.2.symbol⟩).isEmpty &&
           (srcAt .x86_64_linux units foreign).syms.contains ⟨none, d.2.symbol⟩ &&
-          (C.objSize (srcAt .x86_64_linux units foreign).target P.composites d.2.type.ty).isNone) = true := by
+          (C.objSize (srcAt .x86_64_linux units foreign).target P.composites P.enums d.2.type.ty).isNone) = true := by
         rw [hcond]; simp [(Proof.Iface.linkRw_srcAt units foreign).target, hn]
       rw [ite_eq_left_iff.mpr (fun h => absurd hc h)]
     have h := hD _ hm

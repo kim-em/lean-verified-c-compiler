@@ -238,7 +238,7 @@ theorem memcpy_zero_src_beyond_ub :
 /-- Copying 0 bytes to a null pointer is undefined (C17 7.24.1p2): the
 redex is in the slice and has no step. -/
 theorem memcpy_zero_null_ub :
-    RedInSlice T (mcR (.addr 0) (.blk 0 0 .whole) 0) ∧ ¬ ∃ r m', Red ctxA (mcR (.addr 0) (.blk 0 0 .whole) 0) mcMem r m' := by
+    RedInSlice T #[] (mcR (.addr 0) (.blk 0 0 .whole) 0) ∧ ¬ ∃ r m', Red ctxA (mcR (.addr 0) (.blk 0 0 .whole) 0) mcMem r m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
@@ -1024,7 +1024,7 @@ theorem memcpy_unfolds : kidsOf mcN = some [ptrArg "d" voidPtrTy, ptrArg "s" cvo
 
 /-- The builtin is in the slice (`NodeInSlice`), so a copy with no step
 is undefined, not stuck. -/
-theorem memcpy_inSlice : NodeInSlice T mcN voidPtrTy := trivial
+theorem memcpy_inSlice : NodeInSlice T #[] mcN voidPtrTy := trivial
 
 /-- A pointer to a `volatile int`. -/
 def vintPtrTy : QualType := .mk (.pointer vintTy) {} none
@@ -1050,7 +1050,7 @@ the bytes are accessed as `unsigned char` objects, as the model reads 7.24.1p3;
 `void *`: the builtin is in the slice, and `Red.memcpy` has a step, but
 the redex is undefined. -/
 theorem memcpy_volatile_dst_ub :
-    NodeInSlice T mcVolN voidPtrTy ∧
+    NodeInSlice T #[] mcVolN voidPtrTy ∧
       Red ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16 [] [] mcVolN) (mcVolMem false) (.val (.ptr (.blk 1 0 .whole)) [])
         (copied (mcVolMem false) 0 0 16) ∧
       RedUB ctxA (mcR (.blk 1 0 .whole) (.blk 0 0 .whole) 16 [] [] mcVolN) (mcVolMem false) :=

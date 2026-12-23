@@ -46,7 +46,7 @@ theorem volTouch_of_hit {X : Ctx} {e : Option Ast.Expr} {blk : C.Block} {off n :
     (hN : ∀ t v p loc lo hi, e.bind (namedObj X) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout X t = true →
       (v = true ∧ ∃ j k, off ≤ j ∧ j < off + n ∧ ((fun _ => (255 : BitVec 8)) j).getLsbD k = true) ∨
-        ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t,
+        ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (hi.getD blk.size - lo) t,
           blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) (fun _ => 255)) :
     VolTouch X e blk off n (fun _ => 255) := by
   unfold VolTouch
@@ -138,7 +138,7 @@ theorem named_root_block_ptr {L : C.Linked} {a : C.Act} {q : Ast.Expr} {p : C.Pt
 
 /-- `nameSize` agrees with `typeSize` where the latter is defined. -/
 theorem nameSize_of_typeSize {X : Ctx} : ∀ {t : QualType} {n : Nat},
-    typeSize X.L.target (X.L.comps X.act.unit) t = some n → nameSize X t = some n
+    typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t = some n → nameSize X t = some n
   | ⟨.array e (.fixed k), q, w⟩, n, h => by
     obtain ⟨te, qe, we⟩ := e
     simp only [typeSize] at h
@@ -154,7 +154,7 @@ theorem nameSize_of_typeSize {X : Ctx} : ∀ {t : QualType} {n : Nat},
 (`VolWhole.volRangesWith_whole`, with the size `namedObj` gives it). -/
 theorem volRangesWith_nameSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
     ∀ {t : QualType} {N : Nat}, hasVolatile t = true → nameSize X t = some N →
-      volRangesWith X.L.target (X.L.comps X.act.unit) tab N t = wholeRange N
+      volRangesWith X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) tab N t = wholeRange N
   | ⟨.array e len, q, w⟩, N, hv, hs => by
     unfold volRangesWith
     cases hq : q.volatile
@@ -165,7 +165,7 @@ theorem volRangesWith_nameSize {X : Ctx} {tab : Nat → List (Nat × Nat)} :
         obtain ⟨te, qe, we⟩ := e
         simp only [nameSize] at hs
         obtain ⟨sz, hse, rfl⟩ := Option.map_eq_some_iff.1 hs
-        cases ht : typeSize X.L.target (X.L.comps X.act.unit) ⟨te, qe, we⟩ with
+        cases ht : typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) ⟨te, qe, we⟩ with
         | none => simp [he]
         | some sz' =>
           have : sz' = sz := by rw [nameSize_of_typeSize ht] at hse; cases hse; rfl
@@ -321,7 +321,7 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
     ∀ t v p loc lo hi, (some e).bind (namedObj ⟨L, a⟩) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout ⟨L, a⟩ t = true →
       (v = true ∧ ∃ j k, off ≤ j ∧ j < off + n ∧ ((fun _ => (255 : BitVec 8)) j).getLsbD k = true) ∨
-        ∃ r ∈ volRanges L.target (L.comps a.unit) (hi.getD blk.size - lo) t,
+        ∃ r ∈ volRanges L.target (L.comps a.unit) (L.enums a.unit) (hi.getD blk.size - lo) t,
           blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) (fun _ => 255) := by
   intro t v p loc lo hi hn hl hlo hhi _
   obtain ⟨T, hi', hvT, hsz⟩ := namedVol hwf hG hD hA hblk hv hpt hR (o := (t, v, p, loc)) (by simpa using hn)
@@ -332,7 +332,7 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
       · rw [hvv] at h1; cases h1
       · rw [hasVolatile_arrayQuals]; exact h1
     simp only [Option.getD_some] at hhi ⊢
-    have hw := volRangesWith_nameSize (X := ⟨L, a⟩) (tab := volTable L.target (L.comps a.unit) t) ht hN
+    have hw := volRangesWith_nameSize (X := ⟨L, a⟩) (tab := volTable L.target (L.comps a.unit) (L.enums a.unit) t) ht hN
     refine .inr ⟨(0, h - lo), ?_, ?_⟩
     · simp only [volRanges]; rw [hw]; simp [wholeRange]; omega
     · rw [show max (0 + lo) off = off by omega, show min (h - lo + lo) (off + n) = off + n by omega,
@@ -384,8 +384,8 @@ theorem volAggAt_of_hit {L : C.Linked} {m : C.Mem} {b : C.BlockId} {blk : C.Bloc
       fun p o q t' s hs _ _ _ => hall _ _ _ _ hs⟩
 
 /-- An ordinary scalar access's chunk is its volatile access's. -/
-theorem volAccessOf_of_accessOf {T : Target} {t : QualType} {c al} (h : C.accessOf T t = some (c, al)) :
-    C.volAccessOf T t = some (c, al) := by
+theorem volAccessOf_of_accessOf {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : QualType} {c al} (h : C.accessOf T es t = some (c, al)) :
+    C.volAccessOf T es t = some (c, al) := by
   unfold C.volAccessOf; split
   · rename_i hn; simp [C.accessOf, hn, C.chunkOf] at h
   · exact h
@@ -661,7 +661,7 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       | op hn _ =>
       obtain ⟨c, lc, hs⟩ := hn
       have := srcT_assign_laidOut hs hc
-      rwa [CStep.comps_of_unit (L := srcL ps) hP]
+      rwa [CStep.comps_of_unit (L := srcL ps) hP, CStep.enums_of_unit (L := srcL ps) hP]
     · cases eo with
       | none => intro _ _ _ _ _ _ h; cases h
       | some e =>

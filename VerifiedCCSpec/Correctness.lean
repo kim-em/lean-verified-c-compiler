@@ -554,7 +554,7 @@ def sourceContributions (units : List (Opts × Ast.Program)) (i : Nat) : List Li
   | some (_, P) =>
     (P.globals.toList.filter fun g => g.linkage == .external && g.status != .declaration).map (fun g =>
       ({ name := g.symbol, func := false,
-         form := if g.isCommonDef then .common ((C.objSize Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+         form := if g.isCommonDef then .common ((C.objSize Target.x86_64_linux P.composites P.enums g.type.ty).getD 0) g.align
            else .strong } : Link.Contribution)) ++
     (P.functions.toList.filter fun f => f.linkage == .external && f.body.isSome).map fun f =>
       ({ name := f.symbol, func := true, form := .strong } : Link.Contribution)
@@ -603,7 +603,7 @@ def need (units : List (Opts × Ast.Program)) (n : Label) : Option Need :=
   let S := srcOf Target.x86_64_linux units
   let s : C.Sym := ⟨none, n⟩
   if !(S.funDecls s).isEmpty then some .code else
-    match (S.objDecls s).filterMap fun (u, g) => C.objSize S.target (S.comps u) g.type.ty with
+    match (S.objDecls s).filterMap fun (u, g) => C.objSize S.target (S.comps u) (S.enums u) g.type.ty with
     | [] => none
     | sz :: szs => some (.storage ((sz :: szs).foldl max 0) ((S.objDecls s).foldl (fun m d => max m d.2.align) 0)
         ((S.objDecls s).any fun d => !C.constObj d.2.type))

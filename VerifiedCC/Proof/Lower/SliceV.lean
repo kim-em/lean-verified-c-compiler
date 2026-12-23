@@ -515,8 +515,8 @@ theorem styOf?_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.
   · exact styOf?_int hk
   · rfl
 
-theorem alignOf_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    (C.alignOf Target.x86_64_linux q.ty).isSome := by
+theorem alignOf_sliceAt {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    (C.alignOf Target.x86_64_linux es q.ty).isSome := by
   obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
 
 theorem sliceAt_not_float {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :

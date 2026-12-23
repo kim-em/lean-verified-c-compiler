@@ -368,7 +368,7 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
       fun _ _ _ hl => lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
         (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
         rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
-    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       exact hbody _ _ _ hl
     · obtain ⟨rs, bd, -, hb', n, hl⟩ := funcMem_body hfn hm

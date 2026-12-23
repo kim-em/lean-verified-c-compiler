@@ -135,7 +135,7 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
 
 /-- A volatile load or assignment (`VolStep`) keeps live objects of
 positive size. -/
-theorem objPos_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m')
+theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ObjPos m) : ObjPos m' := by
   have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
     cases ha with
@@ -217,7 +217,7 @@ theorem objPos_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiLis
 
 /-- Allocating objects of positive sizes. -/
 theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, objSize L.target (L.comps a.unit) lv.type.ty = some n → 0 < n)
+    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n → 0 < n)
     (hp : ObjPos m) :
     ObjPos m' := by
   induction h with
@@ -227,14 +227,14 @@ theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : A
 end
 
 theorem ObjsPos.locals {ps : List Program} [Profiles ps] (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) lv.type.ty = some n →
+    ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) lv.type.ty = some n →
       0 < n := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
-theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
+theorem ObjsPos.params {es : Array LeanCFrontend.Ast.EnumInfo} {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux es p.var.type.ty = some n → 0 < n :=
   fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {vo : Bool}

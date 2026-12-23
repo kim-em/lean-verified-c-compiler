@@ -28,14 +28,14 @@ def shiftRange (k : Nat) (r : Nat × Nat) : Nat × Nat := (k + r.1, k + r.2)
 fixed array is its length times its element's size. A floating,
 complex or atomic type takes its storage size whether or not its values
 are modelled (x86-64 `long double`, 16 bytes). An enumerated type has
-none here (the table of enumerated types is not at hand;
-`compRanges`). -/
-def typeSize (T : Target) (cs : Array Composite) : QualType → Option Nat
-  | .mk (.array e (.fixed n)) _ _ => (typeSize T cs e).map (n * ·)
+none here (`objSize` does not size one yet, though the table is
+passed; `compRanges`). -/
+def typeSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : QualType → Option Nat
+  | .mk (.array e (.fixed n)) _ _ => (typeSize T cs es e).map (n * ·)
   | .mk (.float k) _ _ => some (T.floatLayout k).size
   | .mk (.complex k) _ _ => some (T.complexLayout k).size
   | .mk (.atomic _ sz _) _ _ => some sz
-  | .mk t _ _ => objSize T cs t
+  | .mk t _ _ => objSize T cs es t
 
 /-- All of an object of `size` bytes, as ranges. -/
 def wholeRange (size : Nat) : List (Nat × Nat) := if size = 0 then [] else [(0, size)]
@@ -50,14 +50,14 @@ def pushRange (r : Nat × Nat) : List (Nat × Nat) → List (Nat × Nat)
 (relative to its start) given by `tab`. An array of elements `typeSize`
 does not size (an enumerated type) with a volatile part has all its
 bytes. -/
-def volRangesWith (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat) :
+def volRangesWith (T : Target) (cs : Array Composite) (es : Array EnumInfo) (tab : Nat → List (Nat × Nat)) (size : Nat) :
     QualType → List (Nat × Nat)
   | .mk (.array e _) q _ =>
     if q.volatile then wholeRange size else
-    match typeSize T cs e with
+    match typeSize T cs es e with
     | some sz =>
       if sz = 0 then [] else
-      let rs := volRangesWith T cs tab sz e
+      let rs := volRangesWith T cs es tab sz e
       if rs = [] then []
       else if rs = [(0, sz)] then wholeRange (size / sz * sz)
       else ((List.range (size / sz)).flatMap fun k => rs.map (shiftRange (k * sz))).foldr pushRange []
@@ -97,15 +97,15 @@ every byte to the end of the structure. A volatile bit-field has the
 bytes its bits are in (its storage unit's layout, from the frontend),
 shared with any other bit-field in them; an unnamed one is padding, not
 a member (C17 6.7.2.1p12), and has none. -/
-def compRanges (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (d : Composite) :
+def compRanges (T : Target) (cs : Array Composite) (es : Array EnumInfo) (tab : Nat → List (Nat × Nat)) (d : Composite) :
     List (Nat × Nat) :=
   let each := d.members.toList.map fun m =>
     if m.bitField.isNone then
-      match typeSize T cs m.type with
-      | some n => (volRangesWith T cs tab n m.type).map (shiftRange m.offset)
+      match typeSize T cs es m.type with
+      | some n => (volRangesWith T cs es tab n m.type).map (shiftRange m.offset)
       | none =>
         match m.type with
-        | .mk (.array _ .incomplete) _ _ => (volRangesWith T cs tab (d.size - m.offset) m.type).map (shiftRange m.offset)
+        | .mk (.array _ .incomplete) _ _ => (volRangesWith T cs es tab (d.size - m.offset) m.type).map (shiftRange m.offset)
         | _ => if hasVolatile m.type then [(m.offset, memberEnd d m.offset)] else []
     else match m.bitField with
       | some bf =>
@@ -204,8 +204,8 @@ such a table a visit with no fuel left to an index of the table writes
 `[]` into the memo (the base), which may replace the ranges an earlier visit of that entry
 computed, so an object of a type no C program has can have fewer
 volatile bytes than its members do. -/
-def volTable (T : Target) (cs : Array Composite) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
-  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1) c .nil).1
+def volTable (T : Target) (cs : Array Composite) (es : Array EnumInfo) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
+  (compMemo cs heldComps (fun d tab => compRanges T cs es tab d) (fun _ => []) [] (cs.size + 1) c .nil).1
 
 /-- The bytes of an object of type `t` and `size` bytes that belong to a
 volatile-qualified subobject, as ranges `[lo, hi)`: all of it when `t` is
@@ -216,7 +216,7 @@ included); for a structure or union, those of each member at its offset
 of a union share their bytes, so a non-volatile member's bytes are
 volatile where a volatile member's are (docs/C-SEMANTICS.md, *Volatile
 accesses*). -/
-def volRanges (T : Target) (cs : Array Composite) (size : Nat) (t : QualType) : List (Nat × Nat) :=
-  volRangesWith T cs (volTable T cs t) size t
+def volRanges (T : Target) (cs : Array Composite) (es : Array EnumInfo) (size : Nat) (t : QualType) : List (Nat × Nat) :=
+  volRangesWith T cs es (volTable T cs es t) size t
 
 end VerifiedCC.C

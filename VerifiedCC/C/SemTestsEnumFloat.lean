@@ -229,7 +229,7 @@ theorem flt_to_enum_no_step {k : ConvKind} {i : Nat} {ek : IntKind} {x : Val} {m
 /-- The `double`-to-`unsigned int` conversion, of the slice by kind
 `assign` or `cast`. -/
 theorem uint_inSlice (k : ConvKind) (hk : k = .assign ∨ k = .cast) :
-    ConvInSlice T k (.float .double) (.int .uint) := by
+    ConvInSlice T #[] k (.float .double) (.int .uint) := by
   have h64 : IsInt64 T (.int .uint) := by unfold IsInt64; decide
   rcases hk with rfl | rfl
   · exact .inr (.inr (.inl ⟨.inl rfl, flt_dbl, h64, fun h => by cases h⟩))
@@ -304,7 +304,7 @@ theorem incomplete_enum_stuck (m : Mem) :
   cases h with
   | enumFlt _ hs => cases hs
   | placed _ hs =>
-    exact absurd hs.2 (show ¬ ConvInSlice T .cast (.float .double) (.enum 3) by
+    exact absurd hs.2 (show ¬ ConvInSlice T #[] .cast (.float .double) (.enum 3) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | picked _ hr => simp [RedReadsPick, readTarget, cv] at hr
@@ -320,16 +320,16 @@ slice: stuck (no step, `benum_no_step`, by `assign` or `cast`), not
 undefined. -/
 theorem benum_from_double_stuck (m : Mem) :
     enumFltConvTys unitE.enums (.float .double) (.enum 4) = some (.float .double, .int .bool) ∧
-      ¬ ConvInSlice T .assign (.float .double) (.int .bool) ∧
+      ¬ ConvInSlice T #[] .assign (.float .double) (.int .bool) ∧
       ¬ RedUB ctxE (cv .assign (.float .double) (.enum 4) (.f64 one64)) m := by
-  have hb : ¬ ConvInSlice T .assign (.float .double) (.int .bool) := by
+  have hb : ¬ ConvInSlice T #[] .assign (.float .double) (.int .bool) := by
     simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt, CplxConvInSlice, IsCplx]
     all_goals intros; decide
   refine ⟨rfl, hb, fun h => ?_⟩
   cases h with
   | enumFlt _ hs hin => cases hs; exact hb hin
   | placed _ hs =>
-    exact absurd hs.2 (show ¬ ConvInSlice T .assign (.float .double) (.enum 4) by
+    exact absurd hs.2 (show ¬ ConvInSlice T #[] .assign (.float .double) (.enum 4) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | picked _ hr => simp [RedReadsPick, readTarget, cv] at hr
@@ -347,7 +347,7 @@ theorem enum_to_double_not_ub (m : Mem) :
   cases h with
   | enumFlt _ _ _ hn => exact hn ⟨_, _, enum_to_double m⟩
   | placed _ hs =>
-    exact absurd hs.2 (show ¬ ConvInSlice T .cast (.enum 0) (.float .double) by
+    exact absurd hs.2 (show ¬ ConvInSlice T #[] .cast (.enum 0) (.float .double) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | picked _ hr => simp [RedReadsPick, readTarget, cv] at hr
@@ -379,7 +379,7 @@ compatible type first (`intPromotion`, then `usualArith` from `unsigned
 int`: `frontend_enum_float_conv`); an `intPromotion` between an
 enumerated and a floating type is no conversion of the slice. -/
 theorem promotion_not_enumFlt :
-    ¬ ConvInSlice T .intPromotion (.int .uint) (.float .double) := by
+    ¬ ConvInSlice T #[] .intPromotion (.int .uint) (.float .double) := by
   simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt, CplxConvInSlice, IsCplx]
 
 /-- `RedUB.enumFlt` has `Red.convEnumFlt`'s kinds: a `toBool` node from
@@ -388,13 +388,13 @@ indeterminate operand has no step, and is not undefined although its
 conversion on `unsigned int` is of the slice (`ConvInSlice .toBool`
 admits any scalar source). -/
 theorem enumFlt_ub_kinds (m : Mem) :
-    ConvInSlice T .toBool (.int .uint) (.float .double) ∧
+    ConvInSlice T #[] .toBool (.int .uint) (.float .double) ∧
       ¬ RedUB ctxE (cv .toBool (.enum 0) (.float .double) .undef) m := by
   refine ⟨.inl trivial, fun h => ?_⟩
   cases h with
   | enumFlt hk => rcases hk with h | h | h <;> cases h
   | placed _ hs =>
-    exact absurd hs.2 (show ¬ ConvInSlice T .toBool (.enum 0) (.float .double) by
+    exact absurd hs.2 (show ¬ ConvInSlice T #[] .toBool (.enum 0) (.float .double) by
       simp [ConvInSlice, IsScalar])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
   | picked _ hr => simp [RedReadsPick, readTarget, cv] at hr

@@ -2851,7 +2851,7 @@ theorem va_ovf_env_read_run :
   have hfit : VaTyFits (.int .int) .cint := by
     intro k ch hk hc
     rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
-    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 4 true) from rfl] at hc
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
     cases hk; cases hc; exact ⟨rfl, rfl⟩
   simp only [SigFits, vfFun, vfCallSig]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -2875,7 +2875,7 @@ theorem vaTysFit_ints (n : Nat) : VaTysFit (List.replicate n (.int .int)) (List.
   have hfit : VaTyFits (.int .int) .cint := by
     intro k ch hk hc
     rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
-    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 4 true) from rfl] at hc
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
     cases hk; cases hc; exact ⟨rfl, rfl⟩
   induction n with
   | zero => exact .nil

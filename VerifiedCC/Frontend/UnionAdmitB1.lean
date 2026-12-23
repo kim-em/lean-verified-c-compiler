@@ -83,7 +83,7 @@ leaves out structures and unions, whose accesses (`Red.loadAgg`,
 for which `accessOf` gives no chunk (`Red.loadNullptr` and
 `Red.assignNullptr` choose their chunks themselves). -/
 def SizeAgrees (X : C.Ctx) (size : QualType → Option Nat) : Prop :=
-  ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target q = some (c, al) ∧ n = c.size
+  ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target (X.L.enums X.act.unit) q = some (c, al) ∧ n = c.size
 
 /-- `p` is not an ambiguous pointer (`Ptr.amb`). -/
 def NotAmb : C.Ptr → Prop

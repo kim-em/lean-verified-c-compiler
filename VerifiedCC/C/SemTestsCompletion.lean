@@ -341,7 +341,7 @@ theorem extPreOK_of_resolved {L : Linked} {E : EnvSpec} {u₀ : Nat} {sym : Stri
     ExtPreOK L E log u₀ sym m ts vs ↔
       ∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
         (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
-          (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView :=
+          (m₃.argViewsAt L.target (L.comps u₀) (L.enums u₀) ts vs) m₃.sharedView :=
   ⟨And.left, fun h => ⟨h, fun _ hno => absurd hr hno⟩⟩
 
 /-! ### `main`'s return -/
@@ -1230,10 +1230,10 @@ theorem mFrF_callOK_bc (t : FunType) (E : EnvSpec) (hE : (E.contract "f").type =
   | (intro d hd; rw [hd'] at hd; simp at hd; subst hd; exact compatBy_bc _ (by decide))
 
 /-- `struct bc` is laid out, in the units' table. -/
-theorem bc_laidOutL (t : FunType) : LaidOut (LBc t).target ((LBc t).comps 0) (.composite 4) := laidOut_bc
+theorem bc_laidOutL (t : FunType) : LaidOut (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) (.composite 4) := laidOut_bc
 
 /-- `struct bc` has no padding, in the units' table. -/
-theorem bc_noPadL (t : FunType) (i : Nat) : ¬ PadAt (LBc t).target ((LBc t).comps 0) (.composite 4) i := bc_noPad i
+theorem bc_noPadL (t : FunType) (i : Nat) : ¬ PadAt (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) (.composite 4) i := bc_noPad i
 
 /-- The completion giving the indeterminate member 0 meets the
 precondition (`Mem.argViewsFill`). -/
@@ -1361,7 +1361,7 @@ theorem bc_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmO
   | _ => first | (cases hs; done) | (cases hw; done)
 
 /-- The argument's bytes, all kept (no padding). -/
-theorem bc_fragsAt (t : FunType) : argFragsAt (LBc t).target ((LBc t).comps 0) bcTys bcArgs = [.int 1, .undef] := by
+theorem bc_fragsAt (t : FunType) : argFragsAt (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) bcTys bcArgs = [.int 1, .undef] := by
   simp [argFragsAt, bcTys, bcArgs, bc_noPadL, List.zipIdx]
 
 /-- **`ExtPreOK` holds** for `f(s)` to `long double f(struct bc)`: no
@@ -1451,7 +1451,7 @@ def padSpec : EnvSpec :=
       else Contract.any }
 
 /-- `struct pt` is laid out. -/
-theorem laidOut_pt : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
+theorem laidOut_pt {es' : Array EnumInfo} : LaidOut T cs2 es' (.composite 0) := laidOut_flat rfl rfl
 
 /-- Its bytes hold no pointer fragment. -/
 theorem pt_expose (m : Mem) : m.ExposeFrags ptBytes m := by
@@ -1483,8 +1483,8 @@ theorem pt_presome (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreSome (LBc 
     .done fun _ _ hr hb => mFrF_reach_shared_of _ (pt_noReach _) hr hb, ?_⟩
   simp only [padSpec, ↓reduceIte]
   refine ⟨_, rfl, ?_⟩
-  have hp : PadAt (LBc t).target ((LBc t).comps 0) (.composite 0) 1 := pad_at_padding.1
-  have hl : LaidOut (LBc t).target ((LBc t).comps 0) (.composite 0) := laidOut_pt
+  have hp : PadAt (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) (.composite 0) 1 := pad_at_padding.1
+  have hl : LaidOut (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) (.composite 0) := laidOut_pt
   simp [ptBytes, hp, hl]
 
 /-! ### A structure argument with no layout: every byte may be filled (#1294, Codex round 5) -/
@@ -1515,8 +1515,15 @@ def ePadSpec : EnvSpec :=
       else Contract.any }
 
 /-- `struct e` has no layout here. -/
-theorem e_noLayout (t : FunType) : ¬ LaidOut (LBc t).target ((LBc t).comps 0) (.composite 11) := fun hl =>
-  pad_store_enum_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
+theorem e_noLayout (t : FunType) : ¬ LaidOut (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) (.composite 11) := by
+  intro hl
+  cases hl with
+  | comp hd hs _ =>
+    rw [show ((LBc t).comps 0)[11]? = some eComp from rfl] at hd; cases hd
+    have := hs { name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 } (by simp [eComp]) rfl
+      (fun _ h => by cases h)
+    exact absurd this (show ¬ (layoutSize T cs2 #[enumE] (.enum 0)).isSome = true by decide)
+  | leaf h _ => exact h 11 rfl
 
 /-- Its bytes hold no pointer fragment. -/
 theorem e_expose (m : Mem) : m.ExposeFrags eBytes m := by
@@ -1569,7 +1576,7 @@ though the argument holds 5 at padding byte 5 (C17 6.2.6.1p6,
 6.5.2.2p4). -/
 theorem e_preOK (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreOK (LBc t) ePadSpec log u₀ "f" mFrF eTys eArgs := by
   subst hu
-  have hfr : argFragsAt (LBc t).target ((LBc t).comps 0) eTys eArgs = eBytes := by
+  have hfr : argFragsAt (LBc t).target ((LBc t).comps 0) ((LBc t).enums 0) eTys eArgs = eBytes := by
     simp [argFragsAt, eTys, eArgs, e_noLayout, List.zipIdx, eBytes]
   refine ⟨fun m₁ m₂ m₃ hx hcl hrs => ?_, fun _ _ => ⟨fun _ => none, _, _, fun _ => 0, fun _ _ => some 0,
     mFrF_shapeAddrs, by rw [hfr]; exact e_expose _, e_closure_done _, ?_⟩⟩

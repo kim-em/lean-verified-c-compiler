@@ -276,7 +276,7 @@ otherwise `Lc` refuses, its return having its shape at some choice of
 addresses (`retMem_lcShape`, `Lc.Step.retOutRefused`). -/
 theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS mX P}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hk : K.scopes = k.scopes)
     (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL) :
     ∃ l t, Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t := by

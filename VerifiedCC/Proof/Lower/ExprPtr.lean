@@ -50,7 +50,7 @@ theorem step_ptrToInt {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
 /-- Pointer to integer with no lowered step: C has no rule, or some
 placement puts the address out of range of the type (undefined). -/
 theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
-    {k₂ : IntKind} (hn : C.NodeInSlice L.target (.conv .pointerToInt e cf fe rp) ty) (hty : ty.ty = .int k₂)
+    {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .pointerToInt e cf fe rp) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
     Wrongs L a (.op (.conv .pointerToInt e cf fe rp) ty [k]) m := by
@@ -79,7 +79,7 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {
 the result in range of `ptrdiff_t`, unless the operands' accesses
 conflict. -/
 theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    {k₂ : IntKind} (hn : C.NodeInSlice L.target (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
+    {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
@@ -104,7 +104,7 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
 
 /-- Pointer difference with no lowered step: C's redex has none either. -/
 theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
-    {n₂ : Nat} {k₂ : IntKind} (hn : C.NodeInSlice L.target (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
+    {n₂ : Nat} {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrDiff ⟨n₂⟩ pa pb sz) m ρ' m') :

@@ -131,9 +131,9 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
     (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
     (hA : ActRAt true ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
-    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al)
-    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs')
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
     (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
     (hm : C.Mem.MemEq mX mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
@@ -226,8 +226,8 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt true ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hT : X.E.T = Target.x86_64_linux)
-    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, dblQ))
-    (hal : C.alignOf X.E.T dblQ.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, dblQ))
+    (hal : C.alignOf X.E.T X.E.P.enums dblQ.ty = some al)
     (hl : LowRAt X.E true ex n₀ code (some ⟨.flt .f64, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIsAt true X s ty rest n₂ sts n₃) (hk : LowKAt true X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
@@ -391,7 +391,7 @@ example {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
       (∀ {m' as}, Cfg.ToAbiList m mixLc m' as → m' = m ∧ as = mixAbi ∧
         C.ToAbiList Target.x86_64_linux tb te m mixC m' as) := by
   have hc : C.ToAbiList Target.x86_64_linux tb te m mixC m mixAbi :=
-    .cons (.int (n := 4) (by decide)) (.cons (.f32 (by decide)) (.cons (.f64 (by decide)) .nil))
+    .cons (.int (n := 4) rfl) (.cons (.f32 (by decide)) (.cons (.f64 (by decide)) .nil))
   refine ⟨hc, .cons .int (.cons .f32 (.cons .f64 .nil)), fun {m' as} h => ?_, fun {m' as} h => ?_⟩
   rotate_left
   · have hl := toAbiList_lc (tb := tb) (te := te) (vs := mixLc.map (·.2)) mix_abiTy h
@@ -491,7 +491,7 @@ example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} :
       C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) ∧
       (∀ {m' vs}, Cfg.OfAbiList m mixAbiTy mixAbi m' vs → m' = m ∧ vs = mixLc.map (·.2)) := by
   have hc : C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) :=
-    .cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
+    .cons (.int (n := 4) (by decide) (by decide) rfl) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
   refine ⟨by decide, by decide, mix_abiOfs ▸ ofAbiListAt_c mix_abiTy hc, hc, fun {m' vs} h => ?_⟩
   rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
   cases h1; cases h2; cases h3

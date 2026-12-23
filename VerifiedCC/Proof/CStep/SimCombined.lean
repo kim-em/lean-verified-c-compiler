@@ -86,32 +86,32 @@ whose live objects have positive sizes. Proved from `RedUB.placed`
 (`combinedLoadUB`). -/
 structure CombinedLoadUB (X : Ctx) : Prop where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
     (∃ kc, ct.ty = .int kc) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, C.touchKind c l⟩ f₂ →
     m.LoadV c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
     m.LoadV .ptr al p b off m₁ x → ¬ PtrCompoundTail (MemberRepr m b off l) (touchKind .ptr l) sz sub p n f₁ f₂ al b off m₁ x →
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
     (∃ kc, ct.ty = .int kc) → m.LoadV c al p b off m₁ x →
     ¬ IncDecTail X inc l k ct p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (.ptr, al) → m.LoadV .ptr al p b off m₁ x →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → m.LoadV .ptr al p b off m₁ x →
     ¬ PtrIncDecTail (MemberRepr m b off l) (touchKind .ptr l) inc sz p fp al b off m₁ x →
     RedWrong X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
   /-- The floating compound assignment (`Red.fcompound`). -/
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (c, al) → FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → FltCompoundInSlice X.L.target (X.L.enums X.act.unit) o k l.ty.ty ct.ty tc fc →
     CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →
     m.LoadV c al p b off m₁ x → ¬ FCompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
   /-- Floating `++`/`--` (`Red.fincDec`). -/
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target l.ty = some (c, al) → FltIncDecInSlice X.L.target k l.ty.ty ct.ty →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → FltIncDecInSlice X.L.target k l.ty.ty ct.ty →
     m.LoadV c al p b off m₁ x → ¬ FIncDecTail X inc l k p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
 

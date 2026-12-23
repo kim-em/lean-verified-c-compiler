@@ -144,7 +144,7 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     Conv T P m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T P m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T P m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
-        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
+        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T #[] .cast atomicPtr atomicPtr :=
   ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
     .castPtr rfl (by decide +kernel), by decide +kernel,
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩))))))⟩
@@ -160,7 +160,7 @@ theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
 /-- Both casts are in the slice; a cast of a pointer to an incompatible
 pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
-    ConvInSlice T .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T .cast (.composite 3) (.composite 3) ∧
+    ConvInSlice T #[] .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T #[] .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
   refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩)))))),
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩)))))), ?_⟩
@@ -408,7 +408,7 @@ from a function reaching its `}`), which has neither, is undefined to use
 theorem nullptr_conv (m : Mem) :
     Conv T P m .toBool .nullptr (.int .bool) (.int 0) m (.int 0) ∧
       Conv T P m .nullToPointer (.int .int) .nullptr (.int 0) m (.ptr (.addr 0)) ∧
-      ConvInSlice T .toBool .nullptr (.int .bool) ∧ ConvInSlice T .nullToPointer (.int .int) .nullptr := by
+      ConvInSlice T #[] .toBool .nullptr (.int .bool) ∧ ConvInSlice T #[] .nullToPointer (.int .int) .nullptr := by
   refine ⟨.toBool (t := false) rfl, .nullInt, .inr rfl, .inr rfl⟩
 
 theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
@@ -603,7 +603,7 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa =>
-    have : accessOf ctxA.L.target cVar.ty = some (.int 1 false, 1) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) cVar.ty = some (.int 1 false, 1) := rfl
     rw [this] at hacc; cases hacc
     have hx : ∀ {b off m₁ v}, cObj2.Load (.int 1 false) 1 (.blk 0 0 .whole) b off m₁ v → m₁ = cObj2 ∧ v = .int 2 := by
       intro b off m₁ v hl
@@ -672,7 +672,7 @@ theorem intPtrAdd_after_call :
 16-byte object: `p + 1` is out of bounds, which is undefined (C11
 6.5.6p8), so the node, in the slice, has no step. -/
 theorem intPtrAdd_oob_ub :
-    NodeInSlice T (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT ∧
+    NodeInSlice T #[] (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT ∧
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
         [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 16 .whole)) []]) lObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
@@ -726,7 +726,7 @@ so the conversion back to `int` (`pointerToInt`, as for `(int)(p + i)`)
 has no result, and the node, in the slice, has no step: undefined
 (6.3.2.3p6) *(choice: GCC keeps the address's low bits)*. -/
 theorem intPtrAdd_int_high_ub :
-    NodeInSlice T (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy ∧
+    NodeInSlice T #[] (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy ∧
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy
         [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) []]) hObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
@@ -915,9 +915,9 @@ function pointer (as if of size 1), which the semantics does not model,
 so the node is outside the slice (stuck, not undefined), unlike `i += p`
 for an object pointer `p`. -/
 theorem intPtrAdd_funPtr_out :
-    ¬ NodeInSlice T (.intPtrAddAssign lVar (.mk (.var (.global "g"))
+    ¬ NodeInSlice T #[] (.intPtrAddAssign lVar (.mk (.var (.global "g"))
         (.mk (.pointer (.mk (.function ⟨longQT, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
-      longQT ∧ NodeInSlice T (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT := by
+      longQT ∧ NodeInSlice T #[] (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT := by
   refine ⟨?_, ⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩⟩
   rintro ⟨-, -, -, -, q, hq, hf⟩
   cases hq
@@ -941,7 +941,7 @@ theorem intPtrAdd_funPtr_no_step (r' : RExpr) (m' : Mem) :
 /-- `b += p` with `b` dead is undefined (the read of `b`): the node is in
 the slice and has no step. -/
 theorem intPtrAdd_dead_ub (p : Ptr) :
-    NodeInSlice T ipaN boolQT ∧ ¬ ∃ r' m', Red ctxA (ipaR p) deadObj r' m' := by
+    NodeInSlice T #[] ipaN boolQT ∧ ¬ ∃ r' m', Red ctxA (ipaR p) deadObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inr rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -1044,7 +1044,7 @@ theorem range_temp_no_early (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR.unit) (L2.enums actR.unit) tableTy [.element 0] = some (0, intTy))
     rfl
   | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
@@ -1077,7 +1077,7 @@ theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Me
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) (L2.enums actR2.unit) tableTy [.element 0] = some (0, intTy))
     rfl
   | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 

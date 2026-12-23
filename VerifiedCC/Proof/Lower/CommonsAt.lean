@@ -243,15 +243,15 @@ theorem retainedOK_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u
   have hP : (srcAt .x86_64_linux units foreign).units[u]? =
       some (rewriteProg (overriddenAt units foreign) (rewriteProg (shadowedAt units) P₀)) := by
     rw [srcAt_units, List.getElem?_map, List.getElem?_map, hP₀]; rfl
-  rw [CStep.comps_of_unit hP]
-  simp only [Function.comp_apply, rewriteCommon_type, rewriteProg_composites]
+  rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]
+  simp only [Function.comp_apply, rewriteCommon_type, rewriteProg_composites, rewriteProg_enums]
   refine ⟨hgood, fun _ => ?_⟩
   -- The unit's definitions have sizes (`Typed.checkAt`), a common one among them.
   have ht := (lowerAt_ok hU₀).2.1
   unfold Frontend.Typed.checkAt at ht
   simp only [Bool.and_eq_true, List.all_eq_true] at ht
   have hsz := ht.1.1.2 g₀ (List.mem_filter.2 ⟨hg₀, by rw [isCommonDef_status hcd]; rfl⟩)
-  cases h : C.objSize Target.x86_64_linux P₀.composites g₀.type.ty with
+  cases h : C.objSize Target.x86_64_linux P₀.composites P₀.enums g₀.type.ty with
   | none => rw [h] at hsz; cases hsz
   | some n => exact ⟨n, h⟩
 
