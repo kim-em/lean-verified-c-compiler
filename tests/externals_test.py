@@ -494,7 +494,8 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     """A commit of the proof repository: Proof.lean is `proof`; the
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
-    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt", "Data.lean"):
+    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt",
+              "Data.lean"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
     for d in ("Stmt", "src"):
@@ -757,7 +758,8 @@ if ready:
         # ... and a cached module of the repository's, restored in the
         # first build, does not fail a proof the fresh build accepts.
         data = ('import Lean\nopen Lean Elab Command in\nelab "def_n" : command => do\n'
-                '  if (← IO.FS.readFile "cert.txt") == "1\\n" then elabCommand (← `(def $(mkIdent `Data.n) : Nat := 1))\n'
+                '  if (← IO.FS.readFile "cert.txt") == "1\\n" then\n'
+                '    elabCommand (← `(def $(mkIdent `Data.n) : Nat := 1))\n'
                 '  else elabCommand (← `(def $(mkIdent `Data.n) : Nat := 0))\ndef_n\n')
         dlib = {"Data.lean": data, "lakefile+": '\n[[lean_lib]]\nname = "Data"\n'}
         sha = variant("import Stmt\nimport Data\nexample : Data.n = 0 := rfl\ntheorem Proof.t : Stmt.Main := trivial\n",
