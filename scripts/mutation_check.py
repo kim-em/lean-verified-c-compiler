@@ -9556,7 +9556,7 @@ MUTATIONS += [
     dict(id="va-target-copy",
          what="Red.vaCopy: va_copy steps on any target's va_list",
          file=C_EXPR,
-         hunks=[("      X.L.target.vaList = .sysvX86_64 →\n      Red X (.op (.builtin .vaCopy", "      Red X (.op (.builtin .vaCopy")],
+         hunks=[("      X.L.target.vaList = .sysvX86_64 →\n      Red X (.op (.builtin .vaCopy", "      X.L.target.vaList = X.L.target.vaList →\n      Red X (.op (.builtin .vaCopy")],
          test=(VA_TESTS, "va_copy_sysv")),
     dict(id="va-target-arg-reg",
          what="Red.vaArgReg: va_arg reads the System V register save area on any target",
