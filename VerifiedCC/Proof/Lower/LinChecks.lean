@@ -633,7 +633,7 @@ theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fl fn n code callee n'} (h : 
 /-- An indirect callee (`directOf fn = none`) of a typed call is a typed
 expression: `Typed.callee` admits only named functions. -/
 theorem callee_expr_of_indirect {Y : Typed.Ctx} {fn : Ast.Expr} {fl : Bool} (hd : directOf fn = none)
-    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true) :
+    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true) :
     Typed.expr Y fn fl false vo = true := by
   rcases Bool.or_eq_true_iff.1 h with h | h
   · exfalso
@@ -962,7 +962,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have h1 : SlotsLt N (fltOneE f) := by cases f <;> simp [fltOneE]
     cases pre <;> simp_all
   | fl, _, _, _, _, _, .callVoid (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
@@ -974,7 +974,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     | direct => simp_all
     | indirect hd hr => simp_all
   | fl, _, _, _, _, _, .callVal (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
@@ -1013,8 +1013,8 @@ theorem lowArgs_ok : ∀ {fl es n code vs n'}, LowArgsAt X fl es n code vs n' �
   | fl, _, _, _, _, _, .cons (e := e) (es := es) h hs, _ :: qs, ht => by
     have ht' : Typed.expr Y e fl false vo = true ∧ Typed.argList Y es qs fl false vo = true := by
       cases fl <;> simp only [Typed.argList, Bool.and_eq_true] at ht
-      · exact ⟨ht.1.1.1, ht.2⟩
-      · exact ⟨ht.1.1.1, ht.2⟩
+      · exact ⟨ht.1.1.1.2, ht.2⟩
+      · exact ⟨ht.1.1.1.2, ht.2⟩
     have h1 := lowR_ok h ht'.1
     have h2 := lowArgs_ok hs qs ht'.2
     simp_all
@@ -1304,17 +1304,17 @@ theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   rw [hn] at hpos; simpa using hpos
 
 /-- A slice type's size, at either flag `vo` (`sliceAt?`). -/
-theorem sliceAt_size {vo : Bool} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    C.sizeOf Target.x86_64_linux es q.ty = some τ.size := by
-  obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
+theorem sliceAt_size {vo : Bool} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? es vo q = some τ) :
+    C.sizeOf Target.x86_64_linux es q.ty = some τ.size :=
+  SF.sliceAt_size_ty h
 
-theorem width_styAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+theorem width_styAt {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? es vo q = some τ) :
     (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
-  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, -, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
   · cases k <;> first | rfl | cases hk
   · simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
 
-theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some τ) :
+theorem width_sty {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? es q = some τ) :
     (Backend.X64.Mx.width (sty τ)).bytes = τ.size := by
   cases τ with
   | int k =>
@@ -1345,8 +1345,8 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at htf
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
   rcases htf.1.1.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm) with hs | hs
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-    have hτ' : Slice.QualType.sliceAt? true prm.var.type = some τ := hτ
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (SF.sliceAt_isSome_of_sigTyOk hs)
+    have hτ' : Slice.QualType.sliceAt? p.enums true prm.var.type = some τ := hτ
     rw [styOf?_sliceAtFl hτ'] at hst; cases hst
     rw [CStep.objSize_of_sizeOf (sliceAt_size hτ')] at hsz
     have hsz' := Option.some.inj hsz
