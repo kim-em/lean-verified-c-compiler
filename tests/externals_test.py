@@ -29,6 +29,12 @@ fails = 0
 nresults = 0  # for the completion trailer tests/run.sh checks
 
 
+def skip(name, why):
+    global nresults
+    nresults += 1
+    print(f"SKIP externals: {name}: {why}")
+
+
 def check(name, ok, detail=""):
     global fails, nresults
     nresults += 1
@@ -278,17 +284,38 @@ for f_ in ("A/B.olean", "A/B.olean.private", "A/B.ir.sig"):
     write(os.path.join(fa, f_), "x")
 farm_ = os.path.join(work, "farm")
 xc.artifact_farm({"A.B": [[os.path.join(fa, "A/B.olean"), os.path.join(fa, "A/B.olean.private")],
-                          [os.path.join(fa, "A/B.ir.sig")]]}, os.path.join(work, "no-own-build"), farm_)
+                          [os.path.join(fa, "A/B.ir.sig")]]}, os.path.join(work, "no-own-build"), farm_,
+                 os.path.join(work, "no-toolchain"))
 check("farm: a .olean.private without a .olean.server is linked as .olean.private",
       sorted(os.listdir(os.path.join(farm_, "A"))) == ["B.ir.sig", "B.olean", "B.olean.private"]
       and os.path.realpath(os.path.join(farm_, "A", "B.olean.private")) == os.path.join(os.path.realpath(fa),
                                                                                         "A", "B.olean.private"))
 try:
-    xc.artifact_farm({"A.B": [[os.path.join(fa, "A/B.olean"), os.path.join(fa, "A/C.olean.private")]]},
-                     os.path.join(work, "no-own-build"), os.path.join(work, "farm2"))
-    check("farm: an artifact not named as its module's .olean is refused", False, "accepted")
+    xc.artifact_farm({"A.B": [[os.path.join(fa, "A/B.olean"), os.path.join(fa, "A/C.olean.privat")]]},
+                     os.path.join(work, "no-own-build"), os.path.join(work, "farm2"),
+                     os.path.join(work, "no-toolchain"))
+    check("farm: an artifact of no known kind is refused", False, "accepted")
 except xc.Trouble as e:
-    check("farm: an artifact not named as its module's .olean is refused", "not named as its .olean" in str(e), str(e))
+    check("farm: an artifact of no known kind is refused", "of no known kind" in str(e), str(e))
+
+check("checker: the canonical repository's remote URLs are accepted, a fork's refused",
+      all(xc.canonical_remote(u) for u in ("https://github.com/kim-em/lean-verified-c-compiler.git",
+                                            "git@github.com:kim-em/lean-verified-c-compiler.git\n",
+                                            "https://github.com/kim-em/lean-verified-c-compiler/"))
+      and not xc.canonical_remote("https://github.com/someone/lean-verified-c-compiler"))
+lvdeps_ = {"Kraken": ("https://github.com/kim-em/kraken", "a" * 40)}
+check("checker: a repository pinning lvcc's dependencies as lvcc does substitutes none",
+      xc.substituted(lvdeps_, dict(lvdeps_, proof=("u", "b" * 40))) == [])
+check("checker: a repository superseding lvcc's dependency at another revision is caught",
+      [n for n, _ in xc.substituted(lvdeps_, {"Kraken": ("https://github.com/kim-em/kraken", "c" * 40)})] == ["Kraken"]
+      and [n for n, _ in xc.substituted(lvdeps_, {})] == ["Kraken"])
+check("checker: manifest names are unquoted",
+      list(xc.manifest_packages('{"packages": [{"name": "«lvcc-fx»", "url": "u", "rev": "r"}]}')) == ["lvcc-fx"])
+check("checker: a build failure counts as the proof's only for a source error",
+      xc.SOURCE_ERROR.search("x\nerror: Proof.lean:2:6: unexpected token\n") is not None
+      and xc.SOURCE_ERROR.search("error: ./A/B.lean:1:0: unknown module prefix 'Nope'\n") is not None
+      and xc.SOURCE_ERROR.search("error: Lean exited with code 137\nerror: build failed\n") is None
+      and xc.SOURCE_ERROR.search("error: Stale file handle (error code: 116)\n") is None)
 
 # --- The checker, against fixture repositories.
 TOOLCHAIN = open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8").read().strip()
@@ -417,6 +444,9 @@ try:
 except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
     check("checker: the fixture repositories are made", False, str(e)[-500:])
     ready = False
+if ready and xc.tomllib is None:
+    skip("checker: the fixture checks", "the checker needs Python 3.11 or later (tomllib)")
+    ready = False
 
 
 def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), packages_dir=None):
@@ -533,9 +563,11 @@ if ready:
         sha = variant(GOOD, url=S2)
         run_check("a manifest pinning another URL is refused", sha, 1, "has 0 packages of")
         sha = variant(GOOD, rev=Z)
-        run_check("a pin that is not an ancestor of main is refused", sha, 1, "is not an ancestor of main")
+        run_check("a pin not on the comparison clone's main records nothing (it may be behind)", sha, 2,
+                  "is not an ancestor of main")
         sha = variant(GOOD, rev="e" * 40)
-        run_check("a pin that is no commit of lvcc is refused", sha, 1, "is not a commit of lvcc")
+        run_check("a pin the comparison clone does not have records nothing (it may be behind)", sha, 2,
+                  "is not a commit of")
         sha = variant(GOOD, toolchain="leanprover/lean4:v4.0.0")
         run_check("a toolchain other than the pin's is refused", sha, 1, "is not lvcc")
         sha = variant(GOOD, packages_dir="vendor")
@@ -624,6 +656,18 @@ if ready:
                       ' "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty",'
                       ' "-m", "moved"] }\ntheorem Proof.t : Stmt.Main := trivial\n')
         run_check("a build that commits to the repository is refused", sha, 1, "the build moved the repository")
+        sha = variant(GOOD, extra={"lakefile-top": "restoreAllArtifacts = false\n"})
+        run_check("a lakefile that keeps its artifacts out of .lake/build is refused", sha, 1,
+                  "restoreAllArtifacts = false")
+        variant(GOOD)
+        sh("git", "update-index", "--add", "--cacheinfo", f"160000,{C40},sub", cwd=P)
+        sh("git", "commit", "-qm", "a submodule", cwd=P)
+        run_check("a commit with git submodules is refused", sh("git", "rev-parse", "HEAD", cwd=P), 1,
+                  "has git submodules")
+        sh("git", "rm", "-q", "--cached", "sub", cwd=P)
+        sha = variant('import Stmt\ntheorem Proof.t : Stmt.Main := ("Permission denied" : Nat)\n')
+        run_check("a source error quoting a host error's words is the proof's failure", sha, 1,
+                  "lake build +Proof failed: error: Proof.lean:2:")
         # A stale record: the statement changed on main since the check.
         write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True ∧ True\ndef Stmt.Other : Prop := False\n")
         sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)

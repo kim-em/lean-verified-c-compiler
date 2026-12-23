@@ -157,7 +157,7 @@ external_statements() {
   mt_list=$1 mt_stmt=0; . scripts/main-theorems.sh
   [ "${#mt_names[@]}" -gt 0 ] || return 0
   if [ -z "${probe_lib-}" ]; then
-    LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the external statements' modules do not build" >&2; return 2; }
+    LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]/#/+}" >/dev/null 2>&1 || { echo "check-axioms: the external statements' modules do not build" >&2; return 2; }
   fi
   while read -r m n rest || [ -n "$m" ]; do
     case "$m" in ''|'#'*) continue ;; esac

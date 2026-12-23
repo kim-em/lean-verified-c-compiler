@@ -16,17 +16,21 @@ The check, in a fresh scratch directory (under /var/tmp by default):
     first, and runs it), and no .lake; its lake-manifest.json keeps its
     packages in .lake/packages and has exactly one package of this
     repository's URL, a git package at a commit Y; Y is an ancestor of this
-    repository's main (`--lvcc-ref`, origin/main by default); the
-    repository's lean-toolchain is Y's (a refusal otherwise), and this
-    checkout's (whose scripts run in the build: another toolchain is this
-    side's trouble); lakefile.toml, parsed, sets no srcDir, buildDir or
-    packagesDir anywhere; the row's theorem_file is a regular file of the
+    repository's main (`--lvcc-ref`, origin/main by default, origin the
+    canonical repository; decided from this clone, which may be behind, so
+    a pin not found there is trouble); it pins each of lvcc's own
+    dependencies as lvcc's manifest at Y does; the repository's
+    lean-toolchain is Y's (a refusal otherwise), and this checkout's (whose
+    scripts run in the build: another toolchain is this side's trouble);
+    lakefile.toml, parsed, sets no srcDir, buildDir, packagesDir or
+    leanLibDir anywhere, nor restoreAllArtifacts = false; the commit has no
+    git submodules; the row's theorem_file is a regular file of the
     commit, and the source Lake resolves for the theorem's module;
  4. `lake build +THEOREM_MODULE`, with that toolchain's own lake (resolved
     through elan, whatever overrides the environment has), the artifact
     cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
     `lake env true` has fetched the dependencies (a failure there is this
-    side's trouble, as is a build that fails on a host error); then the
+    side's trouble, as is a build that fails with no source error); then the
     repository is still at the commit, with its tracked files unchanged,
     and the dependency's checkout under .lake/packages is still exactly Y
     (HEAD and its tracked files), and again after step 6;
@@ -77,7 +81,10 @@ import signal
 import subprocess
 import sys
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ImportError:  # Python < 3.11: the checker refuses to run (main)
+    tomllib = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -114,14 +121,56 @@ KEEP = 4 << 20
 CHILD_TMP = None
 # Modules per `lake query` (the command line's length).
 QUERY_BATCH = 400
-# Exit codes of a Lean that Lake reports when a signal ended it (128 +
-# the signal): no verdict (a kill, a resource limit, a crash), so trouble.
-KILLED = frozenset(range(129, 160))
-# Build failures of this side, not the proof's: the host's errors, which
-# Lake reports in its own words or the system's.
-HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
-                         r"|Cannot allocate memory|out of memory|Input/output error|Permission denied"
-                         r"|Resource temporarily unavailable", re.I)
+# A build failure is the proof's (a refusal, recorded) only if Lake
+# reports a deterministic source error: a Lean diagnostic at a position of
+# a .lean file, or Lake's own refusal of an import. Anything else (a Lean
+# killed by a signal, a full disk, a stale file handle, ...) reaches no
+# verdict: trouble, which leaves the records as they were.
+SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |could not disambiguate the module", re.M)
+# The forms of the canonical repository's URL that `origin` may have when
+# the pin is compared with origin/main (not a fork's main).
+CANONICAL_REMOTES = ("https://github.com/kim-em/lean-verified-c-compiler",
+                     "git@github.com:kim-em/lean-verified-c-compiler",
+                     "ssh://git@github.com/kim-em/lean-verified-c-compiler")
+
+
+def canonical_remote(url):
+    """Whether the remote URL `url` is the canonical repository's."""
+    u = url.strip().rstrip("/")
+    u = u[:-4] if u.endswith(".git") else u
+    return u in CANONICAL_REMOTES
+
+
+def manifest_packages(text):
+    """{name: (url, rev)} of a lake-manifest.json's text (names unquoted);
+    ValueError if it is not one."""
+    man = json.loads(text)
+    pkgs = man.get("packages") if isinstance(man, dict) else None
+    if not isinstance(pkgs, list) or not all(isinstance(p, dict) for p in pkgs):
+        raise ValueError("no package list")
+    out = {}
+    for p in pkgs:
+        name = p.get("name")
+        if isinstance(name, str) and name.startswith("«") and name.endswith("»"):
+            name = name[1:-1]
+        out[name] = (p.get("url"), p.get("rev"))
+    return out
+
+
+def substituted(lvcc_deps, ours):
+    """The packages of lvcc's own manifest (`lvcc_deps`, manifest_packages
+    of lvcc's at the pin) that the repository's manifest (`ours`) pins at
+    another revision or URL, or not at all: (name, why) pairs. Lake lets a
+    workspace's own requirement supersede an inherited one, and the probe
+    takes what lvcc's modules import as lvcc's."""
+    bad = []
+    for name, (url, rev) in sorted(lvcc_deps.items(), key=lambda kv: str(kv[0])):
+        got = ours.get(name)
+        if got is None:
+            bad.append((name, "not in the repository's manifest"))
+        elif got != (url, rev):
+            bad.append((name, f"at {got[1]!r} of {got[0]!r}, not lvcc's {rev!r} of {url!r}"))
+    return bad
 
 
 class Refused(Exception):
@@ -292,54 +341,75 @@ def import_arts(lake, mod, work, env, toolchain_lib):
     mods = sorted(known)
     arts = dict(zip(mods, lake_query(lake, work, env, [f"+{m}:importAllArts" for m in mods])))
     # A module of the module system has its server and private data apart
-    # (.olean.server, .olean.private, beside its .olean): the probe reads
-    # all of a module (its private proofs too), which importAllArts can
-    # leave out, so the parts beside its .olean are added.
+    # (.olean.server, .olean.private): the probe reads all of a module (its
+    # private proofs too), which importAllArts can leave out. Lake's paths
+    # are kept; a missing part is added only from beside the .olean (the
+    # build directory, where the artifacts are restored), in Lean's order.
     for m, parts in arts.items():
-        if isinstance(parts, list) and parts and isinstance(parts[0], list) and len(parts[0]) >= 1:
+        if isinstance(parts, list) and parts and isinstance(parts[0], list) and 1 <= len(parts[0]) < 3 \
+                and all(isinstance(f, str) for f in parts[0]):
             olean = parts[0][0]
-            parts[0] = [olean] + [olean + x for x in (".server", ".private") if os.path.isfile(olean + x)]
+            server = parts[0][1] if len(parts[0]) == 2 else olean + ".server"
+            if os.path.isfile(server) and os.path.isfile(olean + ".private"):
+                parts[0] = [olean, server, olean + ".private"]
     return arts
 
 
-def artifact_farm(arts, own, farm):
+def artifact_farm(arts, own, farm, toolchain_lib):
     """A search-path directory `farm` of links to the artifacts of `arts`
     (import_arts) at their modules' paths, but those inside `own` (the
-    repository's own build): the dependencies' modules as Lake resolved
-    them, one directory, for a reader that takes a search path."""
+    repository's own build) and those of a root the toolchain has (a
+    `Lean/` here would hide the toolchain's Lean from the reader's own
+    imports): the dependencies' modules as Lake resolved them, one
+    directory, for a reader that takes a search path."""
     for m, parts in arts.items():
         if not (isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]
                 and isinstance(parts[0][0], str) and parts[0][0].endswith(".olean")):
             raise Trouble(f"Lake gave {m} no .olean")
         if os.path.realpath(parts[0][0]).startswith(own + os.sep):
             continue
+        root = m.split(".")[0]
+        if os.path.exists(os.path.join(toolchain_lib, root)) or os.path.exists(os.path.join(toolchain_lib,
+                                                                                            root + ".olean")):
+            continue
         base = os.path.join(farm, *m.split("."))
         os.makedirs(os.path.dirname(base), exist_ok=True)
+        seen = set()
         for f in (f for group in parts for f in group):
-            os.symlink(os.path.realpath(f), base + "." + artifact_suffix(parts[0][0], f, m))
+            suf = artifact_suffix(f, m)
+            if suf in seen:
+                raise Trouble(f"Lake gave {m} two .{suf} artifacts")
+            seen.add(suf)
+            os.symlink(os.path.realpath(f), base + "." + suf)
 
 
 # The artifact files of a module, by their suffix after its base name.
 ARTIFACT_SUFFIXES = ("olean", "olean.server", "olean.private", "ir.sig", "ir")
 
 
-def artifact_suffix(olean, f, m):
-    """The suffix of the artifact file `f` of module `m` whose .olean is
-    `olean`: what follows their common base name (`X.olean.private` ->
-    `olean.private`), one of ARTIFACT_SUFFIXES (Trouble otherwise), so a
-    link is named by what the file is, not by its place in Lake's list
-    (whose optional parts may be missing)."""
-    stem = olean[:-len(".olean")]
-    suf = f[len(stem) + 1:] if isinstance(f, str) and f.startswith(stem + ".") else None
-    if suf not in ARTIFACT_SUFFIXES:
-        raise Trouble(f"Lake gave {m} an artifact {f!r} not named as its .olean {olean!r} is")
-    return suf
+def artifact_suffix(f, m):
+    """The kind of the artifact file `f` of module `m`: the longest of
+    ARTIFACT_SUFFIXES its name ends with (`X.olean.private`, or a cache's
+    `HASH.olean.private`: `olean.private`; Trouble if none), so a link is
+    named by what the file is, not by its place in Lake's list (whose
+    optional parts may be missing)."""
+    for suf in sorted(ARTIFACT_SUFFIXES, key=len, reverse=True):
+        if isinstance(f, str) and os.path.basename(f).endswith("." + suf):
+            return suf
+    raise Trouble(f"Lake gave {m} an artifact {f!r} of no known kind")
 
 
-def check_checkouts(work, sha, pdir, pkg, y):
+def check_checkouts(work, sha, pdir, pkg, y, deps=()):
     """The repository is still at `sha` with its tracked files unchanged,
-    and the dependency's checkout `pdir` exactly `y`: Refused otherwise
-    (Trouble if git cannot tell)."""
+    and the dependency's checkout `pdir` exactly `y`, and each of lvcc's
+    own dependencies `deps` ((dir, name, rev)) at its rev: Refused
+    otherwise (Trouble if git cannot tell)."""
+    for d, n, r in deps:
+        rc, h, err = git("rev-parse", "HEAD", cwd=d, check=False) if os.path.isdir(d) else (1, "", "no checkout")
+        if rc != 0:
+            raise Trouble(f"cannot read the checkout of lvcc's dependency {n}: {one_line(err)}")
+        if h.strip() != r:
+            raise Refused(f"lvcc's dependency {n} is at {h.strip()[:12]}, not lvcc's {str(r)[:12]}")
     _, head, _ = git("rev-parse", "HEAD", cwd=work)
     if head.strip() != sha:
         raise Refused(f"the build moved the repository from {sha[:12]} to {head.strip()[:12]}")
@@ -398,6 +468,12 @@ def check(entry, a, rec):
     if k:
         raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
                       " .lake/packages) is accepted")
+    if lf.get("restoreAllArtifacts") is False:
+        raise Refused("lakefile.toml sets restoreAllArtifacts = false; the check reads the repository's"
+                      " artifacts from its own .lake/build")
+    _, gitlinks, _ = git("ls-tree", "-r", "HEAD", cwd=work)
+    if any(line.startswith("160000 ") for line in gitlinks.splitlines()):
+        raise Refused("the commit has git submodules, which the check does not fetch")
     if os.path.lexists(os.path.join(work, ".lake")):
         raise Refused("the commit has a .lake directory")
     try:
@@ -414,19 +490,47 @@ def check(entry, a, rec):
     _, shallow, _ = git("rev-parse", "--is-shallow-repository", cwd=lvcc_root)
     if shallow.strip() != "false":
         raise Trouble(f"{lvcc_root} is a shallow clone: its history cannot decide the pin's ancestry")
-    rc, ref_sha, err = git("rev-parse", "--verify", "--quiet", f"{a.lvcc_ref}^{{commit}}", cwd=lvcc_root,
-                           check=False)
+    ref = a.lvcc_ref
+    if ref == "origin/main":
+        # The registry's comparison: origin must be the canonical
+        # repository, not a fork whose main has other commits.
+        rc, url, _ = git("config", "--get", "remote.origin.url", cwd=lvcc_root, check=False)
+        if rc != 0 or not canonical_remote(url):
+            raise Trouble(f"{lvcc_root}'s origin is {url.strip() or 'unset'}, not {LVCC_URL}: the pin is compared"
+                          " with the canonical main")
+        ref = "refs/remotes/origin/main"
+    rc, ref_sha, err = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=lvcc_root, check=False)
     if rc != 0:
         raise Trouble(f"{lvcc_root} has no commit {a.lvcc_ref}: {one_line(err)}")
     ref_sha = ref_sha.strip()
+    # Whether the pin is on main is decided from this clone, which may be
+    # behind: a pin it does not have, or not on its ref, is no verdict
+    # (trouble), only a reason to fetch and check again.
     if not has_commit(y, lvcc_root):
-        raise Refused(f"the pinned lvcc commit {y} is not a commit of lvcc")
+        raise Trouble(f"the pinned lvcc commit {y} is not a commit of {lvcc_root} (fetch, and check again)")
     rec["lvcc_commit"] = y
     rc, _, err = git("merge-base", "--is-ancestor", y, ref_sha, cwd=lvcc_root, check=False)
     if rc == 1:
-        raise Refused(f"the pinned lvcc commit {y[:12]} is not an ancestor of {a.lvcc_ref}")
+        raise Trouble(f"the pinned lvcc commit {y[:12]} is not an ancestor of {a.lvcc_ref} in {lvcc_root}"
+                      " (fetch, and check again; a pin never merged stays unchecked)")
     if rc != 0:
         raise Trouble(f"cannot decide whether {y[:12]} is an ancestor of {a.lvcc_ref}: {one_line(err)}")
+    # lvcc's own dependencies at the pin, as its manifest pins them: the
+    # repository's manifest must pin each the same (a superseded one would
+    # be taken as lvcc's by the probe).
+    _, ytree, _ = git("ls-tree", y, "--", "lake-manifest.json", cwd=lvcc_root)
+    if ytree.strip():
+        _, ymani, _ = git("show", f"{y}:lake-manifest.json", cwd=lvcc_root)
+        try:
+            lvcc_deps = manifest_packages(ymani)
+            ours = manifest_packages(open(os.path.join(work, "lake-manifest.json"), encoding="utf-8").read())
+        except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
+            raise Refused(f"a manifest does not parse: {one_line(e)}") from e
+        bad = substituted(lvcc_deps, ours)
+        if bad:
+            raise Refused(f"the manifest pins lvcc's dependency {bad[0][0]} {bad[0][1]}")
+    else:
+        lvcc_deps = {}
     _, ytc, _ = git("show", f"{y}:lean-toolchain", cwd=lvcc_root)
     if ytc.strip() != toolchain:
         raise Refused(f"the toolchain {toolchain} is not lvcc {y[:12]}'s ({ytc.strip()})")
@@ -453,7 +557,7 @@ def check(entry, a, rec):
     mod = entry["theorem_module"]
     # The source Lake builds the module from is the row's file.
     rc, out, err = run([lake, "query", "--json", f"+{mod}:lean"], cwd=work, env=env, check=False)
-    if rc != 0 and "unknown module" in err + out:
+    if rc != 0 and ("unknown module" in err + out or entry["theorem_file"] in err + out):
         raise Refused(f"Lake has no module {mod}: {one_line(err or out)}")
     if rc != 0:
         raise Trouble(f"lake query +{mod}:lean failed: {one_line(err or out)}")
@@ -464,20 +568,21 @@ def check(entry, a, rec):
     if not isinstance(srcf, str) or os.path.realpath(os.path.join(work, srcf)) \
             != os.path.realpath(os.path.join(work, entry["theorem_file"])):
         raise Refused(f"Lake builds {mod} from {one_line(srcf)}, not from theorem_file {entry['theorem_file']}")
-    rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=env, check=False)
+    # The whole output (the classification reads all of it).
+    rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=env, check=False, keep=None)
     with open(os.path.join(a.scratch_dir, "build.log"), "w", encoding="utf-8") as f:
         f.write(out + err)
     if rc != 0:
-        killed = [c for c in re.findall(r"exited with code (\d+)", out + err) if int(c) in KILLED]
-        if killed:
-            raise Trouble(f"lake build +{mod}: a Lean process was ended by a signal (exit code {killed[0]})")
-        host = HOST_ERRORS.search(out + err)
-        if host:
-            raise Trouble(f"lake build +{mod} failed on this side: {host.group(0)}")
-        tail = [x for x in (out + err).splitlines() if "error" in x.lower()] or (out + err).splitlines()[-1:]
-        raise Refused(f"lake build +{mod} failed: {one_line(tail[0] if tail else '')}")
+        src = SOURCE_ERROR.search(out + err)
+        if not src:
+            tail = [x for x in (out + err).splitlines() if "error" in x.lower()] or (out + err).splitlines()[-1:]
+            raise Trouble(f"lake build +{mod} failed with no source error: {one_line(tail[0] if tail else '')}")
+        line = (out + err)[src.start():].split("\n", 1)[0]
+        raise Refused(f"lake build +{mod} failed: {one_line(line)}")
     pdir = os.path.join(work, PACKAGES_DIR, pkg)
-    check_checkouts(work, sha, pdir, pkg, y)
+    deps = [(os.path.join(work, PACKAGES_DIR, n), n, r) for n, (_, r) in sorted(lvcc_deps.items(), key=lambda kv:
+                                                                                    str(kv[0]))]
+    check_checkouts(work, sha, pdir, pkg, y, deps)
     # 5. The probe, given the artifacts Lake resolved.
     amap = import_arts(lake, mod, work, env, os.path.join(os.path.dirname(b), "lib", "lean"))
     arts = os.path.join(a.scratch_dir, "arts.json")
@@ -509,7 +614,8 @@ def check(entry, a, rec):
     # module: modules of one root may lie in several packages), without
     # the repository's own build's.
     farm = os.path.join(a.scratch_dir, "deps-lib")
-    artifact_farm(amap, os.path.realpath(os.path.join(work, ".lake", "build")), farm)
+    artifact_farm(amap, os.path.realpath(os.path.join(work, ".lake", "build")), farm,
+                  os.path.join(os.path.dirname(b), "lib", "lean"))
     lpath = farm
     elide = os.path.join(a.scratch_dir, "elided.txt")
     open(elide, "w").close()
@@ -527,7 +633,7 @@ def check(entry, a, rec):
     except FileNotFoundError as e:
         raise Trouble("the listing passed but wrote no file") from e
     # Nothing since the build changed either checkout.
-    check_checkouts(work, sha, pdir, pkg, y)
+    check_checkouts(work, sha, pdir, pkg, y, deps)
     rec["statement_listing_sha256"] = externalrows.listing_sha256(listing)
     with open(os.path.join(a.scratch_dir, "listing.txt"), "wb") as f:
         f.write(listing)
@@ -618,9 +724,13 @@ def main(argv=None):
         print(f"external-check: {', '.join(overrides)} cannot write the registry's records {a.results};"
               " use --no-write or another --results", file=sys.stderr)
         return 2
+    if tomllib is None:
+        print("external-check: needs Python 3.11 or later (tomllib)", file=sys.stderr)
+        return 2
     try:
         entries = externalrows.load(a.externals, a.programs, a.external_list, a.statements, elided=a.elided)
-        externalrows.load_results(a.results, entries)
+        if not a.no_write:
+            externalrows.load_results(a.results, entries)
     except (OSError, ValueError) as e:
         print(f"external-check: {e}", file=sys.stderr)
         return 2

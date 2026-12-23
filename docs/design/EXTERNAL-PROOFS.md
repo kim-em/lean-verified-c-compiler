@@ -60,12 +60,20 @@ scratch directory and only its last 4 MiB kept. In order:
 3. It checks the configuration and the pin:
    - the repository has a `lakefile.toml` and no `lakefile.lean`, which
      Lake would read first and run, and no `.lake`; the `lakefile.toml`,
-     parsed, sets no `srcDir`, `buildDir` or `packagesDir` at any level;
+     parsed, sets no `srcDir`, `buildDir`, `packagesDir` or `leanLibDir`
+     at any level, and not `restoreAllArtifacts = false`; the commit has
+     no git submodules;
    - `lake-manifest.json` keeps its packages in `.lake/packages` and has
      exactly one package at this repository's URL, a git package at
      commit Y;
-   - Y is an ancestor of `origin/main` (a shallow clone of lvcc, or a
-     missing ref, is the checker's trouble, not a refusal);
+   - Y is an ancestor of `origin/main`, and `origin` is the canonical
+     repository, not a fork. This clone decides it and may be behind, so
+     a pin it does not have or not on its main, a shallow clone, or a
+     missing ref, is the checker's trouble, not a refusal (fetch and check
+     again; a pin never merged stays unchecked);
+   - the manifest pins each of lvcc's own dependencies as lvcc's manifest
+     at Y does (Lake lets the repository supersede one, and the probe
+     takes what lvcc's modules import as lvcc's);
    - the repository's `lean-toolchain` is Y's, and this checkout's (its
      probe and listing scripts run in the build; another toolchain is the
      checker's trouble);
@@ -110,8 +118,8 @@ scratch directory and only its last 4 MiB kept. In order:
 
 A refusal in steps 2 to 6 is recorded as `failed` (exit 1). A bad row, or
 trouble on the checker's side (a clone or fetch that fails, any step that
-times out or is ended by a signal, a build that fails on a host error
-such as a full disk, missing history, another toolchain, a local I/O
+times out or is ended by a signal, a build that fails with no source
+error, such as on a full disk, missing history, another toolchain, a local I/O
 error), records nothing and leaves the records as they were
 (exit 2). Records are merged under a lock, so concurrent checks of
 different rows keep each other's. Only a check of the registry's own
@@ -201,8 +209,6 @@ the network). The fixtures' lvcc stand-in has a hyphenated package name
     refuses the ambiguous import);
   - a build that edits the pinned dependency;
   - another URL;
-  - a non-ancestor pin;
-  - a pin that is no commit;
   - a toolchain mismatch;
   - a `packagesDir` other than `.lake/packages`;
   - a `lakefile.lean`;
@@ -214,8 +220,11 @@ the network). The fixtures' lvcc stand-in has a hyphenated package name
   - a definition, not a theorem, and a theorem with universe parameters;
   - a layout key, plain or quoted;
   - a build that edits the repository's tracked files, or commits;
+  - `restoreAllArtifacts = false`, and git submodules;
+  - a source error, even one quoting a host error's words;
 - and, recording nothing, a branch name, more than 8 build threads, a
-  missing comparison ref, a build that times out, a scratch directory
+  missing comparison ref, a pin not on the comparison clone's main or not
+  in it, a build that times out, a scratch directory
   under `/tmp`, and a write of the registry's own records with other
   inputs or overrides.
 
