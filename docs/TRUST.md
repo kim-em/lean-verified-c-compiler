@@ -4172,16 +4172,101 @@ future musl joint theorem*). They also cover the musl profile's dynamic
 runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
 already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
 (*The dynamic loader* above) and the musl inventory's pre-handoff binding
-check (MUSL-SH-2). No image is yet accepted as musl-loaded. The follow-up
-PR of MUSL-SH-3 adds the reader's musl mode and the run harness's
-identity guard, and each other check named below is named with the later
-step that owns it.
+check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
+interpreter path and four refusals, below). Its follow-up PR adds the run
+harness's identity guard, and each other check named below is named with
+the later step that owns it. Until those land, no image's full musl
+profile is checked.
 
-That PR is also where the driver will choose the reader's loader by its
-mode (`--check-image --loader=musl`), never by the file. Each image is
-then under exactly one of two sections: this one, or the glibc lane
-above (*The dynamic loader*, *Position-independent executables*,
-*Shared objects*). Neither relies on the other's facts.
+The driver chooses the reader's loader by its mode (`lean-cc
+--check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. The
+lane belongs to the invocation, not to the file: the same unversioned
+shared object can be checked under either loader, and each dynamic
+verdict relies on the facts of the loader it was checked for, this
+section's or the glibc lane's above (*The dynamic loader*,
+*Position-independent executables*, *Shared objects*), never on both. A
+static executable relies on neither. What the mode selects, as of
+MUSL-SH-3:
+- the interpreter a dynamically linked executable must name
+  (`Elf.Loader.interp`), in both of the reader's comparisons of
+  `PT_INTERP`;
+- under musl's loader, four refusals in `Elf.File.dynamicErrors`:
+  - version tables and counts (musl reads only the hidden bit);
+  - `R_X86_64_COPY` (the profile has no copy relocations, *Lookup*;
+    musl copies from a provider the reader does not check, I14);
+  - a file with neither `DT_GNU_HASH` nor `DT_HASH` (musl's lookup reads
+    the SysV table unconditionally when there is no GNU one, `:255`,
+    `:320–325`, and looks names up before the handoff);
+  - any file in which musl's lookup and the reader's walk differ, or in
+    which a name's first entry is undefined with a nonzero value
+    (`Elf.File.muslLookupDiffers`).
+
+A static file has no interpreter, and the mode changes nothing for it.
+
+The reader's candidate walk of a file's own lookup table (`lookupWalk`)
+follows glibc's `do_lookup_x` in that file as far as its type-and-value
+filter (`lookupCandidate`) goes; binding, visibility and versions are
+left to the reader's other checks and to premises. It classifies a PIE's self-relocations
+(`selfObjects`) and a shared object's exports
+(`ImageCheck.sharedExportProblems`). glibc passes over an entry its
+`check_match` skips and goes on in the same chain. musl's `gnu_lookup`
+and `sysv_lookup` stop at the name's first entry (`:255`, `:270`), and
+`find_sym2` moves to the next object when that entry is ineligible
+(`:312`, `:326–335`). Under musl's loader the reader refuses every file
+in which, for some dynamic symbol's name, the two walks find different
+entries of the file. Examples, each the name's first entry in its chain:
+an ineligible entry with an eligible one after it, and an entry the
+reader's filter takes and musl does not (an absolute entry of value 0, a
+nonzero indirect function, a nonzero local entry). musl can return an
+undefined first entry of nonzero value, when it is otherwise eligible,
+only where `need_def` is 0 (non-PLT relocations, `dlsym`); the reader refuses every undefined first entry of nonzero
+value, a broader refusal. So in every file with a lookup table that is
+accepted under musl's loader, `find_sym2`'s result in that file is the
+one the reader's verdict uses. Modelling musl's lookup instead, and
+lifting the refusal, is I3 and MUSL-SH-5.
+
+Every other check is the same under both loaders, and each one either
+refuses or agrees with musl:
+- `-z now` (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`) is required.
+  musl binds eagerly regardless (*Success*), so this is a refusal of
+  links the profile does not make.
+- The relocation-range layout rule is a refusal. musl applies `DT_RELA`
+  and `DT_JMPREL` as two separate ranges (`:1410`), and the layouts the
+  reader accepts are disjoint.
+- An absolute global export of a shared object is refused by the full
+  check for both loaders (`ImageCheck.sharedExportProblems`), whose
+  diagnostic gives glibc's reason; musl adds the object's base to it
+  (`laddr`). `--loader-only` makes no export-address check and so gives
+  no export verdict.
+- A writable dynamic section is required in every `ET_DYN` file (a PIE
+  or a shared object: a writable loadable segment and `PF_W` on
+  `PT_DYNAMIC`) and, with `DT_DEBUG`, in an `ET_EXEC` (a writable
+  loadable segment). musl writes only `DT_DEBUG` there (*Writes*).
+- Foreign TLS is passive: dynamic TLS symbols and the TLS relocation
+  types are refused, and no checked piece relies on the TLS template's
+  contents. The template (`.tdata`) is read into the raw image as
+  foreign data, and an ordinary `R_X86_64_RELATIVE` can relocate a
+  pointer in it before musl copies it.
+- RELRO's range agrees. Both loaders round both ends of the range down
+  to a page and use the last `PT_GNU_RELRO`, and the reader admits at
+  most one. That the `mprotect` succeeds is a premise: musl goes on when
+  it fails with `ENOSYS` (*Protection*).
+- The `DT_HASH` and `DT_GNU_HASH` reading agrees. Both prefer the GNU
+  table. In it both compare the hash's top 31 bits and read the Bloom
+  word `(h / 64) mod n` for a power-of-two `n`, which the reader
+  requires. In the SysV table both follow the chain from the name's
+  bucket, comparing names: musl returns at the first entry of that name,
+  and index 0 ends a miss (the reader walks each chain once for all its
+  names, which gives the same first entries).
+
+The reader does not model which object an import binds to in either
+loader. Its verdict treats an imported function or object as the
+environment's, and the startup bindings to `libc.so` are a premise:
+I12, checked by MUSL-SH-7, together with the musl inventory's
+pre-handoff binding check (MUSL-SH-2). The image check's verdict
+theorems (`ImageCheck.checkFile_nil`, `ImageCommons.checkFileCommons_nil`)
+hold for either loader: they are facts about the checker and its model
+under the selected loader, not about musl's process.
 
 The loader is musl 1.2.5's (`ldso/dlstart.c` and `ldso/dynlink.c` of the
 pinned sources; a line number `:N` below is `dynlink.c`'s). In musl the
@@ -4219,7 +4304,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
   `PT_PHDR` being the program-header table at the address `AT_PHDR`
   gives.
   - The name must be the musl profile's fixed path
-    `/lib/ld-musl-x86_64.so.1`. That is musl's `LDSO_PATHNAME` (`Makefile`,
+    `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.interp`), which the reader
+    requires under `--loader=musl`. That is musl's `LDSO_PATHNAME` (`Makefile`,
     `syslibdir = /lib`), the name `musl-gcc.specs` writes, and the one
     the profile passes to the linker (`-Wl,-dynamic-linker`).
   - It is not the psABI's interpreter: the x86-64 psABI, section 5.2.1,
@@ -4256,7 +4342,7 @@ they extend this section when they do. Theorem 2D keeps its two images.
       `util.` or `xnet.` and any suffix (a prefix match: `libc.so` and
       `libm.so.6` both match);
     - exactly its own name, which in an ordinary launch is the full
-      `PT_INTERP` string.
+      `PT_INTERP` string read at its `p_vaddr` (`libc.so` when that is 0).
 
     So the search paths select nothing. These are `DT_RPATH`,
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
@@ -4300,7 +4386,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
   run-time `dlopen` with `RTLD_LAZY` (`prepare_lazy`, `:2079–2095`, used
   at `:2182`), and Theorem 2D's environment never satisfies `dlopen`.
   The profile still links with `-z now` (MUSL-SHARED.md, section 3), but
-  musl's startup does not depend on it.
+  musl's startup does not depend on it: under `--loader=musl` the reader's
+  refusal of a link without it gives the profile as the reason.
 
   Failures before the transfer:
   - Until stage 3 installs `error_impl` (`:1828`), `error` is
@@ -4357,10 +4444,10 @@ they extend this section when they do. Theorem 2D keeps its two images.
     check: no losing image binds its own references to the name inside
     itself.
   - Version names play no part. musl reads the version table only for
-    the hidden bit, so in the follow-up PR the reader will refuse version
-    tables in an image it checks for musl rather than model that lookup.
-    That is a completeness restriction, to be recorded in
-    `docs/COMPLETENESS.md`, *Current behaviour*. The admitted images are
+    the hidden bit, so the reader refuses version tables in an image it
+    checks for musl rather than model that lookup (`Elf.File.dynamicErrors`).
+    That is a completeness restriction, recorded in `docs/COMPLETENESS.md`,
+    *Current behaviour*. The admitted images are
     therefore unversioned, and every entry passes the version test.
   - A lookup that finds nothing tries musl's fixed large-file alias list
     next (`get_lfs64`, `:348–380`, tried at `:435`), which maps a `…64` spelling

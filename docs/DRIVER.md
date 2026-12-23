@@ -1106,6 +1106,19 @@ PR 21's fifth and tenth reviews). `--check-image
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.
 
+**The loader** (MUSL-SH-3). `--check-image=FILE --loader=musl` checks
+a dynamically linked image for musl 1.2.5's loader rather than glibc's,
+the default (`--loader=glibc`): a dynamically linked executable must name
+musl's interpreter `/lib/ld-musl-x86_64.so.1`, and an executable or a
+shared object is refused with a version table or count, an
+`R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH` table, a symbol name
+that musl's lookup would find otherwise than the reader's walk, or a
+name whose first entry is undefined with a nonzero value
+(`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
+loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
+loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
+checks the image and exits; it does not run it.
+
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in
 the same invocation or of objects lean-cc compiled earlier (their

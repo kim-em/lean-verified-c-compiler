@@ -849,6 +849,48 @@ form the reader does not read is still refused, wherever it is read: in
 the `ld -r` object at the checked link, and in the image at
 `--check-image`.
 
+**Refused under musl's loader: version tables** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl` (`Elf.Loader.musl`), the reader refuses a
+dynamically linked file or shared object that has a version table or
+count: a `DT_VERSYM`, `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_VERDEF` or
+`DT_VERDEFNUM` tag, or a section of type
+`SHT_GNU_versym`, `SHT_GNU_verneed` or `SHT_GNU_verdef`
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_versions`). musl's lookup
+reads the version table only for its hidden bit and ignores version
+names (docs/TRUST.md, *musl's dynamic loader*, *Lookup*), while the
+reader's version checks describe glibc's versioned binding. This is a
+restriction, not a requirement of musl: a musl program linked against a
+library with symbol versions can load, and the check refuses it. musl's
+own `libc.so` defines no versions, so a link against it acquires no
+version requirement from it (the link's own objects can still define
+versions). Lifting the restriction needs a model of musl's
+hidden-bit-only lookup.
+
+**Refused under musl's loader: copy relocations** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl`, an `R_X86_64_COPY` is refused
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_copy`). musl applies it,
+copying from the first eligible definition its lookup finds after the
+executable, but the reader does not check that provider. This is the
+musl profile's rule (docs/design/MUSL-SHARED.md, the PIE ruling), not a
+requirement of musl: for a direct (non-GOT) reference from non-PIC code
+to a library's object, as in link-image's `muslcopy`, GNU ld makes one by
+default (without `-z nocopyreloc`), and the check refuses it. Lifting it is I14.
+
+**Refused under musl's loader: lookups the reader's walk would treat
+otherwise** (MUSL-SH-3). With `--check-image=FILE --loader=musl`, a
+file with neither `DT_GNU_HASH` nor `DT_HASH` is refused (musl's lookup
+reads one unconditionally), and so is a file in which, for some dynamic
+symbol's name, musl's lookup in that file (the name's first entry, if
+`find_sym2` accepts it) and the reader's glibc walk find different
+entries, or the first entry is undefined with a nonzero value
+(`Elf.File.muslLookupDiffers`; `ElfTests.dyn_musl_lookup`,
+`ElfTests.dyn_musl_hash`). Examples, each as the name's first entry in
+its hash chain: an absolute export of value 0, or an indirect function or
+a local entry of nonzero value (which the reader's filter takes and musl
+does not), or any entry musl does not accept followed by one the
+reader's walk takes. musl can load such files. Lifting the
+restriction is I3 and MUSL-SH-5, a model of musl's lookup.
+
 ## Refusals kept for agreement with GCC
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a
