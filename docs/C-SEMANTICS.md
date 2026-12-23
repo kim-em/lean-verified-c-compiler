@@ -3084,7 +3084,7 @@ destination's padding through a character type is defined. Indeterminate member 
   side, scalar `float` and `double` arguments and results are SSE values
   (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
   (`noAbiTy`, `FltCallOut`).
-* <a id="c17-R1-1"></a>**The result pointer of a call in returning in
+* <a id="c17-1504-1"></a>**The result pointer of a call in returning in
   memory (Quake Q5 PR C1b).** A call in to a definition whose result
   `retInMem` puts in memory passes the address of the result object
   first. `InArgs.mem` decodes it, and it becomes call metadata, the

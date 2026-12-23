@@ -1962,7 +1962,7 @@ assumes of the other code in the process:
 
   In the source model, the address is call metadata of the callee's
   activation (`C.Act.resDest`), which only the return reads
-  (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-R1-1)).
+  (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-1504-1)).
   No automatic object holds it, so it costs no address space and adds no
   placement case to `C.Step.callInUB`. PR C1b-ii-b will admit the
   supported memory-result structure definitions for calls in from the
