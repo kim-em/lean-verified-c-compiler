@@ -61,8 +61,8 @@ scratch directory and only its last 4 MiB kept. In order:
    - the repository has a `lakefile.toml` and no `lakefile.lean`, which
      Lake would read first and run, and no `.lake`; the `lakefile.toml`,
      parsed, sets no `srcDir`, `buildDir`, `packagesDir` or `leanLibDir`
-     at any level, and not `restoreAllArtifacts = false`; the commit has
-     no git submodules;
+     at any level, no `enableArtifactCache` and not `restoreAllArtifacts =
+     false`; the commit has no git submodules;
    - `lake-manifest.json` keeps its packages in `.lake/packages` and has
      exactly one package at this repository's URL, a git package at
      commit Y;
@@ -89,7 +89,18 @@ scratch directory and only its last 4 MiB kept. In order:
    has), with the Lake artifact cache and its artifacts restored, in an
    environment reduced to `ENV_KEEP` (no `GIT_*`, `ELAN_TOOLCHAIN` or
    other variables of the caller), with `LEAN_NUM_THREADS` at most 8
-   (the checker's `-j`). It then checks that the repository is still at
+   (the checker's `-j`). Then it builds the repository's own modules
+   again, afresh: with its build directory removed and the artifact cache
+   off, the dependencies' artifacts, restored into their build
+   directories, up to date. Lake traces only a module's source and its
+   imports, so a cached artifact can be another commit's whose
+   elaboration read a file that has changed since. A failure counts as
+   the proof's only for a deterministic source error: a Lean diagnostic
+   at a source position (the import header's parser's too, from `lake
+   query`), Lake's refusal of an import, or an import cycle, and no host
+   error (an I/O error with a host's errno, such as EACCES or ESTALE,
+   shows at a source position too); anything else is the checker's
+   trouble. It then checks that the repository is still at
    the commit with its tracked files unchanged, and that the dependency's
    checkout under `.lake/packages` is still exactly Y.
 5. It runs `scripts/ExternalProbe.lean`, given the artifacts Lake
@@ -189,6 +200,10 @@ The following are not done yet:
 - a theorem module of the module system (`module`): refused, as no
   statement of this repository is a module of it, so a theorem of one
   could not import it anyway;
+- fresh elaboration of the repository's other dependencies (not lvcc's):
+  their artifacts may come from the artifact cache, so a dependency whose
+  modules read a file Lake does not trace is as cached (rebuilding them
+  for each check would rebuild, say, Mathlib);
 - a `theorems.toml` row proved externally;
 - a staleness budget that raises a ledger item.
 
@@ -200,7 +215,8 @@ records' rules, the status, the page's rendering, counts and provenance
 the checker against local fixture repositories, fetched from local git
 repositories with the pinned toolchain already installed (nothing from
 the network). The fixtures' lvcc stand-in has a hyphenated package name
-(`«lvcc-fx»` in the manifest):
+(`«lvcc-fx»` in the manifest), and its statement module imports another
+of its modules:
 - accepted proofs: one using no axiom, one using `Classical.choice`, one
   through the repository's own inductive type and lemmas, one whose
   module shares its root with the statement's (`Stmt.Proof`), and one
@@ -229,12 +245,18 @@ the network). The fixtures' lvcc stand-in has a hyphenated package name
   - a definition, not a theorem, and a theorem with universe parameters;
   - a layout key, plain or quoted;
   - a build that edits the repository's tracked files, or commits;
-  - `restoreAllArtifacts = false`, and git submodules;
-  - a source error, even one quoting a host error's words;
+  - `restoreAllArtifacts = false`, `enableArtifactCache`, and git
+    submodules;
+  - a source error, even one quoting a host error's words, a malformed
+    import header, a module importing itself and an import cycle;
+  - with a warm artifact cache, a commit that changes only a file the
+    proof's elaboration reads (the module is elaborated afresh);
 - and, recording nothing, a branch name, more than 8 build threads, a
   missing comparison ref, a pin not on the comparison clone's main or not
-  in it, a build that times out, a scratch directory
+  in it, a build that times out, a host I/O error in the build (an
+  existing record kept as it was), a scratch directory
   under `/tmp`, and a write of the registry's own records with other
   inputs or overrides.
 
-The fixtures are built outside the artifact cache.
+The fixtures are built outside the artifact cache, but the warm-cache
+one, with a cache of its own.

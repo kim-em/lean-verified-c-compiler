@@ -321,7 +321,17 @@ check("checker: a build failure counts as the proof's only for a source error",
       xc.SOURCE_ERROR.search("x\nerror: Proof.lean:2:6: unexpected token\n") is not None
       and xc.SOURCE_ERROR.search("error: ./A/B.lean:1:0: unknown module prefix 'Nope'\n") is not None
       and xc.SOURCE_ERROR.search("error: Lean exited with code 137\nerror: build failed\n") is None
-      and xc.SOURCE_ERROR.search("error: Stale file handle (error code: 116)\n") is None)
+      and xc.SOURCE_ERROR.search("error: Stale file handle (error code: 116)\n") is None
+      and xc.SOURCE_ERROR.search("error: ./Proof.lean: module imports itself\n") is not None
+      and xc.SOURCE_ERROR.search("error: Proof.lean: could not disambiguate the module `Stmt`\n") is not None
+      and xc.SOURCE_ERROR.search("error: build cycle detected:\n  +Proof:x\n") is not None)
+check("checker: a Lean I/O error, at a source position too, is a host error",
+      xc.HOST_ERRORS.search("error: Proof.lean:3:2: permission denied (error code: 13)\n  file: c.txt\n")
+      is not None
+      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: input/output error (error code: 5, x)\n") is not None
+      and xc.HOST_ERRORS.search("error: no such file or directory (error code: 2)\n  file: ./A.lean\n") is None
+      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: x (error code: 130)\n") is None
+      and xc.HOST_ERRORS.search("error: Proof.lean:2:31: type mismatch\n  \"Permission denied\"\n") is None)
 
 # --- The checker, against fixture repositories.
 TOOLCHAIN = open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8").read().strip()
@@ -404,17 +414,32 @@ try:
     finally:
         del os.environ["GIT_DIR"]
     sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
-    # A row whose status needs no listing does not read it.
+    # A row whose status needs no listing does not read it: neither the
+    # file nor git's blob of it.
     lst = os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt")
-    os.remove(lst)
-    os.mkdir(lst)
+    touched = []
+    real_open, real_run = open, gen.subprocess.run
+
+    def spy_open(f, *args, **kw):
+        if "Stmt.Main.txt" in str(f):
+            touched.append(f)
+        return real_open(f, *args, **kw)
+
+    def spy_run(cmd, *args, **kw):
+        if any("Stmt.Main.txt" in str(c) for c in cmd):
+            touched.append(cmd)
+        return real_run(cmd, *args, **kw)
+    gen.open, gen.subprocess.run = spy_open, spy_run
     try:
         xs_ = gen.load_externals(G_ROOT, rev=g_head2, externals=ptab,
                                  results=write(os.path.join(work, "page", "none.json"), "{}"), paths=ppaths)
-        check("page: an unreadable listing is not read for a row with no record", xs_["hello"][0]["status"] == "unchecked")
+        check("page: the listing is not read for a row with no record",
+              xs_["hello"][0]["status"] == "unchecked" and not touched, repr(touched))
+        gen.load_externals(G_ROOT, rev=g_head2, externals=ptab, results=pres, paths=ppaths)
+        check("page: the spy sees the listing read for a row with a record", bool(touched))
     finally:
-        os.rmdir(lst)
-        sh("git", "checkout", "-q", "--", ".", cwd=G_ROOT)
+        del gen.open
+        gen.subprocess.run = real_run
 except (OSError, RuntimeError, gen.DataError) as e:
     check("page: the provenance fixture is made", False, str(e)[-500:])
 
@@ -428,7 +453,11 @@ try:
     write(os.path.join(S, "lean-toolchain"), TOOLCHAIN + "\n")
     write(os.path.join(S, ".gitignore"), ".lake\n")
     write(os.path.join(S, "lakefile.toml"), f'name = "{PKG}"\ndefaultTargets = ["Stmt"]\n\n[[lean_lib]]\nname = "Stmt"\n')
-    write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True\ndef Stmt.Other : Prop := False\n")
+    # The statement's module imports another of lvcc's (below it, Lake's
+    # artifact map of a proof module that imports Stmt has nothing).
+    write(os.path.join(S, "Stmt", "Support.lean"), "def Stmt.Base : Prop := True\n")
+    write(os.path.join(S, "Stmt.lean"), "import Stmt.Support\ndef Stmt.Main : Prop := Stmt.Base\n"
+          "def Stmt.Other : Prop := False\n")
     commit(S, "statement")
     lake_bin = os.path.join(sh("elan", "run", TOOLCHAIN, "lean", "--print-prefix", cwd=S), "bin")
     sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)
@@ -440,7 +469,8 @@ try:
     shutil.copy(os.path.join(work, "golden", "Stmt.Main.txt"), os.path.join(S, "tests", "statement-deps"))
     Y = commit(S, "golden")
     sh("git", "checkout", "-q", "-b", "side", cwd=S)
-    write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True\ndef Stmt.Other : Prop := False\n-- side\n")
+    write(os.path.join(S, "Stmt.lean"), "import Stmt.Support\ndef Stmt.Main : Prop := Stmt.Base\n"
+          "def Stmt.Other : Prop := False\n-- side\n")
     Z = commit(S, "side")
     sh("git", "checkout", "-q", "main", cwd=S)
     sh("git", "clone", "-q", S, S2, cwd=work)
@@ -459,7 +489,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     """A commit of the proof repository: Proof.lean is `proof`; the
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
-    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean"):
+    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
     for d in ("Stmt", "src"):
@@ -487,21 +517,26 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
 GOOD = "import Stmt\ntheorem Proof.t : Stmt.Main := trivial\n"
 
 
-def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main", timeout_=600, **row):
+def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main", timeout_=600, env_=None, pre=None,
+              **row):
     """Run the checker on a row of commit `sha` (with the external and
-    statement lists `lists`, if given); it must exit `want_rc` and print
-    `want` (its verdict line, or its error). An exit 1 must record a failed
-    check of the row with that reason; an exit 2 must record nothing."""
+    statement lists `lists`, if given; in the environment `env_`, if
+    given; with the results file `pre` there before, if given); it must
+    exit `want_rc` and print `want` (its verdict line, or its error). An
+    exit 1 must record a failed check of the row with that reason; an exit
+    2 must record nothing (leave `pre` as it was)."""
     d = os.path.join(work, "c-" + name.replace(" ", "-")[:40] + "-" + str(abs(hash(name)) % 10 ** 8))
     os.makedirs(d, exist_ok=True)
     t = write(os.path.join(d, "externals.toml"), toml_row(commit=sha, **row))
     res = os.path.join(d, "results.json")
+    if pre is not None:
+        write(res, pre)
     p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
                         "nauty-canon", "--externals", t, "--programs", PROGRAMS, "--external-list", lists[0] or ext_list,
                         "--statements", lists[1] or stmts_list, "--elided", no_elided, "--results", res,
                         "--lvcc-root", S, "--lvcc-url", S, "--lvcc-ref", ref_, "--clone-from", P,
                         "--scratch", os.path.join(work, "scratch"), "-j", str(jobs_), "--timeout", str(timeout_)],
-                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                       env=env_ or env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     rec = None
     if os.path.exists(res):
         with open(res, encoding="utf-8") as f:
@@ -511,8 +546,11 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main"
         ok = ok and rec is not None and rec["verdict"] == "proved" and rec["commit"] == sha
     if want_rc == 1:
         ok = ok and rec is not None and rec["verdict"] == "failed" and want in rec["reason"] and rec["commit"] == sha
-    elif want_rc == 2:
+    elif want_rc == 2 and pre is None:
         ok = ok and not os.path.exists(res)
+    elif want_rc == 2:
+        with open(res, encoding="utf-8") as f:
+            ok = ok and f.read() == pre
     check(f"checker: {name}", ok, f"exit {p.returncode}, output {p.stdout.strip()[-400:]!r}, record {rec!r}")
     return rec
 
@@ -555,8 +593,10 @@ if ready:
         sha = variant("import Stmt\ntheorem Proof.t : Stmt.Main := fun h => h\n",
                       extra={"Stmt.lean": "def Stmt.Main : Prop := False → False\ndef Stmt.Other : Prop := False\n",
                              "lakefile+": 'roots = ["Proof", "Stmt"]\n'})
+        # (Lake takes the statement module's import, Stmt.Support, as the
+        # repository's, which has no such file.)
         run_check("a proof repository that shadows the statement's module is refused", sha, 1,
-                  "could not disambiguate the module `Stmt`")
+                  "lake build +Proof failed: error: Stmt.lean: bad import 'Stmt.Support'")
         sha = variant("import Dep\ntheorem Proof.t : Stmt.Main := trivial\n",
                       extra={"Dep.lean": "import Stmt\ntheorem Proof.u : Stmt.Main := trivial\n",
                              "lakefile+": 'roots = ["Proof", "Dep"]\n'})
@@ -674,6 +714,41 @@ if ready:
         sha = variant('import Stmt\ntheorem Proof.t : Stmt.Main := ("Permission denied" : Nat)\n')
         run_check("a source error quoting a host error's words is the proof's failure", sha, 1,
                   "lake build +Proof failed: error: Proof.lean:2:")
+        if g_rec is not None and os.geteuid() == 0:
+            skip("checker: a host I/O error in the build records nothing and keeps the record", "run as root")
+        elif g_rec is not None:
+            # A host I/O error at a source position (Lean's `(error code:
+            # N)`, here EACCES on a file of the host's) is this side's:
+            # nothing is recorded, the record stays.
+            locked = write(os.path.join(work, "locked-certificate.txt"), "ok\n")
+            os.chmod(locked, 0)
+            sha = variant(f'import Stmt\n#eval IO.FS.readFile "{locked}"\ntheorem Proof.t : Stmt.Main := trivial\n')
+            pre = json.dumps({"nauty-canon": g_rec}, indent=2, sort_keys=True) + "\n"
+            run_check("a host I/O error in the build records nothing and keeps the record", sha, 2,
+                      "lake build +Proof failed on this side: (error code: 13)", pre=pre)
+        sha = variant("import\n")
+        run_check("a malformed import header is the proof's failure", sha, 1,
+                  "lake query +Proof:lean failed: error: ")
+        sha = variant("import Proof\ntheorem Proof.t : Stmt.Main := trivial\n")
+        run_check("a module importing itself is the proof's failure", sha, 1, "module imports itself")
+        sha = variant("import Stmt\nimport Helper\ntheorem Proof.t : Stmt.Main := trivial\n",
+                      extra={"Helper.lean": "import Proof\n", "lakefile+": "\n[[lean_lib]]\nname = \"Helper\"\n"})
+        run_check("an import cycle is the proof's failure", sha, 1, "build cycle detected")
+        sha = variant(GOOD, extra={"lakefile-top": "enableArtifactCache = true\n"})
+        run_check("a lakefile that sets the artifact cache is refused", sha, 1, "sets enableArtifactCache")
+        # A warm artifact cache restores the module of an earlier commit
+        # whose elaboration read a file (no input of Lake's trace) that
+        # has changed since: the check elaborates the commit afresh.
+        cenv = dict(env, LAKE_ARTIFACT_CACHE="true", LAKE_CACHE_DIR=os.path.join(work, "lake-cache"))
+        cert = ('import Lean\nimport Stmt\nopen Lean Elab Tactic in\nelab "cert_tac" : tactic => do\n'
+                '  let s ← IO.FS.readFile "cert.txt"\n'
+                '  if s == "ok\\n" then evalTactic (← `(tactic| trivial)) else throwError "bad certificate"\n'
+                'theorem Proof.t : Stmt.Main := by cert_tac\n')
+        sha = variant(cert, extra={"cert.txt": "ok\n"})
+        run_check("a proof reading a certificate checks, with the artifact cache", sha, 0, ": current (", env_=cenv)
+        sha = variant(cert, extra={"cert.txt": "bad\n"})
+        run_check("a changed certificate is elaborated afresh, not restored from the cache", sha, 1,
+                  "bad certificate", env_=cenv)
         # A stale record: the statement changed on main since the check.
         write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True ∧ True\ndef Stmt.Other : Prop := False\n")
         sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)

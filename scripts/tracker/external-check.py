@@ -24,14 +24,18 @@ The check, in a fresh scratch directory (under /var/tmp by default):
     lean-toolchain is Y's (a refusal otherwise), and this checkout's (whose
     scripts run in the build: another toolchain is this side's trouble);
     lakefile.toml, parsed, sets no srcDir, buildDir, packagesDir or
-    leanLibDir anywhere, nor restoreAllArtifacts = false; the commit has no
+    leanLibDir anywhere, nor enableArtifactCache, nor restoreAllArtifacts =
+    false; the commit has no
     git submodules; the row's theorem_file is a regular file of the
     commit, and the source Lake resolves for the theorem's module;
  4. `lake build +THEOREM_MODULE`, with that toolchain's own lake (resolved
     through elan, whatever overrides the environment has), the artifact
     cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
     `lake env true` has fetched the dependencies (a failure there is this
-    side's trouble, as is a build that fails with no source error); then the
+    side's trouble, as is a build that fails with no source error, or with
+    a host error); then the repository's own modules again, afresh (its
+    build directory removed, the artifact cache off: a cached artifact can
+    be another commit's); then the
     repository is still at the commit, with its tracked files unchanged,
     and the dependency's checkout under .lake/packages is still exactly Y
     (HEAD and its tracked files), and again after step 6;
@@ -126,16 +130,36 @@ CHILD_TMP = None
 QUERY_BATCH = 400
 # A build failure is the proof's (a refusal, recorded) only if Lake
 # reports a deterministic source error: a Lean diagnostic at a position of
-# a .lean file, or Lake's own refusal of an import. Anything else (a Lean
-# killed by a signal, a full disk, a stale file handle, ...) reaches no
-# verdict: trouble, which leaves the records as they were.
-SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could not disambiguate the module",
+# a .lean file (the header's parser's too), Lake's own refusal of an
+# import, or an import cycle. Anything else (a Lean killed by a signal, a
+# full disk, a stale file handle, ...) reaches no verdict: trouble, which
+# leaves the records as they were.
+SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could not disambiguate the module"
+                          r"|^error: \S+\.lean: (?:module imports itself|bad import )|^error: .*build cycle detected",
                           re.M)
-# ... unless a host error shows too (an elaboration-time write that fails
-# has a source position as well): no verdict.
+# ... unless a host error shows too (an elaboration-time read or write
+# that fails has a source position as well; Lean formats an I/O error
+# with its errno, `(error code: N)`, here EPERM, EIO, EAGAIN, ENOMEM,
+# EACCES, ENFILE, EMFILE, ENOSPC, EROFS, ESTALE or EDQUOT, the host's,
+# not ENOENT or EISDIR, the commit's): no verdict.
 HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
                          r"|Cannot allocate memory|Input/output error|Stale file handle"
-                         r"|Resource temporarily unavailable", re.I)
+                         r"|Resource temporarily unavailable"
+                         r"|\(error code: (?:1|5|11|12|13|23|24|28|30|116|122)[,)]", re.I)
+
+
+def classify_failure(what, log):
+    """The exception for a Lake step `what` that failed with output `log`:
+    Trouble if a host error shows or no source error does, else Refused
+    with the first source error's line."""
+    host = HOST_ERRORS.search(log)
+    if host:
+        return Trouble(f"{what} failed on this side: {host.group(0)}")
+    src = SOURCE_ERROR.search(log)
+    if not src:
+        tail = [x for x in log.splitlines() if "error" in x.lower()] or log.splitlines()[-1:]
+        return Trouble(f"{what} failed with no source error: {one_line(tail[0] if tail else '')}")
+    return Refused(f"{what} failed: {one_line(log[src.start():].split(chr(10), 1)[0])}")
 
 
 def manifest_packages(man):
@@ -486,6 +510,8 @@ def check(entry, a, rec):
     if k:
         raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
                       " .lake/packages) is accepted")
+    if "enableArtifactCache" in lf:
+        raise Refused("lakefile.toml sets enableArtifactCache; the check sets the artifact cache itself")
     if lf.get("restoreAllArtifacts") is False:
         raise Refused("lakefile.toml sets restoreAllArtifacts = false; the check reads the repository's"
                       " artifacts from its own .lake/build")
@@ -584,7 +610,7 @@ def check(entry, a, rec):
     if rc != 0 and re.search(r"^error: unknown module", err + out, re.M):
         raise Refused(f"Lake has no module {mod}: {one_line(err or out)}")
     if rc != 0:
-        raise Trouble(f"lake query +{mod}:lean failed: {one_line(err or out)}")
+        raise classify_failure(f"lake query +{mod}:lean", out + err)
     try:
         srcf = json.loads(out)
     except ValueError as e:
@@ -592,20 +618,25 @@ def check(entry, a, rec):
     if not isinstance(srcf, str) or os.path.realpath(os.path.join(work, srcf)) \
             != os.path.realpath(os.path.join(work, entry["theorem_file"])):
         raise Refused(f"Lake builds {mod} from {one_line(srcf)}, not from theorem_file {entry['theorem_file']}")
-    # The whole output (the classification reads all of it).
-    rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=env, check=False, keep=None)
-    with open(os.path.join(a.scratch_dir, "build.log"), "w", encoding="utf-8") as f:
-        f.write(out + err)
-    if rc != 0:
-        src = SOURCE_ERROR.search(out + err)
-        host = HOST_ERRORS.search(out + err)
-        if host:
-            raise Trouble(f"lake build +{mod} failed on this side: {host.group(0)}")
-        if not src:
-            tail = [x for x in (out + err).splitlines() if "error" in x.lower()] or (out + err).splitlines()[-1:]
-            raise Trouble(f"lake build +{mod} failed with no source error: {one_line(tail[0] if tail else '')}")
-        line = (out + err)[src.start():].split("\n", 1)[0]
-        raise Refused(f"lake build +{mod} failed: {one_line(line)}")
+    # The whole output (the classification reads all of it). First with
+    # the artifact cache, which restores the dependencies' artifacts into
+    # their build directories; then the repository's own modules again,
+    # elaborated afresh from this commit (with no build directory and no
+    # cache: Lake traces only a module's source and imports, so a cached
+    # artifact can be another commit's, whose elaboration read a file that
+    # has changed since), the dependencies' up to date.
+    fresh = dict(env, LAKE_ARTIFACT_CACHE="false")
+    for i, benv in enumerate((env, fresh)):
+        if i == 1:
+            shutil.rmtree(os.path.join(work, ".lake", "build"), ignore_errors=True)
+            if os.path.lexists(os.path.join(work, ".lake", "build")):
+                raise Trouble("cannot remove the repository's first build")
+        rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=benv, check=False, keep=None)
+        with open(os.path.join(a.scratch_dir, f"build{i + 1}.log"), "w", encoding="utf-8") as f:
+            f.write(out + err)
+        if rc != 0:
+            raise classify_failure(f"lake build +{mod}", out + err)
+    env = fresh
     pdir = os.path.join(work, PACKAGES_DIR, pkg)
     deps = [(os.path.join(work, PACKAGES_DIR, n), n, ident[2]) for n, ident in sorted(lvcc_deps.items())]
     check_checkouts(work, sha, pdir, pkg, y, deps)
