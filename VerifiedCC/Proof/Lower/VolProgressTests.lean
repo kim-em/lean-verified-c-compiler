@@ -69,7 +69,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
 the floats flag), proved. -/
 theorem vState_sInv {vo : Bool} : Progress.SInvAt true vo LD vState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
-    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, trivial,
+    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
 
 /-- And the jump facts. -/

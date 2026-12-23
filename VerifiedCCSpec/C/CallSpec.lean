@@ -93,9 +93,11 @@ function reads or keeps, one that no view, snapshot or event shows) are
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
 the `callIn` steps make on the outcome they take), and, as
-hypotheses of its own, the specification's precondition, the scalar
-admission condition (`CallAdmits`: every decoding of the arguments, for
-a covered definition, binds the parameter list, so the call is no
+hypotheses of its own, the specification's precondition, the
+admission condition (`CallAdmits`: for every covered eligible target,
+every successful decoding of the arguments in every outcome of the
+operations over `E.imageArea` binds the result slot, if any
+(`BindRes`), and then the parameter list, so the call is no
 `callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
@@ -282,7 +284,7 @@ def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) 
     CallInTarget L m₁ fa u d body ∧
       ∀ u' d' body', CallInTarget L m₁ fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 
-/-- **The scalar admission condition** of a call in at `fa` from memory
+/-- **The admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
 in at an eligible `CallInTarget` that is not covered is
 `callInUncovered`, which carries no arguments: the environment's
@@ -295,7 +297,7 @@ memory), every
 successful decoding of the arguments in the memory after the
 operations (`m₁`, the memory `Step.callIn`, `Step.callInVol` and
 `Step.callInUB` decode in; the placement fallback has no such outcome)
-binds the
+binds the result slot, if any (`BindRes`), and the
 whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
 body). It is vacuous at a target `u d body` unless that target is a
@@ -322,7 +324,8 @@ def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiV
   ∀ u d body m₁ m₂ vs dest, CallInTarget L m₁ fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
     InArgs L m₁ u d body args m₂ vs dest →
-    ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs
+    ∃ m₂' rs a' m₃ bs, BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs ∧
+      BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs
 
 /-- A waiting stack the environment can be at: its top frame, if any, is
 no internal one (a waiting state's top frame is a pending external call
@@ -470,7 +473,7 @@ whose call operations (every outcome `EnvOps` permits over the area
 after the trace, `E.area log`) satisfies `Inv`, whose response the environment's
 contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
-the operations), and that satisfies `spec.pre` and the scalar admission
+the operations), and that satisfies `spec.pre` and the admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The permission is per outcome (#237): the operations may have

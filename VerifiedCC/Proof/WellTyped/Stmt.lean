@@ -293,7 +293,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
             simp [Lower.sliceV_of_slicePG hτ]
           · simp [h]
         rw [Typed.stmt.eq_def]
-        simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, hex, hrs]
+        simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, hex, hrs, Bool.true_or]
       · rw [(void_quals h).2] at hte
         exact absurd (erase_eq_void hte) hne
   | .ret none, Γ, _, _, _, hR, hw, _, _, _ => by
