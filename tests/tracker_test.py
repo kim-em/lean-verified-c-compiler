@@ -4855,7 +4855,7 @@ try:
           and "unless us.length == 6 do" in mu_seen_[0] and 'getString! == "program"' not in mu_seen_[0]
           and [v_[0] for v_ in mu_vbad_] == ["FAIL", "FAIL"] and "not a define" in mu_vbad_[0][3])
     # theorem-ast.py on a row of several units, with lean-cc: a driver of
-    # this repository (tests/fixtures/tracker-units/driver.c) including a
+    # this repository (tests/tracker-units/driver.c) including a
     # header of a stand-in fetched record (lib.h, beside lib.c and util.c,
     # copied into a scratch bench cache) and one of its repo_incs, compiled
     # with the row's define. Written, then checked (PASS); then broken one
@@ -4870,10 +4870,10 @@ try:
         os.makedirs(mu_rec_)
         os.makedirs(os.path.join(mu_cache_, "other"))
         for n_ in ("lib.c", "lib.h", "util.c"):
-            shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", n_), mu_rec_)
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", n_), mu_rec_)
         mu_prog_ = ('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
-                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/fixtures/tracker-units/driver.c"]\n'
-                    'incs = ["."]\nrepo_incs = ["tests/fixtures/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/tracker-units/driver.c"]\n'
+                    'incs = ["."]\nrepo_incs = ["tests/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
                     'link = true\nrun = true\ndriver_calls = "lib_scale once"\n')
         mu_thm_ = ('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
                    'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
@@ -4964,9 +4964,9 @@ try:
         # has them.
         mu_base_keys_ = {k_ for k_ in childenv.INHERITED if k_ in os.environ} | {"LC_ALL"}
         for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
-                                   "repo/tests/fixtures/tracker-units/driver.c"]):
+                                   "repo/tests/tracker-units/driver.c"]):
             rj_ = os.path.join(mu_dir_, f"own{k_}.json")
-            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/fixtures/tracker-units/include",
+            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/tracker-units/include",
                                        "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
                                        os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], 600,
                                       cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_, env=mu_clean_)
@@ -5001,12 +5001,12 @@ try:
               and mu_lits_ == mu_docs_ and len(set(mu_docs_)) == 3
               and "cache/fx/src/lib.h" in mu_docs_[2] and "FROM_ENV" not in "".join(mu_docs_)
               and len(mu_w_reads_) == 3 and not any("envinc" in x_ for l_ in mu_w_reads_ for x_ in l_)
-              and "repo/tests/fixtures/tracker-units/include/cfg.h" in mu_w_reads_[2]
+              and "repo/tests/tracker-units/include/cfg.h" in mu_w_reads_[2]
               and any(x_.endswith("stddef.h") for x_ in mu_w_reads_[2])
               and re.findall(r"^Source: [0-9a-f]{64}  (.*)$", mu_text_, re.M)
-              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/fixtures/tracker-units/driver.c"]
-              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/fixtures/tracker-units/include -Icache/fx/src -DSCALE=3"
-              " -c -x c repo/tests/fixtures/tracker-units/driver.c" in mu_text_)
+              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/tracker-units/driver.c"]
+              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/tracker-units/include -Icache/fx/src -DSCALE=3"
+              " -c -x c repo/tests/tracker-units/driver.c" in mu_text_)
         # The row's defines, its order of units or its units changed: the
         # module is not the row's, a FAIL before anything is compiled; and
         # rewritten, the documents differ (another define, another unit).
@@ -5043,7 +5043,7 @@ try:
         with open(os.path.join(mu_rec_, "util.c"), "a") as f:
             f.write("/* changed */\n")
         mu_chg_ = mu_run_(["--check"])
-        shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", "util.c"), mu_rec_)
+        shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "util.c"), mu_rec_)
         # The record missing (another, empty, bench cache): a SKIP, and under
         # --gate a FAIL as a missing prerequisite; a record bench/fetch.sh
         # does not verify is a FAIL.
@@ -5087,7 +5087,7 @@ try:
             mu_refresh_ = mu_run_(["--check"], verify_=mu_vref_)
         finally:
             tam_.record_of = mu_ro_saved_
-            shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", "lib.h"), mu_rec_)
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "lib.h"), mu_rec_)
         # Reads the row may not depend on, reported by real compiles through
         # --check (a module of the row otherwise, its documents empty): an
         # absolute include of a host file outside the system directories
@@ -5446,7 +5446,7 @@ try:
             def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_):
                 return tam_.units_reads_ok(rr_, {"source": {"reads": reads_}}, mu_cwd_, sd_, mu_fe_)
             mu_rd_ = [mu_ok_(rd_) for rd_ in
-                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/fixtures/tracker-units/include/cfg.h",
+                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/tracker-units/include/cfg.h",
                         os.path.join(mu_fe_inc_, "math.h")],
                        ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"],
                        [os.path.join(mu_cache_, "fx", "src", "lib.h")], [os.path.join(ROOT, "tests", "run.sh")],
