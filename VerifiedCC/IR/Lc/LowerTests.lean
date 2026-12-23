@@ -2310,8 +2310,9 @@ def fnIntPtrTy : Ast.QualType :=
   .mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none) [.mk (.int .int) {} none] false true)) {} none)) {} none
 
 /-- **A pointer to a function at `vol := true`** (c-2a-iii-0, with fn-ptr
-F3a): `sliceV?` gives it `slice?`'s type, its signature strict, so
-`vol := true` keeps every function pointer `vol := false` has. -/
+F3a): `sliceV?` gives one with no pointer to volatile in its signature
+`slice?`'s type, so `vol := true` keeps every function pointer
+`vol := false` has. -/
 theorem slice_sliceV_fnptr :
     Frontend.Slice.QualType.sliceAt? true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? false fnIntPtrTy ∧
       (Frontend.Slice.QualType.sliceAt? false fnIntPtrTy).isSome = true := by
@@ -2322,12 +2323,20 @@ theorem slice_sliceV_fnptr :
 -- volatile function pointer object is refused at every flag (`sliceV?`
 -- keeps a pointer to a function strict: the lowering makes no volatile
 -- access of one, `Lower.volOk`; a completeness limit, #1370); a signature
--- with a pointer to volatile stays strict (refused at every flag).
+-- with a pointer to volatile is typed at `vol := true` (#1190 (a)), but
+-- not with `vla`, whose call types stay strict (`Typed.funTypeOkV`).
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p(1); }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p == g; }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, false, false, false, false, false, false, false]
-#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, true, false, false, false, true, false, false]
+-- A pointer to volatile as the result of a call through a function
+-- pointer, and as a trailing argument of a variadic call (its type
+-- unchanged by the default argument promotions, C17 6.5.2.2p7): typed at
+-- `vol := true` without `vla`, as the parameter is (their lowering:
+-- `LowerTestsVolatile`, after `accPub`'s identity-cast guard).
+#guard typedFlags "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" = some [false, true, false, false, false, true, false, false]
 
 /-- `void (*volatile)(void)`: a volatile object holding a pointer to a
 function. -/
@@ -3049,11 +3058,12 @@ theorem va_arg_typed :
 
 open VerifiedCC.Frontend.Slice (checkExpr) in
 /-- A `va_arg` of a pointer to volatile (`volatile int *`): the intake
-refuses it today (`slice.type`, the node's type), while `Typed`'s arm
-types it only at `vol := true` (where #1190 (a)'s `sliceV?` admits the
-type, the `ScalV` case of `res_vaArg`), and `int *` at both flags. -/
+admits the node since #1190 (a)-2 (#1483, non-volatile pointers to
+volatile objects), and `Typed`'s arm types it only at `vol := true`
+(where `sliceV?` admits the type, the `ScalV` case of `res_vaArg`), and
+`int *` at both flags. -/
 theorem va_arg_volptr :
-    ((checkExpr (.mk (.vaArg (apQ {})) vintPtrTy .rvalue pos0)).rejections.map (·.id)).toList = ["slice.type"] ∧
+    ((checkExpr (.mk (.vaArg (apQ {})) vintPtrTy .rvalue pos0)).rejections.map (·.id)).toList = [] ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false false = false ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false true = true ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false false = true ∧

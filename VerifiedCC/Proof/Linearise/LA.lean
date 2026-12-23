@@ -441,6 +441,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     simp only [LA, liveOf, memOf] at h ⊢; exact LA.mono h (KeepA.instr hx)
   | opUB => exact hnil
   | vaArgPlacedUB => exact hnil
+  | exposeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | vol _ _ hx =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.vinstr hx)
   | volUB => exact hnil

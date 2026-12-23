@@ -37,14 +37,18 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
       exact ⟨_, .op (by rwa [isCall_renI]) (by rwa [isVol_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
-    | opUB hcall hvol hno =>
+    | opUB hcall hvol hno hnf =>
       rw [h.cbody]
-      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_⟩
-      rintro ⟨ρ', m', hx⟩
-      change InstrStep _ _ _ _ _ _ at hx
-      rw [h.same.ctx] at hx
-      obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
-      exact hno ⟨ρs', m', hx'⟩
+      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_ ?_⟩
+      · rintro ⟨ρ', m', hx⟩
+        change InstrStep _ _ _ _ _ _ at hx
+        rw [h.same.ctx] at hx
+        obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
+        exact hno ⟨ρs', m', hx'⟩
+      · intro ht
+        change ExposeFails (instrSem.eval _ _) _ _ at ht
+        rw [h.same.ctx] at ht
+        exact hnf ((exposeFails_ren h.uses).1 ht)
     | vaArgPlacedUB hva hrm hno =>
       rw [h.cbody]
       refine ⟨_, .vaArgPlacedUB (by rwa [isVaArg_renI]) hrm ?_⟩
@@ -53,6 +57,13 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
       exact hno ⟨ρs', m', hx'⟩
+    | @exposeRefused p n _ _ _ _ _ hf =>
+      rw [h.cbody]
+      refine ⟨_, .exposeRefused ?_⟩
+      change ExposeFails (instrSem.eval _ _) _ _
+      rw [h.same.ctx]
+      -- The renaming of definitions (`d`) does not touch an exposure.
+      exact (exposeFails_ren (i := .exposeFrags p n) (d := fun _ => 0) h.uses).2 hf
     | vol hvol _ hx =>
       rw [h.cbody]
       obtain ⟨ρ', hx', _⟩ := vstep_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))

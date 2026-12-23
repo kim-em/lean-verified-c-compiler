@@ -938,6 +938,34 @@ theorem fltArith_fmt {fm : FFmt} {o : LeanCFrontend.Ast.ArithOp} {a b r : Val} (
 theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFltOf fm a = true := by
   cases h <;> rfl
 
+/-- The pointer fragments among the bytes of a live object's range have
+targets (`PtrTgt`), as `MemInv.exposeFrags_exists` asks. -/
+theorem MemInv.frags_tgt (hI : MemInv ta m f) {b : BlockId} {blk : Block} {off n : Nat} (hb : m.blocks b = some blk)
+    (hal : blk.alive = true) (ho : blk.isObject = true) (hsz : off + n ≤ blk.size) :
+    ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
+  intro q j hq
+  obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
+  have hi' : i < n := by simpa [Mem.getBytes] using hi
+  obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
+  obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
+  have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
+  rw [← this, he] at hrel
+  obtain ⟨-, t, ht, -⟩ := hrel
+  exact ⟨t, ht⟩
+
+/-- **An exposure never fails at the machine's placement**
+(`Cfg.ExposeFails`): where its operand is a range of a live object, the
+fragments there have targets, so they can all be exposed
+(`MemInv.exposeFrags_exists`). So the source never refuses an exposure
+(`Cfg.Step.exposeRefused`) in a state the bridge relates. -/
+theorem MemInv.not_exposeFails (hI : MemInv ta m f) (ev : {t : Sty} → Expr t → Option Val) (i : Instr) :
+    ¬ Cfg.ExposeFails ev m i := by
+  intro h
+  cases i <;> simp only [Cfg.ExposeFails] at h
+  obtain ⟨_, _, _, _, _, -, -, hb, hal, ho, hsz, hno⟩ := h
+  obtain ⟨m', hE, -⟩ := hI.exposeFrags_exists _ (hI.frags_tgt hb hal ho hsz)
+  exact hno ⟨m', hE⟩
+
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call or a volatile access (`vol_instr_sim`), an atomic
 operation or a `va_arg` (`Bridge.instr_sim_va`, Bridge/VaArgSim.lean, which
@@ -962,17 +990,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   | @exposeFrags p _ pp b off _ blk _ n hp hn hb hal ho hsz _ =>
     -- The flat machine changes nothing; the source exposes the fragments
     -- at their target addresses (`MemInv.exposeFrags_exists`).
-    have hwf : ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
-      intro q j hq
-      obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
-      have hi' : i < n := by simpa [Mem.getBytes] using hi
-      obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
-      obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
-      have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
-      rw [← this, he] at hrel
-      obtain ⟨-, t, ht, -⟩ := hrel
-      exact ⟨t, ht⟩
-    obtain ⟨m', hE, hI', hg', -⟩ := hI.exposeFrags_exists _ hwf
+    obtain ⟨m', hE, hI', hg', -⟩ := hI.exposeFrags_exists _ (hI.frags_tgt hb hal ho hsz)
     exact ⟨ρ, m', a.temps, f, by simp [Cfg.FAct.instr], .exposeFrags hp hn hb hal ho hsz hE, hI',
       hg'.memExt ta, Keeps.ofGrow hg', hρ.ext (hg'.memExt ta)⟩
   | @load t x p al ch _ q b off m' v hp hL hnv =>

@@ -102,8 +102,7 @@ inductive Instr where
   /-- Expose the pointer fragments among the `n` bytes at `p`
   (`C.Mem.ExposeFrags`): no byte changes. The lowering of a structure
   result returned in memory runs it on the bytes it stored (Quake Q5 PR
-  C1b-ii-b; only with `Lower.func`'s staging flag `sret` until the
-  proofs cover it), as `C.Step.retOutMem` exposes
+  C1b-ii-b), as `C.Step.retOutMem` exposes
   the stored bytes before the return; the machine does nothing for it. -/
   | exposeFrags (p : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/

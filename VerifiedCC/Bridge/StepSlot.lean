@@ -53,7 +53,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
     have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex)), Or.inl trivial⟩
+      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex (hMI.not_exposeFails _ _))), Or.inl trivial⟩
     -- A `va_arg` with no step at some placement (`vaArg_sim`).
     have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
         (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →

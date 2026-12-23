@@ -26,7 +26,9 @@ frontend's, so that the lowering's simulation relates equal memories:
   (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
-  is outside it);
+  is outside it). The exception is a failed exposure of a valid operand
+  (`Cfg.ExposeFails`), which has no step but refuses silently, a fault
+  (`exposeRefused`);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -228,8 +230,12 @@ inductive State where
   | halted
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
-  /-- The units refused at a handover whose shared dead fragments cannot
-  all be resolved (`C.State.refused`): a fault. -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover, where
+  a placement-dependent preparation (for example a return's ABI value,
+  `ToAbiRet`) has no witness at the memory but has one at some choice of
+  addresses, or where the shared dead fragments cannot all be resolved;
+  or at an exposure instruction whose fragments cannot all be exposed
+  (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -406,9 +412,10 @@ inductive Step : State → Option Event → State → Prop
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call or a volatile access with no step
-  is undefined (see each `InstrStep` rule). -/
+  is undefined (see each `InstrStep` rule), but for a failed exposure
+  (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
-      Step (.stmt (.instr i) k a stk m) none .wrong
+      ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
   makes it: reading `gp_offset` (or `fp_offset`, or a pointer member that is
@@ -418,6 +425,16 @@ inductive Step : State → Option Event → State → Prop
   | vaArgPlacedUB {i k a stk m m₁} : i.isVaArg = true → Mem.RevealMore m m₁ →
       (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m₁ ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A failed exposure (`Cfg.ExposeFails`) refuses: a fault, never
+  undefined behaviour. The operand is a valid range of a live object
+  (any one, not only a returned object), but `Mem.ExposeFrags` has no
+  witness for its bytes. A dead fragment may have no address to reveal,
+  and a live fragment with an offset past its block's end cannot be
+  converted (`PtrToInt`), whatever the placement. The lowering emits the
+  instruction for a memory return, whose placement refusal in C is
+  `C.Step.retOutMemRefused`. -/
+  | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
+      Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/

@@ -139,7 +139,7 @@ def isPtr (e : Expr) (vol : Bool := false) : Bool :=
 
 /-- `e` has a slice pointer type to a function (`Slice.Ty.fn`, fn-ptr
 F3a). -/
-def isFnPtrE (e : Expr) : Bool := (tyOf e).any Slice.Ty.isFnPtr
+def isFnPtrE (e : Expr) (vol : Bool := false) : Bool := (tyOf e vol).any Slice.Ty.isFnPtr
 
 /-- `e` has a slice type (it has a value that is a scalar). -/
 def isScalar (e : Expr) (vol : Bool := false) : Bool := (tyOf e vol).isSome
@@ -153,7 +153,8 @@ def qIsPtr (q : QualType) (vol : Bool := false) : Bool :=
   | _ => false
 
 /-- `q` is a slice pointer type to a function (fn-ptr F3a). -/
-def qIsFnPtr (q : QualType) : Bool := (QualType.slice? q).any Slice.Ty.isFnPtr
+def qIsFnPtr (q : QualType) (vol : Bool := false) : Bool :=
+  (match vol with | false => QualType.slice? q | true => Slice.QualType.sliceV? q).any Slice.Ty.isFnPtr
 
 /-- `q` is an integer type of the slice. -/
 def qIsIntTy (q : QualType) (vol : Bool := false) : Bool :=
@@ -312,7 +313,7 @@ def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → (vol
 pointer to a function of the slice (`Slice.Ty.fn`; a variadic one too
 since fn-ptr F3d). -/
 def fnPtrTo (fty : FunType) : Option Slice.Ty :=
-  match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
+  match Slice.CType.sliceV? (.pointer (.mk (.function fty) {} none)) with
   | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
   | _ => none
 
@@ -352,7 +353,7 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   -- the equality tells a variadic type from a non-variadic one); these
   -- bound its named parameters, and `callArity` the call's arguments at
   -- `Slice.callType`, as for a direct variadic call.
-  | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
+  | fn => (fnPtrTo fty).isSome && Slice.QualType.sliceP? fn.ty == fnPtrTo fty &&
       decide (fty.params.length ≤ Slice.maxCallArgs) && decide (Slice.sseCount fty.params ≤ Slice.maxSseArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
@@ -588,24 +589,24 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- pointer to its type, a pointer to a function of the slice. (Not with
   -- `vla` until the VLA lift.)
   | .conv .functionDecay e _ _ _, fl, false, vo => lvalue X e fl false vo && fnDesignator e &&
-      qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)
+      qIsFnPtr ty vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == (match vo with | false => Slice.CType.slice? (.pointer e.ty) | true => Slice.CType.sliceV? (.pointer e.ty))
   | .conv .toVoid e _ _ _, fl, vl, vo => expr X e fl vl vo && isVoidTy ty
   -- A null pointer constant is an integer constant expression or such an
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
-  | .conv .nullToPointer e _ _ _, fl, false, vo => expr X e fl false vo && isScalar e vo && (qIsPtr ty vo || qIsFnPtr ty)
+  | .conv .nullToPointer e _ _ _, fl, false, vo => expr X e fl false vo && isScalar e vo && (qIsPtr ty vo || qIsFnPtr ty vo)
   | .conv .nullToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isScalar e vo && qIsVPtr ty
   -- To a pointer of the slice (`void *` and `const void *` included,
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
-  -- Not of or to a pointer to an object with a volatile part (#1190 (a),
-  -- c-2c: a volatile array's decay is only indexed, or a whole
-  -- statement-level expression; `Slice.volPointee`).
+  -- Not of or to a pointer to an object with a volatile part other than
+  -- a pointer to volatile (`Slice.volPtrTy`, #1190 (a); c-2c:
+  -- `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
-      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty) &&
-      !Slice.volPointee e.ty && !Slice.volPointee ty
-  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e vo && qIsFnPtr ty vo) &&
+      (!Slice.volPointee e.ty || vo && Slice.volPtrTy e.ty) && (!Slice.volPointee ty || vo && Slice.volPtrTy ty)
+  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty && !Slice.volPointee ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
@@ -617,13 +618,16 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
   -- a cast of a pointer to its own type (`Slice.identityPtrCast`, #808:
-  -- `C.Conv.castPtr`, the value unchanged).
+  -- `C.Conv.castPtr`, the value unchanged), both pointers at the flag (at
+  -- `vol := false`, no pointer to volatile, #1190 (a)).
   -- (Split on `vla`, so that the equation at `vla := false` keeps only
   -- the conditions of the arms above at `false`.)
   | .conv k e _ _ _, fl, false, vo => intConv k && expr X e fl false vo &&
-      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) || Slice.identityPtrCast k e.ty ty)
+      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) ||
+        (Slice.identityPtrCast k e.ty ty && isPtr e vo && qIsPtr ty vo))
   | .conv k e _ _ _, fl, true, vo => intConv k && expr X e fl true vo &&
-      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) || Slice.identityPtrCast k e.ty ty)
+      ((isIntTy e vo && (qIsIntTy ty vo && !qIsBool ty vo)) ||
+        (Slice.identityPtrCast k e.ty ty && isPtr e vo && qIsPtr ty vo))
   | .unary _ k e, fl, vl, vo => arithOk k (tyOf e vo) && expr X e fl vl vo && isIntTy e vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf e vo
   | .logNot e, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsInt ty vo
   | .arith op k a b _, fl, vl, vo => arithOk k (tyOf a vo) && expr X a fl vl vo && expr X b fl vl vo && isIntTy a vo && rightOk op a b vo &&
@@ -631,7 +635,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- Pointers to functions compare for equality only (C17 6.5.9p2;
   -- 6.5.8p2 asks object types for the relational operators).
   | .cmp op .pointer a b _, fl, false, vo => expr X a fl false vo && expr X b fl false vo &&
-      (isPtr a vo && isPtr b vo || (op == .eq || op == .ne) && isFnPtrE a && isFnPtrE b) && qIsInt ty vo
+      (isPtr a vo && isPtr b vo || (op == .eq || op == .ne) && isFnPtrE a vo && isFnPtrE b vo) && qIsInt ty vo
   | .cmp _ .pointer a b _, fl, true, vo => expr X a fl true vo && expr X b fl true vo && isVPtr a && isVPtr b && qIsInt ty vo
   | .cmp _ k a b _, fl, false, vo => cmpOk k (tyOf a vo) && expr X a fl false vo && expr X b fl false vo &&
       isIntTy a vo && tyOf b vo == tyOf a vo && qIsInt ty vo
@@ -663,11 +667,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
   -- forgets pointee qualifiers): the slice check and the frontend's
   -- typing (`WellTyped`) do. With `vla`, the object arm alone.
-  -- Not of an object with a volatile part (#1190 (a), c-2c).
+  -- Not of an object with a volatile part other than a volatile object
+  -- (`Slice.volObjTy`, #1190 (a); c-2c).
   | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
-      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) &&
-      !C.hasVolatile e.ty
-  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo && !C.hasVolatile e.ty
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == (match vo with | false => Slice.CType.slice? (.pointer e.ty) | true => Slice.CType.sliceV? (.pointer e.ty))) &&
+      (!C.hasVolatile e.ty || Slice.volObjTy e.ty)
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo && (!C.hasVolatile e.ty || Slice.volObjTy e.ty)
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
   | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||
@@ -690,7 +695,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- arguments as (`callType`: the trailing ones at their own types); so is
   -- a call without a prototype (all of them), whose callee's definition
   -- takes those types (`Slice.unprotoCallOk`).
-  | .call fn args fty _, fl, false, vo => (callee X fn || (expr X fn fl false vo && isFnPtrE fn)) &&
+  | .call fn args fty _, fl, false, vo => (callee X fn || (expr X fn fl false vo && isFnPtrE fn vo)) &&
       funTypeOk (callType fty args) fl vo && retMatches fty ty fl vo &&
       callArity fty args && argList X args.toList (callType fty args).params fl false vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
@@ -785,7 +790,7 @@ def lvalue (X : Ctx) : Expr → (floats : Bool := false) → (vla : Bool := fals
   -- A pointer to a function designates the function (C17 6.5.3.2p4),
   -- which decays again (`fnDesignator`) or is the operand of `&` in
   -- `&*fp`, which suppresses the decay (6.3.2.1p4, 6.5.3.2p3).
-  | .mk (.deref e _) _ _ _, fl, false, vo => expr X e fl false vo && (isPtr e vo || isFnPtrE e)
+  | .mk (.deref e _) _ _ _, fl, false, vo => expr X e fl false vo && (isPtr e vo || isFnPtrE e vo)
   -- With `vla`, also through a pointer to a variable length array (`*p`
   -- for `int (*p)[n]`: a row of the array, `isVPtr`).
   | .mk (.deref e _) _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e

@@ -1365,11 +1365,17 @@ structure assignment), the pointer fragments among the stored bytes
 exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
 object's address returned. The operand is the lvalue conversion of an
 automatic object's name (`return x;`, the only form the intake of
-C1b-ii-b's last PR will admit, #1359); any other operand is refused. -/
+C1b-ii-b's last PR will admit, #1359), whose lvalue `x` is not of a
+volatile-qualified type (its annotation, as `Typed.retMem` checks it;
+`C.Red.loadAgg` reads through such an lvalue only, and separately needs
+no volatile member, `¬ VolIn`, C17 6.7.3p7). The conversion's own
+annotation is not checked: its value has the unqualified type (C17
+6.3.2.1p2), and `Typed.retMem` constrains only its unqualified type.
+Any other operand is refused. -/
 def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
   match e with
   | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
-    if e.ty.quals.volatile || x.ty.quals.volatile then fail "a volatile structure or union result" else
+    if x.ty.quals.volatile then fail "a volatile structure or union result" else
     match C.objSize X.T X.P.composites e.ty.ty with
     | some n =>
       let (s, b) ← sub (lvalue X x floats)
@@ -1602,15 +1608,11 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
          va := none, body := b, pos, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
-memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
-(Quake Q5 PR C1b-ii-b, its second and third PRs), it is taken only with
-`sret` (the lowering's own tests, `LowerTestsRetMem`); without it, such
-a definition is lowered by `funcScalar`, which refuses it as before (at
-its result type, `sigOf?`, unless an earlier check of its parameters
-refuses it first), and the intake refuses it anyway. -/
-def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
-    (sret : Bool := false) : Except CompileError Lc.Func :=
-  if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
+memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such
+definitions until Quake Q5 PR C1b-ii-b's fourth PR. -/
+def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func :=
+  if C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
