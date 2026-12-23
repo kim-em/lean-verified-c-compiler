@@ -520,7 +520,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨_, h'⟩ := styOf_float hc; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
-        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.1.2.trans h'
         exact ⟨valOkAt_congr ht.1.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | vptrCompound _ _ _ _ _ _ =>
@@ -537,7 +537,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨_, h'⟩ := styOf_float hs; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
-        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.2.1.trans h'
         cases pre <;> exact ⟨valOkAt_congr ht.2.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | vptrIncDec _ _ _ _ =>
@@ -752,7 +752,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨_, h'⟩ := styOf_float hc; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
-        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.1.2.trans h'
         exact ⟨valOkAt_congr ht.1.2 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | ptrCompound _ _ _ _ =>
@@ -770,7 +770,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         obtain ⟨_, h'⟩ := styOf_float hs; cases h'
       · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
         replace ht := ht.1
-        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         have hτ : Slice.QualType.sliceAt? Y.P.enums vo ty = some _ := ht.2.1.trans h'
         cases pre <;> exact ⟨valOkAt_congr ht.2.1 (valOkAt_styOfT (hE ▸ hT ▸ hs) _), fltOk_none (sliceAt_flt? hτ)⟩
     | ptrIncDec _ _ =>
@@ -820,7 +820,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
             (valOkTAt_styOf (hE ▸ hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
         replace ht := ht.1
-        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.2
+        obtain ⟨_, h'⟩ := intTyAt_of ht.1.1.1.2
         rw [hT, hE, styOf?_sliceAtFl h'] at hs
         exact absurd hs (by simp [sty_ne_flt])
     | callVoid _ _ hsig hr =>
