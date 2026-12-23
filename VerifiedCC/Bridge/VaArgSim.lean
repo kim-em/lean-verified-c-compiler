@@ -813,3 +813,47 @@ theorem vaArgSseOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cf
   rfl
 
 end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-- **`va_arg`**: a source step at `m` and the flat step to related
+states, or a placement `M` of `m` (`Mem.RevealMore`) with no step, where
+the source goes wrong (`Cfg.Step.vaArgPlacedUB`). Under the overflow
+cursor's side condition (`VaOvfRoom`). -/
+theorem vaArg_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
+    (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
+    (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
+    (hW : Avoids ta m W wSel) (hcur : VaOvfRoom m) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool}
+    {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ (.vaArg x p fn) m ρ₁ m₁) :
+    VaArgOk ta X ρ FL a R V W m f (.vaArg x p fn) ∨
+      ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ (.vaArg x p fn) M ρ' m' := by
+  obtain ⟨q, b, off, blk, hpq, hres, hb, hnv⟩ := vaArg_data hs
+  obtain ⟨xa, hxa, hra⟩ := eval_rel hsym hslot hρ p hpq
+  obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+  have hxa' : a.eval FL p = some (BitVec.ofNat 64 tt) := hxa
+  obtain ⟨hRM, -, -⟩ := MemInv.revealMore_fixA (MemInv.vaBlocks (m.commit q true) blk off (if t.isFlt then 4 else 0)) hI
+  by_cases hex : ∃ ρ' m', InstrStep X ρ (.vaArg x p fn) (fixA ta (MemInv.vaBlocks (m.commit q true) blk off
+      (if t.isFlt then 4 else 0)) m) ρ' m'
+  · left
+    obtain ⟨ρ₂, M', hM⟩ := hex
+    cases hM with
+    | vaArgReg ht hp' hg hle hA hL hnv₂ hb₂ hwr _ =>
+      rw [hpq] at hp'; cases hp'
+      exact vaArgReg_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hA hL hnv₂ hb₂ hwr
+    | vaArgOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ =>
+      rw [hpq] at hp'; cases hp'
+      exact vaArgOvf_sim hI hρ hR hV hW hcur hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂ hwr
+    | vaArgSse ht hp' hg hle hA hL hnv₂ hb₂ hwr _ =>
+      rw [hpq] at hp'; cases hp'
+      exact vaArgSse_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hA hL hnv₂ hb₂ hwr
+    | vaArgSseOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ =>
+      rw [hpq] at hp'; cases hp'
+      exact vaArgSseOvf_sim hI hρ hR hV hW hcur hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂
+        hwr
+  · exact .inr ⟨_, hRM, hex⟩
+
+end VerifiedCC.Bridge
