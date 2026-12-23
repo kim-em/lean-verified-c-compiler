@@ -23,11 +23,12 @@ frontend's, so that the lowering's simulation relates equal memories:
 * instructions are the shared rules (`IR.InstrStep`, and
   `IR.VolInstrStep` for a volatile access, with its event) over the
   activation's slots and temporaries; one with no step is undefined
-  (`instrUB`, `volUB`), but for a failed exposure of a valid operand
-  (`Cfg.ExposeFails`), which refuses (`exposeRefused`), as a redex of the C semantics in its coverage
+  (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
-  is outside it);
+  is outside it). The exception is a failed exposure of a valid operand
+  (`Cfg.ExposeFails`), which has no step but refuses silently, a fault
+  (`exposeRefused`);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -229,9 +230,12 @@ inductive State where
   | halted
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
-  /-- The units refused (`C.State.refused`): a fault. At a handover whose
-  shared dead fragments cannot all be resolved, or at an exposure
-  instruction whose fragments cannot all be exposed (`exposeRefused`). -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover, where
+  a placement-dependent preparation (for example a return's ABI value,
+  `ToAbiRet`) has no witness at the memory but has one at some choice of
+  addresses, or where the shared dead fragments cannot all be resolved;
+  or at an exposure instruction whose fragments cannot all be exposed
+  (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external

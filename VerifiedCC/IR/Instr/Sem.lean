@@ -45,15 +45,15 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
 An instruction other than a call or a volatile access with no step is
-undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), but for a
-failed exposure of a valid operand (`Cfg.ExposeFails`), which refuses
-(`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`), as a redex of the C
-semantics in its coverage (`RedInSlice`) with no `Red` step is
+undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of
+the C semantics in its coverage (`RedInSlice`) with no `Red` step is
 (`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
 a volatile bit-field read is a redex the semantics does not cover); a
 volatile access with no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`,
 as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
-`RevealPick`). The instruction's undefined
+`RevealPick`). The one exception is a failed exposure of a valid operand
+(`Cfg.ExposeFails`): it has no step either, but refuses silently, a
+fault (`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
 an ordinary access to a volatile byte is undefined, `NoVolHit`):
 that the source is undefined wherever the instruction is, or the
@@ -317,8 +317,8 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   bytes from it within the object, and their fragments are processed in
   order, a live pointee's block exposed and a dead one's address
   revealed. No byte changes. Where the operand is no such range there
-  is no `InstrStep`, and the instruction is undefined (`Lc.Step.instrUB`,
-  `Cfg.Step.opUB`), as every instruction with no step. Where it is one
+  is no `InstrStep`, and the invalid operand is undefined
+  (`Lc.Step.instrUB`, `Cfg.Step.opUB`). Where it is one
   but the exposure fails (`Cfg.ExposeFails`), there is no `InstrStep`
   either, but the IRs' outer step refuses (a fault,
   `Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`), not undefined

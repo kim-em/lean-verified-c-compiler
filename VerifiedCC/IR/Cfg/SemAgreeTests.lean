@@ -29,8 +29,10 @@ those runs are runs of `Cfg.lts`, the semantics at the shared rules
   of `Cfg.lts` (for example `alloca_fresh_from_startup_lts` and
   `dynAlloc_fresh_across_callback_lts`).
 
-`SemTests.RAll` (every instruction a no-op step, an exposure only with
-its premises, `Cfg.ExposeOk`) and `SemTests.RVol`
+`SemTests.RAll` (whose `exec` offers every instruction a no-op step, an
+exposure only with its premises, `Cfg.ExposeOk`; Cfg's dispatch still
+governs calls and volatile accesses, so a volatile access under it goes
+wrong) and `SemTests.RVol`
 (a volatile access with any given event) are not refinements of the
 shared rules and are not covered: they stand for arbitrary rules in the
 tests that use them.

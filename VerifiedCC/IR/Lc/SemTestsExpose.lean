@@ -14,7 +14,9 @@ bytes at `p` (`C.Mem.ExposeFrags`), as `C.Step.retOutMem` exposes the
 bytes of a structure result it stored (Quake Q5 PR C1b). These tests pin
 its step on fragment-free bytes: the 16 bytes of a live object from
 offset 0 step and the step changes no byte nor temporary; a range past
-the object's end, or a dead object, has no step. A fragment that cannot
+the object's end, or a dead object, has no successful `InstrStep`
+(`expose_past_end`, `expose_dead`), and the outer Lc step goes to
+`.wrong`. A fragment that cannot
 be exposed (of a dead block with no address and no room for one) makes
 the exposure fail (`Cfg.ExposeFails`), and the instruction refuses
 (`expose_refused`), and does not go wrong (`expose_refused_not_wrong`);
@@ -29,7 +31,13 @@ end steps (`expose_zero_end`); none at the offset after it is undefined
 exposure that continues does not refuse (`cfg_op_not_refused`); at the
 test rules `RAll` and at the shared rules the failed exposure's only
 step is the refusal (`rAll_memF`, `cfg_memF_refused`), and the range
-past the end goes wrong (`cfg_past_end_wrong`). They also show, on a
+past the end goes wrong (`cfg_past_end_wrong`, and over `memF`,
+`cfg_memF_past_end_wrong`); `RAll` admits a valid exposure
+(`rAll_memArr_continues`). A live fragment past its block's end also
+makes the exposure fail, and it refuses in Lc and Cfg
+(`lc_live_refused`, `cfg_live_refused`). A successful exposure of a
+live, unplaced pointee reveals its address and exposes it, in Lc and
+Cfg (`lc_expose_records`, `cfg_expose_records`). They also show, on a
 unit without dynamic forms, that the -O0 and -O1 passes and the prune
 leave the instruction in place, between the slot's allocation and its
 release, and that selection gives it no code.
@@ -291,7 +299,8 @@ theorem expose_zero_end :
   .exposeFrags (pp := .blk 0 16 .whole) (b := 0) (off := 16) (blk := arr) (by decide) rfl rfl rfl rfl (by decide)
     (by show Mem.ExposeFrags memArr [] memArr; exact .nil)
 
-/-- At offset 17, past one-past-the-end, no byte is undefined, not refused. -/
+/-- At offset 17, past one-past-the-end, the zero-length exposure goes
+wrong, and does not refuse. -/
 theorem expose_zero_past_end_wrong :
     Step [] E log (.stmt (.instr (.exposeFrags (.temp ⟨1⟩) 0)) k { aArr with temps := ρp (.blk 0 17 .whole) } stk memArr)
         none .wrong ∧

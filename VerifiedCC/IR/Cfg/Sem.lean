@@ -246,8 +246,8 @@ operands' values): the operand is a range of a live object, as the
 instruction's rule asks (`IR.InstrStep.exposeFrags`), but the pointer
 fragments among its bytes cannot all be exposed (`Mem.ExposeFrags` has
 no witness). Such an instruction refuses (`Step.exposeRefused`): a
-fault, not undefined behaviour. Any other failure of the instruction,
-of its operand included, is undefined, as for every instruction. -/
+fault, not undefined behaviour. Any other failure of the exposure
+instruction, of its operand included, is undefined (`Step.opUB`). -/
 def ExposeFails (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
   | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
       m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
@@ -423,9 +423,12 @@ inductive State where
   | halted
   /-- The program has trapped (`Term.trap`). -/
   | trapped
-  /-- The units refused (`C.State.refused`): a fault. At a handover whose
-  shared dead fragments cannot all be resolved, or at an exposure
-  instruction whose fragments cannot all be exposed (`exposeRefused`). -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover, where
+  a placement-dependent preparation (for example a return's ABI value,
+  `ToAbiRet`) has no witness at the memory but has one at some choice of
+  addresses, or where the shared dead fragments cannot all be resolved;
+  or at an exposure instruction whose fragments cannot all be exposed
+  (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
