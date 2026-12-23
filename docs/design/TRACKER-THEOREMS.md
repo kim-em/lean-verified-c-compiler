@@ -1243,10 +1243,24 @@ those with a matching `extRet`.
 - Otherwise it returns `EOF`, with no ops, as many times as it is called.
 
 The byte is returned as `unsigned char` converted to `int` (C17
-7.21.7.1p2), so `0xff` returns 255. Sketch: PR 6 fixes the exact
-contract and its fixtures; its premises include `stdin` open for byte
-input, of byte or no orientation (C17 7.21.2p4-5), as section 4.2's
-are for `stdout`.
+7.21.7.1p2), so `0xff` returns 255. Its premises include `stdin` open
+for byte input, of byte or no orientation (C17 7.21.2p4-5), as section
+4.2's are for `stdout`.
+
+As implemented (PR 6, `VerifiedCCSpec/C/Libc.lean`), `allowed` asks
+for no argument and the one `extRet` above, and nothing else (no
+`envStep`, no read, so a unit that uses the object `stdin` is outside
+the contract, as `stdout` is for `putchar`); `diverge` is `False`; the
+type is `int getchar(void)` in unit 0. `k` is `Libc.doneCalls
+"getchar" log`: a scan that pairs each `extRet` with the innermost
+pending `extCall`, so a call completed inside a callback counts and the
+pending call does not. The world installs it as `getcharFrom (W.stdin.getD
+[])`, and `WorldFits`'s `StdinFits` asks for a `stdin` exactly when
+`getchar` is listed, and not `getchar` with `fputs`. Until PR 2's
+generated world lands, `theorem-proofs.py` checks the world's `stdin`
+against the row's programs.toml `stdin` file, a file git tracks, byte
+for byte (reporting its SHA-256), with a world written as a list of
+byte literals.
 
 The statement is "on this input". A response that differs from this
 contract is outside it, and is a breach or impossible by rule 1's verdict

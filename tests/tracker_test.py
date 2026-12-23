@@ -2906,13 +2906,13 @@ try:
             tpm_.row_verdicts(tpr_, dict(run=False)),
             tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
             tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True))]
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["strlen"]), dict(run=True, link=True))]
     check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, and a libc"
           " listing a function with no contract in this revision (a draft too) are a FAIL of both statements;"
           " a bench workload is linked",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
-          and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
+          and "memset, with no contract" in tpo_[3][0][3] and "strlen, with no contract" in tpo_[4][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
     # Each output function this revision gives a contract is registered, not
     # only absent from the refusal's wording: a draft (no proofs) listing it,
@@ -2932,6 +2932,59 @@ try:
     check("theorem-proofs: a draft listing printf, puts or fputs (each with putchar) is a SKIP of both statements,"
           " not a refusal for a function with no contract",
           all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
+    # getchar (section 4.6): a draft listing it, whose programs.toml row has
+    # a committed stdin file, is a SKIP of both statements, and the pair
+    # probe is given that file's bytes (its hexadecimal digits and SHA-256)
+    # to compare with the world's stdin; a row with no stdin file is given
+    # none, and the probe refuses a world with one. Refused without Lean:
+    # getchar with no stdin file, a stdin file without getchar, getchar
+    # beside fputs, and a stdin that is absolute, climbs out with '..', is
+    # missing, or is a file git does not track.
+    wc_in_ = "scripts/tracker/classics/wc.input"
+    with open(os.path.join(ROOT, wc_in_), "rb") as f_:
+        wc_bytes_ = f_.read()
+    gq_ = dict(run=True, link=True, stdin=wc_in_)
+    gr_ = dict(tpr_, proofs=[], libc=["getchar", "printf"], world="TrackerTheorems/G/World.lean")
+    texts_ = []
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: ("", None)
+    tpm_.lean_output = lambda text_: (texts_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+    try:
+        gok_ = tpm_.row_verdicts(gr_, gq_)
+        gnone_ = tpm_.row_verdicts(dict(tpr_, proofs=[]), dict(run=True, link=True))
+        gbad_ = [tpm_.row_verdicts(dict(gr_, libc=["getchar"]), dict(run=True, link=True)),
+                 tpm_.row_verdicts(dict(gr_, libc=["printf"]), gq_),
+                 tpm_.row_verdicts(dict(gr_, libc=["getchar", "fputs"]), gq_),
+                 tpm_.row_verdicts(gr_, dict(gq_, stdin=os.path.join(ROOT, wc_in_))),
+                 tpm_.row_verdicts(gr_, dict(gq_, stdin="scripts/../scripts/tracker/classics/wc.input")),
+                 tpm_.row_verdicts(gr_, dict(gq_, stdin="scripts/tracker/classics/no-such.input"))]
+        n_texts_ = len(texts_)
+        # A file git does not track: a repository root that is no git tree.
+        un_ = os.path.join(work, "untracked-repo")
+        os.makedirs(os.path.join(un_, "in"), exist_ok=True)
+        with open(os.path.join(un_, "in", "x.input"), "wb") as f_:
+            f_.write(b"x")
+        saved_repo_ = tpm_.REPO
+        tpm_.REPO = un_
+        try:
+            gbad_.append(tpm_.row_verdicts(gr_, dict(gq_, stdin="in/x.input")))
+        finally:
+            tpm_.REPO = saved_repo_
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+    check("theorem-proofs: a getchar draft with a committed stdin file is a SKIP of both statements, its probe"
+          " comparing the world's stdin with the file's bytes; a row with no stdin file is probed for none",
+          [v_[0] for v_ in gok_] == ["SKIP", "SKIP"] and [v_[0] for v_ in gnone_] == ["SKIP", "SKIP"]
+          and n_texts_ == 2 and f'got == "{wc_bytes_.hex()}"' in texts_[0]
+          and hashlib.sha256(wc_bytes_).hexdigest() in texts_[0] and "Option.some 2" in texts_[0]
+          and "sd.isAppOf ``Option.none" in texts_[1] and wc_bytes_.hex() not in texts_[1])
+    check("theorem-proofs: getchar without a stdin file, a stdin file without getchar, getchar beside fputs, and a"
+          " stdin that is absolute, has '..', is missing or is untracked are a FAIL of both statements, before Lean",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in gbad_)
+          and "has no stdin file" in gbad_[0][0][3] and "does not list getchar" in gbad_[1][0][3]
+          and "beside fputs" in gbad_[2][0][3] and "not a relative path" in gbad_[3][0][3]
+          and "not a relative path" in gbad_[4][0][3] and "not a file of this repository" in gbad_[5][0][3]
+          and "git tracks" in gbad_[6][0][3])
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked
     # program, and is a FAIL of both statements as not run.

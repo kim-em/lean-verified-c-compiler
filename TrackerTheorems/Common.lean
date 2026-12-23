@@ -29,9 +29,12 @@ program (`SymsAt`). `WorldFits` says the world fits the program.
 
 This revision installs the output functions `putchar`, `printf`,
 `puts` and `fputs` (`VerifiedCCSpec/C/Libc.lean`,
-`VerifiedCCSpec/C/Libc/Stdio.lean`), for a program started at
+`VerifiedCCSpec/C/Libc/Stdio.lean`), and `getchar` reading the world's
+`stdin` (`Libc.getcharFrom`), for a program started at
 `int main(void)`: `WorldFits` refuses every other library function, a
-`stdin`, and (having no other start) every other start. In a world with
+`stdin` in a world without `getchar` and a world with `getchar` and no
+`stdin`, `getchar` beside `fputs`, and (having no other start) every
+other start. In a world with
 `fputs` the units read the object `stdout`, so `"stdout"` is one of the
 world's names, the other output functions admit reads of it, and the
 top-level caller writes none of its bytes (`Libc.hostedTopS`; section
@@ -103,7 +106,9 @@ structure World where
   function has `Contract.any`. -/
   libc : List LibFn := [.putchar]
   /-- The bytes `stdin` holds, if the row has a `stdin` file (`some []`
-  is an empty file, `none` no file). -/
+  is an empty file, `none` no file): the input `getchar` reads
+  (`Libc.getcharFrom`), present exactly when `getchar` is listed
+  (`StdinFits`). -/
   stdin : Option (List (BitVec 8)) := none
   /-- How the program is started. -/
   start : Start := .main
@@ -128,10 +133,12 @@ one, when `W.libc` lists it (section 3.1):
   `stdout` in a world with `fputs` (`World.so?`);
 * `fputs`: `Libc.fputs` at `stdout`'s address, with its type rebased
   into its home unit's tables (`Glibc.fputsEntry`, `Library.rebase`),
-  or none if no unit hosts the type (`WorldFits` refuses that world).
+  or none if no unit hosts the type (`WorldFits` refuses that world);
+* `getchar`: `Libc.getcharFrom` of the bytes of the world's `stdin`
+  (`[]` when it has none, a world `WorldFits` refuses).
 The other functions have none in this revision (`WorldFits` refuses a
-world that lists them). The types of `putchar`, `printf` and `puts`
-name no unit-local composite or enumeration, so their home unit is
+world that lists them). The types of `putchar`, `printf`, `puts` and
+`getchar` name no unit-local composite or enumeration, so their home unit is
 unit 0, as the contracts fix it; `fputs`'s names `FILE`, a structure
 type, so it takes the type of its home unit in `S`, which is why `S` is
 a parameter. -/
@@ -143,6 +150,7 @@ def LibFn.contract? (fn : LibFn) (W : World) (S : C.Linked) (syms : String → N
     | .puts => some (Libc.puts (W.so? syms))
     | .fputs => (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).map fun ht =>
         { Libc.fputs (syms "stdout") with type := some ht }
+    | .getchar => some (Libc.getcharFrom (W.stdin.getD []))
     | _ => none
   else none
 
@@ -247,23 +255,34 @@ def LibFits (S : C.Linked) (W : World) : Prop :=
         Libc.Glibc.stdoutTy d.2.type.ty = true
 
 /-- **The world's library functions have contracts** in this revision:
-each is an output function (`putchar`, `printf`, `puts`, `fputs`), with
-glibc's types (`LibFits`). -/
-def LibOK (S : C.Linked) (W : World) : Prop := (∀ fn ∈ W.libc, fn.isOut = true) ∧ LibFits S W
+each is an output function (`putchar`, `printf`, `puts`, `fputs`) or
+`getchar`, with glibc's types (`LibFits`). -/
+def LibOK (S : C.Linked) (W : World) : Prop :=
+  (∀ fn ∈ W.libc, fn.isOut = true ∨ fn = .getchar) ∧ LibFits S W
 
 /-- The default world, `putchar` alone, has contracts for every link. -/
 theorem libOK_putchar (S : C.Linked) : LibOK S {} :=
-  ⟨by intro fn h; simp at h; subst h; rfl, fun h => by simp at h⟩
+  ⟨by intro fn h; simp at h; subst h; exact Or.inl rfl, fun h => by simp at h⟩
+
+/-- **The world's `stdin` is `getchar`'s** (sections 3.1 and 4.6): the
+world has a `stdin` exactly when it lists `getchar`, which reads it
+(`Libc.getcharFrom`; `some []` is an empty file), and it does not list
+`getchar` beside `fputs`: in a world with `fputs` the units read
+`stdout`, whose reads the other stdio contracts admit and `getchar`'s
+(one input operation, or none at the end of the file) does not. -/
+def StdinFits (W : World) : Bool :=
+  W.stdin.isSome == W.libc.contains .getchar && !(W.libc.contains .getchar && W.libc.contains .fputs)
 
 /-- **The world fits the program** (section 3.2): every library function
 it lists has a contract in this revision (`LibOK`: the output functions
-`putchar`, `printf`, `puts` and `fputs`, with glibc's types), it has no
-`stdin` (no function of this revision reads one), its start fits the
+`putchar`, `printf`, `puts` and `fputs`, and `getchar`, with glibc's
+types), it has a `stdin` exactly when it lists `getchar`, and not
+`getchar` with `fputs` (`StdinFits`), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails
 the theorem: `WorldFits` is a conjunct of the C theorem. -/
 def WorldFits (S : C.Linked) (W : World) : Prop :=
-  LibOK S W ∧ W.stdin = none ∧ StartupClass S ∧
+  LibOK S W ∧ StdinFits W = true ∧ StartupClass S ∧
     match W.start with
     | .main => MainFits S
 

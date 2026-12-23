@@ -17,6 +17,9 @@ definitions as part of their statements.
 
 * `putchar`, C17 7.21.7.8 (with `putc`, 7.21.7.7, and `fputc`, 7.21.7.3;
   C99 7.19.7.9, 7.19.7.8, 7.19.7.3, the same for both editions).
+* `getcharFrom inp`, C17 7.21.7.6 (with `getc`, 7.21.7.5, and `fgetc`,
+  7.21.7.1; C99 7.19.7.6, 7.19.7.5, 7.19.7.1, the same for both
+  editions), reading the fixed bytes `inp` from `stdin`.
 * `hostedTop`, the top-level caller of a hosted program: the startup that
   calls `main` once (C17 5.1.2.2.1) and the `exit` that returning from it
   is (5.1.2.2.3, 7.22.4.4).
@@ -193,6 +196,120 @@ def putchar : Contract where
       (r = eof ∧ (ops = [] ∨ ops = [.output 1 (c.truncate 8)])))
   diverge _ _ _ _ := False
   type := some (0, putcharTy)
+
+/-- `getchar`'s type, `int getchar(void)` (C17 7.21.7.6p1), in unit 0
+(it names no structure type, so the unit is immaterial). -/
+def getcharTy : LeanCFrontend.Ast.FunType :=
+  .mk (.mk (.int .int) {} none) [] false true
+
+/-- One event of the scan behind `doneCalls f`: with `pend` the names of
+the pending external calls, innermost first, and `n` the count so far,
+an `extCall` of `g` makes `g` the innermost pending call, and an
+`extRet` answers the innermost one, counted when it is a call of `f`.
+Every other event leaves both: a callback (`callIn`) and its return
+(`retOut`) leave the pending calls as they are, so a call made inside a
+callback is paired with its own `extRet`; and an `asm` block's events
+pair among themselves, since with a block innermost an `extRet` is no
+return (`EnvViolation`) and no contract is asked after it. -/
+def doneStep (f : String) : List String × Nat → Event → List String × Nat
+  | (pend, n), .extCall g _ _ => (g :: pend, n)
+  | (g :: pend, n), .extRet _ _ => (pend, if g = f then n + 1 else n)
+  | s, _ => s
+
+/-- **The number of completed calls of `f` in the trace `log`**: the
+`extCall`s of `f` that have their matching `extRet` in `log`
+(`doneStep`). A call still pending at the end of `log` is not counted:
+the trace `Contract.allowed` gets ends with the pending call's own
+`extCall` (`ContractOK`), so for a response to a call of `f` this is the
+number of earlier calls of `f` that returned. -/
+def doneCalls (f : String) (log : List Event) : Nat := (log.foldl (doneStep f) ([], 0)).2
+
+/-- **`getchar`'s contract, reading the fixed input `inp`** (C17
+7.21.7.6p2, 7.21.7.1p2, p3; docs/design/TRACKER-THEOREMS.md section
+4.6: `getchar()` is `getc(stdin)`, which reads the next byte from the
+stream `stdin` as an `unsigned char` converted to `int` and returns it,
+or returns `EOF` at the end of the file or on a read error): with `k`
+the number of earlier calls of `getchar` in the trace that returned
+(`doneCalls`), the call, which passes no argument, returns, and
+* if `k < inp.length`, it returns `inp[k]` as an `unsigned char`
+  converted to `int` (zero-extended, so `0xff` returns 255, not `EOF`),
+  with the one operation `EnvOp.input 0 inp[k]`;
+* otherwise it returns `EOF` with no operation, however many times it is
+  called (7.21.7.1p3: once the end-of-file indicator is set, every
+  later call returns `EOF`).
+No other response is allowed: no other byte, no `EOF` before the end of
+`inp`, no operation on the units' memory, no output, no callback, no
+termination, no operation before the return (`envStep`), and it does
+not compute for ever (`diverge`, which the semantics does not check).
+The statements that install it are about one input, "on this input":
+a response that differs from it is outside the contract
+(docs/design/TRACKER-THEOREMS.md section 4.9: an input failure is a
+premise, not a case of the theorem).
+
+*What the input operation stands for.* `EnvOp.input 0 v` here is the
+byte `v` the stream `stdin` delivered to the call (file descriptor 0
+standing for it), not a host `read`: glibc fills the stream's buffer
+with one `read` and serves later calls from it (C17 7.21.3p3), and the
+operation is listed at the call the byte is delivered to. That the
+environment's listed operations are its real ones is assumed
+(docs/TRUST.md, the environment's operations).
+
+*End of file and read errors.* After the last byte of `inp`, a read
+error returns the same `EOF` as the end of the file (7.21.7.1p3), and
+the trace cannot tell them apart: the contract accepts both, so a fact
+about a program's output after `EOF` holds whichever it was. A read
+error before the end of `inp` is excluded (below).
+
+*Premises on `stdin` and the process.* The precondition is `True` (the
+call has no argument). The contract describes a process whose `stdin`
+is open for input and of byte or no orientation, as at program startup
+(7.21.3p7, 7.21.2p4-5), positioned at the start of a file whose bytes
+are exactly `inp` (a regular file, or a pipe whose writer writes `inp`
+and closes it), read as the file's bytes unchanged (`stdin` is a text
+stream, whose characters an implementation may translate, 7.21.2p2;
+glibc on Linux does not), and from which nothing but the units' calls of
+`getchar` takes bytes: the startup and foreign code read none, and the
+program calls no other function of the library on `stdin` (no `ungetc`,
+`scanf` or `fread`, no `fclose` or `freopen` of it; the programs it is
+used with call none, and the sample theorems' `CallsOK` proves that
+every call is to a function the world lists). Each call returns: no
+read error before the end of `inp`, no read that blocks for ever, and
+no signal that ends the process during the call. A run outside these
+premises (a file of other bytes, one that grows after its end was read,
+a terminal, an input error) is outside the contract, and the guarantee
+ends at the first response that differs from it. The stream's buffer is
+not memory the operations model, as for `putchar`'s (a buffer supplied
+with `setvbuf(stdin, …)` or `setbuf(stdin, …)` that is modeled memory,
+which the library would then write, is outside the contract; the
+programs call neither).
+
+*Foreign code, and the library's own state.* `putchar`'s premises on
+foreign code inside the library's startup, `exit` and a call apply to
+`getchar` too: foreign code that runs during the call adds no operation
+the model lists to the call's own (no access to modeled memory, no
+other input, no output), enters no unit, does not end the process, and
+changes neither the call's return value nor the byte it delivers. The
+rest of the library's state that `getchar` reads or writes is its own,
+outside the memory the operations model: the pointer object `stdin`
+(glibc's, which `<stdio.h>` declares), the stream's control object (on
+glibc, `_IO_2_1_stdin_` at startup), its end-of-file and error
+indicators and its buffer. A call of `getchar` that accesses that state
+while it is modeled memory (a unit uses a declaration of `stdin`, so
+that it is one of the unit's symbols, `C.unitSyms`) is outside the
+contract, as for `putchar` and `stdout`; an unused declaration, through
+`<stdio.h>`, does not make it modeled (C17 6.9p5).
+
+*Type.* The contract gives `getchar`'s type (`getcharTy`), so a call is
+checked against it (`ExtDefOK`): a unit that declares `getchar` with an
+incompatible type has no definition of it to call (C17 6.2.7p2,
+7.1.4p2). It has no argument, so no clause looks at the shared view. -/
+def getcharFrom (inp : List (BitVec 8)) : Contract where
+  allowed _ log args _ _ _ ev := args = [] ∧
+    ev = match inp[doneCalls "getchar" log]? with
+      | some c => .extRet (some (.mk 32 (c.zeroExtend 32))) [.input 0 c]
+      | none => .extRet (some (.mk 32 eof)) []
+  diverge _ _ _ _ := False
+  type := some (0, getcharTy)
 
 /-- **The top-level caller of a hosted program** (`EnvSpec.topLevel`):
 its first response, with the empty trace, calls a function of the units
