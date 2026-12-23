@@ -225,26 +225,28 @@ theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k 
   cases hcv with
   | @itof w s _ f =>
     have h₁' := styOf?_unflag h₁ (fun _ h => by cases h)
-    obtain ⟨k₁, rfl⟩ := styOf_int_inv h₁'
-    obtain ⟨-, hw, hs⟩ := styOf_int h₁' (fun h => hb₁ (by rw [h]))
+    obtain ⟨k₁, hk₁, hs₁, hnb₁, hsh⟩ := styOf_int_inv h₁'
+    obtain ⟨-, hw, hs⟩ := styOf_int hs₁ (hnb₁ hb₁)
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₂
+    rcases hsh with rfl | ⟨e, rfl, -⟩ <;>
     cases h with
     | intToFlt _ hsrc _ hdst hf hr =>
-      cases hsrc; cases hdst; rw [hff] at hf; cases hf; subst hr
+      rw [hk₁] at hsrc; cases hsrc; cases hdst; rw [hff] at hf; cases hf; subst hr
       rw [intToFlt_S hs]; exact ⟨rfl, .itof⟩
-    | wideToFlt _ hsrc hw' => cases hsrc; have := bits_n_le w; omega
+    | wideToFlt _ hsrc hw' => rw [hk₁] at hsrc; cases hsrc; have := bits_n_le w; omega
     | toBool => simp at hk
     | _ => first | (simp at hk; done) | simp_all [C.intKindIn]
   | @ftoi f _ w s =>
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₁
     have h₂' := styOf?_unflag h₂ (fun _ h => by cases h)
-    obtain ⟨k₂, rfl⟩ := styOf_int_inv h₂'
-    obtain ⟨-, hw, hs⟩ := styOf_int h₂' (fun h => hb₂ (by rw [h]))
+    obtain ⟨k₂, hk₂, hs₂, hnb₂, hsh⟩ := styOf_int_inv h₂'
+    obtain ⟨-, hw, hs⟩ := styOf_int hs₂ (hnb₂ hb₂)
+    rcases hsh with rfl | ⟨e, rfl, -⟩ <;>
     cases h with
     | fltToInt _ hsrc hf hdst _ _ hr =>
-      cases hsrc; cases hdst; rw [hff] at hf; cases hf
+      cases hsrc; rw [hk₂] at hdst; cases hdst; rw [hff] at hf; cases hf
       rw [fltToInt_S hw hs] at hr; exact ⟨rfl, .ftoi hr⟩
-    | fltToWide _ _ _ hdst hw' => cases hdst; have := bits_n_le w; omega
+    | fltToWide _ _ _ hdst hw' => rw [hk₂] at hdst; cases hdst; have := bits_n_le w; omega
     | toBool => simp at hk
     | _ => first | (simp at hk; done) | simp_all [C.intKindIn]
   | @fconv f _ f' =>
@@ -266,22 +268,22 @@ theorem lcv_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : C
   cases h with
   | @itof w s f z =>
     have h₁' := styOf?_unflag h₁ (fun _ h => by cases h)
-    obtain ⟨k₁, rfl⟩ := styOf_int_inv h₁'
-    obtain ⟨-, hw, hs⟩ := styOf_int h₁' (fun h => hb₁ (by rw [h]))
+    obtain ⟨k₁, hk₁, hs₁, hnb₁, -⟩ := styOf_int_inv h₁'
+    obtain ⟨-, hw, hs⟩ := styOf_int hs₁ (hnb₁ hb₁)
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₂
     have hk' : k = .usualArith ∨ k = .assign ∨ k = .cast := by
       rcases hk with rfl | ⟨rfl, -⟩ <;> simp
-    exact .intToFlt hk' rfl (by have := bits_n_le w; omega) rfl hff (intToFlt_S hs f z)
+    exact .intToFlt hk' hk₁ (by have := bits_n_le w; omega) rfl hff (intToFlt_S hs f z)
   | @ftoi f w s xv r hr =>
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₁
     have h₂' := styOf?_unflag h₂ (fun _ h => by cases h)
-    obtain ⟨k₂, rfl⟩ := styOf_int_inv h₂'
-    obtain ⟨hnb, hw, hs⟩ := styOf_int h₂' (fun h => hb₂ (by rw [h]))
+    obtain ⟨k₂, hk₂, hs₂, hnb₂, -⟩ := styOf_int_inv h₂'
+    obtain ⟨hnb, hw, hs⟩ := styOf_int hs₂ (hnb₂ hb₂)
     have hk' : k = .assign ∨ k = .cast := by
       rcases hk with rfl | ⟨-, _, h⟩
       · simp
       · cases h
-    exact .fltToInt hk' rfl hff rfl hnb (by have := bits_n_le w; omega) (by rw [fltToInt_S hw hs]; exact hr)
+    exact .fltToInt hk' rfl hff hk₂ hnb (by have := bits_n_le w; omega) (by rw [fltToInt_S hw hs]; exact hr)
   | @fconv f f' xv r hc =>
     obtain ⟨fk, rfl, hff⟩ := styOf_flt_inv h₁
     obtain ⟨fk', rfl, hff'⟩ := styOf_flt_inv h₂
@@ -292,7 +294,8 @@ theorem lcv_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : C
 /-- The access of an lvalue of a lowered integer (not `_Bool`) or
 floating type, with the flag. -/
 theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {al : Nat} (hs : styOf? es T q.ty true = some t)
-    (hnb : q.ty ≠ .int .bool) (hp : t ≠ .ptr) (hal : C.alignOf T es q.ty = some al) :
+    (hnb : q.ty ≠ .int .bool) (hp : t ≠ .ptr) (hal : C.alignOf T es q.ty = some al)
+    (hne : ∀ e, q.ty = .enum e → T = Target.x86_64_linux) :
     C.accessOf T es q = some (Cfg.chunkOf t, al) := by
   by_cases hf : ∃ f, t = .flt f
   · obtain ⟨f, rfl⟩ := hf
@@ -303,9 +306,17 @@ theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : 
   · have hs' := styOf?_unflag hs (fun f h => hf ⟨f, h⟩)
     cases t with
     | int w s =>
-      obtain ⟨k, hk⟩ := styOf_int_inv hs'
-      rw [hk] at hs' hnb
-      exact accessOf_int hk hs' (fun h => hnb (by rw [h])) hal
+      obtain ⟨k, -, hs₁, -, hsh⟩ := styOf_int_inv hs'
+      rcases hsh with hk | ⟨e, he, hek⟩
+      · rw [hk] at hnb
+        exact accessOf_int hk hs₁ (fun h => hnb (by rw [h])) hal
+      · -- An enumerated type of the slice: as its compatible integer type.
+        obtain rfl := hne e he
+        obtain ⟨t₀, qs, wr⟩ := q
+        simp only [QualType.ty] at he hal; subst he
+        rw [Frontend.Slice.accessOf_enum_slice hek]
+        rw [Frontend.Slice.alignOf_enum_slice hek] at hal
+        exact accessOf_int rfl hs₁ (Frontend.Slice.enumSliceKind?_ne_bool hek) hal
     | ptr => exact absurd rfl hp
     | flt f => exact absurd ⟨f, rfl⟩ hf
 
@@ -313,8 +324,8 @@ theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : 
 theorem flt_access {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
     (hq : q.ty = .float fk) (hs : styOf? es T q.ty fl = some t) (hal : C.alignOf T es q.ty = some al) :
     C.accessOf T es q = some (Cfg.chunkOf t, al) := by
-  have hs' : styOf? _ T q.ty true = some t := by cases fl <;> simp_all [styOf?]
-  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
+  have hs' : styOf? es T q.ty true = some t := by cases fl <;> simp_all [styOf?]
+  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal (fun e he => by rw [hq] at he; cases he)
   rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
   obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
 
@@ -332,22 +343,22 @@ def fcompSets : List St :=
     .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)]
 
 /-- The temporaries once the load has given `x`. -/
-def fcT₁ (es : Array EnumInfo) : Cfg.Temps := ρ.set ⟨tl, ⟨n₂⟩⟩ x
+def fcT₁ : Cfg.Temps := ρ.set ⟨tl, ⟨n₂⟩⟩ x
 
 /-- **The stages of a floating compound assignment** between the lowered
 load (of `x`, from `ρ`) and the lowered store, the right operand's value
 being `yv`: the code still to run and the temporaries, with the values
 each instruction chose. -/
 inductive FCompStage : List St → Cfg.Temps → Prop
-  | s₁ : FCompStage (fcompSets n₂ a al tl fo er cy cz) (fcT₁ es ρ n₂ tl x)
+  | s₁ : FCompStage (fcompSets n₂ a al tl fo er cy cz) (fcT₁ ρ n₂ tl x)
   | s₂ {av} : LCv tl (.flt f) x av →
-      FCompStage (fcompSets n₂ a al tl fo er cy cz).tail ((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av)
+      FCompStage (fcompSets n₂ a al tl fo er cy cz).tail ((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av)
   | s₃ {av zv} : LCv tl (.flt f) x av → C.FltArith f fo.op av yv zv →
       FCompStage (fcompSets n₂ a al tl fo er cy cz).tail.tail
-        (((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv)
+        (((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv)
   | s₄ {av zv zv'} : LCv tl (.flt f) x av → C.FltArith f fo.op av yv zv → LCv (.flt f) tl zv zv' →
       FCompStage (fcompSets n₂ a al tl fo er cy cz).tail.tail.tail
-        ((((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv).set ⟨tl, ⟨n₂ + 3⟩⟩ zv')
+        ((((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv).set ⟨tl, ⟨n₂ + 3⟩⟩ zv')
 
 end FCompound
 
@@ -371,6 +382,16 @@ structure FCompTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (o : ArithO
 theorem FCompTy.nbc {es : Array LeanCFrontend.Ast.EnumInfo} {T k o l ct tc fc tl f fo} (h : FCompTy T es k o l ct tc fc tl f fo) : ct.ty ≠ .int .bool := by
   obtain ⟨fk, hk, -⟩ := styOf_flt_inv h.sc
   rw [hk]; exact fun h => by cases h
+
+/-- `FCompTy.sl` in the table of the unit's program (`C.Conv`'s). -/
+theorem FCompTy.slP {L : C.Linked} {u : Nat} {k o l ct tc fc tl f fo} (h : FCompTy L.target (L.enums u) k o l ct tc fc tl f fo) :
+    styOf? (L.prog u).enums L.target l.ty.ty true = some tl := by
+  rw [prog_enums]; exact h.sl
+
+/-- `FCompTy.sc` in the table of the unit's program. -/
+theorem FCompTy.scP {L : C.Linked} {u : Nat} {k o l ct tc fc tl f fo} (h : FCompTy L.target (L.enums u) k o l ct tc fc tl f fo) :
+    styOf? (L.prog u).enums L.target ct.ty true = some (.flt f) := by
+  rw [prog_enums]; exact h.sc
 
 theorem FCompTy.back {es : Array LeanCFrontend.Ast.EnumInfo} {T k o l ct tc fc tl f fo} (h : FCompTy T es k o l ct tc fc tl f fo) :
     C.fltBack fc l.ty.ty = .assign := by
@@ -413,16 +434,17 @@ theorem fcomp_not_int {es : Array LeanCFrontend.Ast.EnumInfo} (hs : C.FltCompoun
 operands' accesses conflict (with the read of the load), which is
 undefined, or the load is the C load and the stages begin. -/
 theorem fcompound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : FCompTy T es k o l ct tc fc tl f fo)
-    (hp : tl ≠ .ptr) (hal : C.alignOf T es l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
+    (hp : tl ≠ .ptr) (hal : C.alignOf T es l.ty.ty = some al) (hTe : ∀ e, l.ty.ty = .enum e → T = Target.x86_64_linux)
+    (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (readKind T es l.ty)) m ρ' m₁) :
-    ∃ b off x, ρ' = fcT₁ es ρ n₂ tl x ∧ C.accessOf T es l.ty = some (Cfg.chunkOf tl, al) ∧
+    ∃ b off x, ρ' = fcT₁ ρ n₂ tl x ∧ C.accessOf T es l.ty = some (Cfg.chunkOf tl, al) ∧
       m.LoadV (Cfg.chunkOf tl) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
-    have hacc := accessOf_styT hty.sl hty.nbl hp hal
+    have hacc := accessOf_styT hty.sl hty.nbl hp hal hTe
     replace hl := loadAt_readKind hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂
@@ -486,8 +508,8 @@ theorem fcompTail_inv (hty : FCompTy L.target (L.enums A.unit) k o l ct tc fc tl
   obtain ⟨m₂, av, f', zv, m₃, zv', m₄, hc₁, hk, hfa, hc₂, hst, hwc⟩ := ht
   rw [hty.htc] at hc₁
   rw [hty.back] at hc₂
-  obtain ⟨rfl, hav⟩ := conv_lcv hcy hty.sl hty.sc hty.nbl hty.nbc (.inl rfl) hc₁
-  obtain ⟨rfl, hzv⟩ := conv_lcv hcz hty.sc hty.sl hty.nbc hty.nbl (.inr rfl) hc₂
+  obtain ⟨rfl, hav⟩ := conv_lcv hcy hty.slP hty.scP hty.nbl hty.nbc (.inl rfl) hc₁
+  obtain ⟨rfl, hzv⟩ := conv_lcv hcz hty.scP hty.slP hty.nbc hty.nbl (.inr rfl) hc₂
   rw [hty.kind] at hk; cases hk
   exact ⟨av, zv, zv', m₄, hav, hfa, hzv, hst, hwc⟩
 
@@ -532,11 +554,11 @@ theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     obtain ⟨rfl, rfl⟩ := hc
     right
     rw [hfo] at hfa
-    refine .fcompoundBack hty.slice hv hacc hl (lcv_conv hty.sl hty.sc hty.nbl hty.nbc
+    refine .fcompoundBack hty.slice hv hacc hl (lcv_conv hty.slP hty.scP hty.nbl hty.nbc
       (.inr ⟨hty.htc, f, rfl⟩) hav) hty.kind hfa ?_
     rintro ⟨m₃, z', hc₂⟩
     rw [hty.back] at hc₂
-    obtain ⟨-, hzv⟩ := conv_lcv hcz hty.sc hty.sl hty.nbc hty.nbl (.inr rfl) hc₂
+    obtain ⟨-, hzv⟩ := conv_lcv hcz hty.scP hty.slP hty.nbc hty.nbl (.inr rfl) hc₂
     exact hn ⟨_, _, fltConvR_of_lcv (v := z') hcz (by simpa only [Cfg.Temps.set, ite_true] using hzv)⟩
   | @s₄ av zv zv' hav hfa hzv =>
     simp only [fcompSets, List.tail, List.cons.injEq, Lc.Stmt.instr.injEq] at hc
@@ -582,8 +604,8 @@ theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄
       · obtain ⟨m₄', hs', hwc⟩ := ht
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, zv', ⟨by simp [Expr.eval, Cfg.Temps.set], lcv_tyOK hzv⟩, ?_⟩
-        have hc₁ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.sl hty.sc hty.nbl hty.nbc (.inr ⟨hty.htc, f, rfl⟩) hav
-        have hc₂ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.sc hty.sl hty.nbc hty.nbl (.inl hty.back) hzv
+        have hc₁ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.slP hty.scP hty.nbl hty.nbc (.inr ⟨hty.htc, f, rfl⟩) hav
+        have hc₂ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.scP hty.slP hty.nbc hty.nbl (.inl hty.back) hzv
         rw [fbinOf_op hty.op] at hfa
         exact C.Red.fcompound hv hacc hnc hl hc₁ hty.kind hfa hc₂ hst hwc
       · refine .inr ((combinedLoadUB ⟨L, A⟩).fcompound hw hpos hv hacc hty.slice hnc hl fun ht' => ?_)
