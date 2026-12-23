@@ -842,6 +842,14 @@ def elaborate_units(row, lean_cc):
     return docs, [(sha256_file(h), h) for h in sorted(systems)], shas
 
 
+# The recursion depth the elaboration of a unit's constant may reach
+# (`maxRecDepth`, default 512): `ast_document%`'s term has a `let` for each
+# distinct type of the unit (`Embed.freezeLit`), nested, and a unit of a
+# real program has thousands (nauty.c needs more than 32768). Fixed, so the
+# module is a function of the documents alone.
+UNIT_REC_DEPTH = 200000
+
+
 def units_module_text(row, docs, headers, shas):
     """The module of the row of several units `row`: one constant per unit,
     named after it, in link order, each the document `docs[k]` of the
@@ -852,7 +860,8 @@ def units_module_text(row, docs, headers, shas):
     {comment(unit_command(rec, k))}
 Source: {shas[k]}  {comment(spelled(base, path))}
 Document: {hashlib.sha256(docs[k].encode("utf-8")).hexdigest()}""" for k, (const, base, path) in enumerate(rec["units"]))
-    defs = "\n\n".join(f"""/-- The unit lean-cc compiles for `{comment(spelled(base, path))}` (see the
+    defs = "\n\n".join(f"""set_option maxRecDepth {UNIT_REC_DEPTH} in
+/-- The unit lean-cc compiles for `{comment(spelled(base, path))}` (see the
 module documentation). -/
 def {const} : LeanCFrontend.Ast.Program :=
   ast_document% {lean_string(docs[k])}""" for k, (const, base, path) in enumerate(rec["units"]))
