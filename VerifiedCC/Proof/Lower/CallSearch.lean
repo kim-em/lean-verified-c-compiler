@@ -204,7 +204,7 @@ end
 
 /-- **The call-node search.** -/
 theorem callSearch {fl : Bool} : CallSearchAt fl := by
-  intro ps us _ hS vo E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
+  intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
   obtain ⟨hg, _, _, ht, _⟩ := hinv.gr_exprT hm
@@ -284,7 +284,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
-theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) :

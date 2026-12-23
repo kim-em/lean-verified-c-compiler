@@ -42,7 +42,8 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-! ### Typing facts of runtime expressions -/
 
-/-- The right operand of a structure assignment (`Typed.aggAssignOk`):
+/-- The right operand of a structure assignment (`Typed.aggAssignOk`) or
+of the return of a result in memory (`Typed.retMem`):
 the lvalue conversion, of a structure or union type, of a designator
 with the typing facts of `Typed.lvalue`. It has no value of a slice
 type (`Typed.expr` does not hold of it); C reads it whole
@@ -53,7 +54,8 @@ def AggSrcT (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
 
 /-- A source expression with the typing facts of `Typed` (at the flag
 `fl`, the floats slice's with `true`), as a value, a designator, a
-callee or the right operand of a structure assignment (`AggSrcT`). -/
+callee or the aggregate operand of a structure assignment or of the
+return of a result in memory (`AggSrcT`). -/
 def SrcTAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr Y e fl false vo = true ∨ Typed.lvalue Y e fl false vo = true ∨ Typed.callee Y e = true ∨ AggSrcT Y fl vo e
 
@@ -135,8 +137,13 @@ theorem node'_kids {fl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y t
       rcases args with ⟨_ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩ <;> simp_all [Typed.node', Typed.bitBuiltinOk, C.builtinKids]
     rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩
     · simp
-    · simp only [Typed.node', Bool.and_eq_true] at h
-      intro x hx; simp at hx; subst hx; exact .inl h.1
+    · by_cases hva : b = .vaStart ∨ b = .vaEnd
+      · rcases hva with rfl | rfl <;>
+        · simp only [Typed.node', Bool.and_eq_true] at h
+          intro x hx; simp at hx; subst hx; exact .inl h.1.1
+      · rw [node'_bit (not_or.1 hva)] at h
+        simp only [Bool.and_eq_true] at h
+        intro x hx; simp at hx; subst hx; exact .inl h.1
     · simp [Typed.node'] at h
     · cases b
       case overflow =>

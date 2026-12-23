@@ -349,7 +349,7 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     Inv S D P (go s env k st).2 ∧ TailOK S D (go s env k st).2.next (go s env k st).1 ∧
       st.next ≤ (go s env k st).2.next
   | .skip, _, _, _, _, hi, hk, _, _, _, _, _ => ⟨hi, hk, Nat.le_refl _⟩
-  | .dynAlloc s n, _, _, k, _, hi, hk, _, _, _, _, hd =>
+  | .dynAlloc s n _, _, _, k, _, hi, hk, _, _, _, _, hd =>
     ⟨hi, TailOK.cons ⟨by simp [Cfg.Inst.slots], by simp [Cfg.Inst.allocSlots],
       by simpa [Cfg.Inst.dynSlots, Lc.Stmt.dynSlots] using hd⟩ hk, Nat.le_refl _⟩
   | .dynFree ss, _, _, k, _, hi, hk, _, _, _, _, hd =>

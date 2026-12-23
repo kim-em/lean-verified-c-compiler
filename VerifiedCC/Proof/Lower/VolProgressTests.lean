@@ -61,6 +61,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
   defn := ⟨dblFn.symbol, by simp [C.Linked.funDefIn, dblUnit, dblFn, dblAct]⟩
   inj _ _ _ h := by cases h
   resDest := rfl
+  outDest := rfl
   vaLive b hb := by simp [Progress.vaBlocks, dblAct] at hb
   vaLocal _ _ h := by cases h
 
@@ -68,7 +69,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
 the floats flag), proved. -/
 theorem vState_sInv {vo : Bool} : Progress.SInvAt true vo LD vState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
-    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, trivial,
+    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
 
 /-- And the jump facts. -/
@@ -85,7 +86,9 @@ theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD 
   · cases h
   · cases h
   · cases h
-  · exact h
+  · rcases h with h | h
+    · cases h
+    · exact h
 
 /-- `v` holding 7 reads 7, with the event of address 20, in this
 activation (`VolStep` asks only the target). -/
@@ -257,6 +260,7 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
     rename_i hc
     cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)
   case callPreUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case callPreCompUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case callUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case exprAggUB =>
     rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp only [vload, C.RExpr.op.injEq, reduceCtorEq] at h

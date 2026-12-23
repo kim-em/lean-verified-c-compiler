@@ -231,9 +231,24 @@ over a weak definition in a libc unit: `__init_tls`, `__libc_start_init`,
 (`-O1`, the DSOs with `-fPIC -shared`, the executables `-no-pie`) and
 run through the loader as a command (`ld-musl-x86_64.so.1 ./t.exe`,
 which bypasses the executable's `PT_INTERP`), all five pass, which is
-the reference run (MUSL.md's K13 for the static one). The ordinary
-interpreter launch was not measured: the reference path under `/lib` is
-not writable here. What each test needs:
+the reference run (MUSL.md's K13 for the static one). The reference
+path under `/lib` is not writable here, so the ordinary interpreter
+launch was first measured through the run guard, as a smoke run of the
+guard (MUSL-SH-3, `scripts/musl_run_guard.py`, 2026-12-22): an
+unprivileged user and mount namespace with an overlay that places the
+hash-checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. A `musl-gcc -pie
+-fPIE -Wl,-z,now` program (`PT_INTERP` `/lib/ld-musl-x86_64.so.1`,
+`DT_NEEDED` `libc.so` only), launched by its interpreter against the
+gcc-built `libc.so` of this build (`--libc=` that file, `--sha256=` and
+`--exe-sha256=` the two files' digests), printed its output and returned
+its status (3), with `evidence` true in its record; the host's `/lib`
+was unchanged. Neither image was checked: the smoke run says nothing of
+image acceptance, and this build's `libc.so` lacks the eager-binding tag
+the reader requires. The five tests have not been run that way: the
+guard refuses `functional/tls_align`, whose executable needs another
+library at startup (its `DT_NEEDED` list); the other four pass the
+guard's name check, but they load a DSO after the entry, which is
+outside Theorem 2D's application. What each test needs:
 
 | Test | Its executable | Its DSO |
 |---|---|---|
@@ -363,9 +378,9 @@ environment, and the loader's behaviour as trusted facts: the loader
 applies every relocation before `e_entry` and binds eagerly, and the
 only other bytes of the image it writes are its own metadata
 (`DT_DEBUG`, and on the PIE path its adjustments to the dynamic pointer
-tags), and so on. The reader fixes the interpreter to glibc's
-`/lib64/ld-linux-x86-64.so.2` (`Elf.interpreter`,
-`VerifiedCC/Target/Elf.lean:776`), and the premises are glibc 2.34's
+tags), and so on. In the glibc lane the reader fixes the interpreter to glibc's
+`/lib64/ld-linux-x86-64.so.2` (`Elf.Loader.glibc.interp`,
+`VerifiedCC/Target/Elf.lean`), and the premises are glibc 2.34's
 (`LD_PROFILE` and `LD_AUDIT` unset, glibc's version rules). A shared
 object's statement (the `.lib` profile, PIC PR 5; TRUST.md, *Shared
 objects*) starts after the loader has relocated the library and applied
@@ -722,7 +737,7 @@ specification*); "specification" is `VerifiedCCSpec`.
 
 * **I11. The interpreter.** `PT_INTERP` is the profile's installed
   loader path, which the profile passes to the linker (section 3),
-  instead of `Elf.interpreter`'s glibc path. The run harness launches
+  instead of the glibc lane's path (`Elf.Loader.glibc.interp`). The run harness launches
   the executable by its interpreter, not with the loader as a command,
   and verifies before each run that the file at the `PT_INTERP` path is
   the checked `libc.so` (by content hash). A run that uses the loader as
@@ -1445,7 +1460,15 @@ several PRs).
    the stage-wise writes.
 3. **MUSL-SH-3 (M, TRUSTED): musl's loader facts** (T-L1) and the
    interpreter path (I11) in `Elf.lean`, with the run harness's
-   content-hash and launch-mode checks. Goes to Kim.
+   content-hash and launch-mode checks. In three PRs: the facts, in
+   docs/TRUST.md, *musl's dynamic loader* (D1); then the reader's musl
+   interpreter path and its refusals under musl's loader (version tables
+   and counts, `R_X86_64_COPY`, a file without a lookup table, a name
+   musl's lookup finds otherwise than the reader's walk, and a name whose
+   first entry is undefined with a nonzero value; D2a); then the run
+   guard (D2b). The coordinator approves each, as it approves
+   TRUST.md content and trusted diffs that leave Correctness.lean's text
+   unchanged.
 4. **The GOT slice (L, milestone 6, #859)**: function addresses in PIC
    units, data imports and exports through the GOT, copy relocations'
    statement premise, mixed libraries. Not this design's; every later

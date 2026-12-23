@@ -100,8 +100,9 @@ inductive Instr where
   | copy (d s : Expr .ptr) (n : Nat) (pad : List Nat)
   /-- Expose the pointer fragments among the `n` bytes at `p`
   (`C.Mem.ExposeFrags`): no byte changes. The lowering of a structure
-  result returned in memory is to run it on the bytes it stored (Quake
-  Q5 PR C1b-ii; it does not emit it yet), as `C.Step.retOutMem` exposes
+  result returned in memory runs it on the bytes it stored (Quake Q5 PR
+  C1b-ii-b; only with `Lower.func`'s staging flag `sret` until the
+  proofs cover it), as `C.Step.retOutMem` exposes
   the stored bytes before the return; the machine does nothing for it. -/
   | exposeFrags (p : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/
@@ -177,19 +178,13 @@ def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false
 
-/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`), which the
-flat semantics and selection refuse until varargs-defs PR 1b-ii. -/
+/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`): since
+varargs-defs PR 1b-ii selection lowers each by its own fixed rule
+(`Rules.vaStartRule`, `vaEndRule`), and this tells them apart from the
+instructions tiled as ordinary ones. -/
 def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ => true
   | _ => false
-
-/-- The flat semantics does not run the instruction yet (`FAct.instr`
-gives it no action, so `FStep.instrWrong` steps it to `.wrong`), the
-bridge's premise excludes it (`Bridge.StaticInst`, `Bridge.OpsStatic`)
-and selection refuses it (`Select.scaleOkB`),
-interim: an atomic operation (until docs/design/ATOMICS.md's PRs A2
-and A4) or a varargs builtin (until varargs-defs PR 1b-ii). -/
-def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVa
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
 `ptrDiffDyn`), which selection refuses until milestone 9's PR 5

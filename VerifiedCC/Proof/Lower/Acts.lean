@@ -36,7 +36,7 @@ def _root_.VerifiedCC.C.Frame.act : Frame → Act
 def ActsOK (L : Linked) : State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => ActIn L a ∧ ∀ f ∈ stk, ActIn L f.act
   | .wait stk _ => ∀ f ∈ stk, ActIn L f.act
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => ActsOK L s
 
 variable {L : Linked}
@@ -95,6 +95,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
+    | placeRefused | placeMemRefused => trivial
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
@@ -108,7 +109,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | external =>
+    | external | externalMem =>
       intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -121,7 +122,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | atomicVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | initZeroVol | initVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callIn _ ht _ _ _ _ hb | callInVol _ ht _ _ _ _ hb =>
+  | callIn _ ht _ _ _ _ _ hb | callInVol _ ht _ _ _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨(actIn_start hdef).bindParams hb, frames_recordEv hs _⟩
   | @envStep f₀ args hist rt e c k a stk m ops m₁ =>

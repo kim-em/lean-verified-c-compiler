@@ -166,9 +166,10 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
     have hm₁ : MemOKAt fl vo L m₁ (Cont.endBlock bs k).scopes stk := hm.enter af.minv af.keep af.nodup af.fresh af.live
     have hact₁ : ActOK L a₁ m₁ := ⟨by rw [af.body, af.unit]; exact hact.sizes, af.boundOK hact.bound,
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
-      af.resDest.trans hact.resDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩
+      (by rw [af.resDest, af.unit, af.fn]; exact hact.resDest), af.outDest.trans hact.outDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩
     have hk₁ : GoodKAt fl vo P a₁ (xs ++ B) (.endBlock bs k) :=
-      ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn af.va fun x hx => af.other x fun h => hp.1.2 x h hx)⟩
+      ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn af.va (fun x hx => af.other x fun h => hp.1.2 x h hx)
+        (fun b hb => slot_af af hm.1 hm.2.1 b (List.mem_append_left _ hb)))⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁
     exact ⟨hm', hact', hu.trans af.unit, hb.trans af.body, hf.trans af.fn, rest⟩
 

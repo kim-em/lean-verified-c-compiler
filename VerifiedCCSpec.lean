@@ -9,6 +9,7 @@ import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Ptr
+import VerifiedCCSpec.C.PtrSub
 import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
@@ -49,6 +50,7 @@ import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCCSpec.Frontend.Typed

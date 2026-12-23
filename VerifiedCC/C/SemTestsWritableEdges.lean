@@ -96,10 +96,11 @@ theorem o2_size_int : O2.size intTy.ty = some 4 := by decide +kernel
 theorem o2_size_i : O2.size iTy.ty = some 4 := by decide +kernel
 
 /-- The subobjects of `struct O`: itself, its members, and their `x`. -/
-theorem sub_o2 {n p o t q} (h : Sub O2 n p o t q) :
+theorem sub_o2 {n p o t q} (h : Sub .empty O2 n p o t q) :
     (o = 0 ∧ t = O2.type ∧ q = {}) ∨ (o = 0 ∧ t = iTy ∧ q = {}) ∨ (o = 4 ∧ t = ciTy ∧ q.const = true) ∨
       (o = 0 ∧ t = intTy ∧ q.const = false) ∨ (o = 4 ∧ t = intTy ∧ q.const = true) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl ⟨rfl, rfl, rfl⟩
   | member _ hd hm _ ih =>
     have hmm := mem_of_idx hm
@@ -114,27 +115,27 @@ theorem sub_o2 {n p o t q} (h : Sub O2 n p o t q) :
       exact .inr (.inr (.inr (.inr ⟨rfl, rfl, by simp [Quals.union, hq]⟩)))
     · cases ht
     · cases ht
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ <;> cases ht
 
 /-- The leaf of `m.x` at byte `j < 4`. -/
 theorem o2_leaf_mx {n j k : Nat} (hj : j < 4) (hk : k < 8) :
-    Leaf O2 n j k [.member 1 0, .member 0 0] 0 intTy ({ } : Quals) := by
-  have h1 : Sub O2 n [.member 1 0] 0 iTy {} :=
+    Leaf .empty O2 n j k [.member 1 0, .member 0 0] 0 intTy ({ } : Quals) := by
+  have h1 : Sub .empty O2 n [.member 1 0] 0 iTy {} :=
     Sub.member (p := []) (o := 0) (c := 1) (qc := {}) (w := none) (q := {}) (d := oComp) (i := 0) (mb := oM)
       Sub.self rfl rfl rfl
-  have h2 : Sub O2 n [.member 1 0, .member 0 0] 0 intTy {} :=
+  have h2 : Sub .empty O2 n [.member 1 0, .member 0 0] 0 intTy {} :=
     Sub.member (p := [.member 1 0]) (o := 0) (c := 0) (qc := {}) (w := none) (q := {}) (d := iComp) (i := 0)
       (mb := iX) h1 rfl rfl rfl
   exact Leaf.scalar h2 (by intro c h; cases h) (by intro e l h; cases h) o2_size_int (Nat.zero_le _) hj hk
 
-theorem o2_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt O2 n j k := fun ⟨_, h⟩ =>
+theorem o2_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt .empty O2 n j k := fun ⟨_, h⟩ =>
   absurd (h _ _ _ _ (o2_leaf_mx hj hk)) (by decide)
 
 /-- **Every bit of `c`'s bytes is `const`**: every leaf there is `c.x`,
 or padding of no structure (`struct I` and `struct O` have none). -/
-theorem o2_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt O2 n j k := by
-  have h1 : Sub O2 n [.member 1 1] 4 ciTy { const := true } :=
+theorem o2_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt .empty O2 n j k := by
+  have h1 : Sub .empty O2 n [.member 1 1] 4 ciTy { const := true } :=
     Sub.member (p := []) (o := 0) (c := 1) (qc := {}) (w := none) (q := {}) (d := oComp) (i := 1) (mb := oC)
       Sub.self rfl rfl rfl
   have h2 := Sub.member (p := [.member 1 1]) (c := 0) (d := iComp) (i := 0) (mb := iX) h1 rfl rfl rfl

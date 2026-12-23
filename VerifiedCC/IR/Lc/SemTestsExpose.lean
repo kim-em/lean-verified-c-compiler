@@ -109,8 +109,9 @@ def midAt (o : Compile.OptLevel) : Cfg.Unit :=
   | some [.alloc [0], .op (.exposeFrags (.slot 0) 8), .free [0]] => true
   | _ => false
 
-/-- Selection gives the exposure no code and uses no scratch index. -/
-theorem sel_expose (opt : List Backend.X64.Rules.Rule) (k : Nat) :
-    Backend.X64.Select.selInstr opt (.exposeFrags (.slot 0) 8) k = ([], k) := rfl
+/-- Selection gives the exposure no code and uses no scratch index, in any
+function (`va`: its variadic offsets, if any). -/
+theorem sel_expose (opt : List Backend.X64.Rules.Rule) (va : Backend.X64.Select.VaOffs) (k : Nat) :
+    Backend.X64.Select.selInstr opt va (.exposeFrags (.slot 0) 8) k = ([], k) := rfl
 
 end VerifiedCC.IR.Lc.SemTestsExpose

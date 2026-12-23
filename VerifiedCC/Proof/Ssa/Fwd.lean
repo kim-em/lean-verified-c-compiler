@@ -83,15 +83,23 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       exact hno ⟨σ, m', bs, allocSlots_congr (func_slotDecl _) ha⟩
     | free =>
       rw [h.cbody]; exact ⟨_, .free⟩
-    | dynAlloc h1 h2 h3 =>
+    | dynAlloc h1 h2 h3 h4 h5 =>
       rw [h.cbody]
-      exact ⟨_, .dynAlloc (by rw [h.eval_inst (fun y hy => hy)]; exact h1) (by rw [h.same.fn]; exact h2) h3⟩
+      exact ⟨_, .dynAlloc (by rw [h.eval_inst (fun y hy => List.mem_append_left _ hy)]; exact h1)
+        (by rw [h.same.fn]; exact h2)
+        (by rw [evalDims_map (fun e he => h.eval_inst (fun y hy => List.mem_append_right _
+              (List.mem_flatMap.2 ⟨e, he, hy⟩)))]; exact h3)
+        (by rw [h.same.tables]; exact h4) (by rw [h.same.tables, h.same.unit]; exact h5)⟩
     | dynAllocUB h1 h2 =>
       rw [h.cbody]
       refine ⟨_, .dynAllocUB (by rw [h.same.fn]; exact h1) ?_⟩
-      rintro ⟨sz, he, hpl⟩
-      rw [h.eval_inst (fun y hy => hy)] at he
-      exact h2 ⟨sz, he, hpl⟩
+      rintro ⟨sz, ds, t, he, hd, ht, hpl⟩
+      rw [h.eval_inst (fun y hy => List.mem_append_left _ hy)] at he
+      rw [evalDims_map (fun e he => h.eval_inst (fun y hy => List.mem_append_right _
+        (List.mem_flatMap.2 ⟨e, he, hy⟩)))] at hd
+      rw [h.same.tables] at ht hpl
+      rw [h.same.unit] at hpl
+      exact h2 ⟨sz, ds, t, he, hd, ht, hpl⟩
     | alloca h1 h2 =>
       rw [h.cbody]
       exact ⟨_, .alloca (by rw [h.eval_inst (fun y hy => hy)]; exact h1) h2⟩
@@ -142,18 +150,25 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | internal _ => exact ⟨_, .retIndetUB hv hind⟩
-    | retOut hni hv hab hex hsn =>
+    | retOut hni hv hab hex hrs hsn =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       rw [← h.retFrees_eq] at hex
-      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hsn⟩
+      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hrs hsn⟩
+    | retOutRefused hni hv hab hex hno =>
+      have e := h.cbody; simp only [rwBody] at e; subst e
+      rw [h.cterm]
+      rw [← h.retVal_eq] at hv
+      rw [← h.retFrees_eq] at hex hno
+      exact ⟨_, .retOutRefused ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex
+        (by rw [h.same.fn]; exact hno)⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       exact ⟨_, .retOutUB ((notInternal_rel hstk).mpr hni) hv
-        (fun ⟨m₁, x, hab⟩ => hno ⟨m₁, x, by rw [h.same.fn] at hab; exact hab⟩)⟩
+        (fun ⟨f, m₁, x, hab⟩ => hno ⟨f, m₁, x, by rw [h.same.fn] at hab; exact hab⟩)⟩
     | retUB hv =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
@@ -196,5 +211,6 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
   | envWrong => cases hs
   | halted => cases hs
   | trapped => cases hs
+  | refused => cases hs
 
 end VerifiedCC.Proof.Ssa

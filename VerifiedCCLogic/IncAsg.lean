@@ -657,7 +657,7 @@ theorem IAS.OK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
     M' = M ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
   subst hkI
-  obtain ⟨b', off', blk, he, -, -, -, -, -, -, hq⟩ := addPtr_some hS.add
+  obtain ⟨b', off', _, blk, he, -, -, -, -, -, -, hq⟩ := addPtr_some hS.add
   cases he
   cases hred
   case ptrAdd =>

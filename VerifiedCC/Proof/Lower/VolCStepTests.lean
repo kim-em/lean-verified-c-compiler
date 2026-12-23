@@ -32,14 +32,13 @@ memory where the object holds 7 (`mem 8 seven vI2`):
   `exprCode_volStep`: the linked fixture that does is assigned to #1387,
   which does not have it yet.
 
-The pipeline refuses the unit until c-2c sets `vol := true` in
-`Typed.check` and admits volatile globals; the flip's test of the whole
-simulation reuses this source unit and test pattern, not these exact
-states: here the read is at offset 4 of a synthetic eight-byte block 0,
-which no invariant here relates to the linked object of `v`, and the
-memory has no block for `f`. The lowering's invariant (`InvAt`, its
-globals' facts, `InvAt.globalTys`) needs a block for each linked symbol
-at its startup type, so that test builds properly linked states.
+The pipeline refused the unit until c-2c set `vol := true` in
+`Typed.check` and admitted volatile globals. These states are synthetic:
+the read is at offset 4 of an eight-byte block 0, which no invariant here
+relates to the linked object of `v`, and the memory has no block for `f`.
+The test of the whole simulation over a properly linked unit is
+`SettingVolTests` (`rUnit_refines`), where the lowering's invariant puts
+the read of `v` in `v`'s block (`rRead_block`).
 
 Owner: the volatile lane (c-2a-iii-2c).
 -/
@@ -110,13 +109,14 @@ theorem pAct_ok : Progress.ActOK LP pAct (mem 8 seven vI2) where
   defn := ⟨pFn.symbol, by simp [C.Linked.funDefIn, pUnit, pFn, pAct]⟩
   inj _ _ _ h := by cases h
   resDest := rfl
+  outDest := rfl
   vaLive b hb := by simp [Progress.vaBlocks, pAct] at hb
   vaLocal _ _ h := by cases h
 
 /-- **The progress invariant at `vol := true`**, proved. -/
 theorem pState_sInv {vo : Bool} : Progress.SInvAt true vo LP pState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
-    pAct_ok, pUnit, [], rfl, .inl pLoad_gr, rfl, .inl rfl, trivial,
+    pAct_ok, pUnit, [], rfl, .inl pLoad_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
 
 /-- **The typing invariant at `vol := true`**: the read is typed there

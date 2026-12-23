@@ -18,7 +18,7 @@ its code (`Backend/X64/Rules/Code.lean`); their proofs are in
 `baselineFor s` is the rule of signature `s`, by exhaustive matching on
 `s`, and `baseline` lists them in the order of `Sigs.table`. The fixed
 rules (`fixedFor`, `fixed`) lower calls, the lifetime instructions, the
-terminators and the volatile accesses.
+terminators, the volatile accesses and the varargs builtins.
 
 Owner: lane D.
 -/
@@ -524,8 +524,40 @@ def vstoreRule (t : Sty) : FixedRule (.vstore t) where
     let (iv, o, k₂) := T t v k₁
     (ia ++ iv ++ [.vstore (Mx.width t) a o], k₂)
 
-/-- The refusal of milestone 9's dynamic forms, the atomic operations and
-the varargs builtins (`FSig.dyn`): no code.
+/-- The code of `va_start` (psABI §3.5.7) for the `va_list` object at
+`a`, in a variadic function with offsets `gp` and `fp` and `o` bytes of
+named parameters on the stack (`Cfg.Func.va`), with scratch registers
+`k` and `k + 1`: `gp_offset` and `fp_offset` as 32-bit immediates at
+`a` and `a + 4`, then `overflow_arg_area`, the incoming argument area
+`o` bytes up, at `a + 8`, and `reg_save_area` at `a + 16`, each address
+formed by a `lea` first. These are the bytes of `Cfg.fvaListBytes`, in
+order (`Select.vaStart_flat`). -/
+def vaStartCode (a : Mx.Addr) (gp fp o k : Nat) : List Mx.Instr :=
+  [.store .b32 a (.imm (BitVec.ofNat 64 gp)),
+   .store .b32 { a with disp := a.disp + 4 } (.imm (BitVec.ofNat 64 fp)),
+   .lea (tmpReg k) { base := .inArgs, disp := o },
+   .store .b64 { a with disp := a.disp + 8 } (.reg (tmpReg k)),
+   .lea (tmpReg (k + 1)) { base := .regSave },
+   .store .b64 { a with disp := a.disp + 16 } (.reg (tmpReg (k + 1)))]
+
+/-- `va_start` (varargs-defs PR 1b-ii), given the function's variadic
+offsets: its pointer as an address (`selAddr`, as `store`'s `?a` hole is
+tiled), then `vaStartCode`. In a function that is not variadic (no
+offsets) the flat `va_start` is undefined, and it has no code. -/
+def vaStartRule : FixedRule .vaStart where
+  name := "vaStart"
+  lower := fun T (p, va) k =>
+    match va with
+    | some (gp, fp, o) =>
+      let (ia, a, k₁) := selAddr T p k
+      (ia ++ vaStartCode a gp fp o k₁, k₁ + 2)
+    | none => ([], k)
+
+/-- `va_end` has no code: the flat `va_end` changes nothing. -/
+def vaEndRule : FixedRule .vaEnd := { name := "vaEnd", lower := fun _ _ k => ([], k) }
+
+/-- The refusal of milestone 9's dynamic forms and the atomic operations
+(`FSig.dyn`): no code.
 `ShapeExtra` refuses every unit with one (`Select.instExtra`), so no
 checked unit reaches it. -/
 def dynRule : FixedRule .dyn := { name := "dyn (refused)", lower := fun _ _ k => ([], k) }
@@ -547,6 +579,8 @@ def fixedFor : (s : FSig) → FixedRule s
   | .trap => trapRule
   | .vload t => vloadRule t
   | .vstore t => vstoreRule t
+  | .vaStart => vaStartRule
+  | .vaEnd => vaEndRule
   | .dyn => dynRule
   | .expose => exposeRule
 

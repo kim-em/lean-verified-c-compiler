@@ -180,7 +180,7 @@ def freesIn (order : List SlotId) (slots : List SlotDecl := []) : Cfg.Unit :=
   let f : Cfg.Func :=
     { name := { name := "t" }, sig := { params := [], ret := none }, slots,
       dyns := [{ id := 1 }, { id := 2 }], params := [], entry := 0,
-      blocks := [(0, ⟨[], [.dynAlloc 1 n, .dynAlloc 2 n] ++ order.map (fun s => .free [s]), .ret none []⟩)] }
+      blocks := [(0, ⟨[], [.dynAlloc 1 n [n], .dynAlloc 2 n [n]] ++ order.map (fun s => .free [s]), .ret none []⟩)] }
   { target := "", globals := [], decls := [], funcs := [f] }
 
 #guard progExtra (freesIn [1]) && dynOkError (checkLinearised acceptAll (freesIn [1]))
@@ -269,7 +269,7 @@ def badFrees : Opt.Pass where
   prep g := { unit := g }
   run _ f :=
     let ds : List DynDecl := [{ id := 1 }, { id := 2 }]
-    let b : Cfg.Block := ⟨[], [.dynAlloc 1 (.const 8), .dynAlloc 2 (.const 8), .free [1]], .ret none []⟩
+    let b : Cfg.Block := ⟨[], [.dynAlloc 1 (.const 8) [.const 8], .dynAlloc 2 (.const 8) [.const 8], .free [1]], .ret none []⟩
     let f' : Cfg.Func := { f with dyns := ds, blocks := [(f.entry, b)] }
     if h : f.dyns.length = 2 then .noChange else .changed f' (fun e => h (by rw [← e]; rfl))
   needsSsa := false

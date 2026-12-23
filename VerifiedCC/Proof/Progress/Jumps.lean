@@ -69,7 +69,7 @@ def JInv : State → Prop
   | .stmt s k _ stk _ => Typed.jumps k.inBrk k.inLoop s = true ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .expr _ c k _ stk _ => JC k.inBrk k.inLoop c ∧ JK k ∧ ∀ f ∈ stk, JF f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, JF f
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => JInv s
 
 theorem jumps_null {brk lp : Bool} : Typed.jumps brk lp .null = true := by simp [Typed.jumps]
@@ -369,7 +369,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
     exact ⟨ht, hk', hj.2.2⟩
   | switchEnterUB | switchUB => trivial
   | exprStep => exact hj
-  | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB => trivial
+  | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | vol => exact ⟨hj.1, hj.2.1, JF.recordEv hj.2.2 _⟩
   | volUB => trivial
   | volRMW _ hp hv =>
@@ -385,6 +385,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | atomicUB | atomicVolUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
+    | placeRefused | placeMemRefused => trivial
     -- vol := false: generalised by c-2a-iii-2d
     | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
     -- vol := false: generalised by c-2a-iii-2d
@@ -399,7 +400,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
-    | external =>
+    | external | externalMem =>
       intro f hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact ⟨hj.1, hj.2.1⟩
@@ -439,7 +440,8 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | retIndetUB => trivial
   | retOut | retOutMem | retOutMemMissing => exact JF.recordEv hj _
   | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
-  | retOutUB | retOutShareUB | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
+  | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused | retOutMemShareUB
+    | retOutMemMissingShareUB | retOutMemGone => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS | asmS0 => simp [SInvGR, SInvAt, GoodSAt, Typed.stmt] at hs
   | asmNext | asmEnter => simp [SInvGR, GoodCAt] at hs
@@ -453,7 +455,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, JF.recordEv hj _⟩
   -- vol := false: generalised by c-2a-iii-2d
-  | callInVol _ ht _ _ _ hv =>
+  | callInVol _ ht _ _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
   | callInUB => trivial
@@ -499,13 +501,19 @@ theorem JInv.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : 
     (hs : SInvAt fl vo L s) (hj : JInv s) : JInv s' := by
   cases s with
   | expr e c k a stk m =>
-    obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc | ⟨hc, -, hr⟩, hk⟩ := hs
     · exact JInv.step_gr hU h ⟨hm, hact, P, B, hP, he, hh, hn, hc, hk⟩ hj
+    · subst hc
+      rcases retMem_step hr h with rfl | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+      · trivial
+      · exact hj
+      · exact hj.2.2
     · rcases sePre_step hpre hv h with rfl | ⟨-, e₂, rfl, -⟩ | ⟨-, e', rfl, -⟩
       · trivial
       · exact hj
       · obtain ⟨-, hok⟩ := hg.view hv
         exact ⟨jumps_null, ⟨jumpsList_mem (seStmtListOk_jumps hok), trivial, hj.2.1⟩, hj.2.2⟩
+    · cases hc
   | _ => exact JInv.step_gr (vo := vo) hU h hs hj
 
 /-- Every state reachable from one satisfying both invariants satisfies

@@ -195,7 +195,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 subobject, and the target's store and any address calculation, still
 to run, follow
 (`StRAt.zero`); or the initialisation is undefined. -/
-theorem done_init {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
@@ -213,7 +213,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl ps us) {i S K a' stk' m' e k a 
   -- has no volatile part (`AutoNoVol`), at every flag `vol`.
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    exact hc.init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl

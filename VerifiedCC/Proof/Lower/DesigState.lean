@@ -114,13 +114,59 @@ with `void` (`Step.stmtExprVoid`), and `StateDesig` need not track it
 (c-2a-ii settled item 23). Admitting statement expressions with a value
 breaks this lemma, and with it `stateDesig_step`. -/
 theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt fl vo L (.expr e .stmtVal k a stk m) := by
-  simp [Progress.SInvAt, Progress.GoodCAt]
+  simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt]
+
+/-! ### `DesigOK` reads an activation's locals and unit only
+
+So it holds in an activation with the same ones, such as the caller's
+with its pending result temporary set or cleared (`Act.outDest`,
+`CallStep.externalMem`, `Step.extRet`). -/
+
+theorem varBlock_congr {a a' : C.Act} (hl : a'.locals = a.locals) (hu : a'.unit = a.unit) :
+    varBlock L a' = varBlock L a := by
+  funext r; rcases r with x | ⟨s, _ | _⟩ <;> simp [varBlock, hl, hu]
+
+theorem rootAt_congr {a a' : C.Act} (h : varBlock L a' = varBlock L a) {lv : Bool} :
+    ∀ {b : Option C.BlockId} (r : C.RExpr), RootAt L a' lv b r ↔ RootAt L a lv b r
+  | _, .pend _ e => by simp only [RootAt]; exact rootAt_congr h e
+  | _, .src e => by simp only [RootAt, RootOf, h]
+  | _, .loc p _ => by rcases p with ⟨_, _⟩ | _ | _ <;> simp [RootAt]
+  | _, .val v _ => by rcases v with _ | _ | ⟨⟨_, _⟩ | _ | _⟩ | _ | _ | _ | _ | _ | _ | _ <;> simp [RootAt]
+  | _, .op .. => by simp only [RootAt, RootOf, h]
+  | _, .seqd _ _ _ rest => by simp only [RootAt, RootOf, h, rootAt_congr h rest]
+  | _, .hole _ => by simp [RootAt]
+
+mutual
+theorem desigOK_congr {a a' : C.Act} (h : varBlock L a' = varBlock L a) :
+    ∀ (r : C.RExpr), DesigOK L a' r ↔ DesigOK L a r
+  | .op n ty kids => by
+    simp only [DesigOK]
+    exact and_congr (by simp only [KidOK, RootOf, h, rootAt_congr h]) (desigOKs_congr h kids)
+  | .seqd _ _ _ rest => by simp only [DesigOK]; exact desigOK_congr h rest
+  | .pend _ e => by simp only [DesigOK]; exact desigOK_congr h e
+  | .src _ | .val .. | .loc .. | .hole _ => by simp [DesigOK]
+theorem desigOKs_congr {a a' : C.Act} (h : varBlock L a' = varBlock L a) :
+    ∀ (ks : List C.RExpr), DesigOK.DesigOKs L a' ks ↔ DesigOK.DesigOKs L a ks
+  | [] => by simp [DesigOK.DesigOKs]
+  | k :: ks => by simp only [DesigOK.DesigOKs]; exact and_congr (desigOK_congr h k) (desigOKs_congr h ks)
+end
+
+theorem DesigOK.withOutDest {r : C.RExpr} (x : Option C.Ptr) (h : DesigOK L a r) :
+    DesigOK L { a with outDest := x } r :=
+  (desigOK_congr (a := a) (a' := { a with outDest := x }) (varBlock_congr rfl rfl) r).2 h
 
 /-- A call suspends its caller with a hole at the call's position, which
 has no root. -/
 theorem desig_call {E log e c k stk m l s} (h : CallStep L E log e c k a stk m l s) (hd : DesigOK L a e)
     (hf : ∀ f ∈ stk, FrameDesig L f) : StateDesig L s := by
-  cases h <;>
+  cases h with
+  | placeRefused | placeMemRefused => simp [StateDesig]
+  | externalMem hp =>
+    simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp]
+    refine ⟨DesigOK.withOutDest _
+      (desig_plug hp (desig_unrooted (fun _ _ => not_rootAt_call) ?_) hd).1, hf⟩
+    trivial
+  | _ =>
     (simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp]
      refine ⟨(desig_plug ‹Plug _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_call) ?_) hd).1, hf⟩
      trivial)
@@ -155,9 +201,14 @@ theorem stateDesig_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s'
     simp only [StateDesig] at hs ⊢
     exact ⟨(desig_plug (Plug2.plug ‹Plug2 _ _ _ _ _ _›) (desig_volRMW ‹VolRMW _ _ _ _ _ _ _›) hs.1).1,
       frameDesig_foldl hs.2 _⟩
-  case retInternal | extRet =>
+  case retInternal =>
     simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢
     refine ⟨(desig_plugRet ‹PlugRet _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_hole) ?_) hs.1).1, hs.2⟩
+    trivial
+  case extRet =>
+    simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢
+    refine ⟨DesigOK.withOutDest _
+      (desig_plugRet ‹PlugRet _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_hole) ?_) hs.1).1, hs.2⟩
     trivial
   case stmtExprVal | stmtExprLoc => exact absurd hinv stmtVal_excluded
   case stmtExprVoid =>

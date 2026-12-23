@@ -592,6 +592,58 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
     (.reveal (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl)) vol_bool_no_step
 
+/-! #### A `_Bool` byte other than 0 and 1
+
+A `volatile _Bool` object (block 0, revealed at 16) whose byte is 2, a
+non-value representation of `_Bool` on the model's target (the AMD64
+psABI's one-byte `_Bool` holds only 0 and 1; C17 6.2.5p2 requires 0 and
+1 to be representable, and 6.2.6.1p5 makes the read undefined once the
+representation is a non-value one): its volatile read has no step
+(`Mem.Decode.bool` asks a byte of at most 1), so the read is undefined
+(`Step.volUB`), never a defined value. This is the semantics' rule; the
+intake refuses volatile `_Bool` objects (`Slice.volObjTy`, #1387 round
+3), so no accepted program has one. -/
+
+/-- Block 0 of `bmem`, holding the byte 2. -/
+def b2Blk : Block := { bBlk0 with contents := fun _ => .int 2 }
+
+/-- The memory of block 0 alone, `b2Blk`. -/
+def b2mem : Mem := { bmem with blocks := fun b => if b = 0 then some b2Blk else none, next := 1 }
+
+/-- **The byte 2 has no volatile read.** -/
+theorem vol_bool_byte2_no_step : ¬ ∃ ev r' m', VolStep L vbload b2mem ev r' m' := by
+  rintro ⟨ev, r', m', h⟩
+  cases h with
+  | load _ hacc hl =>
+    cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
+    cases hl with
+    | mk hr hb hd =>
+      cases hr
+      simp only [b2mem] at hb
+      simp at hb; subst hb
+      change Mem.Decode b2mem .bool [.int 2] _ _ at hd
+      generalize hk : Chunk.bool = c at hd
+      cases hd with
+      | bool he hi hv =>
+        cases he with
+        | other _ he' =>
+          cases he'
+          simp [Mem.intBytes, Mem.intByte] at hi
+          subst hi; exact absurd hv (by decide)
+      | flt | cplx => cases hk
+      | indet _ _ he hi =>
+        cases he with
+        | other _ he' => cases he'; simp [Mem.intBytes, Mem.intByte] at hi
+      | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
+
+/-- **So the read is undefined** (`Step.volUB`, with nothing revealed). -/
+theorem vol_bool_byte2_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr vbload .discard k a [] b2mem) none .wrong :=
+  .volUB (r' := .hole []) (e' := .hole []) .here
+    (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
+    (.reveal .refl) vol_bool_byte2_no_step
+
 /-! ### Stores -/
 
 /-- **A volatile store is an event with the stored value,** and stores it:
@@ -1262,7 +1314,7 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl ?_) rfl hb
+  refine ⟨a₁, m₁, .callIn (rs := []) (by exact trivial) ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl ?_) .none rfl hb
     (Mem.not_envMeets_zero _ _), hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
@@ -1293,7 +1345,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
         cases h₂
         cases h₁
         obtain ⟨a₁, m₁, hb', -⟩ := knr_float_bind_linked
-        exact hno ⟨a₁, m₁, [1], hb'⟩
+        exact hno ⟨_, _, a₁, m₁, [1], .none, hb'⟩
     · simp [mK, h0] at hb
 
 /-- `g` is the only function the environment may call at 64. -/
