@@ -490,3 +490,315 @@ theorem intBytes_fixA {S : List BlockId} {m : Mem} {bs : List AByte}
     rw [hx, this]
 
 end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-! ### What a read keeps -/
+
+/-- What the reads of `va_arg` keep of a memory (`Grow`, and
+`Mem.bumpAmb`, which `Grow` does not allow). -/
+structure RdExt (m m' : Mem) : Prop where
+  norm : ∀ p, m'.norm p = m.norm p
+  aliveB : ∀ b, m'.aliveB b = m.aliveB b
+  none_iff : ∀ b, m'.blocks b = none ↔ m.blocks b = none
+  addr : ∀ b, Addressed m b → Addressed m' b
+  ext : ∀ ta : TA, MemExt ta ta m m'
+  keeps : Keeps m m'
+
+namespace RdExt
+
+theorem refl (m : Mem) : RdExt m m :=
+  ⟨fun _ => rfl, fun _ => rfl, fun _ => Iff.rfl, fun _ h => h, fun _ => MemExt.ofBlocks rfl, Keeps.refl m⟩
+
+theorem trans {m m' m'' : Mem} (h₁ : RdExt m m') (h₂ : RdExt m' m'') : RdExt m m'' :=
+  ⟨fun p => (h₂.norm p).trans (h₁.norm p), fun b => (h₂.aliveB b).trans (h₁.aliveB b),
+    fun b => (h₂.none_iff b).trans (h₁.none_iff b), fun b h => h₂.addr b (h₁.addr b h),
+    fun ta => (h₁.ext ta).trans (h₂.ext ta), h₁.keeps.trans h₂.keeps⟩
+
+theorem ofGrow {m m' : Mem} (h : Grow m m') : RdExt m m' :=
+  ⟨h.norm, h.aliveB, h.none_iff, fun _ hb => h.addressed hb, h.memExt, Keeps.ofGrow h⟩
+
+theorem bumpAmb (m : Mem) : RdExt m m.bumpAmb :=
+  ⟨fun _ => rfl, fun _ => rfl, fun _ => Iff.rfl, fun _ h => h, fun _ => MemExt.ofBlocks rfl, Keeps.ofBlocks rfl⟩
+
+theorem blkList {m m' : Mem} (h : RdExt m m') (p : Ptr) : Bridge.blkList m' p = Bridge.blkList m p := by
+  unfold Bridge.blkList; rw [h.norm]
+  split <;> simp [h.aliveB]
+
+theorem fragBlocks {m m' : Mem} (h : RdExt m m') (bs : List AByte) :
+    Bridge.fragBlocks m' bs = Bridge.fragBlocks m bs := by
+  unfold Bridge.fragBlocks; congr 1; funext x; cases x <;> simp [h.blkList]
+
+end RdExt
+
+/-! ### Candidates and integer-to-pointer conversion at `fixA` -/
+
+theorem cand_fixA {S : List BlockId} {m : Mem} (hI : MemInv ta m f) {v : Nat} {b : BlockId} {blk : Block} {a : Nat} :
+    Mem.Cand (fixA ta S m) v b blk a ↔ Mem.Cand m v b blk a := by
+  constructor
+  · rintro ⟨hb, hal, ho, he, ha, h1, h2⟩
+    obtain ⟨blk₀, hb₀, rfl⟩ := fixA_blocks_some hb
+    have hex : blk₀.exposed = true := by
+      obtain ⟨a', e⟩ := fixBlk_eq (ta := ta) S b blk₀; rw [e] at he; exact he
+    have hfx := fixBlk_of_addr (ta := ta) (S := S) (b := b) (hI.exposed b blk₀ hb₀ hex)
+    rw [hfx] at hal ho ha h2
+    rw [hfx]
+    exact ⟨hb₀, hal, ho, hex, ha, h1, h2⟩
+  · rintro ⟨hb, hal, ho, he, ha, h1, h2⟩
+    refine ⟨?_, hal, ho, he, ha, h1, h2⟩
+    simp [hb, fixBlk_of_addr (hI.exposed b blk hb he)]
+
+theorem intToPtr_fixA {S : List BlockId} {m : Mem} (hI : MemInv ta m f) {v : BitVec 64} {p : Ptr} :
+    Mem.IntToPtr (fixA ta S m) v p ↔ Mem.IntToPtr m v p := by
+  constructor
+  · intro h
+    cases h with
+    | none hn => exact .none fun b blk a hc => hn b blk a ((cand_fixA hI).2 hc)
+    | one hc hu => exact .one ((cand_fixA hI).1 hc) fun b' blk' a' hc' => hu b' blk' a' ((cand_fixA hI).2 hc')
+    | two hne h₁ h₂ e₁ e₂ => exact .two hne ((cand_fixA hI).1 h₁) ((cand_fixA hI).1 h₂) e₁ e₂
+  · intro h
+    cases h with
+    | none hn => exact .none fun b blk a hc => hn b blk a ((cand_fixA hI).1 hc)
+    | one hc hu => exact .one ((cand_fixA hI).2 hc) fun b' blk' a' hc' => hu b' blk' a' ((cand_fixA hI).1 hc')
+    | two hne h₁ h₂ e₁ e₂ => exact .two (m := fixA ta S m) hne ((cand_fixA hI).2 h₁) ((cand_fixA hI).2 h₂) e₁ e₂
+
+/-! ### Decoding, back from `fixA` -/
+
+namespace MemInv
+
+variable {m : Mem}
+
+/-- **An integer read** at `fixA ta S m` whose fragments' blocks are in
+`S` is one at `m`, of the same value. -/
+theorem decodeInt_back (hI : MemInv ta m f) {S : List BlockId} {n : Nat} {s : Bool} {bs : List AByte}
+    (hS : ∀ b ∈ fragBlocks m bs, b ∈ S) {M' : Mem} {x : Int}
+    (h : Mem.Decode (fixA ta S m) (.int n s) bs M' (.int x)) :
+    ∃ m', Mem.Decode m (.int n s) bs m' (.int x) ∧ MemInv ta m' f ∧ RdExt m m' ∧ fixA ta S m' = M' ∧
+      ∀ b ∈ fragBlocks m bs, Addressed m' b := by
+  generalize hv : (Val.int x) = v at h
+  cases h with
+  | int he hi =>
+    obtain ⟨m', hE, hI', hg, rfl, ha⟩ := hI.exposeFrags_back bs hS he
+    rw [intBytes_fixA (by rwa [← fragBlocks_grow hg] at ha)] at hi
+    cases hv
+    exact ⟨m', .int hE hi, hI', .ofGrow hg, rfl, ha⟩
+  | indet _ _ _ _ => split at hv <;> cases hv
+
+
+end MemInv
+
+/-- Every fragment of `bs` designates a block a read of it as an integer
+byte can place: an existing block, the live upper block of an ambiguous
+pointer, or an address. -/
+def Resolv (m : Mem) (bs : List AByte) : Prop :=
+  ∀ p i, (.frag p i : AByte) ∈ bs → match m.norm p with
+    | .blk b _ _ => (m.blocks b).isSome = true
+    | .amb _ b₂ _ _ => m.aliveB b₂ = true
+    | .addr _ => True
+
+/-- A pointer member's bytes that read as a pointer through their
+integer value (`Mem.Decode.ptrInts`) at every placement of their blocks. -/
+def Eligible (m : Mem) (bs : List AByte) : Prop :=
+  Mem.wholePtr bs = none ∧ AByte.undef ∉ bs ∧ Resolv m bs
+
+theorem RdExt.resolv {m m' : Mem} (h : RdExt m m') {bs : List AByte} : Resolv m' bs ↔ Resolv m bs := by
+  have hs : ∀ b, (m'.blocks b).isSome = (m.blocks b).isSome := by
+    intro b
+    cases h₁ : m.blocks b with
+    | none => simp [(h.none_iff b).2 h₁]
+    | some _ =>
+      cases h₂ : m'.blocks b with
+      | none => exact absurd ((h.none_iff b).1 h₂) (by simp [h₁])
+      | some _ => rfl
+  unfold Resolv
+  simp only [h.norm, h.aliveB, hs]
+
+theorem resolv_fixA {S : List BlockId} {m : Mem} {bs : List AByte} : Resolv (fixA ta S m) bs ↔ Resolv m bs := by
+  unfold Resolv
+  simp only [fixA_norm, fixA_aliveB, fixA_blocks, Option.isSome_map]
+
+/-- Bytes read as integer bytes at a memory reached from `m` by reveals
+hold no indeterminate byte, and their fragments are resolvable. -/
+theorem resolv_of_ints {m m' : Mem} (h : RdExt m m') {bs : List AByte} {ints : List (BitVec 8)}
+    (hi : m'.intBytes bs = some ints) : AByte.undef ∉ bs ∧ Resolv m bs := by
+  obtain ⟨hl, hall⟩ := (mapM_eq_some_iff _ _ _).1 hi
+  have hx : ∀ x ∈ bs, (m'.intByte x).isSome := by
+    intro x hx
+    obtain ⟨i, hi', rfl⟩ := List.getElem_of_mem hx
+    simp [hall i hi']
+  refine ⟨fun hu => by simpa [Mem.intByte] using hx _ hu, h.resolv.1 fun p i hp => ?_⟩
+  have := hx _ hp
+  simp only [Mem.intByte, Option.isSome_map] at this
+  split
+  · rename_i b off s hn
+    simp only [hn, Mem.fragAddr] at this
+    cases hb : m'.blocks b <;> simp_all
+  · rename_i b₁ b₂ i' s hn
+    simp only [hn, Mem.fragAddr, Mem.ptrAddr] at this
+    simp only [Mem.aliveB]
+    cases hb : m'.blocks b₂ with
+    | none => simp [hb] at this
+    | some blk => simp only [hb] at this ⊢; by_cases hal : blk.alive = true <;> simp_all
+  · trivial
+
+/-- Resolvable integer bytes whose blocks are placed have a value. -/
+theorem intBytes_isSome {m : Mem} {bs : List AByte} (hu : AByte.undef ∉ bs) (hr : Resolv m bs)
+    (ha : ∀ b ∈ fragBlocks m bs, Addressed m b) : (m.intBytes bs).isSome := by
+  induction bs with
+  | nil => rfl
+  | cons x bs ih =>
+    have hu' : AByte.undef ∉ bs := fun h => hu (List.mem_cons_of_mem _ h)
+    have hr' : Resolv m bs := fun p i hp => hr p i (List.mem_cons_of_mem _ hp)
+    have ha' : ∀ b ∈ fragBlocks m bs, Addressed m b := fun b hb => ha b (by
+      cases x with
+      | frag p i => rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_right _ hb
+      | _ => exact hb)
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.1 (ih hu' hr' ha')
+    have hx : (m.intByte x).isSome := by
+      cases x with
+      | undef => exact absurd (List.mem_cons_self ..) hu
+      | int => rfl
+      | frag p i =>
+        have hr₀ := hr p i (List.mem_cons_self ..)
+        have ha₀ : ∀ b ∈ blkList m p, Addressed m b := fun b hb => ha b (by
+          rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_left _ hb)
+        unfold blkList at ha₀
+        simp only [Mem.intByte, Option.isSome_map]
+        split at hr₀
+        · rename_i b off s hn
+          rw [hn] at ha₀ ⊢
+          simp only [Mem.fragAddr]
+          obtain ⟨blk, hb⟩ := Option.isSome_iff_exists.1 hr₀
+          obtain ⟨a, haa⟩ := Option.isSome_iff_exists.1 (ha₀ b (by simp) blk hb)
+          simp [hb, haa]
+        · rename_i b₁ b₂ i' s hn
+          rw [hn] at ha₀ ⊢
+          simp only [hr₀, ↓reduceIte] at ha₀
+          simp only [Mem.fragAddr, Mem.ptrAddr]
+          simp only [Mem.aliveB] at hr₀
+          cases hb : m.blocks b₂ with
+          | none => simp [hb] at hr₀
+          | some blk =>
+            simp only [hb] at hr₀
+            obtain ⟨a, haa⟩ := Option.isSome_iff_exists.1 (ha₀ b₂ (by simp) blk hb)
+            simp [hr₀, haa]
+        · rename_i a hn; rw [hn]; simp [Mem.fragAddr, Mem.ptrAddr]
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1 hx
+    simp [Mem.intBytes, List.mapM_cons, hy, show bs.mapM m.intByte = some ys from hys]
+
+/-- At a memory where the blocks of `bs`'s fragments are placed,
+revealing them changes nothing. -/
+theorem revealFrags_refl {m : Mem} : ∀ {bs : List AByte}, (∀ b ∈ fragBlocks m bs, Addressed m b) →
+    Mem.RevealFrags m bs m
+  | [], _ => .nil
+  | x :: bs, ha => by
+    have ha' : ∀ b ∈ fragBlocks m bs, Addressed m b := fun b hb => ha b (by
+      cases x with
+      | frag p i => rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_right _ hb
+      | _ => exact hb)
+    cases x with
+    | frag p i =>
+      have ha₀ : ∀ b ∈ blkList m p, Addressed m b := fun b hb => ha b (by
+        rw [MemInv.fragBlocks_cons_frag]; exact List.mem_append_left _ hb)
+      unfold blkList at ha₀
+      by_cases hl : Mem.LivePtr m (m.norm p)
+      · refine .fragLive hl ?_ (revealFrags_refl ha')
+        cases hn : m.norm p with
+        | blk b off s =>
+          rw [hn] at hl ha₀
+          obtain ⟨blk, hb, hal⟩ := hl
+          obtain ⟨a, haa⟩ := Option.isSome_iff_exists.1 (ha₀ b (by simp) blk hb)
+          exact .blk (.known hb hal haa)
+        | addr => exact .addr
+        | amb b₁ b₂ i' s =>
+          rw [hn] at hl ha₀
+          obtain ⟨blk, hb, hal⟩ := hl
+          have : m.aliveB b₂ = true := by simp [Mem.aliveB, hb, hal]
+          simp only [this, ↓reduceIte] at ha₀
+          obtain ⟨a, haa⟩ := Option.isSome_iff_exists.1 (ha₀ b₂ (by simp) blk hb)
+          exact .amb (.known hb hal haa)
+      · refine .fragDead hl ?_ (revealFrags_refl ha')
+        cases hn : m.norm p with
+        | blk b off s =>
+          rw [hn] at hl ha₀
+          cases hb : m.blocks b with
+          | none => exact .none hb
+          | some blk =>
+            have hal : blk.alive = false := by
+              cases h : blk.alive
+              · rfl
+              · exact absurd ⟨blk, hb, h⟩ hl
+            obtain ⟨a, haa⟩ := Option.isSome_iff_exists.1 (ha₀ b (by simp) blk hb)
+            exact .known hb hal haa
+        | addr => exact .other (by intro _ _ _ h; cases h)
+        | amb => exact .other (by intro _ _ _ h; cases h)
+    | undef => exact .other (by intro _ _ h; cases h) (revealFrags_refl ha')
+    | int => exact .other (by intro _ _ h; cases h) (revealFrags_refl ha')
+
+/-- Eligible bytes whose blocks are all in `S` decode as a pointer at
+`fixA ta S m`. -/
+theorem decodePtr_exists_fixA {S : List BlockId} {m : Mem} (hI : MemInv ta m f) {bs : List AByte}
+    (he : Eligible m bs) (hS : ∀ b ∈ fragBlocks m bs, b ∈ S) (hIM : MemInv ta (fixA ta S m) f) :
+    ∃ M'' q, Mem.Decode (fixA ta S m) .ptr bs M'' (.ptr q) := by
+  have ha : ∀ b ∈ fragBlocks (fixA ta S m) bs, Addressed (fixA ta S m) b := by
+    intro b hb blk hblk
+    rw [MemInv.fragBlocks_fixA] at hb
+    obtain ⟨blk₀, hb₀, -⟩ := fixA_blocks_some hblk
+    obtain ⟨a, -, h⟩ := fixA_blocks_mem hI (hS b hb) hb₀
+    rw [h] at hblk; cases hblk; rfl
+  obtain ⟨ints, hi⟩ := Option.isSome_iff_exists.1 (intBytes_isSome he.2.1 (resolv_fixA.2 he.2.2) ha)
+  obtain ⟨q, hq⟩ := hIM.intToPtr_exists (BitVec.ofNat 64 (natOfBytes ints))
+  exact ⟨_, _, .ptrInts he.1 (revealFrags_refl ha) hi hq⟩
+
+namespace MemInv
+
+variable {m : Mem}
+
+/-- **A pointer member's read** at `fixA ta S m` is one at `m`; its
+blocks, if the bytes are eligible, are in `S` and then placed. -/
+theorem vaPtrField_back (hI : MemInv ta m f) {S : List BlockId} {bs : List AByte}
+    (hS : Eligible m bs → ∀ b ∈ fragBlocks m bs, b ∈ S) (hIM : MemInv ta (fixA ta S m) f) {M' : Mem} {q : Ptr}
+    (h : VaPtrField (fixA ta S m) bs M' q) :
+    ∃ m', VaPtrField m bs m' q ∧ MemInv ta m' f ∧ RdExt m m' ∧ fixA ta S m' = M' ∧
+      (Eligible m bs → ∀ b ∈ fragBlocks m bs, Addressed m' b) := by
+  cases h with
+  | dec hd =>
+    generalize hv : (Val.ptr q) = v at hd
+    cases hd with
+    | ptrWhole hw =>
+      cases hv
+      exact ⟨m, .dec (.ptrWhole hw), hI, .refl m, rfl, fun he => by rw [he.1] at hw; cases hw⟩
+    | @ptrInts _ M₀ ints p hw hr hi hp =>
+      cases hv
+      obtain ⟨hu, hres⟩ := resolv_of_ints (.ofGrow (revealFrags_grow hr)) hi
+      have he : Eligible m bs := ⟨hw, hu, resolv_fixA.1 hres⟩
+      obtain ⟨m₀, hR, hI₀, hg₀, rfl, ha₀⟩ := hI.revealFrags_back bs (hS he) hr
+      rw [intBytes_fixA (by rwa [fragBlocks_grow hg₀])] at hi
+      rw [intToPtr_fixA hI₀] at hp
+      refine ⟨m₀.bumpAmb, .dec (.ptrInts hw hR hi hp), hI₀.bumpAmb, (RdExt.ofGrow hg₀).trans (.bumpAmb _),
+        fixA_bumpAmb _ _, fun _ b hb blk hblk => ha₀ b hb blk hblk⟩
+    | ptrIndet => cases hv
+    | indet h₁ => exact absurd rfl h₁
+  | none hn =>
+    have hn' : ∀ m'' q', ¬ Mem.Decode m .ptr bs m'' (.ptr q') := by
+      intro m'' q' hd
+      generalize hv : (Val.ptr q') = v at hd
+      cases hd with
+      | ptrWhole hw => exact hn _ _ (.ptrWhole hw)
+      | ptrInts hw hr hi _ =>
+        obtain ⟨hu, hres⟩ := resolv_of_ints (.ofGrow (revealFrags_grow hr)) hi
+        obtain ⟨M'', q'', hd'⟩ := decodePtr_exists_fixA hI ⟨hw, hu, hres⟩ (hS ⟨hw, hu, hres⟩) hIM
+        exact hn _ _ hd'
+      | ptrIndet => cases hv
+      | indet h₁ => exact absurd rfl h₁
+    refine ⟨m, .none hn', hI, .refl m, rfl, fun he => ?_⟩
+    obtain ⟨M'', q'', hd'⟩ := decodePtr_exists_fixA hI he (hS he) hIM
+    exact absurd hd' (hn _ _)
+
+end MemInv
+
+end VerifiedCC.Bridge
