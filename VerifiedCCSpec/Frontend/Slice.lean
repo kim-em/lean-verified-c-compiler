@@ -1874,24 +1874,18 @@ def ExprNode.volOperands (n : ExprNode) : List Expr :=
     | _ => []
 
 /-- An operand that is neither a designator with a volatile part nor a
-pointer to an object with one. -/
+pointer to an object with one, but for a pointer to volatile
+(`volPtrTy`, #1190 (a)), which is an operand wherever a pointer is. -/
 def volFreeOperand (e : Expr) : Bool :=
   !VerifiedCC.C.hasVolatile e.ty && (!volPointee e.ty || volPtrTy e.ty)
 
 /-- The volatile operations outside c-2c's first flip (completeness
 limits): a compound assignment, `++` or `--` of a volatile lvalue
 (`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
-with a volatile part, and any other use of an operand with a volatile
-part or of a pointer to one other than a pointer to volatile
-(`volPtrTy`, #1190 (a)). Only these are admitted: a designator with a
-volatile part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or
-assigned to (the left operand of `assign`), the address of a volatile
-object (`volObjTy`), a pointer to volatile as any operand, and a pointer
-to a volatile object (a volatile array's decay, `volDecay`) indexed: the
-operand of `*` and the pointer operand of pointer arithmetic. A decay with no parent (an
-expression statement, a `for`'s third expression, a statement's
-controlling expression) meets no operand check; one under a cast to
-`void` or a comma is refused as their operand. -/
+with a volatile part outside `volObjTy`, and any other use of an operand
+that is not `volFreeOperand`. A designator with a volatile part is read
+(`ConvKind.lvalue`), decayed (`arrayDecay`), assigned to (the left
+operand of `assign`) or has its address taken. -/
 def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
   let use (ok : Bool) : Option (String × String) := if ok then none else
     some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as an expression statement, a 'for' statement's third expression or a statement's controlling expression)")
@@ -2520,7 +2514,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.sliceP? ty).isSome || volDecay node ty then checkNode loc ty node
+        if isVoidTy ty || (QualType.sliceP? ty).isSome then checkNode loc ty node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
@@ -2543,7 +2537,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.sliceP? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode loc ty node true
+        if isVoidTy ty || (QualType.sliceP? ty).isSome || (QualType.flt? ty).isSome then checkNode loc ty node true
         else if isAggAssign ty node then
           (if discarded then checkNode loc ty node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
@@ -4861,7 +4855,7 @@ def compInitStepNV (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPo
       reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
      | some (off, sty) =>
-       if ((QualType.slice? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs ty off sty ||
+       if ((QualType.sliceP? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs ty off sty ||
          (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
          reject "slice.init" v.loc s!"an initialiser of a subobject of type '{QualType.show sty}' is outside the slice"
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
@@ -5228,7 +5222,7 @@ def Expr.ptrBase? : Expr → Option (Bool × String)
 end
 
 /-- The size of an access of type `t`, when it is a slice scalar. -/
-def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
+def accessSize (t : QualType) : Option Nat := (QualType.sliceP? t).map Ty.size
 
 /-- Accesses of these sizes may be to the same object without a type
 mismatch C17 already makes undefined (6.5p7): the same size, a character

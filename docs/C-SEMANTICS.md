@@ -8212,54 +8212,53 @@ domain):
 * <a id="volatile-pointers"></a>**pointers to volatile (#1190 (a)) are
   admitted**: a non-volatile pointer, at any depth, to a volatile object
   type of the slice (`Slice.volObjTy`, `const volatile` included) or to
-  `volatile void` (`Slice.volPtrTy`; `volatile int *`, `volatile int **`,
-  `void volatile **`) is the type of objects, parameters, results and
-  expressions; the address of an object with a volatile part of a
-  `volObjTy` type is one, and a pointer to volatile is an operand
-  wherever a pointer is (compared, tested, passed, stored, returned,
-  pointer arithmetic), and converted to and from other pointers, adding
-  or removing `volatile` (`Slice.ExprNode.volForbidden?`,
-  `Slice.ptrToPtrConv`, `Typed.node'`'s `addrOf` and
-  `pointerToPointer`). Its reads and stores through `*` are volatile
-  accesses (*Volatile accesses*); an access through a non-volatile
-  lvalue to an object defined `volatile` is undefined (6.7.3p6,
-  `Step.volUB`). A pointer to volatile has its own alignment
-  (`Slice.checkAlign`'s `sliceP?` arm; `vol_ptr_align`). Tests:
-  `vol_addr_admitted`, `vol_decay_conv_admitted`,
-  `vol_decay_uses_admitted`, `vol_ptr_types_admitted`. Its completeness
-  limits, each refused:
-  * a read-modify-write through one, as of any volatile lvalue (the
-    item above; `vol_ptr_rmw_refused`);
-  * a conversion of one to an integer (`Typed.node'`'s `pointerToInt`,
-    `slice.conv`; `vol_decay_conv_refused`);
+  `volatile void` (`Slice.volPtrTy`; `volatile int **`,
+  `void volatile **`) types objects, parameters, results and expressions; the address
+  of a `volObjTy` object is one; and one is an operand wherever a
+  pointer is, converted to and from other pointers, adding or removing
+  `volatile` (`Slice.ExprNode.volForbidden?`, `Slice.ptrToPtrConv`,
+  `Typed.node'`'s `addrOf` and `pointerToPointer`). Forming `*p` or
+  `p[i]` makes no access (`&*p` cancels, 6.5.3.2p3); its lvalue
+  conversion or store is a volatile access (*Volatile accesses*), and an
+  ordinary access to an object defined `volatile` is undefined (6.7.3p6,
+  `RedUB.volObj`). Its alignment is its type's (`Slice.checkAlign`;
+  `vol_ptr_align`). Tests: `vol_addr_admitted`,
+  `vol_decay_conv_admitted`, `vol_decay_uses_admitted`,
+  `vol_ptr_types_admitted`. Its completeness limits, each refused:
+  * a read-modify-write through one (the item above;
+    `vol_ptr_rmw_refused`);
+  * its conversion to an integer (`Typed.node'`'s `pointerToInt`,
+    `slice.conv`; `vol_decay_conv_refused`), and a nonzero integer's to
+    one (`(volatile int *)16`, 6.3.2.3p5);
   * a `__builtin_memcpy` operand that is one (`Slice.checkMemcpyPtr`, at
-    any depth, `slice.volatile`): the check sees an operand before its
-    conversion to the builtin's parameter type, so a destination cast to
-    `void *` and a source cast to `const void *` are refused, but a
-    source cast to `void *` is admitted, its implicit conversion to
-    `const void *` being the outer one checked (`vol_ptr_memcpy`). The
-    admitted copy matches C17 both ways: from an ordinary object it is
-    defined, from an object defined `volatile` it is undefined
-    (`RedUB.volCopy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
+    any depth, `slice.volatile`), checked before its conversion to the
+    parameter type: a destination cast to `void *` and a source cast to
+    `const void *` are refused, a source cast to `void *` admitted
+    (`vol_ptr_memcpy`). With a positive count and valid, non-overlapping
+    buffers (7.24.1p2, 7.24.2.1p2) that copy is defined from an ordinary
+    object and undefined from one defined `volatile` (6.7.3p6,
+    `RedUB.volCopy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
     `memcpy_volPtr_volatile_ub`);
   * an overflow builtin storing through one (`Slice.checkBuiltinTy`,
-    `slice.volatile`; `Typed.ovfTargetOk` is strict;
-    `vol_ptr_limits_refused`);
-  * a pointer to a pointer to a function with one in its signature,
-    `int (**)(volatile int *)` (`CType.sliceV?` keeps a pointer to a
-    pointer to a function strict, `slice.type`; `vol_ptr_limits_refused`);
-  * one in a function with a variably modified type: under `vla` the
-    function is typed at `vol := false` (`Typed.func`'s `vla` clause and
-    `usedDeclsOk (vol && !vla)`, c-2c's design), so it is refused at
-    every flag where its plain twin is typed at `vla := true`
+    `slice.volatile`; `vol_ptr_limits_refused`);
+  * `int (**)(volatile int *)`: the value view `Slice.QualType.sliceP?`
+    takes the strict branch for it, being neither `volPtrTy` nor a
+    direct function pointer (`slice.type`; `vol_ptr_limits_refused`);
+    likewise a callback in a function pointer's signature;
+  * an array of them (`volatile int *a[2]`; `volatile int (*p)[2]` is
+    admitted);
+  * under `vla`, a function's signatures and value uses are checked at
+    `vol := false` (`Typed.func`'s `vla` clause,
+    `usedDeclsOk (vol && !vla)`, c-2c's design), so a parameter of this type, or a value of
+    it used or stored, is refused where its plain twin is typed
     (`vol_ptr_limits_refused`);
   * a volatile structure or union pointee (inherited qualifiers, #289),
-    or a pointer to a volatile floating, pointer, function-pointer or
-    `_Bool` object (not `volObjTy`).
-  Function types holding pointers to volatile are compatible across
-  units only when their pointees' qualifiers agree at every depth
-  (6.7.6.1p2, 6.7.3p11, `C.qtCompatIn`): `int f(void volatile **)`
-  against `int f(void **)` is refused by the link check
+    or a volatile floating, pointer, function-pointer or `_Bool` one
+    (not `volObjTy`).
+  Function types holding them are compatible across units only when the
+  pointees' qualifiers agree at every depth (6.7.6.1p2, 6.7.3p10,
+  6.7.6.3p15; `C.qtCompatIn`): `int f(void volatile **)` against
+  `int f(void **)` is refused by the link check
   (`DriverTests.link_volPtr_compat`);
 * an automatic object or a parameter with a volatile part, and an
   initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
