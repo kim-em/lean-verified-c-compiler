@@ -307,7 +307,10 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         | forNone hb hs => exact forNone_run hA hX hV hb hs hk (by simpa [flatS] using hc) hm hstk hd hst h
         | brk hb => exact brk_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
         | cont hb => exact cont_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
-        | retSome hl => exact retSome_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv h
+        | retSome _ hl => exact retSome_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv h
+        | retMem hty _ _ _ =>
+          obtain ⟨_, _, ht, -⟩ := hinv.typed.1
+          exact absurd hty (ret_notComp_of_typedAt ht _)
         | retNone => exact retNone_run hA hk (by simpa [flatS] using hc) hm hstk hd hst h
         | null => exact null_run hS ih hA hX hV hk (by simpa [flatS] using hc) hm hi hstk hd hle hinv hst h
         | switch hv hb => exact switch_run F hS hcall ih hA hX hV hv hb hk hc hm hi hstk hd hle hinv h

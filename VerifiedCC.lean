@@ -209,6 +209,7 @@ import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IdentityCastFacts
