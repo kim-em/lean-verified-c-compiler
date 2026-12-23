@@ -66,14 +66,18 @@ scratch directory and only its last 4 MiB kept. In order:
    - `lake-manifest.json` keeps its packages in `.lake/packages` and has
      exactly one package at this repository's URL, a git package at
      commit Y;
-   - Y is an ancestor of `origin/main`, and `origin` is the canonical
-     repository, not a fork. This clone decides it and may be behind, so
+   - Y is an ancestor of the canonical repository's `main`, read with `git
+     ls-remote` from its URL (not a fork's, and not a stale remote-tracking
+     ref), which this clone must have. This clone may be behind, so
      a pin it does not have or not on its main, a shallow clone, or a
      missing ref, is the checker's trouble, not a refusal (fetch and check
      again; a pin never merged stays unchecked);
-   - the manifest pins each of lvcc's own dependencies as lvcc's manifest
-     at Y does (Lake lets the repository supersede one, and the probe
-     takes what lvcc's modules import as lvcc's);
+   - the manifest pins lvcc with lvcc's `lakefile.toml`, and each of
+     lvcc's own dependencies as lvcc's manifest at Y does (type, URL,
+     revision, `subDir`, configuration: Lake lets the repository supersede
+     one, and the probe takes what lvcc's modules import as lvcc's);
+   - git does not rewrite the row's or lvcc's URL (`insteadOf`); a rewrite
+     is the checker's trouble;
    - the repository's `lean-toolchain` is Y's, and this checkout's (its
      probe and listing scripts run in the build; another toolchain is the
      checker's trouble);
@@ -90,8 +94,10 @@ scratch directory and only its last 4 MiB kept. In order:
    checkout under `.lake/packages` is still exactly Y.
 5. It runs `scripts/ExternalProbe.lean`, given the artifacts Lake
    resolved for the theorem's module and each module it imports,
-   transitively, private imports included (`lake query +M:importAllArts`
-   over the closure of the modules' `+M:header` imports): the probe
+   transitively, private imports included (the import artifacts of `lake
+   query +M:setup`, with no name resolved again, and `+M:importAllArts`
+   for the module itself; a theorem module of the module system is
+   refused): the probe
    imports the constants from exactly those, and the toolchain's modules
    from the toolchain, and runs no initializer. It checks that:
    - the theorem's module is the repository's own build's;
@@ -180,6 +186,9 @@ The following are not done yet:
 - a full kernel recheck of the external environment (`leanexport` and
   `leanchecker`, as `scripts/kernel-check.sh` does for the main theorems),
   lvcc's and the toolchain's declarations included;
+- a theorem module of the module system (`module`): refused, as no
+  statement of this repository is a module of it, so a theorem of one
+  could not import it anyway;
 - a `theorems.toml` row proved externally;
 - a staleness budget that raises a ledger item.
 

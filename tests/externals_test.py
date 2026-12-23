@@ -298,19 +298,25 @@ try:
 except xc.Trouble as e:
     check("farm: an artifact of no known kind is refused", "of no known kind" in str(e), str(e))
 
-check("checker: the canonical repository's remote URLs are accepted, a fork's refused",
-      all(xc.canonical_remote(u) for u in ("https://github.com/kim-em/lean-verified-c-compiler.git",
-                                            "git@github.com:kim-em/lean-verified-c-compiler.git\n",
-                                            "https://github.com/kim-em/lean-verified-c-compiler/"))
-      and not xc.canonical_remote("https://github.com/someone/lean-verified-c-compiler"))
-lvdeps_ = {"Kraken": ("https://github.com/kim-em/kraken", "a" * 40)}
+def man_(*pkgs):
+    return json.dumps({"packages": [dict(dict(type="git", url="https://github.com/kim-em/kraken", rev="a" * 40,
+                                              subDir=None, configFile="lakefile.toml"), **p) for p in pkgs]})
+
+
+lvdeps_ = xc.manifest_packages(man_(dict(name="Kraken")))
 check("checker: a repository pinning lvcc's dependencies as lvcc does substitutes none",
-      xc.substituted(lvdeps_, dict(lvdeps_, proof=("u", "b" * 40))) == [])
-check("checker: a repository superseding lvcc's dependency at another revision is caught",
-      [n for n, _ in xc.substituted(lvdeps_, {"Kraken": ("https://github.com/kim-em/kraken", "c" * 40)})] == ["Kraken"]
+      xc.substituted(lvdeps_, xc.manifest_packages(man_(dict(name="Kraken"), dict(name="proof", rev="b" * 40)))) == [])
+check("checker: a repository superseding lvcc's dependency (revision, subDir, configuration) is caught",
+      all([n for n, _ in xc.substituted(lvdeps_, xc.manifest_packages(man_(dict(name="Kraken", **kw))))] == ["Kraken"]
+          for kw in (dict(rev="c" * 40), dict(subDir="other"), dict(configFile="lakefile.lean"), dict(type="path")))
       and [n for n, _ in xc.substituted(lvdeps_, {})] == ["Kraken"])
-check("checker: manifest names are unquoted",
-      list(xc.manifest_packages('{"packages": [{"name": "«lvcc-fx»", "url": "u", "rev": "r"}]}')) == ["lvcc-fx"])
+check("checker: manifest names are unquoted", list(xc.manifest_packages(man_(dict(name="«lvcc-fx»")))) == ["lvcc-fx"])
+for bad_, why_ in ((man_(dict(name="K"), dict(name="K")), "named twice"), (man_(dict(name=[])), "not a string")):
+    try:
+        xc.manifest_packages(bad_)
+        check(f"checker: a manifest whose package is {why_} is refused", False, "accepted")
+    except ValueError as e:
+        check(f"checker: a manifest whose package is {why_} is refused", why_ in str(e), str(e))
 check("checker: a build failure counts as the proof's only for a source error",
       xc.SOURCE_ERROR.search("x\nerror: Proof.lean:2:6: unexpected token\n") is not None
       and xc.SOURCE_ERROR.search("error: ./A/B.lean:1:0: unknown module prefix 'Nope'\n") is not None
@@ -486,7 +492,7 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main"
     statement lists `lists`, if given); it must exit `want_rc` and print
     `want` (its verdict line, or its error). An exit 1 must record a failed
     check of the row with that reason; an exit 2 must record nothing."""
-    d = os.path.join(work, "c-" + name.replace(" ", "-")[:40])
+    d = os.path.join(work, "c-" + name.replace(" ", "-")[:40] + "-" + str(abs(hash(name)) % 10 ** 8))
     os.makedirs(d, exist_ok=True)
     t = write(os.path.join(d, "externals.toml"), toml_row(commit=sha, **row))
     res = os.path.join(d, "results.json")

@@ -2582,7 +2582,7 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
             try:
                 with open(os.path.join(root, rel), "rb") as f:
                     disk = f.read()
-            except FileNotFoundError:
+            except (FileNotFoundError, IsADirectoryError):
                 disk = None
             except OSError as err:
                 raise DataError(f"cannot read {rel}: {err}") from err

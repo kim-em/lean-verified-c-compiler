@@ -14,9 +14,10 @@ repository, as
     STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT
 
 where `ARTS` is a JSON object, module name to artifacts, of the
-artifacts Lake resolved for `THEOREM_MODULE` and each module it imports,
-transitively, private imports included (`lake query +M:importAllArts`,
-over the closure of the modules' headers). The probe imports
+artifacts the build resolved for `THEOREM_MODULE` and each module it
+imports, transitively, private imports included (`lake query +M:setup`'s
+import artifacts, and `+M:importAllArts` for the module itself). The
+probe imports
 `THEOREM_MODULE` from exactly those artifacts, and the toolchain's own
 modules from the toolchain (no other search path), constants only (no
 environment extension is loaded, no initializer runs), so it sees the
@@ -163,7 +164,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     | none => return none
   let mut ok := true
   -- The theorem's module is the repository's own build's.
-  let bDir ← try canonical buildDir catch _ => pure (System.FilePath.mk "")
+  let bDir ← canonical buildDir
   let tOlean ← oleanOf thmMod
   unless !bDir.toString.isEmpty && tOlean.any (inside bDir ·) do
     IO.eprintln s!"external-probe: {thmMod} was imported from {tOlean}, not from the repository's build {buildDir}"
@@ -189,7 +190,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   unless modOf stmtN == some stmtMod do
     IO.eprintln s!"external-probe: {stmtN} is declared in {modStr stmtN}, not {stmtMod}"; ok := false
   -- The module's .olean, as the build resolved it, is the dependency's.
-  let pkgDir ← try canonical pkg catch _ => pure (System.FilePath.mk "")
+  let pkgDir ← canonical pkg
   if pkgDir.toString.isEmpty then
     IO.eprintln s!"external-probe: no package directory {pkg}"; ok := false
   else
