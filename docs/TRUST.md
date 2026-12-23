@@ -1501,7 +1501,11 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   closure. That each document is the one `lean-cc` records for its source
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
-  --check` (the `theorems` area).
+  --check` (the `theorems` area). The files a unit may depend on are
+  taken from lean-cc's AST record, whose `source.reads` lists the files
+  its preprocessing read, not existence-only lookups (`__has_include`):
+  a header whose existence alone changes the AST is not checked
+  (#1482).
 
 ## 2. Semantics
 

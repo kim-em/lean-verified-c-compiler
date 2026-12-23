@@ -123,8 +123,9 @@ def _rel(name, what, path):
     (the kernel applies one after the symbolic links before it, so a
     spelling with one can name another file than the one collect.py
     compiles); ValueError otherwise."""
-    if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")):
-        raise ValueError(f"{name}: its {what} {path!r} is not a relative path with no '..' component")
+    if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")
+            and "\0" not in path):
+        raise ValueError(f"{name}: its {what} {path!r} is not a relative path with no '..' component (nor a NUL)")
     return os.path.normpath(path)
 
 
@@ -141,7 +142,9 @@ def units_recipe(name, p):
     plain Lean identifier, and no two units share one. ValueError if the
     row is not of that form (a generation step, libraries, or a key that
     is none of UNITS_KEYS and not an empty list). The one rule the replay
-    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply."""
+    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply. A
+    row run through a driver (repo_srcs) needs collect.py's nonblank
+    driver_calls, and no path or define holds a NUL."""
     if not several_units(p):
         raise ValueError(f"{name}: not a row of several units (no bench, two or more of srcs and repo_srcs)")
     extra = sorted(k for k in set(p) - UNITS_KEYS if p[k] != [])
@@ -166,10 +169,16 @@ def units_recipe(name, p):
              + [("repo", _rel(name, "source", s)) for s in lists["repo_srcs"]])
     incs = ([("repo", _rel(name, "include directory", i)) for i in lists["repo_incs"]]
             + [(base, _rel(name, "include directory", os.path.join(root, i))) for i in lists["incs"]])
-    bad = [d for d in lists["defs"] if not MACRO_OPTION.fullmatch(d)]
+    bad = [d for d in lists["defs"] if not MACRO_OPTION.fullmatch(d) or "\0" in d]
     if bad:
         raise ValueError(f"{name}: its defs give {bad[0]!r}, which is not a define (-DNAME, -DNAME=VALUE) or an"
                          " undefine (-UNAME) joined to its operand; the unit's level and dialect are fixed")
+    # A run through a driver of this repository (repo_srcs) says what the
+    # driver calls, as collect.py requires of the row.
+    dc = p.get("driver_calls")
+    if p.get("run") and lists["repo_srcs"] and not (isinstance(dc, str) and dc.strip()):
+        raise ValueError(f"{name}: a row run through a driver (repo_srcs) needs driver_calls, a nonblank string"
+                         " (collect.py)")
     out = []
     for b, path in units:
         stem, ext = os.path.splitext(os.path.basename(path))

@@ -1198,10 +1198,27 @@ which `repo` links to the repository and `cache` to the bench cache
 (`$BENCH_CACHE`), every path named through one of them, so each unit's
 document is the same wherever the checkout and the cache are; each
 unit's record must give the row's include directories and defines as its
-preprocessor arguments. A fetched record's units are read from the bench
-cache once `bench/fetch.sh --verify-only` accepts the record. A unit may
-read its row's record's files (a driver of this repository including a
-fetched header), and no other record's. The module records each unit's
+preprocessor arguments, and its compile runs without the include-path
+variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+`OBJC_INCLUDE_PATH`), its record required to say it read none. A fetched
+record's units are read from the bench cache once `bench/fetch.sh
+--verify-only` accepts the record, whatever its kind, against this
+checkout's `tests/MANIFEST` (whatever `BENCH_MANIFEST` says), and the
+record is verified again after the compiles, so a refresh of the cache
+in between fails the row. Every file a unit's preprocessing read must be
+this repository's (`repo/…`, resolving into it), its row's record's
+(`cache/…`, a driver of this repository including a fetched header
+included) or a host system header (an absolute name under the host
+compiler's `#include <...>` search list or the frontend's own header
+directory); another record's file, a host file elsewhere (an absolute
+include of a local SDK's header, a link of the repository's or the
+record's pointing outside) and a file of the row's own by an absolute
+spelling are refused. The frontend's own headers, named
+`<cfrontend-include>/…`, belong to the pinned frontend and are not
+listed. A row of several units the rule refuses is that row's FAIL, the
+other rows still checked; a record `tests/MANIFEST` does not name, or a
+cache entry for it that is not a real directory, is a FAIL, not a
+missing record's SKIP. The module records each unit's
 command, source digest and document digest, and lists the system headers
 of every unit's record once; its check fails, before any SKIP, if it is
 not the row's module (its units in order, their commands and sources,

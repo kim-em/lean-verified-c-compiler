@@ -36,10 +36,17 @@ defs, each a define or undefine joined to its operand), at -O1 and
 repository and `cache` to the bench cache ($BENCH_CACHE), every path named
 through one of them, so the documents are the same wherever the checkout
 and the cache are. A fetched record's units are its files there, after
-bench/fetch.sh --verify-only accepts the record; a unit may read files
-of its row's record (a driver of this repository including a fetched
-header) and of no other. Each unit's record must give the row's include
-directories and defines as its preprocessor arguments. The module lists
+bench/fetch.sh --verify-only accepts the record (against this
+checkout's tests/MANIFEST, of any kind), and the record is verified again
+after the compiles. A unit may read files of this repository, of its
+row's record (a driver of this repository including a fetched header) and
+the host's system headers (under the host compiler's search list, or the
+frontend's own header directory), each by a spelling the same on every
+host (units_reads_ok), and nothing else. The compiles run without the
+include-path variables, and each unit's record must give the row's
+include directories and defines as its preprocessor arguments, and no
+include-path variable. A row of several units the rule refuses is that
+row's FAIL. The module lists
 each unit's command, source digest and document digest, and the system
 headers of all the units' records, each once. Its check fails, before any
 SKIP, if the module is not the row's (its units in order, their commands,
@@ -80,6 +87,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -190,11 +198,13 @@ def load_rows():
             out.append(dict(r, unsupported=f"{r['program']}: a generation step (gen, gen_srcs) is not supported for"
                                            " a theorem's program yet"))
             continue
+        # A row of several units this checker does not take is that row's
+        # FAIL, the other rows still checked.
         if theoremrows.several_units(p):
             try:
                 out.append(dict(r, recipe=theoremrows.units_recipe(r["program"], p)))
             except ValueError as e:
-                raise InputError(str(e)) from e
+                out.append(dict(r, unsupported=str(e)))
             continue
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
@@ -266,11 +276,16 @@ def record_of(lean_cc, args, src, cwd, d):
     names it, for reading lean-cc's refusals); RuntimeError if lean-cc
     failed (an exit status other than 0, or a bug line or panic, as
     collect.py counts them), wrote no object or an empty one, or recorded
-    a unit document that does not have the record's digest."""
+    a unit document that does not have the record's digest. lean-cc runs
+    without the include-path variables (INCLUDE_ENV), and a record that
+    says it read one (its source.cpath or source.cIncludePath not empty)
+    is refused: an include directory the row does not name is no input of
+    the unit's."""
     rec = os.path.join(d, "unit.rec.json")
     obj = os.path.join(d, "unit.o")
     cmd = [lean_cc, *args, "-o", obj, "-fvcc-ast-record=" + rec]
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    env = {k: v for k, v in os.environ.items() if k not in INCLUDE_ENV}
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     if p.returncode != 0:
         transcript(p.stdout)
         raise RuntimeError(f"lean-cc failed (exit status {p.returncode}; its output is on stderr)")
@@ -290,7 +305,20 @@ def record_of(lean_cc, args, src, cwd, d):
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
+    paths = [(k, (r.get("source") or {}).get(k)) for k in ("cpath", "cIncludePath")]
+    if any(v != "" for _, v in paths):
+        raise RuntimeError(f"the record says the compile read an include-path variable ({paths!r}), which the row"
+                           " does not name")
     return r
+
+
+# The include-path variables the frontend's host preprocessor reads
+# (lean-c-frontend's Preprocess/External.lean): cleared for every compile here.
+INCLUDE_ENV = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH")
+# The presumed directory of the frontend's own headers
+# (LeanCFrontend.Headers.presumedDir), the same on every host: its headers
+# are the pinned frontend's, so a system file named under it is not hashed.
+FRONTEND_DIR = "<cfrontend-include>"
 
 
 def system_files(r):
@@ -302,10 +330,17 @@ def system_files(r):
     inputs = r["intakeInputs"]
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
+    out = []
     for h in inputs["systemFiles"]:
+        # One of the frontend's own headers, by its presumed name: part of
+        # the pinned frontend, like its decoder (docs/TRUST.md).
+        if (isinstance(h, str) and h.startswith(FRONTEND_DIR + "/") and "\0" not in h
+                and all(c not in ("", ".", "..") for c in h[len(FRONTEND_DIR) + 1:].split("/"))):
+            continue
         if not (os.path.isabs(h) and os.path.isfile(h)):
             raise RuntimeError(f"the record names a system file {h!r} that is no existing absolute path")
-    return list(inputs["systemFiles"])
+        out.append(h)
+    return out
 
 
 def elaborate(row, lean_cc):
@@ -608,20 +643,79 @@ def unit_source_ok(rec, base, path):
     return None
 
 
-def units_reads_ok(rec, r, d):
+def host_system_dirs():
+    """The directories a unit may read host headers from: the host
+    compiler's own `#include <...>` search list (`cc -E -v`, run as the
+    frontend's host preprocessor runs it: LC_ALL=C and no include-path
+    variables; lean-c-frontend's Preprocess/External.lean), and the
+    directory of the frontend's own headers (`cfrontend` under
+    $XDG_CACHE_HOME or $HOME/.cache, LeanCFrontend.Headers.directory),
+    each resolved. RuntimeError if the list cannot be read."""
+    env = {k: v for k, v in os.environ.items() if k not in INCLUDE_ENV + ("LANG", "LANGUAGE")}
+    env["LC_ALL"] = "C"
+    p = subprocess.run(["cc", "-E", "-v", "-x", "c", os.devnull], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True, env=env)
+    dirs, inlist = [], False
+    for line in p.stderr.splitlines():
+        if line.startswith("#include <...> search starts here:"):
+            inlist = True
+        elif line.startswith("End of search list."):
+            inlist = False
+        elif inlist and line.startswith(" ") and not line.strip().endswith("(framework directory)"):
+            dirs.append(line.strip())
+    if p.returncode != 0 or not dirs:
+        raise RuntimeError("the host compiler's include search list (cc -E -v) cannot be read")
+    cache = os.environ.get("XDG_CACHE_HOME") or (os.path.join(os.environ["HOME"], ".cache")
+                                                 if os.environ.get("HOME") else None)
+    if cache:
+        dirs.append(os.path.join(cache, "cfrontend"))
+    return [os.path.realpath(x) for x in dirs if os.path.isabs(x)]
+
+
+def under(path, top):
+    return os.path.commonpath([path, top]) == top
+
+
+def units_reads_ok(rec, r, d, system_dirs):
     """None if every file the record `r` says its preprocessing read
-    (source.reads, a relative name from the compile's directory `d`) that
-    is a fetched record's file is one of the row's own record (a row of
-    this repository's files reads none); else why not. A record with no
-    read list is refused (RuntimeError)."""
+    (source.reads, a name from the compile's directory `d`) is one a unit
+    of the row may depend on, by a spelling that is the same on every
+    host; else why not. A relative name must be `repo/...`, resolving
+    (realpath) into this repository and to no fetched record's file, or,
+    for a fetched record's row, `cache/...`, a file of the row's record
+    (in_record); an absolute name must resolve under one of
+    `system_dirs` (host_system_dirs) and into neither this repository nor
+    a bench cache. So a unit reads no other record's file, no host file
+    outside the system directories (an absolute include of a local SDK's
+    header, a link of the repository's pointing outside it), and no file
+    of its own by a host-specific spelling. A record with no read list is
+    refused (RuntimeError)."""
     reads = (r.get("source") or {}).get("reads")
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
-    bad = sorted({x for x in reads if fetched(os.path.join(d, x))
-                  and not (rec["record"] != "repo" and in_record(rec["record"], os.path.join(d, x)))})
+    repo_real = os.path.realpath(REPO)
+    caches = cache_roots()
+    bad = set()
+    for x in reads:
+        a = os.path.join(d, x)
+        real = os.path.realpath(a)
+        first = x.split("/", 1)[0]
+        if "\0" in x:
+            ok = False
+        elif os.path.isabs(x):
+            ok = (any(under(real, s) for s in system_dirs) and not under(real, repo_real)
+                  and not any(under(real, c) for c in caches) and not fetched(a))
+        elif first == "repo":
+            ok = under(real, repo_real) and not fetched(a)
+        elif first == "cache":
+            ok = rec["record"] != "repo" and in_record(rec["record"], a)
+        else:
+            ok = False
+        if not ok:
+            bad.add(x)
     if bad:
-        return (f"a unit that includes a fetched file of no record but its row's ({rec['record']}) is not"
-                f" supported: {', '.join(bad)}")
+        return (f"a unit may read only files of this repository (repo/...), of its row's record"
+                f" ({rec['record']}; cache/...) and the host's system headers, not {', '.join(sorted(bad))}")
     return None
 
 
@@ -635,7 +729,10 @@ def elaborate_units(row, lean_cc):
     The headers are the system files of every unit's record, each once."""
     rec = row["recipe"]
     docs, systems, shas = [], set(), []
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
+    system_dirs = host_system_dirs()
+    # Absolute: lean-cc runs from the scratch directory, and the paths of
+    # its outputs are named from there.
+    with tempfile.TemporaryDirectory(dir=scratch_root()) as d:
         os.symlink(os.path.realpath(REPO), os.path.join(d, "repo"))
         if rec["record"] != "repo":
             os.symlink(bench_cache(), os.path.join(d, "cache"))
@@ -654,7 +751,7 @@ def elaborate_units(row, lean_cc):
             if (r.get("source") or {}).get("cppArgs") != want:
                 raise RuntimeError(f"{const}: the record's preprocessor arguments"
                                    f" ({(r.get('source') or {}).get('cppArgs')!r}) are not the row's ({want!r})")
-            why = units_reads_ok(rec, r, d)
+            why = units_reads_ok(rec, r, d, system_dirs)
             if why:
                 raise RuntimeError(f"{const}: {why}")
             systems.update(system_files(r))
@@ -757,20 +854,66 @@ def units_wrapper(text):
                   count=1, flags=re.M)
 
 
+def scratch_root():
+    """The directory for scratch files: $TMPDIR (or /var/tmp), resolved to an
+    absolute path once, so that a subprocess run elsewhere names it too."""
+    return os.path.abspath(os.environ.get("TMPDIR") or "/var/tmp")
+
+
+MANIFEST = os.path.join(REPO, "tests", "MANIFEST")
+
+
+def manifest_records():
+    """The records tests/MANIFEST names (its `[NAME]` lines)."""
+    with open(MANIFEST, encoding="utf-8") as f:
+        return {m.group(1) for m in re.finditer(r"^\[([^\]\n]+)\]$", f.read(), re.M)}
+
+
 def verify_record(record):
-    """None if the fetched record `record` is in the bench cache and
-    bench/fetch.sh --verify-only accepts it (every file's checksum, the
-    tree its archives give); else (missing, why): `missing` true if the
-    record is not fetched at all."""
+    """None if the fetched record `record` is one tests/MANIFEST names, is in
+    the bench cache as a real directory, and bench/fetch.sh --verify-only
+    accepts it against this checkout's tests/MANIFEST (BENCH_MANIFEST
+    pinned to it, whatever the caller's says: every file's checksum, and
+    the tree its archives give), whatever its kind (a tool record, as
+    nauty, included); else (missing, why). `missing` is true only if
+    nothing is at $BENCH_CACHE/RECORD, the one case that may be a SKIP; a
+    record the manifest does not name, or an entry that is not a real
+    directory (a file, a link), or one that does not verify, is false."""
+    try:
+        known = manifest_records()
+    except (OSError, UnicodeDecodeError) as e:
+        return False, f"tests/MANIFEST cannot be read: {e}"
+    if record not in known:
+        return False, f"the record {record} is not one tests/MANIFEST names"
     top = os.path.join(bench_cache(), record)
-    if not os.path.isdir(top):
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
         return True, f"the record {record} is not in the bench cache ({top}; bench/fetch.sh {record})"
-    p = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--kind=bench", "--",
-                        record], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       env=dict(os.environ, BENCH_CACHE=bench_cache()))
+    except OSError as e:
+        return False, f"the record {record}'s entry in the bench cache cannot be read: {e}"
+    if not stat.S_ISDIR(st.st_mode):
+        return False, f"the record {record}'s entry in the bench cache ({top}) is not a real directory"
+    p = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--", record], cwd=REPO,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       env=dict(os.environ, BENCH_CACHE=bench_cache(), BENCH_MANIFEST=MANIFEST,
+                                TMPDIR=scratch_root()))
     if p.returncode != 0:
         transcript(p.stdout)
         return False, f"bench/fetch.sh --verify-only refuses the record {record} (its output is on stderr)"
+    return None
+
+
+def reverified(rec):
+    """None if the row's record (a fetched one's) still verifies after the
+    compiles, else why not: the files the compiles read (a header
+    included) are then those verify_record checked before them, a refresh
+    of the cache in between being a FAIL."""
+    if rec["record"] == "repo":
+        return None
+    bad = verify_record(rec["record"])
+    if bad:
+        return f"the record {rec['record']} no longer verifies after the units' compiles: {bad[1]}"
     return None
 
 
@@ -792,6 +935,10 @@ def units_row(r, a):
         except (RuntimeError, OSError, KeyError, ValueError) as e:
             say("FAIL", r["program"], f"{e}")
             return 1
+        why = reverified(rec)
+        if why:
+            say("FAIL", r["program"], why)
+            return 1
         text = units_module_text(r, docs, headers, shas)
         if os.path.exists(path):
             try:
@@ -800,8 +947,9 @@ def units_row(r, a):
             except (OSError, UnicodeDecodeError):
                 cur = None
             if cur is None or units_wrapper(cur) != units_wrapper(text):
-                print(f"theorem-ast: {r['ast']} exists and is not {r['program']}'s generated module;"
-                      f" not overwritten", file=sys.stderr)
+                print(f"theorem-ast: {r['ast']} exists and is not {r['program']}'s generated module for its"
+                      f" units as the row gives them now; not overwritten (if it is a stale module of this row,"
+                      f" move it aside, then regenerate it)", file=sys.stderr)
                 return 2
         write_module(path, text)
         print(f"wrote {r['ast']}")
@@ -841,7 +989,8 @@ def units_row(r, a):
             shas.append(recorded[k][0])
     if units_skeleton(old) != units_skeleton(units_module_text(r, [""] * n, listed, shas)):
         say("FAIL", r["program"], f"{r['ast']} is not the module of this row's units (in link order), commands"
-            f" and namespace, or a source of this repository is not the one it records {regen}")
+            f" and namespace, or a source of this repository is not the one it records (move the stale module"
+            f" aside, then regenerate it with scripts/tracker/theorem-ast.py)")
         return 1
     if fetched_row:
         bad = verify_record(rec["record"])
@@ -884,6 +1033,10 @@ def units_row(r, a):
         docs, headers, got = elaborate_units(r, a.lean_cc)
     except (RuntimeError, OSError, KeyError, ValueError) as e:
         say("FAIL", r["program"], f"{e}")
+        return 1
+    why = reverified(rec)
+    if why:
+        say("FAIL", r["program"], why)
         return 1
     text = units_module_text(r, docs, headers, got)
     if text != old:

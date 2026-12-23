@@ -8980,8 +8980,9 @@ with open(os.path.join(out_dir, "theorems-scratch-units.ok"), "w", encoding="utf
     f.write("".join(f"{c}\n" for c in units_cases[:1]))
 PY
 then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
-mapfile -t units_neg 2>/dev/null < "$out/theorems-scratch-units" || units_neg=()
-mapfile -t units_ok 2>/dev/null < "$out/theorems-scratch-units.ok" || units_ok=()
+units_neg=(); units_ok=()
+{ mapfile -t units_neg < "$out/theorems-scratch-units" && mapfile -t units_ok < "$out/theorems-scratch-units.ok"; } 2>/dev/null \
+  || fail "theorems: the scratch rows of several units are listed"
 if [ "${#units_ok[@]}" = 0 ]; then echo "SKIP theorems: a row of several units (no linked and run row of several units)"; fi
 for nn in "${units_ok[@]}"; do
   LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
