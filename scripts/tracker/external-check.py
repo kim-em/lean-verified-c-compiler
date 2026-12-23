@@ -143,11 +143,13 @@ SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could 
 # its errno, `(error code: N)`, which cannot tell the commit's (a missing
 # committed file) from the host's (a missing executable, EACCES, ESTALE,
 # ...), so each is the host's; so is a Lean child that Lake reports
-# killed by a signal (exit code 128 + N), while another job's error shows.
+# killed by a signal (exit code 128 + N), while another job's error shows,
+# an end of file and a helper process that failed (the host's helper).
 HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
                          r"|Cannot allocate memory|Input/output error|Stale file handle"
                          r"|Resource temporarily unavailable|\(error code: \d+[,)]"
-                         r"|exited with code (?:129|1[3-9]\d|2[0-5]\d)\b", re.I)
+                         r"|exited with code (?:129|1[3-9]\d|2[0-5]\d)\b|process '[^']*' exited with code"
+                         r"|\.lean:\d+:\d+: end of file$", re.I | re.M)
 
 
 def classify_failure(what, log):
@@ -221,8 +223,12 @@ def base_env():
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
     # A checkout's bytes are the commit's, whatever the host's git
-    # configuration converts (Lake's clones of the dependencies too).
-    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false")
+    # configuration converts, and its status sees every file (Lake's
+    # clones of the dependencies too).
+    conf = (("core.autocrlf", "false"), ("core.eol", "lf"), ("core.ignoreStat", "false"))
+    env["GIT_CONFIG_COUNT"] = str(len(conf))
+    for i, (k, v) in enumerate(conf):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
     if CHILD_TMP is not None:
         env["TMPDIR"] = CHILD_TMP
     return env
@@ -515,9 +521,9 @@ def check(entry, a, rec):
     if k:
         raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
                       " .lake/packages) is accepted")
-    if "enableArtifactCache" in lf:
+    if "enableArtifactCache" in lf or "enableArtifactCache?" in lf:
         raise Refused("lakefile.toml sets enableArtifactCache; the check sets the artifact cache itself")
-    if lf.get("restoreAllArtifacts") is False:
+    if lf.get("restoreAllArtifacts") is False or lf.get("restoreAllArtifacts?") is False:
         raise Refused("lakefile.toml sets restoreAllArtifacts = false; the check reads the repository's"
                       " artifacts from its own .lake/build")
     _, gitlinks, _ = run(["git", "ls-tree", "-r", "HEAD"], cwd=work, keep=None)
@@ -628,7 +634,9 @@ def check(entry, a, rec):
     # cached module of the repository's can be another commit's: Lake
     # traces only a module's source and imports, not a file its
     # elaboration read). Then the checkout is the commit's again (no file
-    # of the first build left), and the verdict's build elaborates the
+    # of the first build left, but the dependencies' checkouts under
+    # .lake/packages), and the verdict's build, with a TMPDIR of its own,
+    # elaborates the
     # repository's own modules afresh, with no build directory and no
     # cache, the dependencies' up to date. The whole output (the
     # classification reads all of it).
@@ -637,10 +645,12 @@ def check(entry, a, rec):
     with open(os.path.join(a.scratch_dir, "build1.log"), "w", encoding="utf-8") as f:
         f.write(out + err)
     git("reset", "--quiet", "--hard", sha, cwd=work)
-    git("clean", "-ffdxq", "-e", "/.lake/", cwd=work)
+    git("clean", "-ffdxq", "-e", "/.lake/packages/", cwd=work)
     shutil.rmtree(os.path.join(work, ".lake", "build"), ignore_errors=True)
     if os.path.lexists(os.path.join(work, ".lake", "build")):
         raise Trouble("cannot remove the repository's first build")
+    fresh["TMPDIR"] = os.path.join(a.scratch_dir, "tmp-fresh")
+    os.mkdir(fresh["TMPDIR"])
     rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=fresh, check=False, keep=None)
     with open(os.path.join(a.scratch_dir, "build2.log"), "w", encoding="utf-8") as f:
         f.write(out + err)

@@ -330,6 +330,10 @@ check("checker: a Lean child killed by a signal is this side's trouble, whatever
                                           "error: Lean exited with code 137\n"), xc.Trouble)
       and isinstance(xc.classify_failure("b", "error: Proof.lean:2:0: unknown identifier\n"
                                               "error: Lean exited with code 1\n"), xc.Refused))
+check("checker: an end of file or a failed helper process, at a source position, is this side's trouble",
+      isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: end of file\n"), xc.Trouble)
+      and isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: process 'z3' exited with code 1\nstderr:\n"),
+                     xc.Trouble))
 check("checker: a Lean I/O error, at a source position too, is a host error",
       xc.HOST_ERRORS.search("error: Proof.lean:3:2: permission denied (error code: 13)\n  file: c.txt\n")
       is not None
@@ -495,7 +499,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
     for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt",
-              "Data.lean"):
+              "Data.lean", ".gitattributes"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
     for d in ("Stmt", "src"):
@@ -740,8 +744,12 @@ if ready:
         sha = variant("import Stmt\nimport Helper\ntheorem Proof.t : Stmt.Main := trivial\n",
                       extra={"Helper.lean": "import Proof\n", "lakefile+": "\n[[lean_lib]]\nname = \"Helper\"\n"})
         run_check("an import cycle is the proof's failure", sha, 1, "build cycle detected")
-        sha = variant(GOOD, extra={"lakefile-top": "enableArtifactCache = true\n"})
-        run_check("a lakefile that sets the artifact cache is refused", sha, 1, "sets enableArtifactCache")
+        for key in ("enableArtifactCache", '"enableArtifactCache?"'):
+            sha = variant(GOOD, extra={"lakefile-top": f"{key} = true\n"})
+            run_check(f"a lakefile that sets the artifact cache ({key}) is refused", sha, 1, "sets enableArtifactCache")
+        sha = variant(GOOD, extra={"lakefile-top": '"restoreAllArtifacts?" = false\n'})
+        run_check("a lakefile that keeps its artifacts out of .lake/build (restoreAllArtifacts?) is refused", sha, 1,
+                  "restoreAllArtifacts = false")
         # A warm artifact cache restores the module of an earlier commit
         # whose elaboration read a file (no input of Lake's trace) that
         # has changed since: the check elaborates the commit afresh.
@@ -772,17 +780,25 @@ if ready:
                   ": current (", env_=cenv)
         # The fresh build starts from the commit's checkout: no file the
         # first build made is left.
-        sha = variant('import Stmt\n#eval IO.FS.createDir "generated"\ntheorem Proof.t : Stmt.Main := trivial\n')
+        sha = variant('import Stmt\n#eval IO.FS.createDir "generated"\n#eval IO.FS.createDir ".lake/certificates"\n'
+                      '#eval show IO Unit from do IO.FS.createDir ⟨(← IO.getEnv "TMPDIR").getD "" ++ "/cert-gen"⟩\n'
+                      'theorem Proof.t : Stmt.Main := trivial\n')
         run_check("a file the first build makes is not left for the fresh build", sha, 0, ": current (")
         # The host's git configuration does not convert the checkout.
         fake_home = os.path.join(work, "crlf-home")
-        write(os.path.join(fake_home, ".gitconfig"), "[core]\n\tautocrlf = true\n")
+        write(os.path.join(fake_home, ".gitconfig"), "[core]\n\tautocrlf = true\n\teol = crlf\n\tignoreStat = true\n")
         henv = dict(env, HOME=fake_home, ELAN_HOME=os.environ.get("ELAN_HOME") or os.path.expanduser("~/.elan"))
         sha = variant('import Lean\nimport Stmt\nopen Lean Elab Tactic in\nelab "lf_tac" : tactic => do\n'
                       '  if (← IO.FS.readBinFile "cert.txt").size == 3 then evalTactic (← `(tactic| trivial))\n'
                       '  else throwError "converted certificate"\ntheorem Proof.t : Stmt.Main := by lf_tac\n',
+                      extra={"cert.txt": "ok\n", ".gitattributes": "cert.txt text\n"})
+        run_check("the host's core.autocrlf and core.eol do not convert the checkout", sha, 0, ": current (",
+                  env_=henv)
+        sha = variant('import Stmt\n#eval IO.FS.writeFile "cert.txt" "changed\\n"\n'
+                      'theorem Proof.t : Stmt.Main := trivial\n',
                       extra={"cert.txt": "ok\n"})
-        run_check("the host's core.autocrlf does not convert the checkout", sha, 0, ": current (", env_=henv)
+        run_check("the host's core.ignoreStat does not hide a build's edit", sha, 1,
+                  "modified the repository's tracked files", env_=henv)
         # A stale record: the statement changed on main since the check.
         write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True ∧ True\ndef Stmt.Other : Prop := False\n")
         sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)
