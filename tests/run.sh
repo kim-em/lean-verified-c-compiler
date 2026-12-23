@@ -2367,7 +2367,7 @@ fi # driver
 if area separate-link; then
 # --- A foreign `ping` declared `void ping();` and reached through a
 #     pointer foreign code returns, with arguments (issue #1437,
-#     tests/fixtures/foreign-unproto): the units' call through a pointer
+#     tests/separate-link/foreign-unproto): the units' call through a pointer
 #     that passes an argument means `ping:0` is no contract for it, so the
 #     build refuses the reference, and the image check, of the unit
 #     compiled by lean-cc and linked by gcc, takes the truthful
@@ -2375,7 +2375,7 @@ if area separate-link; then
 #     six-INTEGER gate. goto.c is seven.c with the direct call jumped
 #     over, so the code does not mention ping: refused all the same.
 #     three.c is one.c through a pointer to a type without a prototype.
-fu="$root/tests/fixtures/foreign-unproto"; mkdir -p "$out/fu"
+fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
 for n in one seven goto three; do
   e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
   if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
