@@ -5738,11 +5738,11 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
 # va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
 # pinned at its own site, not only by the file's slice.expr:
-# va-copy-env.c's va_copy (line 14), whose cast to a va_list pointer is
-# its only other refusal (its va_end on line 15 is admitted).
+# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is
+# its only other refusal (its va_end on line 17 is admitted).
 vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
 vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
-for c in "va-copy-env.c|14:$vc_re|2|operand (slice.expr)" "va-copy-env.c|14:$vp_re|2|cast (slice.va-list-ptr)"; do
+for c in "va-copy-env.c|16:$vc_re|2|operand (slice.expr)" "va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)"; do
   n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
   e="$out/reject-$n.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \

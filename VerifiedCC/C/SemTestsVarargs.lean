@@ -1781,17 +1781,23 @@ theorem va_copy_env_zero_twice :
 
 /-- An environment's `va_list` (block 0) with `gp_offset` unwritten, as
 one that only `double` arguments follow may leave it (an SSE `va_arg`
-does not read it, `VaListGetFp`), and `fp_offset` 48: no `VaListGet`. -/
+does not read it, `VaListGetFp`), and `fp_offset` 48 (bytes 4 to 7):
+no `VaListGet`. -/
 def mEnvGpIndet : Mem :=
-  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 4 0 ((bytesOfInt 4 48).map .int)
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 4 ((bytesOfInt 4 48).map .int)
 
 /-- **`va_copy` of a list whose `gp_offset` is indeterminate steps**
-(#975, closed by varargs-defs PR 3: C17 7.16.1.2p2 asks only an
-initialised `src`, and GCC's `va_copy` loads no member). -/
-theorem va_copy_env_gp_indet : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) mEnvGpIndet (.val .void []) m' :=
-  ⟨_, .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+(#975, closed by varargs-defs PR 3: of `src`'s state C17 7.16.1.2p2 asks
+only that it be initialised, and GCC's `va_copy` copies the
+representation without interpreting the cursor fields), and the copy
+holds the source's bytes: `gp_offset` indeterminate, `fp_offset` 48. -/
+theorem va_copy_env_gp_indet :
+    Red X (copyR (.blk 3 0 .whole) ap) mEnvGpIndet (.val .void [])
+      ((((mEnvGpIndet.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvGpIndet 0 0 vaListSize)).setLive 3 0 true)
+      ∧ (bytesAt mEnvGpIndet 0 0 vaListSize).take 8 = List.replicate 4 .undef ++ (bytesOfInt 4 48).map .int :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
-    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
 
 /-- The list has no reading as a `va_list`: its `gp_offset` bytes are
 indeterminate. -/
@@ -1801,10 +1807,19 @@ theorem mEnvGpIndet_no_get {b off m₁ gp ovf reg} : ¬ VaListGet mEnvGpIndet ap
 /-- **`va_copy` of a list never written at all steps too** (a
 refinement: C makes it undefined, 7.16.1.2p2), as GCC's copies its
 bytes. -/
-theorem va_copy_uninit : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) (mVa.update 0 (blkOf vaListTy 24 8 16)) (.val .void []) m' :=
-  ⟨_, .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
-    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+theorem va_copy_uninit : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) (mVa.update 0 (blkOf vaListTy 24 8 16)) (.val .void []) m' := by
+  -- Each premise by whichever of these proves it, so that a premise added
+  -- or strengthened without effect on this list still steps here (the
+  -- `va-copy-decodes` mutant must fail on the indeterminate bytes).
+  exact ⟨_, by
+    unfold copyR
+    apply Red.vaCopy (f₁ := []) (f₂ := []) (bs := 0) (os := 0) (bd := 3) (od := 0) <;>
+      first
+        | exact noConflict_nil2
+        | exact resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+        | rfl
+        | writable_bytes
+        | decide⟩
 
 /-- `mEnvEmpty`'s bytes in a `va_list` of the units' (block 0 their
 object): an external variadic function with no variadic argument
