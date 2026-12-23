@@ -2696,10 +2696,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .vmPtrAdd a b c _, fl | .vmPtrDiff a b c, fl | .vmPtrCompoundAssign a b c _, fl =>
     checkExpr a (floats := fl) ++ checkExpr b (floats := fl) ++ checkExpr c (floats := fl)
   | .vmPtrIncDec _ _ a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+  -- `va_arg(e, T)`: its operand is an expression of its own
+  -- (`checkVaUses` checks its type and `T`).
+  | .vaArg e, fl => checkExpr e (floats := fl)
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
   | .floatConst _, _ | .complexConst .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
-  | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
+  | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
   | .atomicSignalFence _, _ => ok
 
