@@ -852,7 +852,8 @@ theorem isFnPtr_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {τ : S
 is a slice type at it. -/
 theorem sigTyOk_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.sigTyOk es q vo = true) :
     (Slice.QualType.sliceAt? es vo q).isSome = true := by
-  cases vo <;> exact h
+  simp only [Typed.sigTyOk, Bool.and_eq_true] at h
+  cases vo <;> exact h.2
 
 
 end VerifiedCC.Proof.Lower

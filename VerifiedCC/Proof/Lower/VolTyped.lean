@@ -50,7 +50,7 @@ theorem scalar_nonvol {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isScalar e
   qual_nonvol (.inl h)
 
 theorem flt_nonvol {e : Ast.Expr} (h : Typed.isFlt e = true) : e.ty.quals.volatile = false :=
-  qual_nonvol (.inr h)
+  qual_nonvol (es := #[]) (.inr h)
 
 theorem intTy_nonvol {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isIntTy es e = true) : e.ty.quals.volatile = false := by
   obtain ⟨_, hk⟩ := intTy_of h; exact slice_nonvol hk

@@ -22,7 +22,15 @@ variable {p : Program}
 
 /-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
 theorem Typed.sigTyOk_slice {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q = true) :
-    (Slice.QualType.slice? es q).isSome = true := h
+    (Slice.QualType.slice? es q).isSome = true := by
+  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
+
+/-- A parameter or result type `Typed.sigTyOk` accepts is not an
+enumerated type (until docs/design/ENUMS.md E3-ii). -/
+theorem Typed.sigTyOk_not_enum {es : Array EnumInfo} {q : QualType} {vo : Bool} (h : Typed.sigTyOk es q vo = true) :
+    ∀ e, q.ty ≠ .enum e := by
+  intro e he
+  simp [Typed.sigTyOk, he] at h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
 theorem Typed.sigTyOk_or_slice {es : Array EnumInfo} {q : QualType}
