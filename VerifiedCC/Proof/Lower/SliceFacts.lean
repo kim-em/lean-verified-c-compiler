@@ -113,16 +113,16 @@ theorem find_id : ∀ {l : List SlotDecl} {k : Nat}, (∀ j d, l[j]? = some d �
 
 variable {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
 
-theorem slots_length (h : func T P f body fl = .ok fn) : fn.slots.length = (funcVars body).length := by
+theorem slots_length (h : func T P.view f body fl = .ok fn) : fn.slots.length = (funcVars body).length := by
   obtain ⟨-, -, hs, -, -⟩ := func_inv h
   simpa using (pw_length (forall₂_of_mapM hs)).symm
 
-theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = body.params.toList.length := by
+theorem params_length (h : func T P.view f body fl = .ok fn) : fn.params.length = body.params.toList.length := by
   obtain ⟨-, -, -, hp, -⟩ := func_inv h
   simpa using (pw_length (forall₂_of_mapM hp)).symm
 
 /-- The slot declaration of object `i` of the function. -/
-theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slot (h : func T P.view f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
@@ -135,7 +135,7 @@ theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv
   exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
 
 /-- The lowered parameter `i`. -/
-theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
+theorem func_param (h : func T P.view f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
     ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
   obtain ⟨-, -, -, hps, -⟩ := func_inv h
   obtain ⟨st, hst⟩ := some_of_length (params_length h).symm hp
@@ -146,7 +146,7 @@ theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp :
   exact ⟨t, hst, liftOpt_ok ht⟩
 
 /-- The slot declaration of slot `i`. -/
-theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slotDecl (h : func T P.view f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
@@ -430,7 +430,7 @@ theorem defObjsPos {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
 /-- The objects of an activation of a definition are described by its
 lowering's slot declarations, at either flag. -/
 theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
-    (hf : func Target.x86_64_linux P d body fl = .ok fn) :
+    (hf : func Target.x86_64_linux P.view d body fl = .ok fn) :
     ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites
       (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a := by
   intro a ha
@@ -494,7 +494,7 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 /-- **A definition and its lowering are `DefOKAt`**, at either flag. -/
 theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl vo d body)
     (hcov : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
-    (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : func Target.x86_64_linux P.view d body fl = .ok fn)
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf

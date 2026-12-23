@@ -1209,7 +1209,7 @@ theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body 
 
 /-- **The body of a lowered `Typed` function**, for `every_blocks`. -/
 theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BodyI (funcVars b).length) (BodyC (funcVars b).length) (BodyR (funcVars b).length fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
   have htf := typed_func' ht hf hb
@@ -1223,13 +1223,13 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
-theorem slot_declared (hfn : func Target.x86_64_linux p f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
+theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
     s ∈ fn.slots.map (·.id) := by
   obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hs)
   exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
 
 /-- A slot declaration of a lowered function is that of one of its objects. -/
-theorem slot_of_mem (hfn : func Target.x86_64_linux p f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
+theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
     ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
   obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
@@ -1291,7 +1291,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
 theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
   obtain ⟨prm, hprm⟩ := some_of_length (params_length hfn) hi
@@ -1329,7 +1329,7 @@ open Linearise (BlockEvery InstEvery TermEvery every_blocks)
 
 /-- The functions of a lowered unit, with their sources. -/
 theorem lowered_func {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
-    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p f b true = .ok fn :=
+    ∃ f ∈ p.functions.toList, ∃ b, f.body = some b ∧ func Target.x86_64_linux p.view f b true = .ok fn :=
   Iface.funcsOf_mem_right (unit_funcs (lower_ok hq).2.2) fn h
 
 /-- The blocks of the linearisation of a lowered function. -/

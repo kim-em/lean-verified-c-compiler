@@ -493,11 +493,38 @@ def memberWhole (cs : Array Ast.Composite) (c : Nat) : Option Nat :=
 
 /-! ### Expressions -/
 
-/-- What lowering an expression needs: the target, the unit (for symbol
-linkage) and the function's objects, as slots. -/
+/-- **What the lowering of a function reads from its unit**: the tables
+of structures and unions, of enumerations and of string literals, and
+each name's linkage (`C.declLinkage`). Nothing else of the unit (its
+globals' definition status, initialisers or common flag, say) reaches a
+lowered function, so units with one view lower each function alike
+(`Program.view`): a rewrite of a unit's globals that keeps each name's
+`C.declLinkage` (its first entry's linkage; keeping every entry's name
+and linkage in place does) keeps its functions' lowerings, by
+`congrArg`. -/
+structure UnitView where
+  composites : Array Composite
+  enums : Array EnumInfo
+  strings : Array StringData
+  linkage : String → Option Linkage
+
+instance : Inhabited UnitView := ⟨{ composites := #[], enums := #[], strings := #[], linkage := fun _ => none }⟩
+
+/-- The view of a unit that its functions' lowering reads (`UnitView`). -/
+def _root_.LeanCFrontend.Ast.Program.view (P : Program) : UnitView :=
+  { composites := P.composites, enums := P.enums, strings := P.strings, linkage := C.declLinkage P }
+
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_composites (P : Program) : P.view.composites = P.composites := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_enums (P : Program) : P.view.enums = P.enums := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_strings (P : Program) : P.view.strings = P.strings := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_linkage (P : Program) : P.view.linkage = C.declLinkage P := rfl
+
+/-- What lowering an expression needs: the target, the view of the unit
+(its tables and its symbols' linkage, `UnitView`) and the function's
+objects, as slots. -/
 structure ECtx where
   T : Target
-  P : Program
+  P : UnitView
   /-- The slot of each automatic object, by the frontend's unique name. -/
   slotOf : String → Option SlotId
   /-- The number of each label of the function (`labs`, in source order
@@ -506,7 +533,7 @@ structure ECtx where
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=
-  match C.declLinkage X.P s with
+  match X.P.linkage s with
   | some l => pure ⟨s, l != .external⟩
   | none => fail s!"the symbol '{s}' is not declared"
 
@@ -968,7 +995,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
   -- would denote its symbol instead (`C.Linked.resolve`), which the intake
   -- rules out (`Slice.checkStrings`).
   | .stringLit s, _ =>
-    if (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
+    if (X.P.linkage s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
     else fail s!"the string literal '{s}' is not one of the unit's"
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
@@ -1437,7 +1464,7 @@ entry type (`Slice.defType`), and, for a result returned in memory
 (`C.retInMem`, psABI §3.2.3), a pointer to the result type as the
 result and as a first parameter, the address of the result object the
 caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
-def entryType (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : FunType :=
+def entryType (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) : FunType :=
   if C.retInMem T P.composites f.type.ret.ty then
     match Frontend.Slice.defType f body with
     | .mk _ ps v p => .mk (C.resSlotTy f) (C.resSlotTy f :: ps) v p
@@ -1461,7 +1488,7 @@ declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
 tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
-def funcScalar (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
@@ -1501,7 +1528,7 @@ A definition reaching its closing `}` returns `.void`, any INTEGER
 bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
 the environment calls in to no variadic definition, and the slice
 refuses calls of such a definition. -/
-def funcMem (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
@@ -1538,7 +1565,7 @@ memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
 a definition is lowered by `funcScalar`, which refuses it as before (at
 its result type, `sigOf?`, unless an earlier check of its parameters
 refuses it first), and the intake refuses it anyway. -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
+def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
     (sret : Bool := false) : Except CompileError Lc.Func :=
   if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
 
@@ -1593,11 +1620,15 @@ def strGlobal (T : Target) (d : StringData) : Lc.Global :=
 
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
-(`C.usedSyms`), then the functions likewise. An unused declaration is no
-symbol of the linked program, so that block `i` of the startup memory is
-the same symbol for the C units and for their lowerings. -/
-def unitRefs (P : Program) : List SymRef :=
-  (P.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms P).contains g.symbol).map
+(`C.usedSyms`), or declares and retains (`keep`, `C.Linked.retained`),
+then the functions it defines or uses (`keep` names no functions). An
+unused declaration that is not retained contributes no entry of this
+unit (another unit's definition still makes the name a symbol of the
+link), so that block `i` of the linked startup memory is the same
+symbol for the C units and for their lowerings. -/
+def unitRefs (P : Program) (keep : List String := []) : List SymRef :=
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).map
       (fun g => refOf g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
@@ -1619,18 +1650,24 @@ type's parameter list as lowered; for the declarations the slice admits
 without a prototype it is empty (`Slice.unprotoDeclOk`'s shape check). -/
 def declVariadic (t : FunType) : Bool := t.variadic || !t.prototyped
 
-/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
-def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
-  let syms := unitRefs P
-  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
-  -- unused declaration, one from a header, say, is no symbol of the
-  -- linked program, has no startup block, and is no part of the unit's
-  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`).
+`keep` names the declarations the link retains (`C.Linked.retained`:
+the common definitions its rewrites made declarations, docs/design/COMMONS.md,
+section 3), which stay symbols and globals of the unit as `C.unitSyms`
+keeps them; the compiler lowers each unit as elaborated, with none. -/
+def unit (T : Target) (P : Program) (floats : Bool := false) (keep : List String := []) :
+    Except CompileError Lc.Unit := do
+  let syms := unitRefs P keep
+  -- The objects the unit defines, or declares and uses or retains (as
+  -- `unitRefs`: an unused declaration that is not retained, one from a
+  -- header, say, contributes no entry of this unit: no symbol, no
+  -- startup block and no part of the unit's interface).
   let globals ← (P.globals.toList.filter fun g =>
-    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)
-  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
-  -- a prototype from a header, say, is no symbol of the linked program
-  -- and no part of the unit's interface). Declarations whose types are
+    g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).mapM
+      (global T P.composites)
+  -- The declarations the unit uses (as `unitRefs`: an unused prototype,
+  -- one from a header, say, contributes no entry of this unit and is no
+  -- part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
   -- left out too. A declaration without a prototype (`T f();`, of the
   -- shape `Slice.unprotoDeclOk` admits, called only directly with no
@@ -1647,7 +1684,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
         ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
-    | some b => some <$> func T P f b floats
+    | some b => some <$> func T P.view f b floats
     | none => pure none
   -- The string literals' objects: their symbols (`Lc.Unit.strs`, whose
   -- blocks follow every unit's symbols', `C.Linked.statics`) and their

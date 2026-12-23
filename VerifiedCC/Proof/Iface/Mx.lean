@@ -27,7 +27,7 @@ chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
   distinct symbols, `Typed`), and a symbol is not both (`WF.oneKind`).
 * `objDecl`, `objLocalDef`, `sameSize`, `alignDiv`, `oneKind`: the
   lowered globals are the objects a unit defines or declares and uses
-  (`Lower.unit`), which are symbols of the link, so `WF`'s `localDef`,
+  (`Lower.unit`, with no retained declarations), which are symbols of the link, so `WF`'s `localDef`,
   `sameObjType`, `alignDef` and `oneKind` speak of them; a defined
   object's alignment is positive (emission's `globalAlignOk`).
 
