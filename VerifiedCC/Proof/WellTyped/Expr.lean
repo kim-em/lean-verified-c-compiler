@@ -2397,7 +2397,7 @@ theorem ParTy.notEnum {es : Array EnumInfo} {q : QualType} (h : ParTy es q) :
     (!(q.ty matches .enum _)) = true := by
   unfold ParTy at h
   obtain ⟨t, qs, w⟩ := q
-  cases t <;> first | rfl | simp [Typed.sigTyOk, Slice.CType.enumHeld, Slice.QualType.flt?] at h
+  cases t <;> first | rfl | simp [Typed.sigTyOk, Slice.CType.enumHeld, Slice.QualType.flt?, QualType.ty] at h
 
 theorem ParTy.fltTy {es : Array EnumInfo} {q : QualType} (h : ParTy es q) : FltTy q := by
   intro k ht
@@ -2742,10 +2742,13 @@ theorem sliceParams_mem {es : Array EnumInfo} : ∀ {ps : List QualType}, (Lower
       intro q hq
       rcases List.mem_cons.1 hq with rfl | hq
       · show ((Slice.CType.sliceV? es t).isSome = true ∧ ∀ e, t ≠ .enum e) ∨ ∃ k, t = .float k
-        have hne : ∀ e, t ≠ .enum e := by rintro e rfl; simp [Slice.sigPart?, QualType.ty] at hs
-        rcases hsel : Lower.sigSelG es (QualType.mk t qs w) with _ | τ
-        · right; rw [hsel] at hs; cases t <;> simp_all [Slice.sigPart?, Slice.QualType.flt?, QualType.ty]
-        · exact .inl ⟨(qslice_ct (q := qs) (w := w) (sigX_some hsel)).2, hne⟩
+        cases hc : Slice.CType.enumHeld t
+        · have hne : ∀ e, t ≠ .enum e := by rintro e rfl; simp [Slice.CType.enumHeld] at hc
+          simp only [Slice.sigPart?, QualType.ty, hc, Bool.false_eq_true, ↓reduceIte] at hs
+          rcases hsel : Lower.sigSelG es (QualType.mk t qs w) with _ | τ
+          · right; rw [hsel] at hs; cases t <;> simp_all [Slice.QualType.flt?, QualType.ty]
+          · exact .inl ⟨(qslice_ct (q := qs) (w := w) (sigX_some hsel)).2, hne⟩
+        · simp [Slice.sigPart?, QualType.ty, hc] at hs
       · split at hc
         · exact sliceParams_mem (by rw [hts]; rfl) q hq
         · cases hc
@@ -3159,7 +3162,7 @@ theorem isVoidTy_erase (q : QualType) : isVoidTy q.erase = isVoidTy q := by
 theorem sigTyOk_erase {es : Array EnumInfo} (q : QualType) : Typed.sigTyOk es q.erase true = Typed.sigTyOk es q true := by
   simp only [Typed.sigTyOk, qual_sliceV_erase]
   obtain ⟨t, qs, w⟩ := q
-  cases t <;> rfl
+  simp only [QualType.erase, QualType.ty, enumHeld_erase]
 
 theorem eraseList_sig {es : Array EnumInfo} : ∀ {ps qs : List QualType}, QualType.eraseList ps = QualType.eraseList qs →
     ps.map (Typed.sigTyOk es · true) = qs.map (Typed.sigTyOk es · true)
@@ -3347,11 +3350,11 @@ theorem argList_of {X : Typed.Ctx} : ∀ (es : List Expr) (qs : List QualType), 
       (fun ap h => hz ap (by simp [h]))
     have hne : ∀ x, e.ty.ty ≠ .enum x := by
       intro x hx
+      have h2 := hqs.2
       simp only at hz1
       rw [hx] at hz1
-      have h2 := hqs.2
       generalize q.ty = t at hz1 h2
-      cases t <;> simp_all [CType.erase, Slice.CType.enumHeld]
+      cases t <;> simp [CType.erase, Slice.CType.enumHeld] at hz1 h2 ⊢
     have hqp : ((Slice.QualType.sliceV? X.P.enums q).isSome || (Slice.QualType.flt? q).isSome) = true := by
       rw [sigTyOk_notEnum hqs.2] at hqs'; exact hqs'
     rw [argList_cons_notEnum hne]
@@ -3728,9 +3731,8 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
         rw [nonAtomic_sig sr] at hTe
         have hpta : ∀ a ∈ args.toList, ParTy X.P.enums a.ty := fun a h => (hra a h).2.parTy (by
           obtain ⟨t, q, w, he, -⟩ := hptr a h
-          rw [he]; exact fun h' => nomatch h') (by
-          obtain ⟨t, q, w, he, -⟩ := hptr a h
-          rw [he]; exact ?_)
+          rw [he]; exact fun h' => nomatch h')
+          (Slice.unprotoIndirectOk_noEnum (hpro'.resolve_left hpro) a h)
         have hcc : Typed.calleeCompat X fty fn = true := by
           unfold Typed.calleeCompat
           split
