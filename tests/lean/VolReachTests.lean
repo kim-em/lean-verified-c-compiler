@@ -363,6 +363,7 @@ open VerifiedCC.Compile.Lower in
 theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [rUnit] (.wait [] m₀) := by
   have hS := rUnit_setting
   have hl := lowersAt_iff_mapM.2 rUnit_lowers
+  have hk : RetainedOK (srcL [rUnit]) := RetainedOK.of_nil rfl
   have hm := Progress.InitMemUpTo.of_initMem hm₀
   have hpos : CStep.ObjPos m₀ :=
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
@@ -370,9 +371,9 @@ theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [
     fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact (volDeclOK_init hS.wf hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
-    (fun m h => by cases h; exact (volSyms_init hS.wf hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
 
 /-- **The read is reached, and its block is `v`'s object**: from any

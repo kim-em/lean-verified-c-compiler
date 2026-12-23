@@ -57,7 +57,7 @@ theorem cUnit_settingV : SettingAt true true [cUnit] cLcs := settingAt (lowersAt
 /-- **The closed refinement at `vol := true`** (`correctAt` at `vo := true`). -/
 theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 cUnit_lowersV) rfl cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowersV) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
 /-- The unit is typed at `vol := true`. -/
 theorem cUnit_typedV : Frontend.Typed.checkAt true cUnit false true = true := by decide +kernel
@@ -158,7 +158,7 @@ startup memory of the C unit, in any environment, the lowered unit, with
 its `vstore` and `vload` of `v`, refines it. -/
 theorem rUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [rUnit]) m₀) :
     Refines (Lc.lts rLcs E) (.wait [] m₀, []) (C.openLTS (srcL [rUnit]) E) (.wait [] m₀, []) :=
-  correctAt (lowersAt_iff_mapM.2 rUnit_lowers) rfl rUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 rUnit_lowers) (RetainedOK.of_nil rfl) rUnit_wf (.of_initMem hm)
 
 /-- **The read's block is `v`'s object**, through the lowering's
 invariant: at any state of the simulation (`InvAt` at `vol := true`)

@@ -124,11 +124,11 @@ def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo p
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
-(`ObjPos`), for units that retain nothing (`Profiles.retained`; the
-startup memory's volatile facts `volDeclOK_init` and `volSyms_init` take
-it): `Lower.correct`'s conclusion at `fl`. `correctAt` derives the
-setting, the positive object sizes and each unit's `Admit`, and passes
-the retained-nil premise on: the setting from the lowering at `fl` and the linked
+(`ObjPos`), for units whose retained declarations (`Profiles.retained`)
+have `RetainedOK`'s facts (the startup memory's volatile facts
+`volDeclOK_init` and `volSyms_init` take them): `Lower.correct`'s
+conclusion at `fl`. `correctAt` derives the setting, the positive object
+sizes and each unit's `Admit`, and passes `RetainedOK` on: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the
 object sizes from the lowering and the startup memory's `InitMem`
@@ -136,16 +136,16 @@ object sizes from the lowering and the startup memory's `InitMem`
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
 theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E : C.EnvSpec} {m₀ : C.Mem}
-    (hr : Profiles.retained ps = fun _ => []) (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
+    (hk : RetainedOK (srcL ps)) (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact (volDeclOK_init hS.wf hr hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
-    (fun m h => by cases h; exact (volSyms_init hS.wf hr hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
+    (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
@@ -165,9 +165,11 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
       autoNoVol_of_lower hl⟩⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
-lower at `fl` (`LowersAt`), retain nothing (`Profiles.retained`; until
-the retained entries' facts are carried over, docs/design/COMMONS.md,
-section 3) and link, run from a startup memory of their C sources
+lower at `fl` (`LowersAt`), whose retained declarations
+(`Profiles.retained`) have `RetainedOK`'s facts (for a declaration kept
+solely by retention, such as an unused one the commons rewrite retains,
+docs/design/COMMONS.md, section 3, neither the intake's `Good` facts nor
+`Linked.WF.objTypes`' size check apply) and that link, run from a startup memory of their C sources
 (up to recorded placement facts, `Progress.InitMemUpTo`, as in
 `CorrectStatement`), refine them. At `true` this is `Lower.correct`'s
 conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),
@@ -176,10 +178,10 @@ come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerKAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hr : Profiles.retained ps = fun _ => [])
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hk : RetainedOK (srcL ps))
     (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
-  refinesAt (settingAt hl hwf) hr hm
+  refinesAt (settingAt hl hwf) hk hm
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
     (fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP))
 
