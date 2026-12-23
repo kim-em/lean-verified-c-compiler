@@ -4451,6 +4451,9 @@ The arrays-of-structures unblocker's PR 1 (docs/design/SLICES.md, *Arrays of str
 | `aos-va-entry` | Frontend/Slice | vaEntry: no entry is the built-in va_list structure, so `&ap` has a slice type | MultidimTests `ptr_to_array_types` | |
 | `aos-va-code` | Frontend/Slice | typeReject: a pointer to a va_list object gets slice.type, not slice.va-list-ptr | MultidimTests `multidim_outside` | |
 | `aos-va-tag` | Frontend/Slice | checkVaTag: the built-in va_list structure at another entry is not refused | MultidimTests `multidim_outside` | |
+| `aos-va-shape` | Frontend/Slice | vaShaped: any structure of the tag `__va_list_tag` is shaped as the built-in | MultidimTests `multidim_outside` | |
+| `aos-elem-len` | Frontend/Slice | elemV?: an array of structures of length 0 is a row type at vol := true | MultidimTests `ptr_to_array_types` | |
+| `aos-elem-qual` | Frontend/Slice | elem?: a row structure's qualifiers are not checked (volatile structures in rows) | MultidimTests `ptr_to_array_types` | |
 | `aos-ptrcomp-rows` | Frontend/Slice | checkPtrComp: a row pointer's structure is not checked (packed rows pass) | MultidimTests `multidim_outside` | |
 
 ## Small constructs, C semantics

@@ -2739,8 +2739,9 @@ static one is flattened data, as before. A step whose path ends before
 such a member is not refused (`struct T { struct S s; int x; } t = {.x
 = 1};` zeroes `t.s` whole). An array of arrays of structures or unions
 is not an object type of the slice as an object's own type
-(`Slice.QualType.object?`; as a member, see above), nor is a pointer to
-an array of them a slice type (`Slice.QualType.elem?`).
+(`Slice.QualType.object?`; as a member, see above); a pointer to an
+array (of arrays) of them is a slice type since the arrays-of-structures
+unblocker's PR 1 (`Slice.QualType.elem?`), its rows' decay still refused.
 **No objects of incomplete array type.** An array of unknown length
 (`extern int a[];`, `extern int m[][3];`, `extern struct S s[];`) is not
 a declared type of the semantics (`DeclTypeOK` asks a size, `objSize`;

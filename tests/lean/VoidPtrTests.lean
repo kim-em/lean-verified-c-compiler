@@ -485,6 +485,7 @@ theorem voidptr_outside : True := by
   -- structure's alignment at the innermost depth).
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2][3] { return (struct s (*)[2][3])c; }") []
+  run_tac expectEq (reasons "struct s { int a; }; static unsigned char raw[8]; struct s (*rp)[2] = (struct s (*)[2])raw;") []
   run_tac expectEq (reasons "struct __attribute__((aligned(16))) s { int a; }; struct s *f(long *p) { return (struct s *)p; }") []
   run_tac expectEq (rejections "struct __attribute__((aligned(16))) a { char c; }; struct s { int x; }; struct s *f(struct a *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct S { int x; }; struct S s; struct S *p = (struct S *)(char *)&s;") []

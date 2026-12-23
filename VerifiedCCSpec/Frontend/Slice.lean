@@ -62,7 +62,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   may point to structures and unions (`Ty.comp`), since the
   arrays-of-structures unblocker to arrays (of arrays) of them
   (`Ty.arr (Ty.comp c) n`, `QualType.elem?`; not to a `va_list` object,
-  `slice.va-list-ptr`), and to `void`
+  `slice.va-list-ptr`, nor in a unit whose table holds a structure
+  shaped as the built-in `va_list` one at another entry,
+  `slice.va-list-entry`, `checkVaTag`), and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
   Function types are prototyped (but for a function the unit
   defines, of any linkage, whose parameters the default argument promotions leave
@@ -212,7 +214,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   (`checkNoVoidArith`, a GNU extension), pointer subtraction of an
   element size of `2 ^ 63` or more (`ptrDiffScaleOk`), pointer
   arithmetic or subtraction on a pointer whose immediate pointee is a
-  structure or union outside the slice's layouts (`checkPtrComp`),
+  structure or union outside the slice's layouts, or an array (of
+  arrays) of them (`checkPtrComp`),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
@@ -337,7 +340,7 @@ mutual
 pointers to slice types, to structures and unions and to `void`. `comp c`, the
 structure or union at entry `c` of the unit's composite table, of any
 qualifiers of the slice (`sliceQuals`),
-is only ever the type a pointer points to (`CType.slice?` gives no
+is only ever the type a pointer points to or the element of an `arr` (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
 the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
@@ -437,7 +440,7 @@ def Ty.isFnPtr : Ty → Bool
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
 `Target.x86_64_linux.intLayout`, never recomputed). A structure or union
-is never a scalar of the slice (`comp` is only a pointer's target), so
+is never a scalar of the slice (`comp` is only a pointer's target or an `arr`'s element), so
 its entry here is a placeholder, and so are `void`'s and an array's
 (`arr`, also only a pointer's target).
 An `arr`'s value is never read: the readers of `Ty.size` are
@@ -588,8 +591,9 @@ mutual
 A pointer's target is a slice type, a structure or union, `void`, an
 `float` or `double` (`Ty.flt`, since #869; with the slice's qualifiers
 since #870), or an array of
-the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C, and
-`double (*)[3]`). -/
+the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C,
+`double (*)[3]`, and `struct S (*)[2]`, since the arrays-of-structures
+unblocker). -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
@@ -1110,7 +1114,10 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
 
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
 rejection: `slice.va-list-ptr` for a type holding a pointer to a
-`va_list` object (`CType.vaRowPtr`) that is not variably modified;
+`va_list` object (`CType.vaRowPtr`) that `QualType.vmHeld` does not
+take as variably modified (a variably modified type that holds one, as
+`va_list *(*p)[n]`, gets `slice.va-list-ptr` too, since `vmElem?`
+refuses its rows);
 otherwise `slice.type`, its message listing the slice's types
 (`scope`) and, for a type holding a pointer to a function of the slice,
 that its function type is not the reason (`fnOkNote`), or `slice.vla`
@@ -2829,7 +2836,7 @@ def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) :
   | _, some _, _ => ok
   | true, none, some .double => ok
   | true, none, _ => typeReject loc s!"a variadic argument of '{name}'" q
-      "(only the integer types other than __int128, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types and of structures and unions, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
+      "(only the integer types other than __int128, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, and double unqualified)"
   | false, none, _ => checkTy loc s!"a variadic argument of '{name}'" q
 
 /-- The trailing arguments of a call through a variadic function type
@@ -4713,7 +4720,8 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
 arrays) of them, the structure or union is of the slice (`compOk`),
 whose size the arithmetic uses. A pointer
 to any structure or union may be carried, passed and compared; its
-pointee's layout is checked where it is used (here, `checkMember`). -/
+pointee's layout is checked where it is used (here for arithmetic,
+`checkMember` for members). -/
 def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   match e.ty with
   | .mk (.pointer (.mk (.composite c) _ _)) _ _ =>
@@ -7046,15 +7054,18 @@ composite table only (`vaEntry`): no other entry is shaped as it
 (`vaShaped`). The frontend creates it at entry 0 before any declaration
 (`LeanCFrontend.Elab.initState`); a decoded AST whose table was
 renumbered could hold it elsewhere, which this refuses, so that the
-index test of `vaEntry` cannot miss it. A structure the program declares
-with that reserved tag (C17 7.1.3) and the built-in's members is refused
-with it (a completeness limit); one with other members is an ordinary
-structure (as `C.isVaListParam` has it). -/
+index test of `vaEntry` cannot miss it while the built-in keeps its tag
+and member names (the semantics, too, keys `va_list` on entry 0 and the
+tag, `C.isVaListParam`, so a renamed copy elsewhere is an ordinary
+structure). A structure the program declares with that reserved tag
+(C17 7.1.3) and the built-in's members is refused with it, even if no
+used declaration names it (a completeness limit); one with other members
+is an ordinary structure. -/
 def checkVaTag (p : Program) : Result :=
   p.composites.toList.zipIdx.foldl (fun acc (d, i) =>
-    if i != 0 && vaShaped d then
+    if !vaEntry i && vaShaped d then
       acc ++ { rejections := #[{ id := "slice.va-list-entry", message :=
-        s!"the unit's structure or union table has the built-in 'va_list' structure ('struct __va_list_tag', with its members) at entry {i}, not at entry 0, where the frontend creates it: outside the slice (the refusal of pointers to 'va_list' objects is by that entry)" }] }
+        s!"entry {i} of the unit's structure and union table is shaped as the built-in 'va_list' structure (tag '__va_list_tag' and its four members), which the frontend creates at entry 0: either the program declares that reserved tag (C17 7.1.3) with those members, or the table was reordered; outside the slice (the refusal of pointers to 'va_list' objects is by entry 0)" }] }
     else acc) ok
 
 /-- Every reason the translation unit is outside the slice: those of
