@@ -337,6 +337,13 @@ theorem reveal_pres {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
       · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
 
+/-- The overflow cursor's step (`VaOvfNext`) preserves `Pres`: a reveal
+at most. -/
+theorem vaOvfNext_pres {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np) : Pres m m' := by
+  cases h with
+  | inBlock => exact Pres.refl _
+  | past _ _ hr => exact reveal_pres hr
+
 /-- Revealing block `b` at its position `a` in a consistent placement,
 with `a + blk.size ≤ addrBound`, keeps the placement consistent. -/
 theorem consistent_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
