@@ -637,6 +637,27 @@ exercises the path:
 - E4: `LaidOut` and `PadStore` constructed for a structure with an enum
   member, with distinct enum, byte-member and padding contents.
 
+Test depth deferred from the train-5 port's review (E1a merge of main
+357b606df, focused round), each pair using one composite table with a
+complete and an incomplete (or missing) enum entry, so that it fails if
+a site passes another table:
+
+- E4: `Mem.argViewAt`/`argViewsAt` on `struct e` (an enum member, a
+  `char`, padding): a resolvable dead-pointer fragment at byte 4 (the
+  `char`) becomes its integer byte with the complete entry and stays a
+  fragment with the incomplete one.
+- E4: `argFragsAt` on `struct e`: with the complete entry it drops a
+  fragment at padding byte 5 and keeps one at byte 4; with the
+  incomplete entry it keeps both.
+- E4: `Mem.argViewsFill` on `struct e` with a completion asking 0 at
+  byte 4: the complete entry keeps the stored `char` value 7, the
+  incomplete one may give 0 (`ExtPreOK`, `ExtPreSome`).
+- E2a: `Slice.compInitStep`'s re-check without the volatile qualifier
+  (mutation `c2c-slice-volrest-init`) on an automatic
+  `volatile enum E a[2] = { A };` with `E` complete: the omitted
+  element's zero step is found and sized (no spurious `slice.init`),
+  which fails if the re-check reads `#[]`.
+
 E1a is the collision risk. It is prepared now and lands in one go
 right after #782 and #1141 merge: rebased then, with the coordinator told
 before the push, so that the other trusted PRs touching Step.lean and
