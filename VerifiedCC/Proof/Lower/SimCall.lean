@@ -307,7 +307,7 @@ theorem lc_of_c {es : Array EnumInfo} {fl vo : Bool} (hS : SettingAt fl vo ps us
         have hargs' := hargs
         rw [hfp, hvar, hok.incoming_nonAtomic] at hargs'
         exact call_sig_old hf hrm hdp hfp (pw_imp (fun _ _ h => h.1) hok.abi)
-          (fun p hp => isFnPtr_of_erase (incoming_erase hS hdef p hp))
+          (incoming_erase hS hdef)
           hsig hcomp (by simpa using hargs') hal
       · -- Without a prototype through a pointer (fn-ptr F3e): at the
         -- arguments' own types, pointers to object types or to `void`,
