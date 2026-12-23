@@ -1447,8 +1447,8 @@ landed; the pin flip is open:
   (`C.BindParams.consFlt`, C17 6.9.1p10); for a lowered definition
   `ParamOK` rules that out, since the received and declared floating
   kinds agree. The
-  callee's received parameter types slice as its declared ones at either
-  flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
+  callee's received parameter types are its declared ones up to typedef
+  names at either flag (`SF.defIncomingTyAt`, from `Slice.checkFunction`). Compatible
   floating types are the same type, so a call into a definition of the
   linked units has the callee's signature at either flag (`call_sig`,
   `Common.sigOf?_compatIn`; such a callee is not variadic). An
