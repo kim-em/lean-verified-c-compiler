@@ -9,7 +9,8 @@ import VerifiedCC.Proof.Progress.Step
 
 `C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
-parameters' received types (`incoming`) and `NoSret`)
+parameters' received types (`incoming`), `NoSret`, and the result facts
+of definitions returning in memory (`memRes`, from `NoSret` for now))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
@@ -19,7 +20,7 @@ or has a step (`SInvAt.progress`).
 `progress_units` is for the units linked at `Target.x86_64_linux`, at
 any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
-with `InitMem` (see it); `Main.progressUnits` states it as lane G's
+with `InitMemUpTo` (see it); `Main.progressUnits` states it as lane G's
 `Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK` and
 `NoSret` and `AutoNoVol`, and
 `ProgressStatement.of_units` lifts that to `ProgressStatement`.
@@ -74,7 +75,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress (fl := true) (vo := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
-    fun P hP => ?_, fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩ h₀ tr
+    fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
@@ -83,6 +84,8 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     exact ⟨(hi u hu d hd b hb p hp).1, fun _ => (hi u hu d hd b hb p hp).2.1⟩
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact hns u hu
+  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
+    exact memRes_of_noSret (hns u hu)
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact (hi u hu d hd b hb p hp).2.2
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP

@@ -77,6 +77,7 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
   noSret := dblUnit_noSret
+  memRes := fun P hP => Progress.memRes_of_noSret (dblUnit_noSret P hP)
   incomingTy := by
     intro P hP d hd b hb p hp
     simp only [List.mem_singleton] at hP; subst hP
@@ -124,8 +125,12 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
     (hm : Progress.MemOKAt true true (srcL [dblUnit]) m [] stk)
     (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
-    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') :=
-  Progress.enter_fun dblUnit_unitsAt hdef hm hb
+    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
+  obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
+  have hns := (dblUnit_unitsAt (vo := true)).noSret P (List.mem_of_getElem? hP) _ hd _ hbd
+  rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
+  exact Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
 `vol := true` (`body_good`, which a `goto` needs). -/
@@ -194,7 +199,7 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
 facts: its result type `double` passes the return clause. -/
 example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL [dblUnit]) m [] []) :
     Progress.SInvAt true vo (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
-  ⟨hm, rfl, (fun c h => by cases h), rfl⟩
+  ⟨hm, .inl ⟨rfl, (fun c h => by cases h), rfl⟩⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }

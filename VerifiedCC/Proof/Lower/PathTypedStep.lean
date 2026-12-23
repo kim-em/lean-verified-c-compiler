@@ -566,7 +566,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     · exact exprPT_of_arr hh.1 he
     · exact exprPT_of_arr hh.2 he
   case asmNext | asmEnter =>
-    simp [Progress.SInvAt, Progress.GoodCAt] at hi
+    simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hi
   case asmS0 =>
     simp only [StatePT, FramePT, List.mem_cons, forall_eq_or_imp]
     exact ⟨trivial, framePT_recordEv hs.2.2 _⟩

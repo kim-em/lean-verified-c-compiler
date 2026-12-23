@@ -496,10 +496,16 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
   | initVol _ hv =>
     -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [hc.init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
-  | retOutMem _ h | retOutMemMissing _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h =>
-    exact nomatch hinv.1.2.2.2.symm.trans h
+  | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
+    cases hm'
+    exact funBlocks_recordRet (funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_freeAll _
+      (funBlocks_toAbi hto (funBlocks_exposeFrags hef (funBlocks_storeAgg hst (hp _ rfl)))))))
+  | retOutMemMissing _ _ hx hrs =>
+    cases hm'
+    exact funBlocks_recordRet (funBlocks_revealShared hrs (funBlocks_exposeClosure hx (funBlocks_freeAll _ (hp _ rfl))))
+  | retOutMemRefused | retOutMemMissingRefused => cases hm'
   | retOut _ _ hr hx hrs =>
     cases hm'
     exact funBlocks_recordRet (funBlocks_revealShared hrs
@@ -521,7 +527,7 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
-    exact hc.elim
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
@@ -545,7 +551,7 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
     have hs := hinv.sinv
     first
       | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
@@ -560,7 +566,7 @@ theorem InvAt.step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) {
     (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl vo ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
     InvAt fl vo ps s' :=
-  ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hU.noSret hst hinv.1 hinv.typed,
+  ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs, funBlocks_step hV hst hinv,
     volDeclOK_step hV hst hinv hinv.vdecl,
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,

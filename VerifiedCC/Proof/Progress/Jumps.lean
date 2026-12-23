@@ -501,13 +501,19 @@ theorem JInv.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : 
     (hs : SInvAt fl vo L s) (hj : JInv s) : JInv s' := by
   cases s with
   | expr e c k a stk m =>
-    obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc, hk⟩ := hs
+    obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc | ⟨hc, -, hr⟩, hk⟩ := hs
     · exact JInv.step_gr hU h ⟨hm, hact, P, B, hP, he, hh, hn, hc, hk⟩ hj
+    · subst hc
+      rcases retMem_step hr h with rfl | ⟨-, -, -, -, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+      · trivial
+      · exact hj
+      · exact hj.2.2
     · rcases sePre_step hpre hv h with rfl | ⟨-, e₂, rfl, -⟩ | ⟨-, e', rfl, -⟩
       · trivial
       · exact hj
       · obtain ⟨-, hok⟩ := hg.view hv
         exact ⟨jumps_null, ⟨jumpsList_mem (seStmtListOk_jumps hok), trivial, hj.2.1⟩, hj.2.2⟩
+    · cases hc
   | _ => exact JInv.step_gr (vo := vo) hU h hs hj
 
 /-- Every state reachable from one satisfying both invariants satisfies

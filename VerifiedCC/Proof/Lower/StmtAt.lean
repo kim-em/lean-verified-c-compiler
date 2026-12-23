@@ -111,7 +111,7 @@ def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo p
   envBad := fun h hu => RelAt.envBad h hu
   trap := fun h ht => RelAt.trap h ht
   progress := fun h hf => by
-    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
+    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) hS.units h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr h)
@@ -155,6 +155,7 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
   have ht := SF.lowerAt_units hl
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
     fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb, fun P hP => SF.noSretAt hl hP,
+    fun P hP => Progress.memRes_of_noSret (SF.noSretAt hl hP),
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb,
     autoNoVol_of_lower hl⟩, hD, hR, hO, hwf,
     ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP),
