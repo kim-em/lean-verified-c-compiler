@@ -735,7 +735,7 @@ def writes : Lc.Stmt → List Bool
   | _ => []
 
 theorem lower_const_local :
-    (match Lower.func Target.x86_64_linux default constFn constBody with
+    (match Lower.func Target.x86_64_linux (default : Ast.Program).view constFn constBody with
       | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
       | .error _ => ([], [])) = ([true, false], [true]) := by
   decide +kernel
@@ -753,7 +753,7 @@ def retPtrFn (pointee : Ast.QualType) : Ast.FunctionDecl :=
 def nullBody : Ast.FunctionBody := { params := #[], locals := #[], body := .null }
 
 def lowers (f : Ast.FunctionDecl) : Option Bool :=
-  match Lower.func Target.x86_64_linux default f nullBody with
+  match Lower.func Target.x86_64_linux (default : Ast.Program).view f nullBody with
   | .ok fn => some fn.sig.fnRet
   | .error _ => none
 
@@ -938,7 +938,7 @@ def trapFn : Ast.FunctionDecl :=
     isInline := false, noreturn := false, body := some trapBody, loc := pos0 }
 
 theorem lower_trap :
-    (match Lower.func Target.x86_64_linux default trapFn trapBody with
+    (match Lower.func Target.x86_64_linux (default : Ast.Program).view trapFn trapBody with
       | .ok fn => (tags fn.body).contains "trap"
       | .error _ => false) = true := by
   decide +kernel
@@ -1216,7 +1216,8 @@ theorem lower_unused_decl :
 A declaration of a `const` object is read-only in the lowered unit (so
 that a foreign definition in `.rodata` satisfies it), as a `const`
 definition the frontend places read-only is; a declaration that is not
-`const`, and a tentative `const` definition the frontend does not flag,
+`const`, and an ordinary (not common) tentative `const` definition the
+frontend does not flag,
 keep the frontend's flag. -/
 
 def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
@@ -1267,6 +1268,54 @@ theorem lower_readonly_covered :
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
+  decide +kernel
+
+/-- A common definition (`GlobalVar.isCommonDef`) of a `const` type is
+refused (an error here; its code, `lower.const-common`, is checked by
+`lower_const_common_ids`), whether
+`Compile.constCovered` covers its type (`const int`) or not (`const
+struct { enum E e; }`); an `int` common is lowered writable and marked
+`common`. -/
+theorem lower_const_common :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .tentative (.mk (.composite 0) { const := true } none) with readOnly := true, common := true }).toOption.map
+        (fun g => (g.readOnly, g.common)),
+      (Lower.global Target.x86_64_linux #[] { constDecl .tentative cintTy with common := true }).toOption.map
+        (fun g => (g.readOnly, g.common)),
+      (Lower.global Target.x86_64_linux #[] { constDecl .tentative intTy with common := true }).toOption.map
+        (fun g => (g.readOnly, g.common))) =
+      (none, none, some (false, true)) := by
+  decide +kernel
+
+/-- The outcome of lowering a global: its rejection identifiers, `["ok"]`
+if it lowers, or `["internal"]` on an internal error. -/
+def globalIds (cs : Array Ast.Composite) (g : Ast.GlobalVar) : List String :=
+  match Lower.global Target.x86_64_linux cs g with
+  | .error (.rejected rs) => (rs.map (·.id)).toList
+  | .error (.internal _ _) => ["internal"]
+  | .ok _ => ["ok"]
+
+/-- The `const` common refusal comes before the volatile and size checks,
+so `lower.const-common` is the diagnostic for a `const volatile int`
+common and for a `const enum E` common (to which `C.objSize`, the
+lowering's size query, gives no size: a limitation of that query, as C17
+6.7.2.2p4 gives an enumerated type a compatible integer type), as for
+`const int`, `const int[2]`, `int *const` and `const struct { enum E e; }`
+commons; a common of `const int *` (a pointer to `const`, itself not
+`const`) or of `int` lowers. -/
+theorem lower_const_common_ids :
+    [globalIds #[] { constDecl .tentative (.mk (.int .int) { const := true, volatile := true } none) with common := true },
+      globalIds #[] { constDecl .tentative (.mk (.enum 0) { const := true } none) with common := true },
+      globalIds #[] { constDecl .tentative cintTy with common := true },
+      globalIds #[] { constDecl .tentative (.mk (.array (.mk (.int .int) { const := true } none) (.fixed 2)) {} none) with
+        common := true },
+      globalIds #[] { constDecl .tentative (.mk (.pointer intTy) { const := true } none) with common := true },
+      globalIds #[enumStruct] { constDecl .tentative (.mk (.composite 0) { const := true } none) with
+        readOnly := true, common := true },
+      globalIds #[] { constDecl .tentative (.mk (.pointer cintTy) {} none) with common := true },
+      globalIds #[] { constDecl .tentative intTy with common := true }] =
+      [["lower.const-common"], ["lower.const-common"], ["lower.const-common"], ["lower.const-common"],
+        ["lower.const-common"], ["lower.const-common"], ["ok"], ["ok"]] := by
   decide +kernel
 
 /-! ### Globals of positive size
@@ -1767,14 +1816,14 @@ def fnT : Ast.FunctionDecl := { fn with body := some bodyT }
 end UnionZero
 
 theorem lower_union_zero :
-    (match Lower.func Target.x86_64_linux UnionZero.prog UnionZero.fn UnionZero.body with
+    (match Lower.func Target.x86_64_linux UnionZero.prog.view UnionZero.fn UnionZero.body with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 4, 1, some 0, some 1)], [0], [0, 7]) := by
   decide +kernel
 
 /-- The zeroing of an array member is by its elements. -/
 theorem lower_array_zero :
-    (match Lower.func Target.x86_64_linux UnionZero.progS UnionZero.fnS UnionZero.bodyS with
+    (match Lower.func Target.x86_64_linux UnionZero.progS.view UnionZero.fnS UnionZero.bodyS with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 20, 1, some 0, some 1), (some 4, 4, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel
@@ -1785,7 +1834,7 @@ round 3 on PR #51), one step for each omitted element, are one loop
 of `a[0]` and a loop of 63 one-byte zeros, with no store per element
 (the code does not grow with the array). -/
 theorem lower_zero_run :
-    (match Lower.func Target.x86_64_linux UnionZero.progT UnionZero.fnT UnionZero.bodyT with
+    (match Lower.func Target.x86_64_linux UnionZero.progT.view UnionZero.fnT UnionZero.bodyT with
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 64, 1, some 0, some 1), (some 63, 1, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel

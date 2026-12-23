@@ -5,15 +5,16 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64
 
 /-!
-# Emission: its one error branch
+# Emission: its error branches
 
 `emit` fails exactly when the asm library's checker rejects the emitted
-program, the unit fails emission's checks (`unitChecks`) or a symbol is
-defined twice (`emit_ok_iff`; the checker rejects that too,
+program, the unit fails emission's checks (`unitChecks`), a section
+labels a common symbol (`commLabelFree`) or a symbol is defined twice (`emit_ok_iff`; the checker rejects that too,
 `emitUnit_defNames`), and on success its artifact is the emitted
-program and model (`emit_ok_eq`). Totality therefore needs both: the
-checker's acceptance of `(emitUnit o u alloc).asm` and `unitChecks`,
-which can refuse a unit the checker accepts (23 parameters, say).
+program and model (`emit_ok_eq`). Totality therefore needs the
+checker's acceptance of `(emitUnit o u alloc).asm`, `unitChecks`, which
+can refuse a unit the checker accepts (23 parameters, say), and
+`commLabelFree`, which `Emit.total'` derives from the units' names.
 `Emit.total'` (Proof/Emit/TotalText.lean; COMPILER-ARCH.md, section 3.5)
 states it with all its premises, from `checkSpec`
 (Proof/Asm/CheckSpec.lean), the checker's specification on emission's
@@ -27,16 +28,19 @@ open VerifiedCC.Backend.X64 VerifiedCC.Compile
 theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     (∃ obj, emit o u alloc = .ok obj) ↔
       (emitUnit o u alloc).asm.check.isEmpty = true ∧ unitChecks u (emitUnit o u alloc).sections = true ∧
-        ((emitUnit o u alloc).defs.map (·.name)).Nodup := by
+        commLabelFree o u (emitUnit o u alloc).sections = true ∧ ((emitUnit o u alloc).defs.map (·.name)).Nodup := by
   unfold emit
   simp only []
   by_cases h : (emitUnit o u alloc).asm.check.isEmpty = true
   · rw [dite_eq_left h]
     by_cases hc : unitChecks u (emitUnit o u alloc).sections = true
     · rw [dite_eq_left hc]
-      by_cases hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup
-      · rw [dite_eq_left (nodupB_iff.mpr hd)]; simp [h, hc, hd]
-      · rw [dite_eq_right (fun h' => hd (nodupB_iff.mp h'))]; simp [hd]
+      by_cases hl : commLabelFree o u (emitUnit o u alloc).sections = true
+      · rw [dite_eq_left hl]
+        by_cases hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup
+        · rw [dite_eq_left (nodupB_iff.mpr hd)]; simp [h, hc, hl, hd]
+        · rw [dite_eq_right (fun h' => hd (nodupB_iff.mp h'))]; simp [hd]
+      · rw [dite_eq_right hl]; simp [hl]
     · rw [dite_eq_right hc]; simp [hc]
   · rw [dite_eq_right h]
     exact ⟨fun ⟨_, h'⟩ => (by cases h'), fun h' => absurd h'.1 h⟩
@@ -50,7 +54,9 @@ theorem emit_ok_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {ob
   split at h
   · split at h
     · split at h
-      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · split at h
+        · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+        · cases h
       · cases h
     · cases h
   · cases h

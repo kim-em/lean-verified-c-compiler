@@ -44,7 +44,7 @@ def defOf (src : String) (f : String) : Option (Program × FunctionDecl × Funct
 predicates, with `funcMem` for a result returned in memory;
 `none` if the source has no such definition. -/
 def lowerOf (src : String) (f : String) : Option (Except CompileError Lc.Func) :=
-  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p d b
+  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p.view d b
 
 /-- The lowered definition, if the lowering succeeds. -/
 def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind (·.toOption)
@@ -145,10 +145,10 @@ def srcFlt : String :=
   "struct S { long a, b, c; }; struct S f(double x) { struct S s; s.a = 1; return s; }"
 #guard inMem srcFlt "f" = some true
 #guard (defOf srcFlt "f").map (fun (p, d, b) =>
-  ((Lower.func Target.x86_64_linux p d b true).toOption.map (·.check), (Lower.func Target.x86_64_linux p d b false).isOk)) =
+  ((Lower.func Target.x86_64_linux p.view d b true).toOption.map (·.check), (Lower.func Target.x86_64_linux p.view d b false).isOk)) =
   some (some true, false)
 #guard (defOf srcFlt "f").map (fun (p, d, b) =>
-  (Lower.func Target.x86_64_linux p d b true).toOption.map (·.sig.params)) = some (some [.ptr, .flt .f64])
+  (Lower.func Target.x86_64_linux p.view d b true).toOption.map (·.sig.params)) = some (some [.ptr, .flt .f64])
 
 -- The body past the entry load writes no `resTemp` (temporary 0), with
 -- calls, conditions and a second return; each return copies its own
@@ -216,7 +216,7 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
 #guard (funcOf srcScalar "f").map (·.params) = some [(0, .int .b64 true)]
 #guard ((lowerOf srcScalar "f").bind (·.toOption)).map (fun fn => toString (repr fn)) =
-  ((defOf srcScalar "f").map fun (p, d, b) => Lower.funcScalar Target.x86_64_linux p d b).bind
+  ((defOf srcScalar "f").map fun (p, d, b) => Lower.funcScalar Target.x86_64_linux p.view d b).bind
     (fun r => r.toOption.map fun fn => toString (repr fn))
 #guard (funcOf srcScalar "f").map (fun fn => (sets fn.body).contains 0) = some true
 #guard (funcOf srcScalar "f").map (fun fn => fn.slots.length) = some 2

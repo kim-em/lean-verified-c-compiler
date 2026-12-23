@@ -79,7 +79,8 @@ theorem chop_callIn {X : Abi.Ctx} {pc : Nat} {d : MachineData} {lo top : Nat} {o
 section
 
 variable {prof : Link.Profile} {E : C.EnvSpec} {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
-  {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+  {commons : List (_root_.Label × Nat)} {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+  {st : Link.Linked.Stack}
   {s₀ : MachineState} {specs : C.Sym → Option C.CallSpec}
 
 /-- **The entry of a call in** after `ts` from a start matching the
@@ -87,22 +88,23 @@ image: the step reaches undefined behaviour or the environment's
 violation, or it is from a waiting configuration at which each
 specification whose symbol the call names has its `CallInTotal`, and,
 at the empty stack, some specified symbol is named. -/
-theorem entry_at (hL : LinkedFrom compileObj units bases foreign envRet L prof)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
+theorem entry_at (hL : LinkedFrom compileObj units bases commons foreign envRet L prof)
+    (hwf : (srcAt .x86_64_linux units foreign).WF) (hld : Open.LinkLoaded L st (ifaceAt .x86_64_linux units foreign) s₀ prof)
     (hin : ∀ u ∈ units, Intake u.2)
-    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplements (srcOf .x86_64_linux units) E sym spec)
-    (hsd : StartupDefined units L s₀) (had : Admits units E L s₀ specs)
-    {c₀ : C.State × List C.Event} (hc : ImageStart .x86_64_linux units L s₀ c₀)
+    (hspecs : ∀ sym spec, specs sym = some spec → C.CImplements (srcAt .x86_64_linux units foreign) E sym spec)
+    (hsd : StartupDefined units foreign L s₀) (had : Admits units foreign E L s₀ specs)
+    {c₀ : C.State × List C.Event} (hc : ImageStart units (srcAt .x86_64_linux units foreign) L s₀ c₀)
     {ts : List C.Event} {c c' : C.State × List C.Event} {fa : Nat} {args : List C.AbiVal} {ops : List C.EnvOp}
-    {lo top : Nat} (h : Star (C.openLTS (srcOf .x86_64_linux units) E) c₀ ts c)
-    (hs : (C.openLTS (srcOf .x86_64_linux units) E).step c (some (.callIn fa args ops lo top)) c') :
+    {lo top : Nat} (h : Star (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ ts c)
+    (hs : (C.openLTS (srcAt .x86_64_linux units foreign) E).step c (some (.callIn fa args ops lo top)) c') :
     c'.1 = .wrong ∨ c'.1 = .envWrong ∨ ∃ stk m, c = (.wait stk m, ts) ∧
-      (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa →
-        C.CallInTotal (srcOf .x86_64_linux units) E spec stk m ts fa args ops lo top) ∧
-      (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa) := by
+      (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt .x86_64_linux units foreign) E m ops sym fa →
+        C.CallInTotal (srcAt .x86_64_linux units foreign) E spec stk m ts fa args ops lo top) ∧
+      (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcAt .x86_64_linux units foreign) E m ops sym fa) := by
+  simp only [StartupDefined, Admits, PermittedCallIn] at hsd had
   have hc' := hc
   obtain ⟨-, hlog, m₀, hm, hi, h1⟩ := hc'
-  replace h1 : c₀.1 = .wait [] (pin .x86_64_linux units L m₀) := by
+  replace h1 : c₀.1 = .wait [] (pin units (srcAt .x86_64_linux units foreign) L m₀) := by
     rcases h1 with ⟨-, h1⟩ | ⟨hnok, -⟩
     · exact h1
     · exact absurd (hsd m₀ hm hi) hnok
@@ -117,14 +119,12 @@ theorem entry_at (hL : LinkedFrom compileObj units bases foreign envRet L prof)
   rcases callIn_step_cases hs1 with ⟨m₁, he, hok⟩ | hw | hw
   · right; right
     refine ⟨stk, m, hceq, ?_, ?_⟩
-    · have hp : PermittedCallIn units E L s₀ stk m ts fa args ops lo top :=
-        ⟨c₀, hc, by rw [← hceq]; exact h, m₁, he, hok⟩
-      obtain ⟨hpre, -⟩ := had _ _ _ _ _ _ _ _ hp
+    · obtain ⟨hpre, -⟩ := had _ _ _ _ _ _ _ _ ⟨c₀, hc, by rw [← hceq]; exact h, m₁, he, hok⟩
       rw [hcw] at hn
       have hcs : C.CallerStack stk := hn.2
-      have hS : Proof.Progress.SInvAt true true (srcOf .x86_64_linux units) c₀.1 := by
+      have hS : Proof.Progress.SInvAt true true (srcAt .x86_64_linux units foreign) c₀.1 := by
         rw [h1]; exact Proof.Progress.sInv_init (initMemUpTo_pin hm hpl)
-      have hM := Proof.Progress.SInvAt.star (unitsAt_of_intake hin) h hS
+      have hM := Proof.Progress.SInvAt.star (unitsAt_of_intake foreign hin) h hS
       rw [hcw] at hM
       have hg := good_star h (by rw [h1]; exact fun _ => envClosed_pin hm)
       rw [hcw] at hg
@@ -143,14 +143,14 @@ each specification whose symbol the call names has its `CallInTotal`,
 and, at the empty stack, some specified symbol is named. The
 configuration's log is `ts` itself, so the facts are meant for a start
 with the empty log, as `ImageStart` has. -/
-def EntryFacts (units : List (Opts × Ast.Program)) (E : C.EnvSpec) (specs : C.Sym → Option C.CallSpec)
+def EntryFacts (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (E : C.EnvSpec) (specs : C.Sym → Option C.CallSpec)
     (c₀ : C.State × List C.Event) : Prop :=
-  ∀ ts c c' fa args ops lo top, Star (C.openLTS (srcOf .x86_64_linux units) E) c₀ ts c →
-    (C.openLTS (srcOf .x86_64_linux units) E).step c (some (.callIn fa args ops lo top)) c' →
+  ∀ ts c c' fa args ops lo top, Star (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ ts c →
+    (C.openLTS (srcAt .x86_64_linux units foreign) E).step c (some (.callIn fa args ops lo top)) c' →
     c'.1 = .wrong ∨ c'.1 = .envWrong ∨ ∃ stk m, c = (.wait stk m, ts) ∧
-      (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa →
-        C.CallInTotal (srcOf .x86_64_linux units) E spec stk m ts fa args ops lo top) ∧
-      (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcOf .x86_64_linux units) E m ops sym fa)
+      (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt .x86_64_linux units foreign) E m ops sym fa →
+        C.CallInTotal (srcAt .x86_64_linux units foreign) E spec stk m ts fa args ops lo top) ∧
+      (stk = [] → ∃ sym spec, specs sym = some spec ∧ C.SymAddr (srcAt .x86_64_linux units foreign) E m ops sym fa)
 
 /-- **The call in, once its source event is found**: a source behaviour
 from `c₀` that makes the events `ts ++ [e]` and then `bsr`, where `ts`
@@ -160,36 +160,38 @@ from a waiting configuration `c` after `ts`, and the behaviour from `c`,
 `e` then `bsr`, permits the machine continuation starting at the matched
 call in (case (B)). -/
 theorem image_callIn {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 = .wait [] m₀)
-    (hent : EntryFacts units E specs c₀)
-    (hsafe : Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀)
+    (hent : EntryFacts units foreign E specs c₀)
+    (hsafe : Safe (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀)
     {tp : List Abi.X64Event} {pc : Nat} {d : MachineData} {lo top : Nat} {ops : List C.EnvOp}
     {ts : List C.Event} {e : C.Event} {bt bt'' : Beh Abi.X64Event} {bsr : Beh C.Event}
-    (hR : abiRel .x86_64_linux units L st (.callIn pc d lo top ops) [e])
-    (hch : Chop (abiRel .x86_64_linux units L st) tp ts)
-    (hb : Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ (prependBeh (ts ++ [e]) bsr))
-    (hP : PermitsBy (abiRel .x86_64_linux units L st) (prependBeh [.callIn pc d lo top ops] bt'') (prependBeh [e] bsr))
+    (hR : abiRel (ifaceAt .x86_64_linux units foreign) L st (.callIn pc d lo top ops) [e])
+    (hch : Chop (abiRel (ifaceAt .x86_64_linux units foreign) L st) tp ts)
+    (hb : Behaves (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ (prependBeh (ts ++ [e]) bsr))
+    (hP : PermitsBy (abiRel (ifaceAt .x86_64_linux units foreign) L st) (prependBeh [.callIn pc d lo top ops] bt'') (prependBeh [e] bsr))
     (hbt : bt = prependBeh tp (prependBeh [.callIn pc d lo top ops] bt'')) :
-    EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
+    EnvViolatedBy units foreign E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
       ∃ ts c stk m fa args ops' lo' top' bt' bs,
-        Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
-        Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧ c.1 = .wait stk m ∧
-        abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
-        (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa →
-          C.CallInTotal (srcOf Target.x86_64_linux units) E spec stk m c.2 fa args ops' lo' top') ∧
+        Chop (abiRel (ifaceAt .x86_64_linux units foreign) L st) tp ts ∧
+        Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ ts c ∧ c.1 = .wait stk m ∧
+        abiRel (ifaceAt .x86_64_linux units foreign) L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
+        (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa →
+          C.CallInTotal (srcAt Target.x86_64_linux units foreign) E spec stk m c.2 fa args ops' lo' top') ∧
         (stk = [] → ∃ sym spec, specs sym = some spec ∧
-          C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa) ∧
+          C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa) ∧
         bt = prependBeh tp bt' ∧
-        Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c bs ∧
+        Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c bs ∧
         bs.HasPrefix [.callIn fa args ops' lo' top'] ∧
-        PermitsBy (abiRel Target.x86_64_linux units L st) bt' bs := by
+        PermitsBy (abiRel (ifaceAt .x86_64_linux units foreign) L st) bt' bs := by
   obtain ⟨c, c', hst, hs, hb'⟩ := behaves_split hb
-  have hchm : Chop (abiRel .x86_64_linux units L st) [.callIn pc d lo top ops] [e] := by
+  have hchm : Chop (abiRel (ifaceAt .x86_64_linux units foreign) L st) [.callIn pc d lo top ops] [e] := by
     simpa using Chop.cons hR .nil
   -- the environment's violation at the step of `e`: case (A)
-  have caseA : c'.1 = .envWrong → EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) :=
-    fun hw => ⟨ts ++ [e], .envBad (hst.trans (by simpa using Star.single hs)) (by simp [C.openLTS, hw]),
+  have caseA : c'.1 = .envWrong → EnvViolatedBy units foreign E L st c₀ (tp ++ [.callIn pc d lo top ops]) :=
+    fun hw => by
+      unfold EnvViolatedBy
+      exact ⟨ts ++ [e], .envBad (hst.trans (by simpa using Star.single hs)) (by simp [C.openLTS, hw]),
       tp ++ [.callIn pc d lo top ops], ts ++ [e], List.prefix_refl _, chop_append hch hchm, List.prefix_refl _⟩
-  have hRe : Abi.AbiMatch (abiCtx .x86_64_linux units L st) e (.callIn pc d lo top ops) := by
+  have hRe : Abi.AbiMatch (abiCtx (ifaceAt .x86_64_linux units foreign) L st) e (.callIn pc d lo top ops) := by
     obtain ⟨e', he', ha⟩ := chop_callIn hchm
     cases he'
     exact ha
@@ -217,25 +219,25 @@ theorem image_callIn {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.
 /-- **The second half of the image guarantee**, from a permitting source
 behaviour. -/
 theorem image_case {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 = .wait [] m₀)
-    (hent : EntryFacts units E specs c₀)
-    (hsafe : Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀)
-    {bt : Beh Abi.X64Event} {bs : Beh C.Event} (hbs : Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ bs)
-    (hP : PermitsBy (abiRel .x86_64_linux units L st) bt bs)
+    (hent : EntryFacts units foreign E specs c₀)
+    (hsafe : Safe (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀)
+    {bt : Beh Abi.X64Event} {bs : Beh C.Event} (hbs : Behaves (C.openLTS (srcAt .x86_64_linux units foreign) E) c₀ bs)
+    (hP : PermitsBy (abiRel (ifaceAt .x86_64_linux units foreign) L st) bt bs)
     {tp : List Abi.X64Event} {pc : Nat} {d : MachineData} {lo top : Nat} {ops : List C.EnvOp}
     (hpre : bt.HasPrefix (tp ++ [.callIn pc d lo top ops])) :
-    EnvViolatedBy units E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
+    EnvViolatedBy units foreign E L st c₀ (tp ++ [.callIn pc d lo top ops]) ∨
       ∃ ts c stk m fa args ops' lo' top' bt' bs,
-        Chop (abiRel Target.x86_64_linux units L st) tp ts ∧
-        Star (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ ts c ∧ c.1 = .wait stk m ∧
-        abiRel Target.x86_64_linux units L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
-        (∀ sym spec, specs sym = some spec → C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa →
-          C.CallInTotal (srcOf Target.x86_64_linux units) E spec stk m c.2 fa args ops' lo' top') ∧
+        Chop (abiRel (ifaceAt .x86_64_linux units foreign) L st) tp ts ∧
+        Star (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ ts c ∧ c.1 = .wait stk m ∧
+        abiRel (ifaceAt .x86_64_linux units foreign) L st (.callIn pc d lo top ops) [.callIn fa args ops' lo' top'] ∧
+        (∀ sym spec, specs sym = some spec → C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa →
+          C.CallInTotal (srcAt Target.x86_64_linux units foreign) E spec stk m c.2 fa args ops' lo' top') ∧
         (stk = [] → ∃ sym spec, specs sym = some spec ∧
-          C.SymAddr (srcOf Target.x86_64_linux units) E m ops' sym fa) ∧
+          C.SymAddr (srcAt Target.x86_64_linux units foreign) E m ops' sym fa) ∧
         bt = prependBeh tp bt' ∧
-        Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c bs ∧
+        Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c bs ∧
         bs.HasPrefix [.callIn fa args ops' lo' top'] ∧
-        PermitsBy (abiRel Target.x86_64_linux units L st) bt' bs := by
+        PermitsBy (abiRel (ifaceAt .x86_64_linux units foreign) L st) bt' bs := by
   obtain ⟨bt'', hbt, -⟩ := hasPrefix_prepend_inv (p := tp ++ [.callIn pc d lo top ops]) (q := []) (by simpa using hpre)
   have hbt' : bt = prependBeh tp (prependBeh [.callIn pc d lo top ops] bt'') := by rw [hbt, prependBeh_append]
   rcases hP with hsame | ⟨tr, rfl, hpb⟩ | ⟨tt, tr, hft, hct, hbp⟩
@@ -247,7 +249,7 @@ theorem image_case {c₀ : C.State × List C.Event} {m₀ : C.Mem} (h0 : c₀.1 
       (.inl hs₁) hbt'
   · rw [hbt] at hpb
     rcases hasPrefixBy_split hpb with ⟨tt, ts, hp, hch, htr⟩ | ⟨ts', tr', hch', rfl, hpb'⟩
-    · exact .inl ⟨tr, hbs, tt, ts, hp, hch, htr⟩
+    · left; unfold EnvViolatedBy; exact ⟨tr, hbs, tt, ts, hp, hch, htr⟩
     · obtain ⟨ts, tc, rfl, hch, hchm⟩ := chop_append_inv hch'
       obtain ⟨e, rfl, he⟩ := chop_callIn hchm
       refine image_callIn (bsr := .envBad tr') h0 hent hsafe (.one he) hch
@@ -269,17 +271,22 @@ end
 
 /-- **`CImplements.toImage` for `Compile.compileObj`** (#240). -/
 theorem compile_toImage : ToImageStatement Compile.compileObj := by
-  intro prof E units bases foreign envRet L st s₀ specs hL hwf hld hA hin hspecs hsd had hnp
-  have hsafe : ∀ c₀, ImageStart .x86_64_linux units L s₀ c₀ → Safe (C.openLTS (srcOf .x86_64_linux units) E) c₀ :=
-    fun c₀ hc => image_safe hL hwf hld hin hspecs hsd had hnp hc
-  obtain ⟨c₀, hc, hperm⟩ := compile_safe prof E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
+  intro prof E units bases commons foreign envRet L st s₀ specs hL hwf
+  intro F hld hA hin hspecs hsd had hnp
+  simp only [F] at hld hA
+  obtain ⟨c₀, hc, hperm⟩ := compile_safe prof E units bases commons foreign envRet L st s₀ hL hwf hld hA (by
+    exact fun c₀ hc => image_safe hL hwf hld hin hspecs hsd had hnp hc)
+  unfold ImageGuarantee
+  have hsafe := fun c₀ hc => image_safe (c₀ := c₀) hL hwf hld hin hspecs hsd had hnp hc
   refine ⟨c₀, hc, hperm, fun bt hbt tp pc d lo top ops hpre => ?_⟩
   obtain ⟨bs, hbs, hP⟩ := hperm bt hbt
+  have hsd' := hsd
+  simp only [StartupDefined] at hsd'
   obtain ⟨-, -, m₀, hm, hi, h1⟩ := id hc
-  replace h1 : c₀.1 = .wait [] (pin .x86_64_linux units L m₀) := by
+  replace h1 : c₀.1 = .wait [] (pin units (srcAt .x86_64_linux units foreign) L m₀) := by
     rcases h1 with ⟨-, h1⟩ | ⟨hnok, -⟩
     · exact h1
-    · exact absurd (hsd m₀ hm hi) hnok
+    · exact absurd (hsd' m₀ hm hi) hnok
   exact image_case h1 (fun _ _ _ _ _ _ _ _ h hs => entry_at hL hwf hld hin hspecs hsd had hc h hs) (hsafe c₀ hc)
     hbs hP hpre
 

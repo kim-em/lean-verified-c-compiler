@@ -97,15 +97,16 @@ theorem usedSet_contains (P : LeanCFrontend.Ast.Program) (s : String) :
 
 /-- `C.unitSyms`, with the unit's used symbols computed at most once
 (`usedSet`). -/
-def unitSymsFast (u : Nat) (P : LeanCFrontend.Ast.Program) : List C.Sym :=
+def unitSymsFast (u : Nat) (P : LeanCFrontend.Ast.Program) (keep : List String := []) : List C.Sym :=
   let used := usedSet P
-  (P.globals.toList.filter fun g => g.status != .declaration || used.get.contains g.symbol).map
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || used.get.contains g.symbol || keep.contains g.symbol).map
       (fun g => C.symOf u g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || used.get.contains f.symbol).map
       (fun f => C.symOf u f.symbol f.linkage)
 
 @[csimp] theorem unitSyms_eq_fast : @C.unitSyms = @unitSymsFast := by
-  funext u P
+  funext u P keep
   simp only [C.unitSyms, unitSymsFast, usedSet_contains]
 
 /-- The spec's `dedup` is `List.eraseDups`. -/
@@ -135,7 +136,7 @@ theorem C_dedup_eq {α : Type} [DecidableEq α] (l : List α) : C.dedup l = l.er
 /-- `C.Linked.syms`, with the hash-set `dedup` (and `unitSymsFast`, by the
 lemma above). -/
 def symsFast (L : C.Linked) : List C.Sym :=
-  dedup (L.units.zipIdx.flatMap fun (P, u) => C.unitSyms u P)
+  dedup (L.units.zipIdx.flatMap fun (P, u) => C.unitSyms u P (L.retained u))
 
 @[csimp] theorem syms_eq_fast : @C.Linked.syms = @symsFast := by
   funext L

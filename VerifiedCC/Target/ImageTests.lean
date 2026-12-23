@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.PieTransfer.Basic
+import VerifiedCC.Target.OpenFixtures
 
 /-!
 # Tests of the read-back and the model of a linked file
@@ -1375,6 +1376,113 @@ theorem iface_fit_checked : True := by
   run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"] [] []]
   trivial
 
+/-- **A refusal by `Open.declsFit` (f) names its labels** (the split-tail
+fixtures of `OpenTests`, tail `[0x2010, 0x2018)`): `x`, whose recorded
+size of 24 reaches into the tail though its source extent ends at it;
+`y`, whose source extent starts at the tail (and whose recorded size
+of 0 also fails `Open.objsFit`); a size-free `x` before
+the tail's end. The control: `x` ending exactly at the tail start gives
+no problem. -/
+theorem iface_tail_named : True := by
+  run_tac expectEq (ifaceProblems { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+      if d.name == "x" then { d with size := 24 } else d } (OpenTests.declsF [("x", 16, 8)])) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("y", 4, 4)])) [.objsFit ["y"], .declsFit ["y"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) { OpenTests.declsF [] with objAligns := [("x", 4)] }) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) (OpenTests.declsF [("x", 16, 8)])) []
+  -- A zero-size declared `y` at the tail's start: its source extent and
+  -- recorded range are empty, so (f) holds and nothing is named.
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)])) []
+  -- A zero-size declared `y` strictly inside the tail, at `0x2014`: its
+  -- empty extent and recorded range fail both endpoint comparisons.
+  run_tac expectEq (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) [.declsFit ["y"] [] []]
+  trivial
+
+/-- The rule text of a refusal by (f) (code rounds 2 and 3 of #1076):
+the endpoint rule for a declared extent or recorded range, and the
+placement rule for a label with an alignment and no sized entry. -/
+def tailRule : String :=
+  "or, when the link has a split common tail [s, e) (the foreign suffix of a common allocation), meeting it: " ++
+    "a declared extent or recorded symbol range [lo, hi) with neither hi <= s nor e <= lo, or a declaration whose " ++
+    "label has an alignment and no sized entry that has no address or an address below e, as such a label must be " ++
+    "placed at or past the end of every split common tail;"
+
+/-- The whole rendered refusal of the size-free `x` before the tail. -/
+def tailRenderedX : List String :=
+  ["Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects [x]: " ++
+    "misaligned, outside one foreign data piece, not an object, or overlapping; " ++ tailRule ++
+    " functions []: with no address, outside a foreign .text piece that labels them, or not a function symbol; " ++
+    "labels our pieces mention with no address: [])"]
+
+/-- The size-free `x` of the rendered test. -/
+def tailFreeX : Open.Iface := { OpenTests.declsF [] with objAligns := [("x", 4)] }
+
+def renderProblems (ps : List Problem) : List String := ps.map toString
+
+/-- Exactly one problem is rendered, and it names the objects `[lbl]`
+and states the rule of (f). -/
+def renderedOne (ps : List Problem) (lbl : String) : Bool :=
+  match renderProblems ps with
+  | [t] => (t.splitOn tailRule).length == 2 && (t.splitOn s!"(objects [{lbl}]:").length == 2
+  | _ => false
+
+/-- The tail fixture with `x`'s recorded size raised to 24. -/
+def tailL24 : Linked := { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+  if d.name == "x" then { d with size := 24 } else d }
+
+/-- **The rendered refusal of (f) states its rules**, one refusal per
+fixture: `x` with recorded size 24, whose recorded range reaches into
+the tail though its source extent ends at it; the zero-size `y`
+strictly inside the tail, at `0x2014`; and the size-free `x` at
+`0x2000`, whose recorded range `[0x2000, 0x2010)` ends where the tail
+starts but whose address is before the tail's end. The last is also
+checked word for word. -/
+theorem iface_tail_rendered : True := by
+  run_tac expectEq (renderedOne (ifaceProblems tailL24 (OpenTests.declsF [("x", 16, 8)])) "x") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) "y") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16) tailFreeX) "x") true
+  run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) tailFreeX)) tailRenderedX
+  trivial
+
+/-- **The same-label exception while the refusal is assembled**
+(`tailBad`'s guard that a label with a sized entry is judged by its
+ranges, not by the size-free placement rule): `x` before the tail has
+both a valid sized row `("x", 16, 8)` and an alignment row `("x", 4)`,
+and `y`, whose source extent `[0x2010, 0x2014)` starts in the tail,
+fails on its own. The refusal names `y` only. -/
+theorem iface_tail_sized_label_unnamed : True := by
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) [.declsFit ["y"] [] []]
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) "y") true
+  trivial
+
+/-- The zero-size case agrees with the decision. -/
+theorem iface_tail_zero_size : Open.declsFit (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)]) = true := by
+  decide +kernel
+
+/-- The link of `LinkTests.common_foreign_only`: only foreign code
+requests the common `x`, 8 bytes aligned to 8, at the base `0x405000`. -/
+def commonOnlyL : Linked :=
+  match linkWith [("x", 0x405000)]
+      [LinkTests.Commons.ourC [] ["x"], libc, LinkTests.Commons.fc [LinkTests.Commons.comm "x" 8 8]] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
+
+/-- Our units declare `int x[2]` without defining it: eight bytes, aligned to 4. -/
+def xIface : Open.Iface := { extNames := [], objs := [("x", 8, 4)], objAligns := [], vols := [] }
+
+/-- **Clause (f)'s acceptance control on a foreign-only common**: the
+successful link has no split tail, and a sized declaration of the common
+fits (`Open.objsFit`, `Open.declsFit`), with no problem named. -/
+theorem common_foreign_only_fits :
+    commonOnlyL.commonTails = [] ∧ Open.addrNat commonOnlyL "x" = some 0x405000 ∧
+      Open.objsFit commonOnlyL xIface = true ∧ Open.declsFit commonOnlyL xIface = true := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+theorem common_foreign_only_problems : True := by
+  run_tac expectEq (ifaceProblems commonOnlyL xIface) []
+  trivial
+
 /-! ### Declared foreign functions and the labels our pieces mention
 (`Open.declsFit` (c) and (e); decision 50, C2c) -/
 
@@ -2382,10 +2490,12 @@ theorem image_fast_sort : True := by
     -- The interface's fit uses the map's addresses (#558's first review:
     -- `declsFit` (e) resolves every label our pieces mention).
     expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
-    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels] do
+    -- The recorded ranges of (f) too, by `objRangesNamed`, not `Open.objRanges`, which looks each
+    -- label up by `Linked.addr` (code round 1 of #1076, P3-1).
+    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels, ``objRangesNamed] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
-      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
-        (n, [false, false, false])
+      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit, ``Open.objRanges].map v.getUsedConstants.contains)
+        (n, [false, false, false, false])
     -- Clause (c) is checked in one pass over the pieces (`declsFitFast`,
     -- `funFits`), not by a search of them per name (#558's second review).
     let some v := (← Lean.getConstInfo ``ifaceProblems).value? | Lean.throwError "no value"
