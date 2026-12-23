@@ -71,6 +71,9 @@ the floats slice (`fl = true`):
   from it at the index `1` through a refusal (`RelAt.refused_step`) keeps
   the log, the invariants and C's state, at the index `0`; at the index
   `0` a refusal is matched by a silent C step (`reach_refused_plus`).
+  `RelAt.refused_stmt` applies at a matched statement, whose index is
+  positive (`MSAt.stmt_pos`), and at the index `0` the route through
+  `MatchedAt.refused` and `RelAt.step` gives a C `Plus`.
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
@@ -590,11 +593,12 @@ theorem halted_plus {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : Lis
     | step h _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
   exact hst h rfl
 
-/-- **The full relation through a refusal at a positive index**
-(`RelAt.refused_step`): the target's `.halted`, related to C's `.halted`
-with its invariants at the index `1`, refuses. The relation after the
-stutter keeps the log, C stays at `.halted`, the index drops to `0`, and
-the match is the invariant-bearing one, not `SilentBad`. -/
+/-- **The relation helper of a refusal at a positive index**
+(`RelAt.refused_step`, which takes no target step premise): the full
+relation from the target's `.halted` to C's `.halted`, with its
+invariants, at the index `1`, gives one at `.refused`. It keeps the log,
+C stays at `.halted`, the index drops to `0`, and the match is the
+invariant-bearing one, not `SilentBad`. -/
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
     {log : List C.Event} (hwf : (srcL ps).WF) :
     ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧ s' = (.halted, log) ∧ i' = 0 ∧
@@ -625,5 +629,36 @@ example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E :
     (a : C.Act) (m : C.Mem) :
     ReachAt true EM ps us E 0 (.stmt .null (.seq [] .stop) a [] m, log) none .refused :=
   reach_refused_plus (Plus.step (l := none) (s' := (.stmt .null .stop a [] m, log ++ [])) ⟨.nullSeqEnd, rfl⟩ (.refl _))
+
+/-- **The statement helper** (`RelAt.refused_stmt`) at a matched target
+statement with its invariants: the index is positive (`MSAt.stmt_pos`),
+and the refusal is related with the same log, C taking no step, at a
+smaller index. The relation is in the invariant-bearing arm, so
+`SilentBad` is not what the helper needs here. -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
+    {log : List C.Event} {i : Nat} {S K a' stk' m'} {s₁ : C.State}
+    (hms : MSAt EM ps us true i (.stmt S K a' stk' m') s₁) (hinv : InvAt true vo ps s₁)
+    (hres : LcRes (.stmt S K a' stk' m')) :
+    0 < i ∧ (SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧
+      (Plus (C.openLTS (srcL ps) E) (s₁, log) [] s' ∨ (Star (C.openLTS (srcL ps) E) (s₁, log) [] s' ∧ i' < i))) :=
+  ⟨hms.stmt_pos, RelAt.refused_stmt ⟨rfl, .inr ⟨s₁, .refl _, hms, hinv, hres⟩⟩⟩
+
+/-- **The `MatchedAt` route at the index `0`** (`MatchedAt.refused`
+through `RelAt.step`): where every matching C state takes a silent step
+to a state with the invariants, a refusal of the target from a relation
+at the index `0` is matched by a C `Plus`, since no index is below `0`. -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
+    {log : List C.Event} {t : Lc.State} {s : C.State × List C.Event}
+    (h : RelAt EM ps us true vo E 0 (t, log) s)
+    (hm : ∀ s₁, MSAt EM ps us true 0 t s₁ → InvAt true vo ps s₁ →
+      ∃ s', C.Step (srcL ps) E log s₁ none s' ∧ InvAt true vo ps s') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨
+      ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧ Plus (C.openLTS (srcL ps) E) s [] s' := by
+  rcases RelAt.step (l := none) (t' := .refused) h (fun _ => trivial) (fun s₁ hms hinv _ => by
+      obtain ⟨s', hst, hinv'⟩ := hm s₁ hms hinv
+      exact MatchedAt.refused hst hinv') with hb | ⟨i', s', hr, hp | ⟨-, hi⟩⟩
+  · exact .inl hb
+  · exact .inr ⟨i', s', by simpa using hr, hp⟩
+  · omega
 
 end VerifiedCC.Proof.Lower.StmtAtTests

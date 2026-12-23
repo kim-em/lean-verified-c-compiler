@@ -372,6 +372,153 @@ theorem cfg_past_end_wrong (E : EnvSpec) (log : List Event) :
   cases h with
   | exposeRefused hf => exact hnf hf
 
+/-- At `RAll` an exposure with a step's premises continues, the memory
+and temporaries unchanged: the gate admits a valid exposure. -/
+theorem rAll_memArr_continues (E : EnvSpec) (log : List Event) :
+    Cfg.Step Cfg.SemTests.RAll [] E log (runF 1 memArr) none (.run [] (.ret none) actF [] memArr) :=
+  .op (ρ' := actF.temps) rfl rfl ⟨rfl, rfl, .blk 0 0 .whole, 0, 0, .whole, arr, rfl, rfl, rfl, rfl, rfl, by decide, memArr,
+    by
+      show Mem.ExposeFrags memArr (Mem.getBytes arr 0 1) memArr
+      simp only [Mem.getBytes, arr]
+      repeat (first | exact .nil | refine .other (fun _ _ h => nomatch h) ?_)⟩
+
+/-- At the shared rules, the range past the end over `memF`'s
+unexposable fragment goes wrong, and does not refuse: the range is
+checked first. -/
+theorem cfg_memF_past_end_wrong (E : EnvSpec) (log : List Event) :
+    Cfg.Step instrSem [] E log (runF 17 memF) none .wrong ∧
+      ¬ Cfg.Step instrSem [] E log (runF 17 memF) none .refused := by
+  have hbad : ∀ pp b off sub blk, (Expr.slot 0).eval (actF.ctx []) actF.temps = some (.ptr pp) →
+      memF.norm pp = .blk b off sub → memF.blocks b = some blk → off + 17 ≤ blk.size → False := by
+    intro pp b off sub blk hp hn hb hsz
+    simp only [Expr.eval, actF, Cfg.SemTests.act, Cfg.Act.ctx, ctxArr, ↓reduceIte, Option.map_some,
+      Option.some.injEq, Val.ptr.injEq] at hp
+    subst hp; simp only [Mem.norm] at hn; cases hn
+    simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp [arrF, arr] at hsz
+  have hnf : ¬ Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memF (.exposeFrags (.slot 0) 17) :=
+    fun ⟨pp, b, off, sub, blk, hp, hn, hb, _, _, hsz, _⟩ => hbad pp b off sub blk hp hn hb hsz
+  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => ?_) hnf, fun h => ?_⟩
+  · cases h with
+    | exposeFrags hp hn hb _ _ hsz _ => exact hbad _ _ _ _ _ hp hn hb hsz
+  · cases h with
+    | exposeRefused hf => exact hnf hf
+
+/-! ### A live fragment past its block's end refuses
+
+`arrL`'s first byte is fragment 0 of a pointer 5 bytes into the live
+1-byte `tiny`: a valid range whose exposure fails for a live fragment,
+since `PtrToInt` checks the offset, at any placement. -/
+
+/-- `tiny`: a live 1-byte object. -/
+def tiny : Block := { arr with size := 1, align := 1 }
+
+/-- `arr` with its first byte fragment 0 of a pointer past `tiny`'s end. -/
+def arrL : Block := { arr with contents := fun j => if j = 0 then .frag (.blk 1 5 .whole) 0 else .undef }
+
+/-- `arrL` at block 0 and `tiny` at block 1. -/
+def memL : Mem := { memArr with blocks := fun b => if b = 0 then some arrL else if b = 1 then some tiny else none, next := 2 }
+
+theorem memL_no_expose : ¬ ∃ m', Mem.ExposeFrags memL (Mem.getBytes arrL 0 1) m' := by
+  rintro ⟨m', h⟩
+  change Mem.ExposeFrags memL [.frag (.blk 1 5 .whole) 0] m' at h
+  cases h with
+  | fragLive _ hp _ =>
+    change memL.PtrToInt (.blk 1 5 .whole) _ _ at hp
+    cases hp with
+    | blk hb hoff _ =>
+      simp only [memL, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      simp [tiny, arr] at hoff
+  | fragDead hnl _ _ => exact hnl (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memL, tiny, arr])
+  | other hne _ => exact absurd rfl (hne _ _)
+
+theorem expose_fails_live : Cfg.ExposeFails (fun e => e.eval ctxArr ρ₀) memL (.exposeFrags (.slot 0) 1) :=
+  ⟨.blk 0 0 .whole, 0, 0, .whole, arrL, rfl, rfl, rfl, rfl, rfl, by decide, memL_no_expose⟩
+
+/-- In Lc it refuses, and does not go wrong. -/
+theorem lc_live_refused :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memL) none .refused ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memL) none .wrong := by
+  refine ⟨.exposeRefused (by rw [aArr_ctx]; exact expose_fails_live), fun h => ?_⟩
+  cases h with
+  | instrUB _ _ _ hnf => exact hnf (by rw [aArr_ctx]; exact expose_fails_live)
+  | call hc => cases hc
+  | callUB hc => cases hc
+  | volUB hv => cases hv
+
+/-- At the shared rules of Cfg, the refusal is its only step. -/
+theorem cfg_live_refused (E : EnvSpec) (log : List Event) :
+    Cfg.Step instrSem [] E log (runF 1 memL) none .refused ∧
+      ∀ l s', Cfg.Step instrSem [] E log (runF 1 memL) l s' → s' = .refused := by
+  have hf : Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memL (.exposeFrags (.slot 0) 1) :=
+    ⟨.blk 0 0 .whole, 0, 0, .whole, arrL, rfl, rfl, rfl, rfl, rfl, by decide, memL_no_expose⟩
+  refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
+  cases h with
+  | op _ _ hx => exact absurd hf (instrSem.exec_not_exposeFails hx)
+  | opUB _ _ _ hnf => exact absurd hf hnf
+  | exposeRefused => rfl
+  | vol hv => cases hv
+  | volUB hv => cases hv
+
+/-! ### A successful exposure records an address
+
+`arrP`'s first byte is fragment 0 of a pointer to the live, unexposed
+`tgt`, which has no address yet but can be placed. The exposure reveals
+an address for `tgt` (here 8192) and sets its `exposed` flag; no byte and
+no temporary changes. -/
+
+/-- `tgt`: a live 4-byte object, with no address, not exposed. -/
+def tgt : Block := { arr with size := 4, align := 4 }
+
+/-- `arr` with its first byte fragment 0 of a pointer to `tgt`. -/
+def arrP : Block := { arr with contents := fun j => if j = 0 then .frag (.blk 1 0 .whole) 0 else .undef }
+
+/-- `arrP` at block 0 and `tgt` at block 1. -/
+def memP : Mem := { memArr with blocks := fun b => if b = 0 then some arrP else if b = 1 then some tgt else none, next := 2 }
+
+/-- `memP` after the exposure: `tgt` at 8192, exposed. -/
+def memP' : Mem :=
+  (memP.update 1 { tgt with addr := some 8192 }).update 1 { tgt with addr := some 8192, exposed := true }
+
+/-- The placement `arrP` at 4096 and `tgt` at 8192 counts. -/
+theorem memP_placement : Mem.Placement memP (fun b => if b = 0 then 4096 else 8192) := by
+  refine Mem.placement_of_bounded ⟨?_, ?_, by simp [memP, memArr]⟩ ?_
+  · intro b blk h
+    rcases b with _ | _ | b <;> simp [memP] at h <;> subst h <;>
+      simp [arrP, tgt, arr, Block.Fits, Mem.addrBound]
+  · intro b b' blk blk' hne h h' _ _
+    rcases b with _ | _ | b <;> rcases b' with _ | _ | b' <;> simp [memP] at h h' hne <;> subst h <;> subst h' <;>
+      simp [arrP, tgt, arr]
+  · intro b blk h
+    rcases b with _ | _ | b <;> simp [memP] at h <;> subst h <;> simp [arrP, tgt, arr, Mem.addrBound]
+
+theorem expose_tgt : Mem.ExposeFrags memP (Mem.getBytes arrP 0 1) memP' := by
+  change Mem.ExposeFrags memP [.frag (.blk 1 0 .whole) 0] memP'
+  refine .fragLive (m₁ := memP') (v := BitVec.ofNat 64 (8192 + 0)) (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memP, tgt, arr]) ?_ .nil
+  change memP.PtrToInt (.blk 1 0 .whole) memP' _
+  have hb : memP.blocks 1 = some tgt := rfl
+  refine .blk (blk := tgt) hb (Nat.zero_le _)
+    (.mk (m' := memP.update 1 { tgt with addr := some 8192 }) (blk := { tgt with addr := some 8192 })
+      (.fresh (blk := tgt) (a := 8192) hb rfl rfl ?_) (by simp [Mem.update]))
+  refine ⟨by decide, by decide, by simp [tgt, arr, Mem.addrBound], ?_, _, memP_placement, rfl⟩
+  intro b' blk' a' hne h ha
+  rcases b' with _ | _ | b' <;> simp [memP] at h hne <;> subst h <;> simp [arrP, arr] at ha
+
+/-- In Lc the exposure continues, with `tgt` placed and exposed, the
+other block and the temporaries as they were. -/
+theorem lc_expose_records (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memP) none (.stmt .skip k aArr stk memP') ∧
+      memP'.blocks 1 = some { tgt with addr := some 8192, exposed := true } ∧ memP'.blocks 0 = some arrP := by
+  refine ⟨.instr (ρ' := aArr.temps) ?_, by simp [memP', Mem.update], by simp [memP', Mem.update, memP]⟩
+  rw [aArr_ctx]
+  exact .exposeFrags (pp := .blk 0 0 .whole) (b := 0) (off := 0) (blk := arrP) rfl rfl rfl rfl rfl (by decide) expose_tgt
+
+/-- So does Cfg at the shared rules. -/
+theorem cfg_expose_records (E : EnvSpec) (log : List Event) :
+    Cfg.Step instrSem [] E log (runF 1 memP) none (.run [] (.ret none) actF [] memP') :=
+  .op (ρ' := actF.temps) rfl rfl
+    (.exposeFrags (pp := .blk 0 0 .whole) (b := 0) (off := 0) (blk := arrP) rfl rfl rfl rfl rfl (by decide) expose_tgt)
+
 /-! ### The middle end keeps it -/
 
 /-- A unit of one function `t` with slot 0 of 8 bytes: it exposes the

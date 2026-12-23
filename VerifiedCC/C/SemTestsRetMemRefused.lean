@@ -61,7 +61,8 @@ hold a fragment of a pointer past the end of the live `saved`
 (`bsPast`): no choice of addresses exposes it, since recording
 addresses cannot repair `PtrToInt`'s offset check (`bsPast_no_expose`).
 That return goes wrong silently (`retPast_wrong`) and is not refused
-(`retPast_not_refused`).
+(`retPast_not_refused`); every step it has, with any label, is that
+silent `.wrong` (`retPast_only_wrong`).
 
 `mG` is `mH` without the result object: a return with a value can only
 be the environment's violation (`gone_only_envWrong`, by
@@ -594,6 +595,33 @@ theorem retPast_not_refused {E : EnvSpec} {log : List Event} {l : Option Event} 
     obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
     obtain rfl := store_inv rfl hst
     exact bsPast_no_expose (by simp [Mem.update, mB, memD]) _ _ hx
+
+/-- **Every step of that return is a silent `.wrong`**, with any label:
+it cannot return normally, refuse, or be the environment's violation. -/
+theorem retPast_only_wrong {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step LS E log (.ret (.agg bsPast) .stop aS [] mB) l s') : l = none ∧ s' = .wrong := by
+  have hb : mB.blocks 1 = some bufBlk := rfl
+  have hb2 : (mB.update 1 (Mem.setBytes bufBlk 0 bsPast)).blocks 2 = some savedH := by simp [Mem.update, mB, memD]
+  cases h with
+  | retOut _ hd | retOutRefused _ hd | retOutUB _ hd | retOutShareUB _ hd => exact nomatch resDest_aS.symm.trans hd
+  | retNoreturnUB h => exact absurd h not_noreturn
+  | retOutMemShareUB => exact ⟨rfl, rfl⟩
+  | retOutMem _ hd hv hn hal hps hst hef =>
+    rw [resDest_aS] at hd; cases hd; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv hb hst
+    exact absurd (by rw [Mem.withAddrs_none]; exact hef) (bsPast_no_expose hb2 (fun _ => none) _)
+  | retOutMemRefused _ hd hv hn hal hps hst hx =>
+    rw [resDest_aS] at hd; cases hd; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv hb hst
+    exact absurd hx (bsPast_no_expose hb2 _ _)
+  | retOutMemGone _ hd _ hn hal hne =>
+    rw [resDest_aS] at hd; cases hd
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    exact absurd ⟨1, 0, bufBlk, .blk hb rfl rfl (by decide) (aligned_buf hb), hb, (Block.writableBytes_of_constFree rfl rfl 0 24)⟩ hne
 
 /-! ### The resolution -/
 
