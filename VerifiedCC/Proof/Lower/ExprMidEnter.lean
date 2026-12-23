@@ -59,14 +59,37 @@ def Ent (L : C.Linked) (a : C.Act) (h : C.RExpr) (m : C.Mem) (P : C.RExpr → Pr
   Wrongs L a h m ∨ ∃ h', RStar L a h m h' m ∧ P h'
 
 /-- An integer kind read through `intKindIn` at a type the lowering
-has a scalar type for (`styOf?`, which has no enumerated arm yet) is
-the type's own: the type is `.int k`. -/
+has a scalar type for (`styOf?`) is the type's own, or the compatible
+integer type of an enumerated type of the slice. -/
 theorem int_of_intKindIn_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} {k : IntKind}
-    {fl : Bool} {s : Sty} (hk : C.intKindIn es t = some k) (hs : styOf? es T t fl = some s) : t = .int k := by
+    {fl : Bool} {s : Sty} (hk : C.intKindIn es t = some k) (hs : styOf? es T t fl = some s) :
+    t = .int k ∨ ∃ e, t = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some k := by
   cases t with
-  | int k' => simp only [C.intKindIn, Option.some.injEq] at hk; rw [hk]
-  | enum e => cases fl <;> simp [styOf?] at hs
+  | int k' => simp only [C.intKindIn, Option.some.injEq] at hk; rw [hk]; exact .inl rfl
+  | enum e =>
+    refine .inr ⟨e, rfl, ?_⟩
+    cases he : Frontend.Slice.enumSliceKind? es e with
+    | none => cases fl <;> simp [styOf?, he] at hs
+    | some k' =>
+      have := Frontend.Slice.enumSliceKind?_enumKind he
+      simp only [C.intKindIn] at hk; rw [this] at hk; rw [hk]
   | _ => simp [C.intKindIn] at hk
+
+/-- `ne_bool_ofAt` at a type of `CompTy.hl`'s shape. -/
+theorem ne_bool_of_hl {es : Array EnumInfo} {vo : Bool} {q : QualType} {k : IntKind} (hi : Typed.qIsIntTy es q vo = true)
+    (hb : Typed.qIsBool es q vo = false)
+    (hq : q.ty = .int k ∨ ∃ e, q.ty = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some k) : k ≠ .bool := by
+  rcases hq with hq | ⟨e, -, he⟩
+  · exact ne_bool_ofAt hi hb hq
+  · exact Frontend.Slice.enumSliceKind?_ne_bool he
+
+/-- `styOf?` at a type of `CompTy.hl`'s shape is its integer kind's. -/
+theorem styOf?_of_hl {es : Array EnumInfo} {T : Target} {t : CType} {k : IntKind}
+    (hq : t = .int k ∨ ∃ e, t = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some k) :
+    styOf? es T t = styOf? es T (.int k) := by
+  rcases hq with rfl | ⟨e, rfl, he⟩
+  · rfl
+  · exact styOf?_enum_int he
 
 theorem Ent.pre {k k₁ : C.RExpr} {P : C.RExpr → Prop} (hs : RStar L a k m k₁ m) :
     Ent L a k₁ m P → Ent L a k m P
@@ -120,7 +143,7 @@ theorem EnterOK.wrongs {mL fl es i n₀ rest r₀ n₀' h} (hw : Wrongs L a h m)
 /-! ### The four redexes -/
 
 theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ wl sl wc sc kl kc vr er mL}
-    (hT : L.target = Target.x86_64_linux) (hty : CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc)
+    (hT : L.target = Target.x86_64_linux) (hty : CompTy Target.x86_64_linux es ak lv ct tc fc wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux es lv.ty.ty = some al)
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
@@ -144,11 +167,11 @@ theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.u
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
   obtain ⟨y, rfl⟩ := hyi
-  have hacc := accessOf_int hty.hl hty.sl' hty.nbl hal
+  have hacc := accessOf_hl hty.hl hty.sl' hty.nbl hal
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hacc', hl, hnc | hwr⟩ :=
-      compound_load (L := L) (A := a) (o := op) (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) (y := y) hT rfl hty hal hv hq hsC
+      compound_load (L := L) (A := a) (o := op) (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) (y := y) hT rfl hty hal (fun _ _ => rfl) hv hq hsC
     · exact .inr ⟨_, .refl, .compound hty hv hacc' hnc hl har hvr hy.1 hq hra hn₀ .s₁ hmC⟩
     · exact .inl (Wrongs.of_redWrong hwr)
   · have hacc₀ := hacc
@@ -169,7 +192,7 @@ theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.u
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
 theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc mL}
-    (hT : L.target = Target.x86_64_linux) (hty : IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc)
+    (hT : L.target = Target.x86_64_linux) (hty : IncTy Target.x86_64_linux es ak lv ct wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux es lv.ty.ty = some al)
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL)
     (hva : VolAccAt L a (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) m) :
@@ -178,14 +201,14 @@ theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.uni
       (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
       (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
   subst hE
-  have hacc := accessOf_int hty.hl hty.sl' hty.nbl hal
+  have hacc := accessOf_hl hty.hl hty.sl' hty.nbl hal
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
     exact .inr ⟨_, .refl, .incDec hty hv hacc (loadAt_readKind hacc hl) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (L.enums a.unit) (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]
-      exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩
+      exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩
     have hacc₀ := hacc
     rw [← hT] at hacc₀
     refine Wrongs.of_ub_or fun hu => ?_
@@ -426,13 +449,14 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
+    rw [hAt.enums] at hkl
     replace hkl := int_of_intKindIn_sty hkl h₁
     have hconv : Typed.compoundConv tc fc = true := hty.2.1
-    have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.1.1.1.2 hty.2.2 hkl
-    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1.1.1.1 hkc
+    have hnbl : kl ≠ .bool := ne_bool_of_hl hty.1.1.1.1.1.1.2 hty.2.2 (by rw [← hE]; exact hkl)
+    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
-    have hct : CompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ kl kc :=
-      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
+    have hct : CompTy Target.x86_64_linux X.P.enums _ _ _ _ _ _ _ _ _ kl kc :=
+      ⟨hkl, hkc, (styOf?_of_hl hkl).symm.trans h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
@@ -457,12 +481,13 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
+    rw [hAt.enums] at hkl
     replace hkl := int_of_intKindIn_sty hkl h₁
-    have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.2 hty.2.2 hkl
-    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1 hkc
+    have hnbl : kl ≠ .bool := ne_bool_of_hl hty.1.1.1.2 hty.2.2 (by rw [← hE]; exact hkl)
+    have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
-    have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
-      ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
+    have hit : IncTy Target.x86_64_linux X.P.enums _ _ _ _ _ _ _ kl kc :=
+      ⟨hkl, hkc, (styOf?_of_hl hkl).symm.trans h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_incDec (fl := fl) hAt.enums hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
@@ -481,6 +506,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
     obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
+    rw [← hE] at hτ
     rw [hXT] at hal
     rw [hT, hAt.enums] at hsome
     obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
@@ -503,6 +529,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     replace hty := hty.1
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
     obtain ⟨τ, hτ, hnf⟩ := isPtr_invAt hptr
+    rw [← hE] at hτ
     rw [hXT] at hal
     rw [hT, hAt.enums] at hsome
     obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
@@ -544,7 +571,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     rw [hXT] at h₁ hal hk
     rw [hT] at hflt
     have hacc := accessOf_styT h₁ (by rw [hfk]; exact fun h => by cases h) (fun h => by cases h) hal
-      (fun _ h => by rw [hfk] at h; cases h)
+      (fun _ h => nomatch hfk.symm.trans h)
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_fincDec hAt.enums hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
@@ -562,12 +589,13 @@ end
 /-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
-theorem midEnter_holds (fl : Bool) : MidEnterAt X.P.enums fl := by
+theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  obtain ⟨i₀, rest, rfl, hic, hiv, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
+  obtain ⟨i₀, rest, rfl, hic, hiv, hstep, hstuck⟩ := own_enter hAt hE hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
     ((hinv.volAcc.star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
@@ -595,9 +623,9 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt X.P.enums fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {es : Array EnumInfo} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hnc : NotCall es S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
   exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hlr hst

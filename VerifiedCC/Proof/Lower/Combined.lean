@@ -154,7 +154,9 @@ abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) 
 /-- The facts about the types of a compound assignment the lemmas use. -/
 structure CompTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
     (wl wc : Bits) (sl sc : Bool) (kl kc : IntKind) : Prop where
-  hl : l.ty.ty = .int kl
+  /-- The lvalue's type: the integer type `kl`, or an enumerated type of
+  the slice compatible with it (docs/design/ENUMS.md E3-i). -/
+  hl : l.ty.ty = .int kl ∨ ∃ e, l.ty.ty = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some kl
   hct : ct.ty = .int kc
   sl' : styOf? es T (.int kl) = some (.int wl sl)
   sc' : styOf? es T (.int kc) = some (.int wc sc)
@@ -176,31 +178,56 @@ theorem CompTy.htc {T es k l ct tc fc wl wc sl sc kl kc} (h : CompTy T es k l ct
 theorem CompTy.hfc {T es k l ct tc fc wl wc sl sc kl kc} (h : CompTy T es k l ct tc fc wl wc sl sc kl kc) : IntConv fc :=
   (compoundConv_intConv h.conv).2
 
+/-- A unit's program's enum table is the unit's. -/
+theorem prog_enums₀ (L : C.Linked) (u : Nat) : (L.prog u).enums = L.enums u := by
+  unfold C.Linked.prog C.Linked.enums; cases L.units[u]? <;> rfl
+
+/-- An lvalue type of `CompTy.hl`'s shape has the integer kind `kl`. -/
+theorem intKindIn_of_hl {es : Array EnumInfo} {t : CType} {kl : IntKind}
+    (h : t = .int kl ∨ ∃ e, t = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some kl) : C.intKindIn es t = some kl := by
+  rcases h with rfl | ⟨e, rfl, he⟩
+  · rfl
+  · exact Frontend.Slice.intKindIn_enum_slice he
+
+/-- An lvalue type of `CompTy.hl`'s shape, at the x86-64 target, has the
+chunk of the integer type `kl`. -/
+theorem chunkOf_of_hl {es : Array EnumInfo} {t : CType} {kl : IntKind}
+    (h : t = .int kl ∨ ∃ e, t = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some kl) :
+    C.chunkOf Target.x86_64_linux es t = C.chunkOf Target.x86_64_linux es (.int kl) := by
+  rcases h with rfl | ⟨e, rfl, he⟩
+  · rfl
+  · exact Frontend.Slice.chunkOf_enum_slice he
+
+theorem CompTy.hlk {T es k l ct tc fc wl wc sl sc kl kc} (h : CompTy T es k l ct tc fc wl wc sl sc kl kc) :
+    C.intKindIn es l.ty.ty = some kl := intKindIn_of_hl h.hl
+
 /-- `CompoundTail` in the terms of the lowered code: the loaded value is
 an integer, the arithmetic is defined, and the store of its conversion
 succeeds without clashing. -/
-theorem compoundTail_iff {X : C.Ctx} {es : Array EnumInfo} (hty : CompTy X.L.target es k l ct tc fc wl wc sl sc kl kc) :
+theorem compoundTail_iff {X : C.Ctx} {es : Array EnumInfo} (hE : X.L.enums X.act.unit = es)
+    (hty : CompTy X.L.target es k l ct tc fc wl wc sl sc kl kc) :
     CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x ↔
       ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store c al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ := by
   have hk := kindR_arith hty.kind
+  have hlP : C.intKindIn (X.L.prog X.act.unit).enums l.ty.ty = some kl := by rw [prog_enums₀, hE]; exact hty.hlk
+  have hcP : C.intKindIn (X.L.prog X.act.unit).enums ct.ty = some kc := by rw [hty.hct]; rfl
   constructor
   · rintro ⟨m₂, a', s, w, z, m₃, z', m₄, hc₁, hk', hi, hc₂, hs, hwc⟩
-    rw [hty.hl, hty.hct] at hc₁ hc₂
     rw [hk] at hk'; cases hk'
-    obtain ⟨xi, rfl, rfl, h₁⟩ := conv_int_inv hty.htc hc₁
+    obtain ⟨xi, rfl, rfl, h₁⟩ := conv_intKind_inv hty.htc hlP hcP hc₁
     cases h₁
-    obtain ⟨zi, h₂, rfl, rfl⟩ := conv_int_inv hty.hfc hc₂
+    obtain ⟨zi, h₂, rfl, rfl⟩ := conv_intKind_inv hty.hfc hcP hlP hc₂
     cases h₂
     refine ⟨xi, z, m₄, rfl, ?_, ?_, hwc⟩
     · rw [convTo_convInt hty.sc' hty.nbc]; exact hi
     · rw [convTo_convInt hty.sl' hty.nbl]; exact hs
   · rintro ⟨xi, z, m₄, rfl, hi, hs, hwc⟩
     refine ⟨m₁, C.convInt X.L.target kc xi, sc, wc.n, z, m₁, .int (C.convInt X.L.target kl z), m₄, ?_, hk, ?_, ?_, ?_, hwc⟩
-    · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
+    · exact .int hty.htc hlP hcP
     · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
-    · rw [hty.hl, hty.hct]; exact conv_int hty.hfc z
+    · exact .int hty.hfc hcP hlP
     · rw [← convTo_convInt hty.sl' hty.nbl]; exact hs
 
 /-- The address and the right operand keep their values in the stages. -/
@@ -249,7 +276,8 @@ theorem loadV_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p 
 accesses conflict (with the read of the load), which is undefined, or
 the load is the C load and the stages begin. -/
 theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T es k l ct tc fc wl wc sl sc kl kc)
-    (hal : C.alignOf T es l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
+    (hal : C.alignOf T es l.ty.ty = some al) (hTe : ∀ e, l.ty.ty = .enum e → T = Target.x86_64_linux)
+    (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p))
     (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T es l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
@@ -262,7 +290,11 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
     have hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) := by
       unfold C.accessOf
       have hc : C.chunkOf T es l.ty.ty = some (Cfg.chunkOf (.int wl sl)) := by
-        rw [hty.hl]
+        have hcl : C.chunkOf T es l.ty.ty = C.chunkOf T es (.int kl) := by
+          rcases hty.hl with h | ⟨e, h, -⟩
+          · rw [h]
+          · obtain rfl := hTe e h; exact chunkOf_of_hl hty.hl
+        rw [hcl]
         obtain ⟨hb, -, rfl⟩ := styOf_int hty.sl' hty.nbl
         have : C.chunkOf T es (.int kl) = some (.int (T.intLayout kl).size (T.isSigned kl)) := by
           have hs' := hty.sl'
@@ -277,7 +309,7 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl <;> rfl
       · subst hT hE
-        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩
+        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
       · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
         cases hr with
@@ -348,9 +380,9 @@ theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = 
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hnc hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hlk⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
-  · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) hty).1 h)
+  · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) rfl hty).1 h)
 
 theorem store_resolve {m m' m'' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p : C.Ptr} {v v' : C.Val}
     {b b' : C.BlockId} {off off' : Nat} (h : m.Store c al p v b off m') (h' : m.Store c' al' p v' b' off' m'') :
@@ -440,9 +472,10 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
         subst hx hT hE
         have hk := kindR_arith hty.kind
         refine C.Red.compound (m₂ := m₁) (m₃ := m₁) (a := C.convInt L.target kc xi) (z := z) hv hacc hnc hl ?_ hk ?_ ?_ ?_ hwc
-        · rw [hty.hl, hty.hct]; exact conv_int hty.htc xi
+        · exact .int hty.htc (by rw [prog_enums₀]; exact hty.hlk) (by rw [hty.hct]; rfl)
         · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
-        · rw [hty.hl, hty.hct, convTo_convInt hty.sl' hty.nbl]; exact conv_int hty.hfc z
+        · rw [convTo_convInt hty.sl' hty.nbl]
+          exact .int hty.hfc (by rw [hty.hct]; rfl) (by rw [prog_enums₀]; exact hty.hlk)
         · exact hst
       · exact .inr (compound_wrong hT hE hty hw hpos hv hacc hnc hl ht)
 
@@ -477,7 +510,8 @@ theorem readsBelow_const {hi : Nat} (wc : Bits) (sc : Bool) : ReadsBelow hi (con
 /-- The facts about the types of `++`/`--` the lemmas use. -/
 structure IncTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl wc : Bits) (sl sc : Bool)
     (kl kc : IntKind) : Prop where
-  hl : l.ty.ty = .int kl
+  /-- The lvalue's type, as `CompTy.hl`. -/
+  hl : l.ty.ty = .int kl ∨ ∃ e, l.ty.ty = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some kl
   hct : ct.ty = .int kc
   sl' : styOf? es T (.int kl) = some (.int wl sl)
   sc' : styOf? es T (.int kc) = some (.int wc sc)
@@ -486,6 +520,9 @@ structure IncTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (l : Ast.Expr
   nbl : kl ≠ .bool
   /-- The computation type is not `_Bool` (it is promoted). -/
   nbc : kc ≠ .bool
+
+theorem IncTy.hlk {T es k l ct wl wc sl sc kl kc} (h : IncTy T es k l ct wl wc sl sc kl kc) :
+    C.intKindIn es l.ty.ty = some kl := intKindIn_of_hl h.hl
 
 /-- The redex of `++`/`--`. -/
 abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (fe : Bool) (ty : QualType) (p : C.Ptr) (fp : C.Footprint) :
@@ -503,10 +540,10 @@ theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T)
         ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hlk⟩ ⟨_, hty.hct⟩ hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · rintro ⟨kl', kc', s, w, xi, r, m₂, hl', hc', hk, rfl, hi, hs, hwc⟩
-    rw [hty.hl] at hl'; cases hl'
+    rw [hty.hlk] at hl'; cases hl'
     rw [hty.hct] at hc'; cases hc'
     rw [kindR_arith hty.kind] at hk; cases hk
     refine ht ⟨xi, r, m₂, rfl, ?_, ?_, by simpa using hwc⟩
@@ -569,7 +606,7 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
               .int (if pre then C.convInt L.target kl z else xi) := by
             cases pre <;> simp [convTo_convInt hty.sl' hty.nbl]
           rw [e]
-          refine C.Red.incDec hv hacc (by rw [hty.hl]; rfl) hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
+          refine C.Red.incDec hv hacc hty.hlk hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
           · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
           · rw [← convTo_convInt hty.sl' hty.nbl]; exact hst
       · exact .inr (incDec_wrong hT hE hty hw hpos hv hacc hl ht)
@@ -593,6 +630,22 @@ theorem accessOf_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
   have h := chunk_of_sty (t := .int wl sl) (by rw [hl]; exact hs) (by rw [hl]; exact id)
     (by rw [hl]; exact fun h => hnb (by cases h; rfl)) this
   rw [this, h.1]
+
+/-- `accessOf_int` at a lvalue type of `CompTy.hl`'s shape, at the
+x86-64 target: an enumerated type of the slice is accessed as its
+compatible integer type. -/
+theorem accessOf_hl {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
+    (hl : q.ty = .int kl ∨ ∃ e, q.ty = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some kl)
+    (hs : styOf? es Target.x86_64_linux (.int kl) = some (.int wl sl)) (hnb : kl ≠ .bool)
+    (hal : C.alignOf Target.x86_64_linux es q.ty = some al) :
+    C.accessOf Target.x86_64_linux es q = some (Cfg.chunkOf (.int wl sl), al) := by
+  rcases hl with hl | ⟨e, hl, he⟩
+  · exact accessOf_int hl hs hnb hal
+  · obtain ⟨t, qs, w⟩ := q
+    simp only [QualType.ty] at hl hal; subst hl
+    rw [Frontend.Slice.accessOf_enum_slice he]
+    rw [Frontend.Slice.alignOf_enum_slice he] at hal
+    exact accessOf_int rfl hs hnb hal
 
 end IncDec
 
