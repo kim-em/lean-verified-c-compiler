@@ -1442,11 +1442,15 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   type is, syntactically, its statement constant applied to the compiler
   of `scripts/main-compiler.txt` (`scripts/CheckStatementType.lean`;
   `compile_refines : RefinesStatement Compile.compileObj`), or, for a
-  statement that is a `Prop` (a tracker general statement), the
-  statement constant alone, each row by its own statement's type, so that a
+  statement that is a `Prop`, the statement constant alone, so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  above). With the compiler, as `check-axioms.sh` always runs it, a
+  `Prop` statement is taken only if the module that defines it (by the
+  environment's module index, not the list's text) is under
+  `TrackerTheorems`, the modules of the tracker's general statements;
+  every other statement must be a predicate of the compiler, applied to
+  it, as before (self-tested both ways). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
   by `kernel-check.sh` too, which imports the modules of `driver` and
   `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
   export's declaration roots by name (#110); the equations' text is
@@ -1476,7 +1480,8 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   there. Being listed, the statement must have a golden file
   (`statement-deps.sh` requires one) and is in the cross-check above; a
   closed `Prop` statement's proof here is a theorem of exactly it, beside
-  the compiler's statements in `main-proved.txt`. The checker does not
+  the compiler's statements in `main-proved.txt`, which check-axioms
+  takes only for a statement defined under `TrackerTheorems`. The checker does not
   check where the units occur in the statement, nor any fact form: the
   statement's text is what is trusted. A statement registered in
   `main-external.txt` is
