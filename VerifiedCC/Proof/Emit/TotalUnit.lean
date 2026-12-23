@@ -325,12 +325,12 @@ theorem mapM_some_mem {α β : Type} {f : α → Option β} :
 /-- A parameter type of the slice's signatures (`slice?`, or with the
 floats slice `flt?`) that the lowering gives a scalar type is of class
 SSE (`Slice.sseTy`) exactly when that scalar type is floating. -/
-theorem sseTy_of_styOf? {T : Target} {q : QualType} {t : Sty}
-    (hq : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+theorem sseTy_of_styOf? {T : Target} {vo : Bool} {q : QualType} {t : Sty}
+    (hq : (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
     (h : styOf? T q.ty true = some t) : Slice.sseTy q = t.isFlt := by
   rcases hq with hq | hq
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hq
-    have hnf := Proof.Lower.slice_not_float hτ
+    have hnf := Proof.Lower.sliceAt_not_float hτ
     obtain ⟨ty, qs, w⟩ := q
     simp only [QualType.ty] at hnf h
     cases ty with
@@ -351,8 +351,8 @@ theorem sseTy_of_styOf? {T : Target} {q : QualType} {t : Sty}
 
 /-- The classes of a signature `sigOf?` gives a function type whose
 parameters are of the slice's signatures are its parameters' (`Slice.sseTy`). -/
-theorem sigOf?_classes {T : Target} {f : FunType} {sig : Sig}
-    (hq : ∀ q ∈ f.params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+theorem sigOf?_classes {T : Target} {vo : Bool} {f : FunType} {sig : Sig}
+    (hq : ∀ q ∈ f.params, (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
     (h : sigOf? T f true = some sig) : sig.params.map Sty.isFlt = f.params.map Slice.sseTy := by
   have hm := Proof.Lower.sigOf?_params h
   generalize f.params = ps at hq hm
@@ -411,8 +411,8 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
 /-- **`Bounds` bounds the classes of every function the unit keeps**,
 as `sigOf?` lowers them, given parameters of the slice's signatures. -/
 theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) {sig : Sig}
-    (hq : ∀ q ∈ (funTy f).params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) {vo : Bool} {sig : Sig}
+    (hq : ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
     (hsig : sigOf? Target.x86_64_linux (funTy f) true = some sig) : regsFit (sig.params.map Sty.isFlt) = true := by
   rw [sigOf?_classes hq hsig]
   have hc := count_classes (funTy f).params
@@ -631,11 +631,11 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
     g.align ≤ 16 := by
   unfold Slice.checkGlobal at h
   simp only [rej_append, isEmpty_append] at h
-  have h1 := h.1.1.1.1.1.1.1
   have h2 := h.1.1.1.1.1.1.2
-  unfold Slice.checkObjTy at h1
   unfold Slice.checkAlign at h2
-  cases ho : Slice.QualType.object? g.type with
+  simp only [] at h2
+  generalize (if C.hasVolatile g.type = true then Slice.QualType.unVol g.type else g.type) = q at h2
+  cases ho : Slice.QualType.object? q with
   | none =>
     rw [ho] at h2
     simp only at h2
@@ -898,10 +898,10 @@ theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.u
 /-! #### References -/
 
 /-- A type of the slice's signatures (`Typed.sliceSig`) has a signature. -/
-theorem sliceSig_sig {f : FunType} (h : Typed.sliceSig f true = true) :
+theorem sliceSig_sig {f : FunType} {vo : Bool} (h : Typed.sliceSig f true vo = true) :
     ∃ sig, Lower.sigOf? Target.x86_64_linux f true = some sig := by
   obtain ⟨r, ps, v, pr⟩ := f
-  obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (by
+  obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (vo := vo) (by
     simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret, FunType.variadic] using h)
   exact ⟨sig, hs⟩
 
@@ -950,7 +950,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
     | none =>
       have hud := ht.usedDecls
       simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
-      have hsl : Typed.sliceSig fd.type true = true := by
+      have hsl : Typed.sliceSig fd.type true true = true := by
         rcases hud fd hfd with (h | h) | h
         · rw [hb] at h; cases h
         · rw [List.contains_iff_mem.2 hs] at h; cases h
@@ -972,7 +972,7 @@ signatures (`Typed.funTypeOk` of a definition, `Typed.sliceSig` of a used
 declaration, with the floats slice). -/
 theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
-    ∀ q ∈ (funTy f).params, (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+    ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? true q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   cases hb : f.body with
   | some b =>
     rw [funTy_some hb]
@@ -980,9 +980,9 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     simp only [Typed.func, Bool.and_eq_true] at htf
     rcases Bool.or_eq_true_iff.1 htf.1.1.1.1.1.2.1 with hfo | hfo
     · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-      exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
+      exact fun q hq => (hfo.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
     · simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-      exact fun q hq => (hfo.2 q hq).imp_left Typed.sigTyOk_slice
+      exact fun q hq => (hfo.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
   | none =>
     rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
@@ -991,13 +991,13 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
       · exact hk
     have hud := ht.usedDecls
     simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
-    have hsl : Typed.sliceSig f.type true = true := by
+    have hsl : Typed.sliceSig f.type true true = true := by
       rcases hud f hf with (h | h) | h
       · rw [hb] at h; cases h
       · rw [List.contains_iff_mem.2 hu] at h; cases h
       · exact h
     simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hsl
-    exact fun q hq => (hsl.1 q hq).imp_left Typed.sigTyOk_slice
+    exact fun q hq => (hsl.1 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
 
 /-- **`unitChecks`: every function's parameters fit the banks**
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
@@ -1123,7 +1123,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
         decide_eq_true_eq] at har
       have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-      rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
+      rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt) hsig]
       have hcc := count_classes (Frontend.Slice.callType fty args).params
       exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
   · have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
@@ -1221,7 +1221,7 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
           simp only [Option.all_some, hr, hrfl, sseWidthOk_sty]
     have hfit : regsFit (sig.params.map Sty.isFlt) = true := by
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-      have hc := sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig
+      have hc := sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt) hsig
       simp only at hc
       rw [hc]
       have hcc := count_classes (Frontend.Slice.callType fty args).params

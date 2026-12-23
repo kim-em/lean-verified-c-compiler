@@ -82,8 +82,8 @@ theorem dblUnit_checkAt {vo : Bool} : ∀ P ∈ [dblUnit], Typed.checkAt true P 
   intro P hP
   simp only [List.mem_singleton] at hP; subst hP
   cases vo
-  · exact dblUnit_typedAt _ (by simp)
   · decide +kernel
+  · exact dblUnit_typedAt _ (by simp)
 
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`, at either `vol`

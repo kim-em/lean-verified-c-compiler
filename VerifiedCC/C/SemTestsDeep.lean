@@ -294,7 +294,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
-  | callPreUB hp => cases hp
+  | callPreUB hp | callPreCompUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -351,15 +351,131 @@ theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots
         · exact mSh_no_reveal ⟨_, _, hr⟩
         · simp [mSh] at hb
 
-/-- **`Step.retOutShareUB`'s witness** (restriction 1 (b)): a synthetic
-return of the `int` 0 from `mSh`. -/
-theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
-    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
-  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
+/-- With an address for every block (`Mem.withAddrs`), what the
+environment can reach from `mSh` can be shared: the placement-free
+shape of a return's sharing holds (#1132). -/
+theorem mSh_fill_closure : ∃ m₃, (mSh.withAddrs fun _ => some 1).ExposeClosure [.int 0] m₃ := by
+  refine ⟨_, .step (.mk (b := 2) (mSh_reach_fill) rfl rfl (.mk (.known rfl rfl rfl) rfl)) (.done ?_)⟩
+  intro b blk hr hb
+  rcases b with _ | _ | _ | b <;> simp [mSh, Mem.withAddrs, Mem.update, bigSh, ptrSh, oneBlk] at hb <;> subst hb <;> rfl
+where
+  mSh_reach_fill : (mSh.withAddrs fun _ => some 1).Reachable [.int 0] 2 :=
+    ⟨⟨{ oneBlk with addr := some 1 }, rfl, rfl⟩,
+      .inr (.inr ⟨1, ptrSh, 0, rfl, rfl, rfl, by decide, ⟨.blk 2 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩
+
+/-- **A return whose reachable objects cannot all be shared for want of a
+placement is refused** (#1132; restriction 1 (b), formerly
+`Step.retOutShareUB`'s witness): a synthetic return of the `int` 0 from
+`mSh`, where block 2 has no address (`mSh_no_reveal`), is a placement
+refusal (`Step.retOutRefused`), not undefined. -/
+theorem ret_out_share_refused (E : EnvSpec) (log : List Event) :
+    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .refused := by
+  obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+  exact .retOutRefused (f := fun _ => some 1) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
+    (by simpa [Cont.scopes, Mem.freeAll] using hcl) fun ⟨m₁, r, m₃, _, hto, hcl, _⟩ => by
     cases hto with
     | val h =>
       cases h with
       | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
+
+/-- Infinitely many live exposed blocks, none shared. -/
+def mInf : Mem :=
+  { blocks := fun _ => some { oneBlk with exposed := true }, next := 0, clock := 1, retMasks := [], handoffViews := [],
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- From some block on, every block is live, exposed and unshared. -/
+def InfUnshared (m : Mem) : Prop :=
+  ∃ N, ∀ b, N ≤ b → ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.exposed = true ∧ blk.shared = false
+
+theorem InfUnshared.step {roots : List Val} {m m' : Mem} (hs : m.ExposeStep roots m') (h : InfUnshared m) :
+    InfUnshared m' := by
+  obtain ⟨N, hN⟩ := h
+  cases hs with
+  | @mk b₀ _ _ _ _ _ hS =>
+    refine ⟨max N (b₀ + 1), fun (b : Nat) (hb : max N (b₀ + 1) ≤ b) => ?_⟩
+    have hb' : N ≤ b ∧ b₀ + 1 ≤ b := Nat.max_le.mp hb
+    have hne : b ≠ b₀ := fun h => by subst h; exact Nat.lt_irrefl _ hb'.2
+    obtain ⟨blk, h1, h2⟩ := hN b hb'.1
+    cases hS with
+    | mk hR _ =>
+      cases hR with
+      | known => exact ⟨blk, by simp [hne, h1], h2⟩
+      | fresh => exact ⟨blk, by simp [hne, h1], h2⟩
+
+/-- No sharing closure of a memory with infinitely many live exposed
+unshared blocks: each step shares one. -/
+theorem InfUnshared.no_closure {roots : List Val} {m m' : Mem} (hc : m.ExposeClosure roots m')
+    (h : InfUnshared m) : False := by
+  induction hc with
+  | done hd =>
+    obtain ⟨N, hN⟩ := h
+    obtain ⟨blk, h1, h2, h3, h4⟩ := hN N (Nat.le_refl N)
+    have := hd N blk ⟨⟨blk, h1, h2⟩, .inl ⟨blk, h1, h3⟩⟩ h1
+    rw [h4] at this; cases this
+  | step hs _ ih => exact ih (h.step hs)
+
+/-- **A return whose sharing closure fails at every choice of addresses
+is undefined** (`Step.retOutShareUB`, #1132): returning the `int` 0
+from `mInf`, which reaches infinitely many unshared blocks, converts,
+but no choice of addresses lets the return share them all, so no
+placement would help. -/
+theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
+    Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mInf) none .wrong :=
+  .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl rfl ⟨fun _ => none, _, _, .val (.int rfl)⟩
+    fun ⟨f, m₁, r, m₃, hto, hcl⟩ => by
+      cases hto with
+      | val h =>
+        cases h with
+        | int _ =>
+          refine InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
+
+/-- **... and only refused** (#1132): from `mSh`, that return has no
+other step, so it is not undefined (`Step.retOutShareUB` and
+`Step.retOutUB` need the shape to fail, `Step.retOut` the sharing at
+`mSh` itself). -/
+theorem ret_out_share_only_refused {E : EnvSpec} {log : List Event} {l : Option Event} {s' : State}
+    (h : Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) l s') : l = none ∧ s' = .refused := by
+  cases h with
+  | retOutRefused => exact ⟨rfl, rfl⟩
+  | retOut _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact absurd ⟨_, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ (mSh_no_closure _)
+  | retOutUB _ _ _ _ hno => exact absurd ⟨fun _ => none, _, _, .val (.int rfl)⟩ hno
+  | retOutShareUB _ _ _ _ hno =>
+    obtain ⟨m₃, hcl⟩ := mSh_fill_closure
+    exact absurd ⟨fun _ => some 1, _, _, m₃, .val (.int rfl), by simpa [Cont.scopes, Mem.freeAll] using hcl⟩ hno
+  | retNoreturnUB hn => exact absurd hn (by unfold Linked.NoreturnFn; decide)
+  | retOutMem _ hd | retOutMemRefused _ hd | retOutMemShareUB _ hd | retOutMemGone _ hd => exact nomatch hd
+
+/-- **A return whose sharing closure fails at every choice of addresses
+is not refused** (#1132): the return of `ret_out_share_ub`, whose value
+converts, has no placement-free shape (`Step.retOutRefused`'s sharing). -/
+theorem ret_noshare_not_refused (E : EnvSpec) (log : List Event) :
+    ¬ Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mInf) none .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ _ hto hcl =>
+    cases hto with
+    | val h =>
+      cases h with
+      | int _ => exact InfUnshared.no_closure hcl ⟨0, fun b _ => ⟨_, rfl, rfl, rfl, rfl⟩⟩
+  | retOutMemRefused _ hd => exact nomatch hd
+
+/-- **A return whose value converts at no choice of addresses is not
+refused** (#1132): returning an indeterminate `int` from `mSh` has no
+placement-free shape (`Mem.withAddrs`), so it is not a placement
+refusal (`Step.retOutRefused`), whatever addresses are missing; it is
+undefined (`Step.retOutUB`). -/
+theorem ret_undef_not_refused (E : EnvSpec) (log : List Event) :
+    ¬ Step SemTests.L2 E log (.ret .undef .stop SemTests.actA [] mSh) none .refused := by
+  intro h
+  cases h with
+  | retOutRefused _ _ hto =>
+    cases hto with
+    | val h => cases h
+  | retOutMemRefused _ hd => exact nomatch hd
 
 /-- `ptrSh` with only its first byte a fragment of the pointer to block 2
 (see `Mem.WordReach`). -/
@@ -1136,10 +1252,11 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
       · show Mem.Consistent mCh plBad; ch_cases
   have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
   -- The closure after `x` went to 8: share `x`, then `y` at 16.
-  have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ := by
+  -- Its result's one shared fragment points to `y`, which has its address 16.
+  have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ ∧ m₃.SharedResolved := by
     refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, _, rfl⟩⟩)⟩ rfl rfl
       (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
-      (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_))⟩
+      (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_)), ?_⟩
     · exact ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨2, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 3 0 .whole, by decide, .inl ⟨0, _, rfl⟩⟩⟩)⟩
     · refine ⟨by decide, by decide, by simp [chY, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
         plCh, hP (by simp [chExposed, Mem.update, mCh]) (by simp [chExposed, Mem.update, mCh]) ?_, rfl⟩
@@ -1152,6 +1269,13 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
+    · rintro p ⟨a, b, blk, base, i, ⟨hb, hal, -⟩, hc⟩ b' off _ blk' hn hb'
+      rcases b with _ | _ | _ | _ | _ | b <;> simp [chExposed, Mem.update, mCh] at hb <;> subst hb <;>
+        simp [chL, chH, chX, chY, chZ] at hc hal
+      obtain ⟨rfl, -⟩ := hc
+      dsimp only [Mem.norm] at hn
+      cases hn
+      simp [chExposed, Mem.update, mCh] at hb'; subst hb'; rfl
   have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
@@ -1160,18 +1284,20 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
        rcases b with _ | _ | _ | _ | _ | b <;> simp [mCh] at hb <;> subst hb <;> first | rfl | simp [chZ] at ha,
      ⟨plCh, by show Mem.Consistent mCh plCh; ch_cases⟩⟩
   have hcl' : ((chExposed 8).freeAll Cont.stop.scopes).ExposeClosure [vCh] hcl.choose := by
-    simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec
+    simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1
   have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hcl') ((VerifiedCC.Proof.CStep.toAbiRet_pres hr8) hw).1
   refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_,
-    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) rfl hr8 hcl' (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
+    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) rfl hr8 hcl' (.done hcl.choose_spec.2)
+      (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
   · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
       simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
   have hnr : ¬ SemTests.L2.NoreturnFn actP.fn := by unfold Linked.NoreturnFn; decide
   cases h with
-  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, hr8⟩
+  | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none hr8⟩
   | retNoreturnUB hn => exact hnr hn
-  | retOutShareUB _ _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec⟩
+  | retOutShareUB _ _ _ _ hno =>
+    exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec.1⟩
   | retOutMemShareUB _ hd => cases hd
 
 end VerifiedCC.C.SemTestsDeep
