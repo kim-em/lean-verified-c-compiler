@@ -89,8 +89,10 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u
 callback with volatile parameters whose operations make its callee
 callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the binding premise involves neither, and is met
-as in `SemTestsAtomics.callInVol_atomic_param`. -/
+(`after_ops_premises`). Target visibility and parameter binding are
+separate premises: the binding, `hb`, is of the selected target's
+parameters from `m₂`, the memory the decoding gives in the operations'
+outcome, and is met as in `SemTestsAtomics.callInVol_atomic_param`. -/
 theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
@@ -105,9 +107,12 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top 
 /-- **`Step.callInUB` with a target only after the operations**: such a
 callback whose parameters cannot be placed is undefined. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the failure to bind, `hno`, involves neither and
-is a premise here, as in `Step.callInUB`. No test yet gives a concrete
-one; #350 tracks it. -/
+(`after_ops_premises`); the failure to bind, `hno`, is an additional
+premise about `m₂`, the memory the decoding gives in the operations'
+outcome, as in `Step.callInUB`. The operations can decide it:
+`SemTestsCallSpec.rk_not_admits` has a read that makes a target callable
+whose resulting memory cannot bind its parameter. No test yet gives a
+concrete instance of this lemma's premises; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)

@@ -64,7 +64,7 @@ def failed : Option (Except CompileError Lc.Func) → Bool
   | some (.error _) => true
   | _ => false
 
-/-- Some load of the statement reads a slot into `resTemp`. -/
+/-- Some load of the statement, from any address, writes `resTemp`. -/
 def loadsRes : Lc.Stmt → Bool
   | .instr (.load (t := .ptr) ⟨0⟩ _ _ _) => true
   | .seq a b | .ite _ a b => loadsRes a || loadsRes b
@@ -230,7 +230,8 @@ def srcScalarT : String := "struct T { long a, b; }; long g(struct T *p) { retur
     (Target.x86_64_linux.name, toString (repr p.composites), toString (repr p.enums)))
 #guard (defOf srcScalarT "g").map (fun (p, _, _) => decide (0 < p.composites.size)) = some true
 
--- Source positions: the body's nodes at their lines.
+-- Source positions: the body's nodes are not all at one line (a
+-- nonuniformity check; it does not say which node is at which line).
 #guard (funcOf "struct S { long a, b, c; };\nstruct S f(void) {\n  struct S s;\n  s.a = 1;\n  return s;\n}"
   "f").map (fun fn => decide ((fn.pos.map (·.line)).eraseDups.length > 1)) = some true
 

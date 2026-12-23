@@ -222,9 +222,11 @@ def contWrites : Lc.Cont → List Nat
   | .block k | .scope _ k => contWrites k
   | .loop b k => stWrites b ++ contWrites k
 
-/-- The function is lowered by `Lower.funcMem`, as far as `Lc` sees it: its
-body sets no `resTemp`, which `Lc.Act.start` sets to the result
-object's address (`Func.resParam`). -/
+/-- The function's body sets no `resTemp`. Any function with that
+property satisfies it, a scalar one included, whose `Lc.Act.start`
+leaves `resTemp` undefined; for a function lowered by `Lower.funcMem`
+the result object's address is in `resTemp` from the entry
+(`Func.resParam`, `ActRAt.resVal`, `actR_entry_mem`). -/
 def MemBody (fn : Lc.Func) : Prop := resTemp.idx ∉ stWrites fn.body
 
 /-- When `fn` is `MemBody`, neither the statement `S` of an activation of
