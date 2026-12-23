@@ -352,7 +352,7 @@ theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e
 /-- **The own code of a structure assignment**: `CopyHeadAt.aggOp`, and
 `CopyHeadAt.agg`, where C first unfolds the right operand's lvalue
 conversion (`Red.unfold`). -/
-theorem copy_aggHeadOp {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggHeadOp (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
@@ -361,10 +361,10 @@ theorem copy_aggHeadOp {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} 
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) n (.instr (.copy pa pb sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))) [] none n₂ := by
-  obtain ⟨h1, h2⟩ := copy_aggSteps henv hg ht hk hl he hz
+  obtain ⟨h1, h2⟩ := copy_aggSteps hE henv hg ht hk hl he hz
   exact HeadOKAt.instr rfl h1 RB.none (by have := (MLAt.bounds hl).1; have := (MLAt.bounds he).1; omega) h2
 
-theorem copy_aggHead {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggHead (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m)
@@ -379,7 +379,7 @@ theorem copy_aggHead {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {r
       (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) m :=
     (RStar.single (RStep.red (C.Red.unfold (show C.kidsOf (.conv .lvalue e cf fe rp) = some [e] from rfl)))).ctx
       (isCtx_two_right (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty kl)
-  obtain ⟨h1, h2⟩ := copy_aggSteps (henv.star hpre) hg' ht' hk hl (.src he) hz
+  obtain ⟨h1, h2⟩ := copy_aggSteps hE (henv.star hpre) hg' ht' hk hl (.src he) hz
   exact HeadOKAt.instr rfl (fun ρ' m' hi => (h1 ρ' m' hi).pre hpre) RB.none
     (by have := (MLAt.bounds hl).1; have := (MLAt.bounds (MLAt.src (G := G) (ρ := ρ) (m := m) he)).1; omega)
     (fun hno => (h2 hno).pre hpre)

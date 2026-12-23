@@ -440,7 +440,7 @@ which `exprCode_volStep` matches, including C's undefined or silent
 failure when its own checks fail) has
 `HeadOKAt`**, at either flag (a member designator's
 address is `OwnLAt`'s, `ownL_step`). -/
-theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
+theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hE : X.P.enums = Y.P.enums) (hg : GR L a k)
     (ht : TRAt Y fl vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
     (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
@@ -448,62 +448,62 @@ theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl�
   have hT : X.T = L.target := hA.T.trans henv.T.symm
   generalize hc : s :: rest = code at ho
   cases ho with
-  | cond h => subst hc; exact head_steps (hP.cond fl) henv hg ht h
-  | ptrConv h => subst hc; exact head_steps (hP.ptrConv fl) henv hg ht h
-  | ovf h => subst hc; exact head_steps (hP.ovf fl) henv hg ht h
-  | copy h => subst hc; exact head_steps (hP.copy fl) henv hg ht h
-  | va h => subst hc; exact head_steps (hP.va fl) henv hg ht h
+  | cond h => subst hc; exact head_steps (hP.cond fl) henv hE hg ht h
+  | ptrConv h => subst hc; exact head_steps (hP.ptrConv fl) henv hE hg ht h
+  | ovf h => subst hc; exact head_steps (hP.ovf fl) henv hE hg ht h
+  | copy h => subst hc; exact head_steps (hP.copy fl) henv hE hg ht h
+  | va h => subst hc; exact head_steps (hP.va fl) henv hE hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal hv =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
-    exact head_load hA hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv
+    exact head_load hA hE hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv
   | ptrToInt h hs =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hE hT hg ht h hs
   | intToPtr h =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_intToPtr hA hP hg ht h
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_intToPtr hA hE hP hg ht h
   | convInt hck h hs =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hT hck hg ht h hs
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hE hT hck hg ht h hs
   | @unary _ op _ _ _ _ _ _ _ _ _ h hk =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
-    cases op <;> exact head_unary hA hP hg ht h hk
+    cases op <;> exact head_unary hA hE hP hg ht h hk
   | builtin h hb =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_builtin hA hg ht h hb
-  | logNot h hcr => exact head_logNot hA hg ht h hcr hc
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_builtin hA hE hg ht h hb
+  | logNot h hcr => exact head_logNot hA hE hg ht h hcr hc
   | logNotReady hr hn =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logNotReady hr hn
-  | toBool h hcr => exact head_toBool hA hg ht h hcr hc
+  | toBool h hcr => exact head_toBool hA hE hg ht h hcr hc
   | toBoolReady hr hn =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_toBoolReady hr hn
   | arith ha hb hk har =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_arith hA hg ht ha hb hk har
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_arith hA hE hg ht ha hb hk har
   | cmpPtr ha hb =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpPtr hA hP hg ht ha hb
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpPtr hA hE hP hg ht ha hb
   | cmpInt hck ha hb =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpInt hA hP hck hg ht ha hb
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_cmpInt hA hE hP hck hg ht ha hb
   | ptrAddLast hv h₀ _ ho hn _ hxr =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrAddLast hv h₀ ho hn hxr
   | ptrDiff ha hb hs =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrDiff hA hT hg ht ha hb hs
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrDiff hA hE hT hg ht ha hb hs
   | logRight hnd hn hb hsb =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logRight hA hg ht hnd hn hb hsb
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logRight hA hE hg ht hnd hn hb hsb
   | condValRight _ hn h₅ h₃ hb =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hE hg ht hn h₅ h₃ hb
   | vload | vstore => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; cases hvl _ rfl
   | assign hl hs hr hal hv =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.volAcc hg ht hl hs hr hal hv
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hE hP hT henv.T henv.volAcc hg ht hl hs hr hal hv
   | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call
   | trap => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact (hh rfl).elim
   | fltConv hck h hs hnb hst hv =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fltConv hA hck hg ht h hs hnb hst hv
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fltConv hA hE hck hg ht h hs hnb hst hv
   | fneg h hk =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fneg hA hg ht h hk
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fneg hA hE hg ht h hk
   | farith ha hb hk ho =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_farith hA hg ht ha hb hk ho
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_farith hA hE hg ht ha hb hk ho
   | fcmp _ ha hb hk =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fcmp hA hg ht ha hb hk
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fcmp hA hE hg ht ha hb hk
 
 end
 
