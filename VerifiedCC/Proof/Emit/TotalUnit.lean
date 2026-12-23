@@ -341,7 +341,8 @@ theorem sseTy_of_styOf? {es : Array EnumInfo} {T : Target} {vo : Bool} {q : Qual
     | pointer _ => simp [styOf?] at h; subst h; simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
     | enum e =>
       obtain ⟨info, -, -, -, h⟩ := Proof.Lower.styOf?_enum_inv h
-      cases info.compatible <;> simp [styOf?] at h <;> (try obtain ⟨_, -, rfl⟩ := h) <;> (try subst h) <;>
+      generalize info.compatible = k at h
+      cases k <;> simp [styOf?] at h <;> (try obtain ⟨_, -, rfl⟩ := h) <;> (try subst h) <;>
         simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
     | _ => simp [styOf?] at h
   · obtain ⟨ty, qs, w⟩ := q
@@ -416,8 +417,8 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
 as `sigOf?` lowers them, given parameters of the slice's signatures. -/
 theorem bounds_fun (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) {vo : Bool} {sig : Sig}
-    (hq : ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
-    (hsig : sigOf? Target.x86_64_linux (funTy f) true = some sig) : regsFit (sig.params.map Sty.isFlt) = true := by
+    (hq : ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? p.enums vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (hsig : sigOf? p.enums Target.x86_64_linux (funTy f) true = some sig) : regsFit (sig.params.map Sty.isFlt) = true := by
   rw [sigOf?_classes hq hsig]
   have hc := count_classes (funTy f).params
   have hb := bounds_fun_cls h hf hk
@@ -624,11 +625,13 @@ theorem slice_global (h : Slice.InSlice p) {g : GlobalVar} (hg : g ∈ p.globals
   unfold Proof.Lower.SliceRefs.defsOf Proof.Lower.SliceRefs.defs₀Of at hdf
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hdf
   have hgs := hdf.1.1
-  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (Slice.checkGlobal p.enums g true).rejections)
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else
+      (Slice.checkGlobal p.enums g true).rejections ++ (Slice.checkGlobalEnumStr p.composites p.enums g).rejections)
     (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
     revert hd; cases g.status <;> decide
-  simpa [hd'] using this
+  simp only [hd', Bool.false_eq_true, ↓reduceIte, isEmpty_append] at this
+  exact this.1
 
 open Proof.Lower.SliceCheck (rej_append isEmpty_append) in
 /-- An object of the slice has an alignment of at most 16. -/
@@ -640,7 +643,7 @@ theorem slice_align_le {es : Array LeanCFrontend.Ast.EnumInfo} {g : GlobalVar} {
   unfold Slice.checkAlign at h2
   simp only [] at h2
   generalize (if C.hasVolatile g.type = true then Slice.QualType.unVol g.type else g.type) = q at h2
-  cases ho : Slice.QualType.object? q with
+  cases ho : Slice.QualType.object? es q with
   | none =>
     rw [ho] at h2
     simp only at h2
@@ -916,8 +919,8 @@ theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.u
 /-! #### References -/
 
 /-- A type of the slice's signatures (`Typed.sliceSig`) has a signature. -/
-theorem sliceSig_sig {f : FunType} {vo : Bool} (h : Typed.sliceSig f true vo = true) :
-    ∃ sig, Lower.sigOf? Target.x86_64_linux f true = some sig := by
+theorem sliceSig_sig {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunType} {vo : Bool} (h : Typed.sliceSig es f true vo = true) :
+    ∃ sig, Lower.sigOf? es Target.x86_64_linux f true = some sig := by
   obtain ⟨r, ps, v, pr⟩ := f
   obtain ⟨sig, hs⟩ := Proof.Lower.sigOf?_okAt (f := .mk r ps false true) (fl := true) (vo := vo) (by
     simpa [Typed.funTypeOk, Typed.sliceSig, FunType.prototyped, FunType.params, FunType.ret, FunType.variadic] using h)
@@ -968,7 +971,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
     | none =>
       have hud := ht.usedDecls
       simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
-      have hsl : Typed.sliceSig fd.type true true = true := by
+      have hsl : Typed.sliceSig p.enums fd.type true true = true := by
         rcases hud fd hfd with (h | h) | h
         · rw [hb] at h; cases h
         · rw [List.contains_iff_mem.2 hs] at h; cases h
@@ -981,7 +984,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
 
 /-! #### `unitChecks` -/
 
-theorem sig_params_length {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f fl = some sig) :
+theorem sig_params_length {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf? es Target.x86_64_linux f fl = some sig) :
     sig.params.length = f.params.length :=
   mapM_some_length (Proof.Lower.sigOf?_params h)
 
@@ -990,7 +993,7 @@ signatures (`Typed.funTypeOk` or `Typed.defRetMemOk` of a definition,
 `Typed.sliceSig` of a used declaration, with the floats slice). -/
 theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
-    ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? true q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+    ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? p.enums true q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   cases hb : f.body with
   | some b =>
     rw [funTy_some hb]
@@ -1009,7 +1012,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
       · exact hk
     have hud := ht.usedDecls
     simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
-    have hsl : Typed.sliceSig f.type true true = true := by
+    have hsl : Typed.sliceSig p.enums f.type true true = true := by
       rcases hud f hf with (h | h) | h
       · rw [hb] at h; cases h
       · rw [List.contains_iff_mem.2 hu] at h; cases h
@@ -1088,7 +1091,7 @@ its signature's. -/
 theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Bool × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
-      Lower.sigOf? Target.x86_64_linux (funTy d) true = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
+      Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
       (d.type.variadic = false → dsig = sig) ∧ regsFit (sig.params.map Sty.isFlt) = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt := by
@@ -1116,7 +1119,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
       · exact h.1
     have hft' : funTy d = d.type := funTy_none hbn
     rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
-    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some sig := by
+    have hd₀ : Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some sig := by
       rw [hft', Proof.Common.sigOf?_retOnly_of_nil _ hdn,
         Proof.Common.sigOf?_compat _ (Proof.Common.funCompat_retOnly hc) rfl rfl]
       exact hsig
@@ -1128,7 +1131,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
       | some b => rw [funTy_some hbd, Frontend.Slice.defType_of_prototyped hdp]
     obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
     have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
-    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some s₀ := by
+    have hd₀ : Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some s₀ := by
       rw [hft', Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
     have hnv : d.type.variadic = false → s₀ = sig := fun hv => by
       rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv) hpr, hs₀] at hsig
@@ -1146,9 +1149,9 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
       rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt) hsig]
       have hcc := count_classes (Frontend.Slice.callType fty args).params
       exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
-  · have hs' : sigOf? Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
+  · have hs' : sigOf? p.enums Target.x86_64_linux (Frontend.Slice.defType d b) true = some sig := by
       rw [Proof.Common.sigOf?_compat _ hcomp (by simp) (by simp)]; exact hsig
-    have hd₀ : Lower.sigOf? Target.x86_64_linux (funTy d) true = some sig := by rw [funTy_some hb']; exact hs'
+    have hd₀ : Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some sig := by rw [funTy_some hb']; exact hs'
     refine ⟨d, hdm, sig, sig, rfl, hu, hd₀, List.prefix_refl _, rfl, fun _ => rfl, ?_, hw, hr, hfl, hrfl⟩
     exact bounds_fun hb hdm hk (params_ok ht hdm hk) hd₀
 
