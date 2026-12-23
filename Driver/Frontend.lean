@@ -1025,10 +1025,12 @@ structure Intake where
   reads : Option (List String) := none
   /-- The expansions of `__DATE__` and `__TIME__` the built-in
   preprocessor had (as it spells them, quotes included: `Env.date`,
-  `Env.time`), when the translation may have used them
-  (`namesTranslationTime`: a file it read, the main file among them, or
-  a `-D` body names either macro); `none` otherwise, and with the host
-  preprocessor. The unit record keeps them (`UnitRecord.Record.transDate`),
+  `Env.time`), when the translation may have used them: a file it read,
+  the main file among them, or a `-D` body names either macro
+  (`namesTranslationTime`), or the preprocessed output holds the text of
+  either expansion (`expandsTranslationTime`, which finds a name formed by
+  token pasting, and also a literal that only looks like an expansion);
+  `none` otherwise, and with the host preprocessor. The unit record keeps them (`UnitRecord.Record.transDate`),
   and a replay expands the two macros with them (`frontendSliceFull`'s
   `transTime`), so that the replay translates as the compile did (C17
   6.10.8.1p1: the date and time of translation). -/
@@ -1048,11 +1050,13 @@ def bytesContain (b pat : ByteArray) : Bool := Id.run do
   return false
 
 /-- The bytes `b` name `__DATE__` or `__TIME__`. A heuristic for whether
-a translation uses its date and time, which decides only whether the
-unit record keeps them: a translation that forms either name otherwise
-(`__DA ## TE__`) is replayed with the replay's own date and time, and a
-changed expansion is the stale-record refusal, as without the record
-(the check never trusts a record). -/
+a translation uses its date and time, which decides, with the output
+scan (`expandsTranslationTime`), whether the unit record keeps them. A
+translation that forms either name otherwise (`__DA ## TE__`) is found
+by that scan when the expansion's text survives in the output; when
+neither finds it, the replay expands its own date and time, and a
+changed expansion can make the replay fail or, when it changes the
+assembly, the stale-record refusal (the check never trusts a record). -/
 def namesTranslationTime (b : ByteArray) : Bool :=
   bytesContain b "__DATE__".toUTF8 || bytesContain b "__TIME__".toUTF8
 
@@ -1065,8 +1069,9 @@ looks like one, which records the pair needlessly (a record that keeps
 the pair of a unit that does not use it replays the same text). An
 expansion that leaves no text (one only `__has_include` reads, say) is
 found only by `namesTranslationTime`; if neither finds it, the replay
-expands its own date and time, and a changed expansion is the
-stale-record refusal. -/
+expands its own date and time, and a changed expansion can make the
+replay fail (a changed `#include` operand, say) or, when the assembly
+changes, the stale-record refusal. -/
 def expandsTranslationTime (text date time : String) : Bool :=
   let inner (q : String) : String := ((q.drop 1).dropRight 1).toString
   let t := text.toUTF8
@@ -1171,7 +1176,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
             env.preIncludes path main
         -- An expansion of either macro that the scan of the read bytes
         -- cannot see (a name formed by token pasting, `CAT(__DA,TE__)`)
-        -- still leaves its text in the output (`expandsTranslationTime`).
+        -- is found here when its text survives in the output
+        -- (`expandsTranslationTime`).
         if r.ok && expandsTranslationTime r.text env.date env.time then timeNamedRef.set true
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else

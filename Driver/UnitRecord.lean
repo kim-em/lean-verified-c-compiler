@@ -38,8 +38,9 @@ PIC levels), the optimisation level, whether the compile was under
 `CUnit.dynAllocGate`), the debug level and DWARF version (whether
 the level is above 0 decides whether the assembly carries line rows;
 the version is an assembler option), the include-path variables (`CPATH`,
-`C_INCLUDE_PATH`), the date and time of translation when the unit names
-`__DATE__` or `__TIME__`, the unit tag its anchors carry, and a hash of its
+`C_INCLUDE_PATH`), the date and time of translation when the unit may
+have used them (a file it read or a `-D` body names `__DATE__` or
+`__TIME__`, or the preprocessed output holds an expansion's text), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
 canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
@@ -170,7 +171,9 @@ structure Record where
   /-- The expansions of `__DATE__` and `__TIME__` at the compile, as the
   built-in preprocessor spells them (quotes included: `"Dec 22 2026"`,
   `"21:15:00"`), when a file it read or a `-D` body names either macro
-  (`Intake.transTime`, `namesTranslationTime`); both empty otherwise. The
+  (`namesTranslationTime`) or the preprocessed output holds an
+  expansion's text (`expandsTranslationTime`; `Intake.transTime`); both
+  empty otherwise. The
   replay expands the two macros with them (`CUnit.compileRecorded`), so
   that it translates as the compile did: C17 6.10.8.1p1 gives them the
   date and time of translation, which the replay's would not be. -/
@@ -394,9 +397,9 @@ def decode (s : String) : Except String Record := do
     if v != version then
       -- The earlier formats (`vcc-unit-1` to `vcc-unit-9`; `-7` added the
       -- debug field, `-8` the compilation directory and the debug prefix
-      -- maps, `-9` the trailing-array level, `-10` the date and time of
-      -- translation) are an older
-      -- lean-cc's; any other word is another lean-cc's, older or not.
+      -- maps, `-9` the trailing-array level) are an older lean-cc's; any
+      -- other word is another lean-cc's, older or not. The current one,
+      -- `vcc-unit-10`, added the date and time of translation.
       let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7", "vcc-unit-8", "vcc-unit-9"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
   match fs with

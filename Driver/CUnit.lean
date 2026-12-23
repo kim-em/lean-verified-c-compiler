@@ -402,9 +402,11 @@ keeps the debug prefix maps (`debugMaps`) and the compilation directory
 the debug sections name (`compDir`, `debugCompDir`: the physical working
 directory under the maps, so that value depends on the directory only
 as the maps leave it); at level 0 both are empty. `transTime` is the
-date and time of translation the intake had, when the unit names
-`__DATE__` or `__TIME__` (`Intake.transTime`), which the replay expands
-them with (`compileRecorded`). -/
+date and time of translation the intake had, when the unit may have
+used them (`Intake.transTime`: a file it read or a `-D` body names
+`__DATE__` or `__TIME__`, or the preprocessed output holds an
+expansion's text, as a name formed by token pasting leaves it), which the
+replay expands them with (`compileRecorded`). -/
 def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
     (transTime : Option (String × String) := none) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""

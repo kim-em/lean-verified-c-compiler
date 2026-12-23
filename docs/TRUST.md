@@ -5074,7 +5074,9 @@ relocations against `.text`. These unwind tables are
   function (data only, or only functions past the limits) the CFI change
   itself leaves the printed assembly unchanged; replay's other
   requirements still apply (a unit whose output depends on something
-  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  the record does not hold, such as `__TIMESTAMP__`, or `__TIME__` in a
+  unit whose record does not keep the date and time of translation, can
+  be stale anyway). An object
   whose record has an older format never reaches that comparison: it
   is refused by its format, CFI or not. A frozen unit's object
   (`--compile-frozen`) is not replayed from source

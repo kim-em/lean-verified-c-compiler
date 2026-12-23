@@ -316,7 +316,13 @@ driver avoids a directory dependency there; a relative environment
 include path records the actual working directory, `recordOf`) and
 the `-I` and `-include` operands (`UnitRecord`), which the checked link's
 replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
-preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
+preprocessor at the compile; the unit record keeps the expansions of
+`__DATE__` and `__TIME__` when the unit may have used them (since
+`vcc-unit-10`), and the replay expands the two macros with those. When
+the record keeps neither, the replay's preprocessor reads
+`SOURCE_DATE_EPOCH`, or the clock, as the compile did (the
+initialization still looks the time up either way; docs/DRIVER.md, the
+stale-record entry). `__TIMESTAMP__`
 is the modification time, in local time, of the file that contains the
 expansion (`timestampOf`; an included header's own time when the header
 expands it). Ordinary compilation does not record that value: the

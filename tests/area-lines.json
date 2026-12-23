@@ -2262,7 +2262,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "ac4c45ee557ec7627f0bbb6dffa883e28fb6eca5824db91164d96d5165558826",
+  "digest": "349b6bddb03003c7a81cc6f99ff82f78e3c751045aa7ed36be0a2a907466ea23",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
@@ -2440,7 +2440,7 @@
    "#     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program",
    "{ echo '#include \"h.h\"'; cat \"$fx/a.c\"; } > \"$sl/gone/keep/a.c\"",
    "cp \"$fx/a.c\" \"$sl/gone2/keep/a.c\"",
-   "#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one",
+   "#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): the fixed",
    "gcc -c \"$fx/b.c\" -o \"$sl/gb.o\"",
    "cp \"$sl/src/b.c\" \"$sl/b.c.orig\"; sed -i 's/scale = 3;/scale = 4;/' \"$sl/src/b.c\"",
    "if cmp -s \"$sl/src/b.c\" \"$sl/b.c.orig\"; then fail \"separate link: the fixture edit changed nothing\"",

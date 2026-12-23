@@ -507,9 +507,8 @@ def RetainedOK (L : C.Linked) : Prop :=
       (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) g.type.ty = some n)
 
 /-- **The retained declarations have `Good` types**: `RetainedOK`'s first
-case for each. `novol_init_of` takes it, since its conclusion (no block
-of the startup memory has a volatile bit) fails for a retained
-declaration with a volatile part. -/
+case for each, which is how a retained declaration without a volatile
+part meets it (`RetainedGood.ok`). -/
 def RetainedGood (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
     WellTyped.Good P.composites g.type

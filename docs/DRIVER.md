@@ -1968,15 +1968,21 @@ tag's logical inputs and no source fields: *Frozen units*):
   built-in preprocessor spells them, quotes included (`"Dec 22 2026"`,
   `"21:15:00"`: C17 6.10.8.1p1's forms), when a file it read (the
   source, a header, an `-include` file) or a `-D` body names either
-  macro (`Intake.transTime`); both empty otherwise, so that the object of
-  a unit that names neither does not depend on when it was compiled. The
-  replay expands the two macros with them (`CUnit.compileRecorded`), so
-  that it translates as the compile did, whatever the time and
-  `SOURCE_DATE_EPOCH` at the link or the check. Whether a unit names
-  them is read from those bytes, not from the expansion: a unit that
-  forms either name by token pasting (`__DA ## TE__`) records neither,
-  and its replay expands its own (a refusal as stale when they differ).
-  A record with one of the two, or with one not of that form, is
+  macro, or when the preprocessed output holds the text of either
+  expansion (`Intake.transTime`); both empty otherwise, so that the
+  object of a unit that does neither does not depend on when it was
+  compiled (except that the output scan also matches an ordinary literal
+  that spells the compile's expansion, `"Jan  1 1970"` at epoch 0, say,
+  which records the pair needlessly, so that unit's note then depends on
+  the time of the compile). The replay expands the two macros with them
+  (`CUnit.compileRecorded`), so that it translates as the compile did,
+  whatever the time and `SOURCE_DATE_EPOCH` at the link or the check. A
+  unit that forms either name by token pasting (`__DA ## TE__`, C17
+  6.10.3.3p3 and 6.10.3.4p1) is found by the output scan when the
+  expansion's text survives in the output; one whose expansion leaves no
+  text and that names neither macro records neither, and its replay
+  expands its own (a refusal as stale when the assembly differs). A
+  record with one of the two, or with one not of that form, is
   refused;
 * the count of the preprocessor arguments (a decimal, NUL-terminated
   like every field; `0` with none), then the arguments in order (`-D`,
@@ -2446,14 +2452,17 @@ is.
   refusal, and a matching one lets the other checks proceed.
   `__DATE__` and `__TIME__` are not this limit: the record keeps their
   expansions, which the replay uses (*Checking separate links*), except
-  in a unit that forms either name by token pasting, which records
-  neither and so has the limit; and `SOURCE_DATE_EPOCH` does not fix
-  `__TIMESTAMP__` (a rebuild alone can fail again a second later). A
+  in a unit whose use the record misses (a name formed by token pasting
+  whose expansion leaves no text in the output), which records neither
+  and so has the limit; and `SOURCE_DATE_EPOCH` does not fix
+  `__TIMESTAMP__` (a rebuild can be stale again when the file's
+  modification time or the applicable time zone rules change). A
   standalone `--check-image --c-unit` has no record: its replay expands
   `__DATE__` and `__TIME__` with its own date and time, or those of the
-  `SOURCE_DATE_EPOCH` in effect (digits only, a Unix time GCC accepts: a
-  sign, which GCC takes and the built-in preprocessor does not, can
-  itself make the two disagree), so one epoch in effect at the
+  `SOURCE_DATE_EPOCH` in effect (digits only, a Unix time GCC accepts:
+  GCC also accepts a leading `+` on a supported nonnegative epoch, which
+  the built-in preprocessor does not, so such a spelling can itself make
+  the two disagree), so one epoch in effect at the
   compilation and the check makes them reproducible there;
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every

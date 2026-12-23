@@ -2978,10 +2978,10 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
-#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
-#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
-#     __TIMESTAMP__, which follows the modification time of the file it is
-#     expanded in. Unchanged, the link is checked; after the header is
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): the fixed
+#     SOURCE_DATE_EPOCH is only setup (the unit names neither __DATE__ nor
+#     __TIME__); it does not fix __TIMESTAMP__, which follows the
+#     modification time of the file it is expanded in. Unchanged, the link is checked; after the header is
 #     touched, with its bytes and the epoch the same, the replay is stale
 #     and the link is refused, publishing nothing.
 mkdir -p "$sl/ts/inc"
@@ -3017,8 +3017,10 @@ else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(he
 #     its record (vcc-unit-10: fields 17 and 18), and its replay expands them
 #     so, under another SOURCE_DATE_EPOCH or none: the link and a
 #     --check-image of it are checked. A -D body that names one is recorded
-#     too. A unit that names neither records neither, so its object does not
-#     depend on the time it was compiled. A changed recorded date is stale,
+#     too. A unit that names neither, and whose output holds no text of
+#     either expansion, records neither, so its object does not depend on
+#     the time it was compiled (the control, p.c, returns 7; an ordinary
+#     literal spelling the compile's expansion would record the pair). A changed recorded date is stale,
 #     and a vcc-unit-9 record (which has no such fields) is refused by name.
 mkdir -p "$sl/when"
 printf 'const char *vcc_when(void) { return __DATE__ " " __TIME__; }\n' > "$sl/when/w.c"
