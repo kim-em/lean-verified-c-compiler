@@ -1010,10 +1010,13 @@ program has:
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
   link is well formed, the world fits it (`Common.WorldFits`: the
-  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  output functions `putchar`, `printf`, `puts` and `fputs`, `malloc`
+  and `free` (`free` only with `malloc`), and `getchar`, only, with
   glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
-  object `stdout`, which the units declare and do not define; no
-  `stdin`, `int main(void)` defined once, and a link whose startup the
+  object `stdout`, which the units declare and do not define; a `stdin`
+  exactly when `getchar` is listed, not `getchar` with `fputs`, and with
+  `getchar` no unit using or defining the object `stdin` (or
+  `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
   proofs construct, `Common.StartupClass`, an object no unit defines
   being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
@@ -1027,8 +1030,9 @@ program has:
   writes no byte of `stdout`, and for a program that may expose a block,
   `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
   nothing, from a startup that leaves room for the exposures,
-  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
-  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean`,
+  `VerifiedCCSpec/C/Libc/Stdio.lean` and
+  `VerifiedCCSpec/C/Libc/Alloc.lean`, trusted), no execution has undefined
   behaviour, every library call is to a function the world lists, with
   the conditions its contract cannot see (`Common.CallsOK`: argument
   types compatible with glibc's, `printf`'s promoted to its conversions',
@@ -1130,7 +1134,36 @@ program has:
   make; and in a world with `fputs`, the units may read the object
   `stdout`, which then holds the library's own open stream of byte or no
   orientation, whose control object the units do not use, and whose
-  buffer is not modeled memory;
+  buffer is not modeled memory. The memory management contracts
+  (`Libc.malloc` and `Libc.free`, `VerifiedCCSpec/C/Libc/Alloc.lean`)
+  inherit them too, and add: each call returns, with one response that
+  lists its whole effect (an allocation or a release) and nothing else;
+  `malloc(n)` for `n > 0` returns a non-null multiple of 16, the block
+  it announces fresh and indeterminate (memory enough: a null result is
+  outside the contract); `malloc(0)` returns null with no operation
+  (C17 lets the implementation choose; glibc returns a non-null pointer,
+  so a call of `malloc(0)` is outside the contract); the allocator's
+  own state (its chunk headers among it) is not modeled memory; and
+  `free` is called with a null pointer or with the start of a block,
+  by its provenance, whose last announcement was a `malloc` response's
+  and which has not been freed since (an interior pointer, a double
+  free, or a block `calloc` or foreign code announced is a call the
+  theorem shows the program does not make).
+  `getchar` (`Libc.getcharFrom`, reading
+  the world's `stdin`, the row's committed stdin file) inherits the
+  same premises on foreign code and the library's own state, and adds:
+  `stdin` is open for input, of byte or no orientation, at the start of
+  a file holding exactly the world's bytes, read unchanged, from which
+  only the units' calls of `getchar` take bytes (no other function of
+  the library is called on it; that no unit uses the object `stdin` is
+  checked, by `Common.StdinFits`); each call returns, with no read error before the end of the
+  bytes (an input failure is a premise, so the fact is "on this
+  input"); its buffer is not modeled memory; the `k`-th call, counting
+  from 0 the earlier calls that returned, returns the `k`-th byte as an
+  `unsigned char` converted to `int`, with that byte as its one input
+  operation, and every call after the last byte returns `EOF` with
+  none, a read error there being indistinguishable from the end of the
+  file;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1217,8 +1250,11 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
-without the unit (its `libc` among `putchar`, `printf`, `puts` and
-`fputs`, and no `stdin`); whether the unit defines a fitting `main` is left to the proof.
+without the unit (its `libc` among `putchar`, `printf`, `puts`,
+`fputs`, `malloc`, `free` and `getchar`, `free` only with `malloc`, not
+`getchar` with `fputs`, and a `stdin` exactly when it lists `getchar`,
+the bytes of the row's programs.toml `stdin` file, a file git tracks,
+compared byte for byte); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run
@@ -1229,7 +1265,10 @@ no math module, a fact not declared in the named math module, a fact the
 proofs do not use, a math module importing the semantics, another world
 and an unsupported `libc`), each refused for that rule's reason, and on
 draft rows of scratch modules of `fib`'s program, written for the run and
-removed after: a world with a `stdin`, a world whose `libc` is not the
+removed after: a world with a `stdin` for a row with no stdin file,
+getchar worlds of wc's row whose `stdin` differs from wc's file in its
+last byte or is absent (refused) or is exactly its bytes (accepted, a
+draft's SKIP), a world whose `libc` is not the
 row's, a machine statement whose fact differs from the C statement's in
 one literal only, a math module importing the frontend's interpreter
 (`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
