@@ -149,7 +149,7 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 
 /-- **`print_ulong(isqrt(n));`** (module documentation). -/
 theorem reach_puIsqrt (hL : MLink L E u bp bc bi N) (hW : ∀ c, PutW c → W c)

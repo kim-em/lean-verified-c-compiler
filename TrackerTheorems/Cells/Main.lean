@@ -87,7 +87,7 @@ theorem main_spec : MainSpecOK := by
     rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u m₀).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT, alloc_blocks_ne (by bomega)]
-  have hext₂ : (lAlloc L u m₀).1.extDefs = m₀.extDefs := by rw [lAlloc_eq hT]; rfl
+  have hext₂ : (lAlloc L u m₀).1.extCalls = m₀.extCalls := by rw [lAlloc_eq hT]; rfl
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok₀.fresh _ h'] at h; cases h
   generalize (lAlloc L u m₀).1 = M₂ at hokA hnx₂ hbA hcellA hold₂ hext₂ ⊢
@@ -110,7 +110,7 @@ theorem main_spec : MainSpecOK := by
   have hi₀ : CInv L E u bpool bs bp bc N b ((0 : Nat) : Int) (storeMem M₃ b 4 0) := {
     target := hT
     ok := hok₃.storeMem (fun blk h => by rw [hbA₃] at h; cases h; rw [hsA₃, hsA]) 4 0
-    ext := hext₀.of_ext (by rw [storeMem_extDefs', resetOf_extDefs hr, hext₂])
+    ext := hext₀.of_ext (by rw [storeMem_extCalls', resetOf_extCalls hr, hext₂])
     pb := by
       obtain ⟨⟨blk, hb₁, ha, hk'⟩, ⟨blk', hb₂, ha', hk''⟩⟩ := hpb₀
       exact ⟨⟨blk, by rw [hold₄ _ (hfr hb₁), hb₁], ha, hk'⟩, ⟨blk', by rw [hold₄ _ (hfr hb₂), hb₂], ha', hk''⟩⟩

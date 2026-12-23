@@ -14,7 +14,7 @@ From its entry for a call with an `unsigned` argument `v`, every
 execution of `print_hex`'s body makes the calls of `putchar` for the 8
 hexadecimal digits of `v` (`Common.Writes (hex8 v)`, each answered as the
 contract allows) and returns no value, the caller's memory kept but for
-the definitions the calls bind (`KeepsE`), or the environment, in
+the record of the external calls (`KeepsE`), or the environment, in
 control during a call of `putchar`, idles there or breaks its contract
 (`ph_spec`). The loop is the generic hexadecimal loop (`hexLoop_spec`),
 its invariant `PhInv`: the frame (the parameter's block `m.next` and
@@ -162,18 +162,18 @@ theorem PhInv.cv (h : PhInv L E u m v j M) (he : PhEntryOK L u m v) : cellVal M 
 /-- A pass: the call of `putchar`, whose definition it may fix, then `k -= 4`. -/
 theorem PhInv.step (h : PhInv L E u m v j M) (he : PhEntryOK L u m v) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int x] hh t knr) (hj : j < 8) :
-    PhInv L E u m v (j + 1) (storeMem (M.bindExt "putchar" hh t knr) (m.next + 1) 4 (hexI 8 (j + 1))) where
-  ok := (h.ok.bindExt _ _ _ _).storeMem
+    PhInv L E u m v (j + 1) (storeMem (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x]⟩) (m.next + 1) 4 (hexI 8 (j + 1))) where
+  ok := (h.ok.recordExt _ _ _).storeMem
     (fun blk hb => by
       obtain ⟨blk', hb', -, hs⟩ := h.iblk; change M.blocks _ = _ at hb; rw [hb'] at hb; cases hb; exact hs) _ _
-  ext := (ExtInv.bindExt rfl hx).of_ext storeMem_extDefs'
-  pe := (h.pe.bindExt _ _ _ _).store (by rw [he.pushed.next]; exact Nat.le_refl _) _ _
+  ext := (ExtInv.recordExt rfl hx).of_ext storeMem_extCalls'
+  pe := (h.pe.recordExt _ _ _).store (by rw [he.pushed.next]; exact Nat.le_refl _) _ _
   ci := by
-    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.bindExt "putchar" hh t knr) h.ci)]
+    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x]⟩) h.ci)]
     rw [wrapInt_signed (by simp only [hexI]; omega) (by simp only [hexI]; omega) (by decide)]
   iblk := by
     obtain ⟨blk, hb, ha, hs⟩ := h.iblk
-    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.bindExt "putchar" hh t knr) hb 4 (hexI 8 (j + 1))
+    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.recordExt "putchar" hh _) hb 4 (hexI 8 (j + 1))
     exact ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 end
 
@@ -237,7 +237,7 @@ theorem ph_spec (hL : PhLink L E u bp bc bh) {P : List Event → Prop} {W Q : St
     rw [kAlloc_eq hT, ← hnE]; simp [Mem.alloc, Mem.update]
   obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := hblk₁
   have hok₂ : MemOK M₂ := hok₁.resetOf (fun blk hb => by rw [hb₁] at hb; cases hb; exact hs₁) hr
-  have hext₂ : ExtInv L E u pcFty M₂ := hextE.of_ext (by rw [resetOf_extDefs hr]; rfl)
+  have hext₂ : ExtInv L E u pcFty M₂ := hextE.of_ext (by rw [resetOf_extCalls hr]; rfl)
   obtain ⟨blk₂, hb₂, ha₂, hs₂⟩ := resetOf_flags hr hb₁
   have hcell₂ : CellAt M₂ (m.next + 1) 4 4 := resetOf_cellAt hr (by rw [← hnE]; exact kAlloc_cellAt hT _)
   -- `k = 28;`
@@ -248,7 +248,7 @@ theorem ph_spec (hL : PhLink L E u bp bc bh) {P : List Event → Prop} {W Q : St
   -- The loop.
   have hi₀ : PhInv L E u m v 0 (storeMem M₂ (m.next + 1) 4 28) := {
     ok := hok₂.storeMem (fun blk hb => by rw [hb₂] at hb; cases hb; rw [hs₂, hs₁]) _ _
-    ext := hext₂.of_ext storeMem_extDefs'
+    ext := hext₂.of_ext storeMem_extCalls'
     pe := hpe₂.store (by rw [hnE]; exact Nat.le_refl _) _ _
     ci := by
       rw [cellVal_storeMem' hcell₂]
@@ -278,7 +278,7 @@ theorem ph_spec (hL : PhLink L E u bp bc bh) {P : List Event → Prop} {W Q : St
   have hkp := KeepsE.frame hok.fresh hokE.fresh he.pushed hi.pe hi.ok.fresh
   rw [hnE] at hkp
   exact hk evs _ _ hw' rfl hkp ((hi.ok.freeAll_one hbi hai).freeAll_one hbv' hav)
-    (hi.ext.of_ext (by simp only [extDefs_freeAll]))
+    (hi.ext.of_ext (by simp only [extCalls_freeAll]))
 end
 
 /-! ### A call of `print_hex` -/

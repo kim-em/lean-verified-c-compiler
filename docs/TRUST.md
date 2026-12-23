@@ -2314,7 +2314,7 @@ assumes of the other code in the process:
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
   (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
-  erases the views and the per-return masks as it erases `extDefs` (an
+  erases the views and the per-return masks as it erases `extCalls` (an
   `asm` precondition sees past returns only through the projected
   history); `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the

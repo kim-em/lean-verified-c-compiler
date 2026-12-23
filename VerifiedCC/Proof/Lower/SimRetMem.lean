@@ -52,7 +52,7 @@ theorem retMem_expose_c {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL ρ
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL)
     (h : InstrStep (a'.ctx us) a'.temps (.exposeFrags (.temp resTemp) n) mL ρ m₁) :
-    ρ = a'.temps ∧ mS.ExposeFrags bs' (m₁.withExt mS.extDefs) := by
+    ρ = a'.temps ∧ mS.ExposeFrags bs' (m₁.withExt mS.extCalls) := by
   obtain ⟨hP, blk, hb, -, -, -, hg⟩ := retMem_pinned hinv hp hn hst (PickKeep.refl _) hm
   obtain ⟨s, hns⟩ := hP.norm
   have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
@@ -63,7 +63,7 @@ theorem retMem_expose_c {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL ρ
     rw [hbL] at hb'; cases hb'
     rw [hg] at hef
     refine ⟨rfl, ?_⟩
-    have := hef.ext (d := mS.extDefs)
+    have := hef.ext (d := mS.extCalls)
     rwa [← hm.eq_withExt] at this
 
 /-- C's exposure of the stored bytes is a step of `Lc`'s `exposeFrags`. -/
@@ -71,13 +71,13 @@ theorem retMem_expose_lc {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL M
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL) (hef : mS.ExposeFrags bs' M) :
-    InstrStep (a'.ctx us) a'.temps (.exposeFrags (.temp resTemp) n) mL a'.temps (M.withExt mL.extDefs) := by
+    InstrStep (a'.ctx us) a'.temps (.exposeFrags (.temp resTemp) n) mL a'.temps (M.withExt mL.extCalls) := by
   obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := retMem_pinned hinv hp hn hst (PickKeep.refl _) hm
   obtain ⟨s, hns⟩ := hP.norm
   have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
   have hev : (Expr.temp (t := .ptr) resTemp).eval (a'.ctx us) a'.temps = some (.ptr p) := by
     simp [Expr.eval, hA.resVal p hp]
-  have := hef.ext (d := mL.extDefs)
+  have := hef.ext (d := mL.extCalls)
   rw [hm] at this
   exact .exposeFrags hev hns hbL h1 h2 h3 (by rw [hg]; exact this)
 
@@ -95,7 +95,7 @@ theorem retMem_exposeFails {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL
   refine ⟨p, b, off, s, blk, by simp [Expr.eval, hA.resVal p hp], hns, hbL, h1, h2, h3, ?_⟩
   rintro ⟨M, hef⟩
   rw [hg] at hef
-  have := hef.ext (d := mS.extDefs)
+  have := hef.ext (d := mS.extCalls)
   rw [← hm.eq_withExt] at this
   exact hno ⟨_, this⟩
 
@@ -126,20 +126,20 @@ theorem retMem_retOut_c {L : C.Linked} {E : C.EnvSpec} {log bs k a stk m p n al 
     (hx : (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     ∃ w, r = some (.mk 64 w) ∧
       C.ToAbi L.target (L.comps a.unit) (L.enums a.unit) mX (.pointer a.fn.type.ret) (.ptr p)
-        (m₁.withExt mX.extDefs) (.mk 64 w) ∧
-      ((m₁.withExt mX.extDefs).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extDefs) ∧
-      (m₃.withExt mX.extDefs).RevealShared (m₄.withExt mX.extDefs) ∧
+        (m₁.withExt mX.extCalls) (.mk 64 w) ∧
+      ((m₁.withExt mX.extCalls).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extCalls) ∧
+      (m₃.withExt mX.extCalls).RevealShared (m₄.withExt mX.extCalls) ∧
       C.Step L E log (.ret (.agg bs) k a stk m) (some (.retOut r sn))
-        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extDefs).recordRet) := by
+        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extCalls).recordRet) := by
   have hPL : Pinned mL p b off := by
     rw [← hm]; exact (((storeAgg_facts hst hn0).1).keep (pk_exposeFrags hef)).keep (pk_withExt _ _)
   obtain ⟨w, rfl, hto, hcl⟩ := retAbi_c_of_lc (T := L.target) (cs := L.comps a.unit) (es := L.enums a.unit)
     (t := a.fn.type.ret) (bs := bs) hPL hr hx
-  have hto' := hto.ext (d := mX.extDefs)
+  have hto' := hto.ext (d := mX.extCalls)
   rw [← hm.eq_withExt] at hto'
-  have hcl' := hcl.ext (d := mX.extDefs)
+  have hcl' := hcl.ext (d := mX.extCalls)
   rw [freeAll_ext, hsc] at hcl'
-  have hrs' := hrs.ext (d := mX.extDefs)
+  have hrs' := hrs.ext (d := mX.extCalls)
   exact ⟨w, rfl, hto', hcl', hrs', C.Step.retOutMem (L := L) (E := E) (log := log) hne hp rfl hn hal hps hst hef hto'
     hcl' hrs' (hsn.ext _)⟩
 
@@ -169,11 +169,11 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
         r = some (.mk 64 w) ∧
         t' = .wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet ∧
         C.ToAbi L.target (L.comps a.unit) (L.enums a.unit) mX (.pointer a.fn.type.ret) (.ptr p)
-          (m₁.withExt mX.extDefs) (.mk 64 w) ∧
-        ((m₁.withExt mX.extDefs).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extDefs) ∧
-        (m₃.withExt mX.extDefs).RevealShared (m₄.withExt mX.extDefs) ∧
+          (m₁.withExt mX.extCalls) (.mk 64 w) ∧
+        ((m₁.withExt mX.extCalls).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extCalls) ∧
+        (m₃.withExt mX.extCalls).RevealShared (m₄.withExt mX.extCalls) ∧
         C.Step L E log (.ret (.agg bs) k a stk m) l
-          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extDefs).recordRet) := by
+          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extCalls).recordRet) := by
   cases h with
   | retInternal => exact absurd rfl (hn' _ _ _ _)
   | retIndetUB => exact absurd rfl (hn' _ _ _ _)
@@ -244,11 +244,11 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV 
       ⟨rfl, rfl⟩ | ⟨r, sn, m₁, m₃, m₄, w, rfl, -, rfl, hto', hcl', hrs', hstep⟩
     · exact reach_refused hi0
     · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
-        (memEq_withExt m₄.recordRet mX.extDefs), ?_⟩)⟩
+        (memEq_withExt m₄.recordRet mX.extCalls), ?_⟩)⟩
       exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
         cases h₅
         exact (objPos_revealShared hrs' (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
-          (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extDefs)))
+          (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extCalls)))
 
 /-! ### The copy -/
 

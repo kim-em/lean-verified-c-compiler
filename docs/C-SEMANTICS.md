@@ -6984,22 +6984,23 @@ A call node whose operands are all evaluated is either:
   lower to one signature (`Proof.Common.sigOf?_compat`), which the
   intermediate languages check as `Lc.ExtSigOK`
   (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
-  a contract type, the first call is defined if some definition type
-  would make it so, which is more defined than C, and so only restricts
-  the compiler; the definition it found (type and old-style status) is
-  then fixed for the rest of the execution (`Mem.extDefs`, recorded by
-  the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
-  the function once: with only `int f();` declared, `f()` and then
-  `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`). <a id="c17-46"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition. It also *forbids* treating a call without a prototype as undefined when it meets 6.5.2.2p6 only by that paragraph's exceptions (a `void *` for a `char *`, a signed integer type for its unsigned type at a value both represent) and the environment's actual definition has a prototype: without a contract type a call is checked as for an old-style definition whatever the first call recorded (`ExtCallOK`, since fn-ptr F3e, #1356), so that a first call through a prototype (`ext_klen(s)` with `int ext_klen(char *);` declared) cannot fix a definition with a prototype that a later call through `int (*)()` passing a `void *`, defined for the actual old-style `int ext_klen(s) char *s;`, would contradict (`SemTestsExtDef.ext_knr_after_proto`); the call must keep the ABI of the old-style definition, which for pointer arguments is the prototyped one's. <a id="c17-1356-1"></a>*Less defined than C17 (6.5.2.2p9, 6.7.6.3p15): kept out by* `slice.call` (rigid indirect calls, `Slice.checkIndirectRigid`) *and* `slice.fnptr-twin` (struct/union case) ([#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404); coordinator ruling on #1356, round 4; interim refusal, ledger 214 D): without a contract type the first call fixes the definition's type `t` for the rest of the execution, and compatibility is not transitive across what the declarations leave open, so a first call can fix in `t` more than the actual definition has: a prototype at a nested position where the definition has none, or the size of an array of unknown size (C17 6.7.6.2p6: with `void f(int (*)[]);` declared and the environment's `void f(int (*p)[]) { }`, two calls through `void (*)()` passing an `int (*)[2]` and then an `int (*)[3]` are both defined, and the first can fix `t = void (int (*)[2])`); a later call that C17 defines for that definition then goes `wrong` (`Step.callUB`). With `void f(void (*)(void));` declared and the environment's `void f(void (*p)()) { }`, `f(g)` can fix `t = void (void (*)(void))`, against which a later call through `void (*)(void (*)(int))` (a converted pointer the environment returned) is incompatible, though both are compatible with the actual definition. It needs no function type without a prototype in the units (a prototyped-only program shows it); since fn-ptr F3e the units' own `void (**)()` parameters and `void (*)()` results give it more shapes. An exact contract type avoids it. The fix is a binding that pins only what C fixes (the home, and `t` modulo what the declarations leave open), which reaches the intermediate languages' `extDefs` too; until it lands, the intake keeps the case out (*The decision-72 refusals*, `[slice.call]` for rigid indirect calls). A direct call is through a declaration of the function, which `ExtDefOK` makes compatible with `t`, so only a call through a pointer can reach the case; the intake refuses such a call unless its type has a prototype or it passes no argument (a call without a prototype passing arguments meets 6.5.2.2p6 by its exceptions too, so with only `int f();` declared a first call `f(vp)` through `int (*)()` with a `void *` can fix `t = int (void *)` against the actual `int f(s) char *s;`, and a later call through `int (*)(char *)` then goes wrong), and its parameter and result types hold no function type and no array type at any depth, nor an enumerated type, which the slice refuses anyway (such a type leaves open no position but a structure or union, so `t`, compatible with the declarations and an earlier call, and the actual definition, compatible with this call, agree with it at every position it fixes). Structures and unions count as rigid by the refusal of twins (`slice.fnptr-twin`, in a unit and across the units of a link, *Known imprecisions*, the home of an external definition), which since #1404 compares untagged entries without offsets, because GNU layout attributes can change offsets between compatible types (`struct { char c; int i; }` in one unit and the same with `__attribute__((packed))` in another are twins): an environment's `f` taking a pointer to a `struct S` it only declares is compatible with two units' incompatible complete `struct S`, and the first call can fix `t` in one unit's table, but a function type naming either is a twin site, refused. Tests: tests/intake/reject/ext-bind-nested-proto.c (the issue's witness, whose foreign unit tests/intake/reject-env/ext-bind-nested-proto.c tests/run.sh links with GCC: both calls are defined in C17), ext-bind-array-size.c (a first direct call through `void ping(int (*)[2]);`, then one through `void (*)(int (*)[3])`: a pointer to an array of unknown size is no slice type, so the units cannot write the definition's), ext-bind-unproto-arg.c, fnptr-unproto-fnptr-arg.c, fnptr-array-param.c, fnptr-fnptr-result.c, fnptr-nested-param.c; for the struct case ext-bind-twin-unit.c (`slice.fnptr-twin`) and, across units, tests/link-units/ext-bind-twin-a.c with ext-bind-twin-b.c (the link check); for twins without offsets fnptr-twin-packed.c and tests/link-units/twin-packed-get.c with twin-packed-call.c; tests/lean/IntakeTests.lean's `checkIndirectRigid` guards.
+  a contract type, a call is defined if some definition type would make
+  it so and every earlier call of the function too, which is more defined
+  than C, and so only restricts the compiler; the call is then recorded
+  for the rest of the execution (`Mem.extCalls`, recorded by the call,
+  `Mem.recordExt`; `ExtDefAgrees`), since the environment defines the
+  function once: with only `int f();` declared, `f()` and then `f(1)`
+  cannot both be defined, as no definition matches both (`ext_def_fixed`,
+  `ext_call_records`). <a id="c17-46"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition. It also *forbids* treating a call without a prototype as undefined when it meets 6.5.2.2p6 only by that paragraph's exceptions (a `void *` for a `char *`, a signed integer type for its unsigned type at a value both represent) and the environment's actual definition has a prototype: without a contract type a call is checked as for an old-style definition whatever the first call recorded (`ExtCallOK`, since fn-ptr F3e, #1356), so that a first call through a prototype (`ext_klen(s)` with `int ext_klen(char *);` declared) cannot fix a definition with a prototype that a later call through `int (*)()` passing a `void *`, defined for the actual old-style `int ext_klen(s) char *s;`, would contradict (`SemTestsExtDef.ext_knr_after_proto`); the call must keep the ABI of the old-style definition, which for pointer arguments is the prototyped one's. <a id="c17-1356-1"></a>*As C17 (6.5.2.2p9, 6.7.6.3p15, 6.7.6.2p6), since #1404 PR 2* ([#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404); ledger 214 D; this row has left the less-defined table): without a contract type each call chooses the definition's type `t` again, and it must match that call and every earlier call of the function (`ExtDefAgrees` over `Mem.extCalls`, each earlier call checked against `t` as the call itself is, `ExtTypeOK`, with its argument types and values). Re-choosing `t` at each call is equivalent to one `t` for the whole execution: at each step every recorded call passes against the current `t`, so the last call's `t` matches every call, and a run is defined through `n` calls exactly when one definition matches all `n`, as C17 asks of the environment's one definition. Compatibility is not transitive across what the declarations leave open, so fixing the first call's choice, as the model did before, was less defined than C17: with `void f(void (*)(void));` declared and the environment's `void f(void (*p)()) { }`, `f(g)` could fix `t = void (void (*)(void))`, against which a later call through `void (*)(void (*)(int))` was incompatible, though both calls are compatible with the actual definition; now the later call chooses `t = void (void (*)())`, which matches both (`SemTestsExtDef.ext_nested_proto_both`). The same holds for an array of unknown size (with `void ping(int (*)[2]);` declared and the environment's `void ping(int (*p)[]) { }`, a direct call passing an `int (*)[2]` and a later one through `void (*)(int (*)[3])`, `ext_array_size_both`) and for 6.5.2.2p6's exceptions (with only `int f();` declared and the environment's `int f(s) char *s;`, a call through `int (*)()` passing a `void *` and a later one through `int (*)(char *)`, `ext_unproto_arg_both`). Calls no one definition matches stay undefined (`ext_def_fixed`, `ext_later_incompatible`). The home is not re-chosen: the first call chooses it and every later call keeps it (below), as the environment's one definition is read in one table. The struct/union case, two units' incompatible complete `struct S` against an environment's `f` taking a pointer to a `struct S` it only declares, is that home's: it stays less defined than C17 and kept out by `slice.fnptr-twin` (*Known imprecisions*, the home of an external definition; tests/intake/reject/ext-bind-twin-unit.c, tests/link-units/ext-bind-twin-a.c with ext-bind-twin-b.c, and, for twins without offsets, fnptr-twin-packed.c and twin-packed-get.c with twin-packed-call.c). PR 1's interim refusal of calls through non-rigid function pointer types (`slice.call`) is lifted. Tests: VerifiedCC/C/SemTestsExtDef.lean (`ext_nested_proto_both`, `ext_array_size_both`, `ext_unproto_arg_both`, `ext_later_incompatible`); end to end, tests/intake/accept/ext-bind-nested-proto.c, ext-bind-array-size.c and ext-bind-unproto-arg.c, each with its foreign unit in tests/intake/accept-env, which tests/run.sh runs as GCC's program.
   The environment's definition belongs to no unit, so `t`, whose
   structure, union and enumerated types are indices into a unit's
   tables, is read in the tables of a unit `h` of the linked program,
   the definition's home (`ExtDefOK`: `h < L.units.length`). The first
   call chooses it with `t` (a model choice; a contract that gives `t`
   gives its home too, `Contract.type`, so a call cannot read a known
-  type in another table: `ext_contract_home`), and `Mem.extDefs`
-  records it with `t`, so later calls read `t` in the same tables
-  (`ext_call_records`). A structure, union or enumerated type that `t`
+  type in another table: `ext_contract_home`), and `Mem.extCalls`
+  records it with the calls, so later calls read their `t` in the same
+  tables (`ext_call_records`). A structure, union or enumerated type that `t`
   returns or takes by value is complete in the home's tables
   (`byValComplete`; C17 6.9.1p3, 6.7.6.3p4; a `void` result and
   pointers to incomplete types are allowed): with a home that only
@@ -10140,17 +10141,18 @@ Each external function is specified by a `Contract`:
   `main_ret_pre_ub`).
 
   The memory `pre` receives is the shared view (`Mem.sharedView`),
-  which has no private block, and no `Mem.extDefs` either. `extDefs` records
-  which definition of each external function the execution's calls
-  found (`ExtDefAgrees`); it is the semantics' bookkeeping of a fact
+  which has no private block, and no `Mem.extCalls` either. `extCalls`
+  records each external function's home and the execution's calls of it,
+  which every later definition must match (`ExtDefAgrees`); it is the
+  semantics' bookkeeping of a fact
   about the environment, not state of the program. Nothing the units do
   reads it, no `EnvOp` observes it, and the environment cannot observe
   it either: the definitions are its own, fixed before the execution, so
   a contract that wanted to depend on them can state them in `type` and
   `knr`. Letting `pre` read it would also let a contract tell two C
   executions apart by bookkeeping the program does not observe. A
-  precondition cannot read `extDefs` at any call, because the view has
-  none (`Mem.sharedView_extDefs`; `env_view_ignores_extDefs`,
+  precondition cannot read `extCalls` at any call, because the view has
+  none (`Mem.sharedView_extCalls`; `env_view_ignores_extCalls`,
   `ext_pre_blind`, `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
   clause of a contract: they do not know the units' editions, and where
   C's check fails, C is undefined or its environment has broken its
@@ -10229,7 +10231,7 @@ response to a pending call (`ContractOK`), and its obligation not to
 diverge, are judged at the edition its call was judged at: the edition
 of the unit of the call's activation, which the pending frame keeps. The
 definition is not edition-indexed: `type`, `knr` and the binding they
-make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
+make (`Mem.extCalls`, `ExtDefOK`) are the environment's one definition of
 the symbol, shared by every unit whatever its edition. The call of
 `exit` that returning from `main` is is judged at `main`'s unit's
 edition (`CStep.mainRet`). Tests: `SemTestsEdition`. The driver's source-path intake
@@ -10295,7 +10297,7 @@ milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external ca
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
 environment. `Mem.envView`, which erases the ghost fields
-(`extDefs`, `handoffViews`, `retMasks`) and each block's declared type
+(`extCalls`, `handoffViews`, `retMasks`) and each block's declared type
 and effective-type tags and still shows every private
 block, is not
 this projection. `AsmContract.pre` keeps
@@ -10336,7 +10338,7 @@ this projection. `AsmContract.pre` keeps
   environment's that a `va_list` points to has no slot records
   (`SemTestsVarargs.mEnvArea`), so the view has none for it, and
   `va_arg` reads such an area without them (`VaEnvArea`);
-* has no block identifiers, `extDefs`, `next`, `clock` or placement
+* has no block identifiers, `extCalls`, `next`, `clock` or placement
   constraints. Renaming blocks leaves it unchanged. Removing a private
   allocation leaves it unchanged only where the shared bytes keep their
   values and definedness: a shared byte that is a fragment of a pointer
@@ -10446,7 +10448,7 @@ When each check sees memory:
 
 `Lc` and `Cfg` take the same view of their memories, which agree with
 C's on every shared byte at the boundary (from C to `Lc` they are equal
-up to `extDefs`, which the view omits; from `Lc` to `Cfg` they are
+up to `extCalls`, which the view omits; from `Lc` to `Cfg` they are
 equal). The views are therefore equal, and the lowering proofs carry the
 top-level caller's verdict across by rewriting (`MemEq.sharedView`,
 `StkRAt.contractOK`, which goes from C to `Lc` only, since `Lc` accepts
@@ -10553,7 +10555,7 @@ contract clauses receive no second view: `Contract.pre` receives the
 current shared view (at a precondition the handoff is now),
 `AsmContract.pre` the environment's memory (`Mem.envView`, which erases
 the views at the handoffs and the per-return masks as it erases
-`extDefs`), and
+`extCalls`), and
 `AsmContract.allowed` and `trap` no memory. `asm` blocks still push and
 pop a view, so that a callback during a block keeps the views aligned.
 Function specifications see the view at the call in's last handoff as
@@ -13428,8 +13430,8 @@ read of a byte of one stored as `.undef` (copied
 into a static by `__builtin_memcpy` from an uninitialised local, say)
 picks a byte (*Bytes and the uninitialised-read rule*).
 
-No external function's definition is fixed yet (`Mem.extDefs` is empty:
-the first call of each fixes it).
+No external function has been called yet (`Mem.extCalls` is empty: the
+first call of each records its home and the call).
 
 For which blocks are shared, exposed and revealed at startup, see
 `InitMem`, `ExportReach` and `InitMem.placed`; for the open semantics'
@@ -14456,7 +14458,6 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy`, a structure assignment or a scalar copy of an indeterminate value, copies the marker, and the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at each location still holding it, in a block whose `regLike` is false, picks and installs a byte (a member of a structure value, `Red.memberVal`, takes no pick), so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since before #440 PR 3 through character arrays and through a character pointer local loaded from a character view (their `.undef` bytes also copied into an initialised structure's padding), through the direct spellings into pointer-bearing storage since #440 PR 3, and by the padding and unstored members of structures declared without an initialiser since the aggregates unblocker's PR A, and by structure assignment of a structure any of whose member bytes holds `.undef` (unstored, or copied in by an earlier copy; `Slice.copyOk` admits no padding byte) since PR B; lifted by [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719), or CHOICE-ORACLE C2 or #574 widened to `.undef` copies |
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `inc`, whose body address its `grab` stores for the units, which then call through it; that consumer is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
-| [Calls](#c17-1356-1) (without a contract type, the first external call fixes the definition's type, including what the declarations leave open, nested prototypes or array sizes, so a later call compatible with the actual definition but not with that type goes wrong) | 6.5.2.2p9, 6.7.6.3p15, 6.7.6.2p6 | kept out by `slice.call` (rigid indirect calls, `Slice.checkIndirectRigid`) and `slice.fnptr-twin` (struct/union case) ([#1404](https://github.com/kim-em/lean-verified-c-compiler/issues/1404); tests/intake/reject/ext-bind-nested-proto.c, ext-bind-array-size.c, ext-bind-unproto-arg.c, ext-bind-twin-unit.c, fnptr-twin-packed.c; tests/link-units/ext-bind-twin-a.c with ext-bind-twin-b.c; the fix, a binding that pins only the home and the type modulo what the declarations leave open, lifts the refusal; an exact contract type avoids it; `SemTestsExtDef.ext_bind_second_ub` shows the binding |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
 | [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only an earlier write of a function pointer's representation by bytes reaches it, a byte copy into the object or a character store into one whose value a typed copy then carries, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
@@ -15499,24 +15500,6 @@ over-approximation, and refuses more than the programs it is for:
   tests/run.sh's links, twin-plain-a.c with twin-plain-b.c linking
   (DriverTests `link_twins`); and tests/lean/IntakeTests.lean's twin
   guards.
-* `[slice.call]` for calls through a pointer (#1404, an interim
-  refusal, `Slice.checkIndirectRigid`): a call through a pointer to a
-  function whose type has no prototype and that passes an argument, or
-  whose parameter or result types hold a function type, an array type
-  or an enumerated type at any depth (through pointers and atomics; an
-  enumerated type is refused by `slice.type` too). Without a contract type
-  the first call of an environment's function fixes its type for the
-  execution (`ExtDefOK`, `ExtDefAgrees`), and compatibility is not
-  transitive across what C leaves open, so a later call C17 defines may
-  go `wrong` (c17-1356-1). Structures and unions are rigid by
-  `[slice.fnptr-twin]` above, whose untagged twins are compared without
-  offsets since #1404 (GNU layout attributes can change offsets between
-  compatible types). Since #1404 every call with arguments through
-  `T (*)()` that fn-ptr F3e admitted is refused: 6.5.2.2p6's exceptions
-  (a `void *` for a `char *`) let the first call fix a type the actual
-  definition does not have, and the refusal covers ordinary compatible
-  arguments too. The fix to the
-  binding lifts the refusal. Tests: see c17-1356-1.
 
 The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of

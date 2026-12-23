@@ -224,7 +224,7 @@ shared view when control last passed to the environment before the
 call (`last`: `Mem.lastView` of the waiting memory, #699, as the
 contracts receive it). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
-memory, `extDefs` included, to every permitted outcome; `Inv` and
+memory, `extCalls` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
 uniquely
 (which addresses a read reveals; in a memory `EnvOps` allows but
