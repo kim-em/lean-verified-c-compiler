@@ -242,7 +242,7 @@ theorem aggTouches_slice (w : Bool) (b : BlockId) {off N o n : Nat} (hN : o + n 
     simp [aggTouches, Nat.add_assoc]
 
 /-- A member of an aggregate value, without opacity, has the footprint
-it had before opacity, for a member within the value (`Red.memberAgg`'s
+it had before opacity, for a member within the value (`Red.memberValAgg`'s
 premise). -/
 theorem memberFp_base (f : Footprint) {N o n : Nat} (hN : o + n ≤ N) :
     Footprint.base (memberFp f N o n) = memberFpBase (Footprint.base f) N o n := by

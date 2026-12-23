@@ -416,8 +416,8 @@ open VerifiedCC.C.SemTestsStructs (X ex unionObj union_pun_low_byte charTy uTy)
 def gMemberC : Ast.Expr := ex (.member (ex (.var (.global "g")) uTy) 3 1) charTy
 def derefQ : Ast.Expr := ex (.deref (.mk (.var (.local "q")) (.mk (.pointer charTy) {} none) .rvalue default) false) charTy
 
-/-! The representation-access cases through `q` are pinned in storage with
-no declared type (`unionObjU`): in a declared union they are
+/-! The non-volatile representation-access cases through `q` below that use
+`unionObjU` are pinned in storage with no declared type: in a declared union they are
 `TouchKind.opaque` on the shared bytes and conflict with nothing
 (`SemTestsOpaque`, docs/C-SEMANTICS.md `c17-UA1-1`). -/
 
@@ -465,11 +465,19 @@ theorem load_roundtrip_touch :
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObjU :=
   .load rfl rfl (.ofLoad union_pun_low_byte_u (by simp)) (by simp [WriteClash])
 
+/-- The same round trip in the declared union: the byte is shared by `g.i`
+and the lvalue is not rooted, so its kind is `TouchKind.opaque`
+(`touchKindAt`); its representation flag is still cleared. -/
+theorem load_roundtrip_touch_decl :
+    Red X (.op (.conv .lvalue derefRoundTrip false false []) charTy [.loc (.blk 0 0 .whole) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .opaque .plain⟩]) unionObj :=
+  .load rfl rfl (.ofLoad union_pun_low_byte (by simp)) (by simp [WriteClash])
+
 /-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):
 the subscript of a decayed member array. `Red.load` classifies the
 lvalue by its syntax only (`lvRepr`), so the member's composite and type
 here are nominal, and the load is of the designated location, offset 1
-of `unionObjU`, where the stored `0x01020304` has 3: the read is recorded
+of `unionObj`, where the stored `0x01020304` has 3: the read is recorded
 as a member access. Evaluating the subscript itself is not exercised. -/
 def gB1 : Ast.Expr :=
   let pc : QualType := .mk (.pointer charTy) {} none
@@ -532,7 +540,7 @@ theorem assign_deref_conflicts : ∃ fp m', Red X (.op (.assign derefQ (.mk (.in
 /-- `g.c = (g.i = 2)`: the store to the byte member does not clash with
 the pending store to `g.i` in the right operand; the assignment steps. -/
 theorem assign_member_over_wide_ok : ∃ m', Red X (.op (.assign gMemberC (.mk (.intConst 5) charTy .rvalue default))
-    charTy [.loc (.blk 0 0 .whole) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObjU
+    charTy [.loc (.blk 0 0 .whole) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
     (.val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
@@ -577,10 +585,10 @@ store to `g.i` in its designator does not clash with it, and steps
 (`Red.incDec`'s `WriteClash`); through `q`, `++((unsigned char *)&g.i)[g.i++]`'s
 shape, it clashes and has no step. -/
 theorem incdec_member_pending_wide_ok : ∃ m', Red X (.op (.incDec true true gMemberC kInt intTy false) charTy
-    [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObjU
+    [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) unionObj
     (.val (.int 5) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩,
       ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
-  ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl (.ofLoad union_pun_low_byte_u (by simp))
+  ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl (.ofLoad union_pun_low_byte (by simp))
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
@@ -822,6 +830,13 @@ ranges. -/
 theorem agg_bits_wide_field_conflict : Conflict (aggBits 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
   unfold Conflict Touch.Same; decide
 
+/-- `agg_bits_wide_field_conflict` for the bits `Red.loadAgg` records
+(`aggBitsAt`), through the declared `g`. -/
+theorem agg_bits_wide_field_conflict_at :
+    Conflict (aggBitsAt Mem.empty (.mk (.var (.local "g")) uTy .lvalue default) false 0 0 4)
+      (bfFoot SemTestsBitfields.bfA true 0 0) := by
+  unfold Conflict Touch.Same; decide
+
 /-- Volatile updates of a byte member, `gv.c += 1` with a settled store to
 a wider member in the right operand (`gv.c += (gv.i = 2, 1)`) and
 `++gv.c` with one pending in its designator: distinct members, so the
@@ -909,10 +924,10 @@ theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
 byte member not conflicting with the (settled) write to `g.i`. -/
 theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy)
     intTy .intPromotion .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
-    unionObjU (.val (.int 5) [⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩,
+    unionObj (.val (.int 5) [⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩,
       ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' :=
-  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObjU) (m₂ := unionObjU) (m₃ := unionObjU)
-    rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte_u (by simp))
+  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
+    rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)⟩

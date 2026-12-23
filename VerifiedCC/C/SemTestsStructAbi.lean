@@ -603,6 +603,13 @@ theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4,
   ⟨⟨false, 0, 4, 1, false, false, true, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp,
     ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
 
+/-- `load_agg_touches` for the bytes `Red.loadAgg` and `Red.assignAgg`
+record (`aggTouchesAt`): through the declared `s` each byte access is
+plain, and the copy meets the store to `x` as before. -/
+theorem load_agg_touches_at :
+    Conflict (aggTouchesAt Mem.empty (lv ptTy) false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] := by
+  unfold Conflict Touch.Same; decide
+
 def wTy : QualType := .mk (.composite 12) {} none
 
 /-- The block of a `struct w` (`s`): 4 bytes. -/

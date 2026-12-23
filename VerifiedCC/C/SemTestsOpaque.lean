@@ -13,11 +13,12 @@ two members of a union share in the block's declared layout
 (`C.SharedBytes`), is `opaque` (`C.touchKindAt`, `C.aggKindAt`), and
 `C.Touch.Same` matches no opaque access (docs/C-SEMANTICS.md,
 `c17-UA1-1`). With `union u { int i; char c; } u` (`uMem`) and pointers
-`p` (`int *`) and `q` (`char *`) read from objects:
+`p` (`int *`) and `q` (`char *`, at byte 0, the byte `u.c` shares; bytes
+1 to 3 are `u.i`'s alone) read from objects:
 
 * `*p` and `*q` are opaque on `u`'s bytes (`deref_p_opaque`,
   `deref_q_opaque`), so `(*p = 1) + (*p = 2)`, `(*p = 1) + *q` and
-  `(*p = 1) + u.i` do not conflict (`opaque_no_conflict`,
+  `(*p = 1) + (u.i = 2)` do not conflict (`opaque_no_conflict`,
   `opaque_byte_no_conflict`, `opaque_rooted_no_conflict`): the first is
   the *more defined* case of the row, the second the 6.2.5p20 case it
   exists for;
