@@ -738,7 +738,10 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
 /-- The prototypes of the foreign functions the C units `srcs` refer to,
 and, for their declarations `T f();` without one and with no parameter
 list (which C17 6.7.6.3p14 says nothing about the parameters of), the
-contract of arity zero the admitted call form, with no argument, gives
+contract of arity zero the admitted call form, with no argument, gives,
+when no unit has a call through a pointer that passes an argument
+(`ImageCheck.argCallInd`, issue #1437: such a call may reach `f` with
+its definition's parameters)
 (`ImageCheck.protosOf`, which takes a unit's declaration only when that
 unit itself refers to the function, `C.usedSyms`), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
@@ -785,7 +788,10 @@ the prototyped declarations of external functions no unit defines, and
 those without a prototype and with no parameter list (`T f();`), each
 in a unit that refers to the function (`ImageCheck.protosOf`), each with
 its prototype's contract, or for `T f();` the contract of arity zero its
-admitted calls, which pass no argument, give
+admitted calls, which pass no argument, give, when no unit has a call
+through a pointer that passes an argument (`ImageCheck.argCallInd`,
+issue #1437; with one, `f` has no contract here, and the link needs it
+from `--foreign`)
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The floats
@@ -797,5 +803,14 @@ not the prototype comparison that reads them (`ImageCheck.arityProblems`)
 or the contract rule. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
+
+/-- The functions of the C units `ps` whose contract `foreignOf` withholds
+(`ImageCheck.unprotoNeed`, issue #1437) and that no contract of `foreign`
+names, as problems (`ImageCheck.unprotoProblems`): the driver's check
+after a link and `--check-image` refuse the image with any, whether or not
+the lowered code mentions the function. -/
+def unprotoMissing (ps : List LeanCFrontend.Ast.Program) (foreign : List Target.ImageCheck.ForeignFn) : List String :=
+  (Target.ImageCheck.unprotoProblems (Target.ImageCheck.unprotoNeed
+    { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }) foreign).map toString
 
 end Driver.CUnit

@@ -712,6 +712,20 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Newly refused: a foreign function declared `T f();` in a link with a
+call through a pointer that passes an argument** (#1437). Such a call may
+reach `f` by an address foreign code gives and pass the parameters `f`'s
+definition takes, a defined call, so the arity zero its direct calls
+show is no contract for it (`ImageCheck.protosOf`, `argCallInd`). The
+link then has no contract for `f`, and the link model refuses its
+reference (`LinkError.noArity`): `lean-cc` refuses the build, and
+`--check-image` asks for `--foreign=f:N`. Main derived `f:0`, so it
+rejected a truthful `--foreign=f:1` and kept a definition's seven
+INTEGER parameters from the six-INTEGER gate. A call through a pointer
+with no argument does not count. Lifting it for builds means reading the
+foreign definition's arity from the object, or a build-time
+`--foreign`.
+
 **Admitted since the frontend pin of #887: `(void *)0` against a
 function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
 p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)0)`; C17 7.19p3 leaves its spelling to the implementation) and `(F)(void *)0` are admitted:
