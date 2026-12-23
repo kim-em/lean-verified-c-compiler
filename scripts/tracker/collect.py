@@ -1495,8 +1495,12 @@ def _collect(argv):
     # As bench/run.py does: no variable that changes a compiler's options
     # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
     # its CL mode) reaches the
-    # compilers, so each level is the level its results are shown under.
-    for v in br.UNSET_ENV:
+    # compilers, so each level is the level its results are shown under;
+    # and none of GCC's that add to its search paths or make it write
+    # dependency files (SEARCH_UNSET_ENV: CPATH, ...), so a compile reads
+    # only the include directories its row names. The same lists
+    # theorem-ast.py removes (its controlled_env).
+    for v in br.UNSET_ENV + br.SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     # The file checked and published (its real path), not a symlink to it.
     specs = tomlsubset.load(pf)["program"]

@@ -1208,12 +1208,18 @@ record is verified again after the compiles, so a refresh of the cache
 in between fails the row. Every file a unit's preprocessing read must be
 this repository's (`repo/…`, resolving into it), its row's record's
 (`cache/…`, a driver of this repository including a fetched header
-included) or a host system header (an absolute name under the host
-compiler's `#include <...>` search list or the frontend's own header
-directory); another record's file, a host file elsewhere (an absolute
+included) or a host system header (an absolute name spelled under an
+absolute directory of `gcc`'s `#include <...>` search list, the host
+compiler `lean-cc`'s intake runs, and resolving under it, or one of the
+frontend's bundled headers in the private header cache the compiles are
+given); another record's file, a host file elsewhere (an absolute
 include of a local SDK's header, a link of the repository's or the
-record's pointing outside) and a file of the row's own by an absolute
-spelling are refused. The frontend's own headers, named
+record's pointing outside, an alias of a system header through a link
+outside the search list) and a file of the row's own by an absolute
+spelling are refused. The compiles, the search-list probe and
+`bench/fetch.sh` run without GCC's search-path and dependency-file
+variables (`bench/run.py`'s lists, which `collect.py` removes too),
+shell startup files and `TAR_OPTIONS`. The frontend's own headers, named
 `<cfrontend-include>/…`, belong to the pinned frontend and are not
 listed. A row of several units the rule refuses is that row's FAIL, the
 other rows still checked; a record `tests/MANIFEST` does not name, or a

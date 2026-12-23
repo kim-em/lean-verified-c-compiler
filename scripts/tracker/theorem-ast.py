@@ -40,12 +40,15 @@ bench/fetch.sh --verify-only accepts the record (against this
 checkout's tests/MANIFEST, of any kind), and the record is verified again
 after the compiles. A unit may read files of this repository, of its
 row's record (a driver of this repository including a fetched header) and
-the host's system headers (under the host compiler's search list, or the
-frontend's own header directory), each by a spelling the same on every
-host (units_reads_ok), and nothing else. The compiles run without the
-include-path variables, and each unit's record must give the row's
-include directories and defines as its preprocessor arguments, and no
-include-path variable. A row of several units the rule refuses is that
+the host's system headers (spelled and resolving under the search list
+of gcc, the host compiler lean-cc's intake runs, or the frontend's own
+bundled headers in its private header cache), each by a spelling the
+same on every host (units_reads_ok), and nothing else. The compiles, the
+probe and bench/fetch.sh run in a controlled environment (controlled_env:
+without GCC's search-path and dependency-file variables, compiler option
+overrides, shell startup files and TAR_OPTIONS), and each unit's record
+must give the row's include directories and defines as its preprocessor
+arguments, and no include-path variable. A row of several units the rule refuses is that
 row's FAIL. The module lists
 each unit's command, source digest and document digest, and the system
 headers of all the units' records, each once. Its check fails, before any
@@ -270,22 +273,22 @@ def sha256_file(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def record_of(lean_cc, args, src, cwd, d):
+def record_of(lean_cc, args, src, cwd, d, env=None):
     """The AST record of `lean-cc ARGS -o OBJ -fvcc-ast-record=REC`, run
     from `cwd`, OBJ and REC in the directory `d` (`src` the source as ARGS
     names it, for reading lean-cc's refusals); RuntimeError if lean-cc
     failed (an exit status other than 0, or a bug line or panic, as
     collect.py counts them), wrote no object or an empty one, or recorded
     a unit document that does not have the record's digest. lean-cc runs
-    without the include-path variables (INCLUDE_ENV), and a record that
-    says it read one (its source.cpath or source.cIncludePath not empty)
-    is refused: an include directory the row does not name is no input of
-    the unit's."""
+    in the controlled environment (controlled_env, with `env`'s additions),
+    and a record that says it read an include-path variable (its
+    source.cpath or source.cIncludePath not empty) is refused: an include
+    directory the row does not name is no input of the unit's."""
     rec = os.path.join(d, "unit.rec.json")
     obj = os.path.join(d, "unit.o")
     cmd = [lean_cc, *args, "-o", obj, "-fvcc-ast-record=" + rec]
-    env = {k: v for k, v in os.environ.items() if k not in INCLUDE_ENV}
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                       env=controlled_env(**(env or {})))
     if p.returncode != 0:
         transcript(p.stdout)
         raise RuntimeError(f"lean-cc failed (exit status {p.returncode}; its output is on stderr)")
@@ -312,9 +315,34 @@ def record_of(lean_cc, args, src, cwd, d):
     return r
 
 
-# The include-path variables the frontend's host preprocessor reads
-# (lean-c-frontend's Preprocess/External.lean): cleared for every compile here.
-INCLUDE_ENV = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH")
+# Variables of a shell (a startup file it reads: bash's BASH_ENV, sh's ENV)
+# and of tar (TAR_OPTIONS) that would change what bench/fetch.sh verifies.
+SHELL_UNSET_ENV = ("BASH_ENV", "ENV", "TAR_OPTIONS")
+
+
+def controlled_env(**extra):
+    """The environment of every compiler, probe and verifier this script
+    runs: the caller's, without the variables that change a compiler's
+    options behind its command line or add to GCC's search paths or make
+    it write dependency files (bench/run.py's UNSET_ENV and
+    SEARCH_UNSET_ENV, the lists collect.py removes for its compiles too:
+    CPATH, C_INCLUDE_PATH, CPLUS_INCLUDE_PATH, OBJC_INCLUDE_PATH,
+    LIBRARY_PATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT,
+    SUNPRO_DEPENDENCIES, ...) and without SHELL_UNSET_ENV; then `extra`.
+    Which programs PATH selects (gcc, bash) stays the host's premise
+    (docs/TRUST.md)."""
+    br = bench_run()
+    drop = set(br.UNSET_ENV) | set(br.SEARCH_UNSET_ENV) | set(SHELL_UNSET_ENV)
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env.update(extra)
+    return env
+
+
+# The headers the frontend bundles (LeanCFrontend.Headers.headers, the same
+# names for the minimal set): the only names a system file under its
+# presumed directory, or a read of its header directory, may have.
+FRONTEND_HEADERS = {"complex.h", "float.h", "limits.h", "math.h", "stdarg.h", "stddef.h", "tgmath.h",
+                    "__lean_cfront_features.h"}
 # The presumed directory of the frontend's own headers
 # (LeanCFrontend.Headers.presumedDir), the same on every host: its headers
 # are the pinned frontend's, so a system file named under it is not hashed.
@@ -334,8 +362,7 @@ def system_files(r):
     for h in inputs["systemFiles"]:
         # One of the frontend's own headers, by its presumed name: part of
         # the pinned frontend, like its decoder (docs/TRUST.md).
-        if (isinstance(h, str) and h.startswith(FRONTEND_DIR + "/") and "\0" not in h
-                and all(c not in ("", ".", "..") for c in h[len(FRONTEND_DIR) + 1:].split("/"))):
+        if isinstance(h, str) and h.startswith(FRONTEND_DIR + "/") and h[len(FRONTEND_DIR) + 1:] in FRONTEND_HEADERS:
             continue
         if not (os.path.isabs(h) and os.path.isfile(h)):
             raise RuntimeError(f"the record names a system file {h!r} that is no existing absolute path")
@@ -643,18 +670,23 @@ def unit_source_ok(rec, base, path):
     return None
 
 
-def host_system_dirs():
-    """The directories a unit may read host headers from: the host
-    compiler's own `#include <...>` search list (`cc -E -v`, run as the
-    frontend's host preprocessor runs it: LC_ALL=C and no include-path
-    variables; lean-c-frontend's Preprocess/External.lean), and the
-    directory of the frontend's own headers (`cfrontend` under
-    $XDG_CACHE_HOME or $HOME/.cache, LeanCFrontend.Headers.directory),
-    each resolved. RuntimeError if the list cannot be read."""
-    env = {k: v for k, v in os.environ.items() if k not in INCLUDE_ENV + ("LANG", "LANGUAGE")}
-    env["LC_ALL"] = "C"
-    p = subprocess.run(["cc", "-E", "-v", "-x", "c", os.devnull], stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, text=True, env=env)
+def host_system_dirs(cwd):
+    """The directories (as the host lists them) a unit may read host headers
+    from: the `#include <...>` search list of `gcc -E -v` (the host
+    compiler lean-cc's intake runs, LeanCFrontend.Options.hostCC "gcc"),
+    run from the compile's directory `cwd` as the frontend's host
+    preprocessor runs it (the controlled environment, LC_ALL=C, no LANG or
+    LANGUAGE). Only absolute entries are kept (a relative one is refused
+    by omission: a read under it is no host header). RuntimeError if the
+    list cannot be read."""
+    env = controlled_env(LC_ALL="C")
+    env.pop("LANG", None)
+    env.pop("LANGUAGE", None)
+    try:
+        p = subprocess.run(["gcc", "-E", "-v", "-x", "c", os.devnull], cwd=cwd, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, text=True, errors="replace", env=env)
+    except OSError as e:
+        raise RuntimeError(f"the host compiler's include search list (gcc -E -v) cannot be read: {e}") from e
     dirs, inlist = [], False
     for line in p.stderr.splitlines():
         if line.startswith("#include <...> search starts here:"):
@@ -663,38 +695,53 @@ def host_system_dirs():
             inlist = False
         elif inlist and line.startswith(" ") and not line.strip().endswith("(framework directory)"):
             dirs.append(line.strip())
+    dirs = [x.rstrip("/") or "/" for x in dirs if os.path.isabs(x)]
     if p.returncode != 0 or not dirs:
-        raise RuntimeError("the host compiler's include search list (cc -E -v) cannot be read")
-    cache = os.environ.get("XDG_CACHE_HOME") or (os.path.join(os.environ["HOME"], ".cache")
-                                                 if os.environ.get("HOME") else None)
-    if cache:
-        dirs.append(os.path.join(cache, "cfrontend"))
-    return [os.path.realpath(x) for x in dirs if os.path.isabs(x)]
+        raise RuntimeError("the host compiler's include search list (gcc -E -v) cannot be read")
+    return dirs
 
 
 def under(path, top):
     return os.path.commonpath([path, top]) == top
 
 
-def units_reads_ok(rec, r, d, system_dirs):
+def spelled_under(x, root):
+    """The rest of the absolute name `x` below the root `root` as spelled (a
+    textual prefix, then a separator), or None; a rest with a '.', '..' or
+    empty component is None too."""
+    pre = root if root.endswith("/") else root + "/"
+    if not x.startswith(pre):
+        return None
+    rest = x[len(pre):]
+    return rest if rest and all(c not in ("", ".", "..") for c in rest.split("/")) else None
+
+
+def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     """None if every file the record `r` says its preprocessing read
     (source.reads, a name from the compile's directory `d`) is one a unit
     of the row may depend on, by a spelling that is the same on every
-    host; else why not. A relative name must be `repo/...`, resolving
-    (realpath) into this repository and to no fetched record's file, or,
-    for a fetched record's row, `cache/...`, a file of the row's record
-    (in_record); an absolute name must resolve under one of
-    `system_dirs` (host_system_dirs) and into neither this repository nor
-    a bench cache. So a unit reads no other record's file, no host file
-    outside the system directories (an absolute include of a local SDK's
-    header, a link of the repository's pointing outside it), and no file
-    of its own by a host-specific spelling. A record with no read list is
-    refused (RuntimeError)."""
+    host or the host's own system headers'; else why not.
+    - A relative name must be `repo/...`, resolving (realpath) into this
+      repository and to no fetched record's file, or, for a fetched
+      record's row, `cache/...`, a file of the row's record (in_record).
+    - An absolute name must be spelled under one of `system_dirs`
+      (host_system_dirs, as the host lists them) and resolve (realpath)
+      under that directory's own realpath, into neither this repository
+      nor a bench cache: no alias through a link outside the list.
+    - Or it is one of the frontend's bundled headers (FRONTEND_HEADERS) in
+      its header directory, a child `include-...` of `frontend_root` (the
+      replay's private cache of the frontend, `cfrontend` under the
+      XDG_CACHE_HOME the compiles are given), spelled and resolving there.
+    So a unit reads no other record's file, no host file outside the
+    system directories (an absolute include of a local SDK's header, a
+    link pointing outside), and no file of its own by a host-specific
+    spelling. A record with no read list is refused (RuntimeError)."""
     reads = (r.get("source") or {}).get("reads")
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
     repo_real = os.path.realpath(REPO)
     caches = cache_roots()
+    fe_real = os.path.realpath(frontend_root)
     bad = set()
     for x in reads:
         a = os.path.join(d, x)
@@ -703,8 +750,14 @@ def units_reads_ok(rec, r, d, system_dirs):
         if "\0" in x:
             ok = False
         elif os.path.isabs(x):
-            ok = (any(under(real, s) for s in system_dirs) and not under(real, repo_real)
-                  and not any(under(real, c) for c in caches) and not fetched(a))
+            fe = spelled_under(x, frontend_root)
+            if fe is not None:
+                parts = fe.split("/")
+                ok = (len(parts) == 2 and parts[0].startswith("include-") and parts[1] in FRONTEND_HEADERS
+                      and real == os.path.join(fe_real, fe))
+            else:
+                ok = (any(spelled_under(x, s) is not None and under(real, os.path.realpath(s)) for s in system_dirs)
+                      and not under(real, repo_real) and not any(under(real, c) for c in caches) and not fetched(a))
         elif first == "repo":
             ok = under(real, repo_real) and not fetched(a)
         elif first == "cache":
@@ -729,13 +782,17 @@ def elaborate_units(row, lean_cc):
     The headers are the system files of every unit's record, each once."""
     rec = row["recipe"]
     docs, systems, shas = [], set(), []
-    system_dirs = host_system_dirs()
     # Absolute: lean-cc runs from the scratch directory, and the paths of
     # its outputs are named from there.
     with tempfile.TemporaryDirectory(dir=scratch_root()) as d:
         os.symlink(os.path.realpath(REPO), os.path.join(d, "repo"))
         if rec["record"] != "repo":
             os.symlink(bench_cache(), os.path.join(d, "cache"))
+        system_dirs = host_system_dirs(d)
+        # A private cache of the frontend's own headers, which it writes
+        # there: no other file is under it.
+        xdg = os.path.join(d, ".xdg")
+        os.mkdir(xdg)
         for k, (const, base, path) in enumerate(rec["units"]):
             why = unit_source_ok(rec, base, path)
             if why:
@@ -744,14 +801,14 @@ def elaborate_units(row, lean_cc):
             sha = sha256_file(src)
             out = os.path.join(d, f".out{k}")
             os.mkdir(out)
-            r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out)
+            r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out, env={"XDG_CACHE_HOME": xdg})
             # The record's own account of the unit's preprocessing: the
             # row's include directories and defines, in order.
             want = ["-I" + spelled(b, i) for b, i in rec["incs"]] + rec["defs"]
             if (r.get("source") or {}).get("cppArgs") != want:
                 raise RuntimeError(f"{const}: the record's preprocessor arguments"
                                    f" ({(r.get('source') or {}).get('cppArgs')!r}) are not the row's ({want!r})")
-            why = units_reads_ok(rec, r, d, system_dirs)
+            why = units_reads_ok(rec, r, d, system_dirs, os.path.join(xdg, "cfrontend"))
             if why:
                 raise RuntimeError(f"{const}: {why}")
             systems.update(system_files(r))
@@ -864,9 +921,10 @@ MANIFEST = os.path.join(REPO, "tests", "MANIFEST")
 
 
 def manifest_records():
-    """The records tests/MANIFEST names (its `[NAME]` lines)."""
+    """The records tests/MANIFEST names: its heading lines, by bench/fetch.sh's
+    rule (`^\\[[a-z0-9-]+\\][[:space:]]*$`)."""
     with open(MANIFEST, encoding="utf-8") as f:
-        return {m.group(1) for m in re.finditer(r"^\[([^\]\n]+)\]$", f.read(), re.M)}
+        return {m.group(1) for m in re.finditer(r"^\[([a-z0-9-]+)\][ \t\r\f\v]*$", f.read(), re.M)}
 
 
 def verify_record(record):
@@ -894,10 +952,13 @@ def verify_record(record):
         return False, f"the record {record}'s entry in the bench cache cannot be read: {e}"
     if not stat.S_ISDIR(st.st_mode):
         return False, f"the record {record}'s entry in the bench cache ({top}) is not a real directory"
-    p = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--", record], cwd=REPO,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                       env=dict(os.environ, BENCH_CACHE=bench_cache(), BENCH_MANIFEST=MANIFEST,
-                                TMPDIR=scratch_root()))
+    try:
+        p = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only", "--", record],
+                           cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                           env=controlled_env(BENCH_CACHE=bench_cache(), BENCH_MANIFEST=MANIFEST,
+                                              TMPDIR=scratch_root()))
+    except OSError as e:
+        return False, f"bench/fetch.sh --verify-only cannot be run for the record {record}: {e}"
     if p.returncode != 0:
         transcript(p.stdout)
         return False, f"bench/fetch.sh --verify-only refuses the record {record} (its output is on stderr)"

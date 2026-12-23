@@ -3912,6 +3912,28 @@ try:
     check("collect: a negative --run-reps is refused",
           raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
                  SystemExit))
+    # collect.py removes GCC's search-path and dependency-file variables
+    # (bench/run.py's SEARCH_UNSET_ENV, the list theorem-ast.py's
+    # controlled_env removes) as well as the option overrides before any
+    # compile; an unknown --only is refused after that.
+    cse_vars_ = list(collect.load_bench_run().UNSET_ENV + collect.load_bench_run().SEARCH_UNSET_ENV)
+    cse_saved_ = {k_: os.environ.get(k_) for k_ in cse_vars_ + ["BENCH_CACHE"]}
+    try:
+        for k_ in cse_vars_:
+            os.environ[k_] = os.path.join(work, "cse-" + k_)
+        cse_rc_ = raises(lambda: collect.main(["--lean-cc", "x", "--only", "no-such", "--out",
+                                               os.path.join(work, "cse.json")]), SystemExit)
+        cse_left_ = [k_ for k_ in cse_vars_ if k_ in os.environ]
+    finally:
+        for k_, v_ in cse_saved_.items():
+            if v_ is None:
+                os.environ.pop(k_, None)
+            else:
+                os.environ[k_] = v_
+    check("collect: CPATH, C_INCLUDE_PATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT and the rest of"
+          " bench/run.py's UNSET_ENV and SEARCH_UNSET_ENV are removed before any compile" + f" [left: {cse_left_}]",
+          cse_rc_ and cse_left_ == [] and {"CPATH", "C_INCLUDE_PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH",
+                                           "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"} <= set(cse_vars_))
     # With --run-reps 0, nothing timed: the checked run is described alone.
     rt_r0_ = gen.program_html(rt_res_["programs"][0], dict(rt_res_, run_reps=0), {}, ubs, {}, gen.REPO_URL)
     check("generate: a collection with no timed runs says so, not a median of 0 runs",
@@ -4798,7 +4820,13 @@ try:
         with open(mu_tt_, "w") as f:
             f.write(mu_thm_)
         mu_saved_ = (tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, tam_.MANIFEST)
-        mu_env_saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE", "TMPDIR", "CPATH", "C_INCLUDE_PATH")}
+        mu_env_saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR", "CPATH",
+                                                          "C_INCLUDE_PATH", "DEPENDENCIES_OUTPUT", "BASH_ENV",
+                                                          "TAR_OPTIONS", "XDG_CACHE_HOME")}
+        # A dependency file the environment names (DEPENDENCIES_OUTPUT): gcc
+        # (the search-list probe) would write it, and lean-cc refuses to run
+        # with it set; the controlled environment removes it.
+        mu_deps_ = os.path.join(mu_dir_, "deps.d")
         mu_tmp_ = os.path.join(mu_dir_, "tmp")
         os.makedirs(mu_tmp_)
         # A scratch manifest naming the stand-in record (verify_record reads
@@ -4822,12 +4850,14 @@ try:
                 else:
                     os.environ[k_] = v_
 
-        def mu_run_(args_, prog_=mu_prog_, verify_=lambda rec_: None, cache_=mu_cache_, tmp_=mu_tmp_, prog_name_="fx-units"):
+        def mu_run_(args_, prog_=mu_prog_, verify_=lambda rec_: None, cache_=mu_cache_, tmp_=mu_tmp_, prog_name_="fx-units",
+                    env_=None):
             with open(mu_pt_, "w") as f:
                 f.write(prog_)
             tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record = mu_pt_, mu_tt_, mu_dir_, verify_
             tam_.MANIFEST = mu_man_
-            os.environ.update(BENCH_CACHE=cache_, TMPDIR=tmp_, CPATH=mu_envinc_, C_INCLUDE_PATH=mu_envinc_)
+            os.environ.update(BENCH_CACHE=cache_, TMPDIR=tmp_, CPATH=mu_envinc_, C_INCLUDE_PATH=mu_envinc_,
+                              DEPENDENCIES_OUTPUT=mu_deps_, **(env_ or {}))
             buf_, ebuf_ = io.StringIO(), io.StringIO()
             try:
                 with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(ebuf_):
@@ -4838,6 +4868,8 @@ try:
             return rc_, buf_.getvalue() + ebuf_.getvalue()
         mu_w_ = mu_run_([])
         mu_text_ = open(mu_mod_, encoding="utf-8").read() if os.path.isfile(mu_mod_) else ""
+        # (If none was written, the cases below write theirs, and fail.)
+        os.makedirs(os.path.dirname(mu_mod_), exist_ok=True)
         mu_c_ = mu_run_(["--check"])
         # Each unit's document is the one lean-cc records for its source with
         # the row's include directories and defines, compiled on its own.
@@ -4847,13 +4879,18 @@ try:
         os.symlink(ROOT, os.path.join(mu_cwd_, "repo"))
         os.symlink(mu_cache_, os.path.join(mu_cwd_, "cache"))
         mu_sys_, mu_own_rc_ = [], []
+        # The independent compiles' own clean environment (the deliberately
+        # set variables go to the checker's runs only).
+        mu_br_ = tam_.bench_run()
+        mu_clean_ = {k_: v_ for k_, v_ in os.environ.items()
+                     if k_ not in set(mu_br_.UNSET_ENV + mu_br_.SEARCH_UNSET_ENV) | set(tam_.SHELL_UNSET_ENV)}
         for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
                                    "repo/tests/fixtures/tracker-units/driver.c"]):
             rj_ = os.path.join(mu_dir_, f"own{k_}.json")
             ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/fixtures/tracker-units/include",
                                        "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
                                        os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], 600,
-                                      cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_)
+                                      cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_, env=mu_clean_)
             mu_own_rc_.append((ro_.returncode, ro_.stdout + ro_.stderr))
             if ro_.returncode != 0:
                 mu_docs_.append(None)
@@ -4867,7 +4904,8 @@ try:
         check("theorem-ast: a row of several units (a driver of this repository including a fetched header, a record's"
               " two units, an include directory of each and a define) is written as one constant per unit in link"
               " order, each the document lean-cc records for that unit compiled on its own, and its check passes,"
-              " with CPATH and C_INCLUDE_PATH set (not seen by its compiles); its system headers are every unit's,"
+              " with CPATH, C_INCLUDE_PATH and DEPENDENCIES_OUTPUT set (not seen by its compiles or its search-list"
+              " probe: no dependency file written); its system headers are every unit's,"
               " each once, a frontend header (<cfrontend-include>/math.h) accepted and not listed"
               + "".join(f" [own compile {k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in enumerate(mu_own_rc_)
                         if rc_ != 0)
@@ -4875,6 +4913,7 @@ try:
               all(rc_ == 0 for rc_, _ in mu_own_rc_)
               and mu_w_[0] == 0 and mu_c_[0] == 0 and "PASS fx-units: TrackerTheorems/FxUnits/Program.lean is the 3 units"
               in mu_c_[1]
+              and not os.path.exists(mu_deps_) and len(mu_sys_) == 3
               and "<cfrontend-include>/math.h" in mu_sys_[0] and len(mu_union_) > len(mu_sys_[0]) - 1
               and [p_ for _, p_ in tam_.listed_headers(mu_text_)] == mu_union_
               and any("stddef.h" in h_ for h_ in mu_union_) and any(h_.endswith("/math.h") for h_ in mu_union_)
@@ -4908,9 +4947,10 @@ try:
         # well formed and the row's, but not the units lean-cc compiles.
         mu_dl_ = tam_.DOC_LINE.findall(mu_text_)
         mu_ds_ = re.findall(r"^Document: [0-9a-f]{64}$", mu_text_, re.M)
-        mu_sw_ = mu_text_
-        for a_, b_ in ((mu_dl_[0], "\0A"), (mu_dl_[1], mu_dl_[0]), ("\0A", mu_dl_[1]),
-                       (mu_ds_[0], "\0B"), (mu_ds_[1], mu_ds_[0]), ("\0B", mu_ds_[1])):
+        # (No module written: nothing to swap, and the check below fails.)
+        mu_sw_ = mu_text_ if len(mu_dl_) >= 2 and len(mu_ds_) >= 2 else ""
+        for a_, b_ in (((mu_dl_[0], "\0A"), (mu_dl_[1], mu_dl_[0]), ("\0A", mu_dl_[1]),
+                        (mu_ds_[0], "\0B"), (mu_ds_[1], mu_ds_[0]), ("\0B", mu_ds_[1])) if mu_sw_ else ()):
             mu_sw_ = mu_sw_.replace(a_, b_, 1)
         with open(mu_mod_, "w", encoding="utf-8") as f:
             f.write(mu_sw_)
@@ -4955,8 +4995,8 @@ try:
             return None if same_ else (False, "bench/fetch.sh --verify-only refuses the record fx")
         mu_ro_saved_ = tam_.record_of
 
-        def mu_ro_refresh_(*a_):
-            out_ = mu_ro_saved_(*a_)
+        def mu_ro_refresh_(*a_, **kw_):
+            out_ = mu_ro_saved_(*a_, **kw_)
             with open(mu_lib_h_, "a") as f:
                 f.write("/* refreshed */\n")
             return out_
@@ -4977,21 +5017,41 @@ try:
             f.write("#define SDK 1\n")
         os.symlink(os.path.join(mu_host_, "sdk.h"), os.path.join(mu_rec_, "link.h"))
 
-        def mu_hdr_(hdr_):
+        def mu_hdr_(hdr_, env_=None):
             prog_ = mu_prog_.replace('defs = ["-DSCALE=3"]', "defs = " + json.dumps(["-DSCALE=3", f"-DHDR={hdr_}"]))
             rr_ = theoremrows.units_recipe("fx-units", tomlsubset.loads(prog_)["program"][0])
             text_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
-                                           [""] * 3, tam_.listed_headers(mu_text_),
-                                           re.findall(r"^Source: ([0-9a-f]{64})  ", mu_text_, re.M))
+                                           [""] * 3, tam_.listed_headers(mu_text_) or [],
+                                           re.findall(r"^Source: ([0-9a-f]{64})  ", mu_text_, re.M)
+                                           or ["0" * 64] * 3)
             with open(mu_mod_, "w", encoding="utf-8") as f:
                 f.write(text_)
             try:
-                return mu_run_(["--check"], prog_)
+                return mu_run_(["--check"], prog_, env_=env_)
             finally:
                 with open(mu_mod_, "w", encoding="utf-8") as f:
                     f.write(mu_text_)
         mu_hdr_abs_ = mu_hdr_(json.dumps(os.path.join(mu_host_, "sdk.h")))
         mu_hdr_link_ = mu_hdr_('"link.h"')
+        # A header of a bundled name left in the caller's frontend cache
+        # (XDG_CACHE_HOME/cfrontend/include-...), included by its absolute
+        # name: no file of the replay's private frontend cache, so refused.
+        mu_xdg_ = os.path.join(mu_dir_, "xdg")
+        mu_stray_ = os.path.join(mu_xdg_, "cfrontend", "include-0.0.0-0000000000000000", "math.h")
+        os.makedirs(os.path.dirname(mu_stray_))
+        with open(mu_stray_, "w") as f:
+            f.write("#define STRAY 1\n")
+        mu_hdr_stray_ = mu_hdr_(json.dumps(mu_stray_), env_={"XDG_CACHE_HOME": mu_xdg_})
+        # An alias, outside the system directories, of a real system header
+        # (an absolute link to it): its spelling is under no system root.
+        mu_sd0_ = tam_.host_system_dirs(mu_dir_)
+        mu_real_hdr_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd0_
+                             if os.path.isfile(os.path.join(d_, "stdio.h"))), None)
+        mu_alias_ = os.path.join(mu_host_, "stdio.h")
+        os.symlink(mu_real_hdr_ or "/usr/include/stdio.h", mu_alias_)
+        mu_hdr_alias_ = mu_hdr_(json.dumps(mu_alias_))
+        # A caller's relative XDG_CACHE_HOME: the compiles have their own.
+        mu_relxdg_ = mu_run_(["--check"], env_={"XDG_CACHE_HOME": "rel-xdg"})
         os.unlink(os.path.join(mu_rec_, "link.h"))
         # verify_record itself: bench/fetch.sh --verify-only of the named
         # record, of any kind, against this checkout's tests/MANIFEST
@@ -5002,7 +5062,7 @@ try:
         mu_sp_saved_ = tam_.subprocess
         tam_.subprocess = types.SimpleNamespace(
             PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, DEVNULL=subprocess.DEVNULL,
-            run=lambda argv_, **kw_: (mu_vsub_.append((argv_, kw_.get("env") or {})),
+            run=lambda argv_, **kw_: (mu_vsub_.append((argv_, kw_.get("env") or {}, kw_.get("cwd"))),
                                       subprocess.CompletedProcess(argv_, 0, "", ""))[1])
         mu_bad_cache_ = os.path.join(mu_dir_, "bad-cache")
         os.makedirs(mu_bad_cache_)
@@ -5013,18 +5073,46 @@ try:
         os.symlink(os.path.join(mu_dir_, "no-such"), os.path.join(mu_dang_cache_, "fx"))
         os.environ["BENCH_MANIFEST"] = os.path.join(mu_dir_, "other-MANIFEST")
         os.environ["BENCH_CACHE"] = mu_cache_
+        os.environ.update(BASH_ENV=os.path.join(mu_dir_, "bashrc"), TAR_OPTIONS="--keep-old-files",
+                          CPATH=mu_envinc_, DEPENDENCIES_OUTPUT=mu_deps_)
         tam_.MANIFEST = mu_man_
+        mu_ro_seen_ = []
         try:
             mu_v_ok_ = mu_saved_[3]("fx")
+            # The search-list probe and lean-cc: the same controlled
+            # environment (the probe gcc's, from the compile directory).
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+            except RuntimeError:
+                pass
+            try:
+                tam_.record_of(mu_cc_, ["-c", "x.c"], "x.c", mu_cwd_, mu_dir_, env={"XDG_CACHE_HOME": mu_xdg_})
+            except (RuntimeError, OSError):
+                pass
+            mu_ro_seen_ = mu_vsub_[1:]
+            del mu_vsub_[1:]
             mu_v_unknown_ = mu_saved_[3]("glbic-libm")
             os.environ["BENCH_CACHE"] = mu_bad_cache_
             mu_v_file_ = mu_saved_[3]("fx")
             os.environ["BENCH_CACHE"] = mu_dang_cache_
             mu_v_dang_ = mu_saved_[3]("fx")
+            # bash or gcc that cannot be started: the row's FAIL (a verdict,
+            # a RuntimeError), not an exception out of the command.
+            os.environ["BENCH_CACHE"] = mu_cache_
+
+            def mu_nolaunch_(argv_, **kw_):
+                raise FileNotFoundError(2, "No such file or directory", argv_[0])
+            tam_.subprocess = types.SimpleNamespace(PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                                                    DEVNULL=subprocess.DEVNULL, run=mu_nolaunch_)
+            mu_v_launch_ = mu_saved_[3]("fx")
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+                mu_probe_launch_ = None
+            except RuntimeError as e:
+                mu_probe_launch_ = str(e)
         finally:
             tam_.subprocess = mu_sp_saved_
             tam_.MANIFEST = mu_saved_[4]
-            os.environ.pop("BENCH_MANIFEST", None)
             mu_restore_env_()
         mu_file_chk_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_bad_cache_)
         # A row of several units the recipe refuses (libraries) is that row's
@@ -5035,23 +5123,35 @@ try:
         mu_rel_ = mu_run_(["--check"], tmp_=os.path.relpath(mu_tmp_))
         check("theorem-ast: a row of several units is a FAIL when its record changes between its verification and"
               " its compiles; when a unit reads a host file outside the system directories (an absolute include) or"
-              " through a link of its record to one; verify_record runs bench/fetch.sh --verify-only on the named"
+              " through a link of its record to one, a header left in the caller's frontend cache, or an alias of a"
+              " system header outside the system directories; a relative XDG_CACHE_HOME passes; verify_record runs bench/fetch.sh --verify-only on the named"
               " record of any kind against this checkout's tests/MANIFEST, and refuses (not as missing) a record it"
               " does not name and a cache entry that is a file or a dangling link; a row the recipe refuses fails"
               " alone; a relative TMPDIR works"
               + "".join(f" [{n_}: {v_[0]} {v_[1].strip()[:300]}]" for n_, v_ in
                         (("refresh", mu_refresh_), ("abs", mu_hdr_abs_), ("link", mu_hdr_link_),
+                         ("stray", mu_hdr_stray_), ("alias", mu_hdr_alias_), ("relxdg", mu_relxdg_),
                          ("file", mu_file_chk_), ("libs", mu_libs_), ("rel", mu_rel_))),
               mu_refresh_[0] == 1 and "no longer verifies after the units' compiles" in mu_refresh_[1]
               and len(mu_vcalls_) == 2
               and all(v_[0] == 1 and "a unit may read only files of this repository" in v_[1]
-                      for v_ in (mu_hdr_abs_, mu_hdr_link_))
+                      for v_ in (mu_hdr_abs_, mu_hdr_link_, mu_hdr_stray_, mu_hdr_alias_))
               and os.path.join(mu_host_, "sdk.h") in mu_hdr_abs_[1] and "cache/fx/src/link.h" in mu_hdr_link_[1]
+              and mu_stray_ in mu_hdr_stray_[1] and mu_alias_ in mu_hdr_alias_[1] and mu_real_hdr_ is not None
+              and mu_relxdg_[0] == 0 and "PASS fx-units" in mu_relxdg_[1]
               and mu_v_ok_ is None and len(mu_vsub_) == 1
               and mu_vsub_[0][0][-3:] == ["--verify-only", "--", "fx"]
               and not any(a_.startswith("--kind") for a_ in mu_vsub_[0][0])
               and mu_vsub_[0][1].get("BENCH_MANIFEST") == mu_man_
               and os.path.isabs(mu_vsub_[0][1].get("TMPDIR", ""))
+              and mu_vsub_[0][1].get("BENCH_CACHE") == os.path.realpath(mu_cache_)
+              and all(not ({"BASH_ENV", "ENV", "TAR_OPTIONS", "CPATH", "DEPENDENCIES_OUTPUT"} & set(e_))
+                      for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_)
+              and [a_[0] for a_, _, _ in mu_ro_seen_] == ["gcc", mu_cc_]
+              and [c_ for _, _, c_ in mu_ro_seen_] == [mu_cwd_, mu_cwd_]
+              and mu_ro_seen_[0][1].get("LC_ALL") == "C" and mu_ro_seen_[1][1].get("XDG_CACHE_HOME") == mu_xdg_
+              and mu_v_launch_ is not None and mu_v_launch_[0] is False and "cannot be run" in mu_v_launch_[1]
+              and mu_probe_launch_ is not None and "cannot be read" in mu_probe_launch_
               and mu_v_unknown_ is not None and mu_v_unknown_[0] is False and "not one tests/MANIFEST names"
               in mu_v_unknown_[1]
               and all(v_ is not None and v_[0] is False and "is not a real directory" in v_[1]
@@ -5069,18 +5169,51 @@ try:
         try:
             with open(os.path.join(mu_cache_, "other", "x.h"), "w") as f:
                 f.write("#define X 1\n")
-            mu_sd_ = tam_.host_system_dirs()
+            mu_sd_ = tam_.host_system_dirs(mu_cwd_)
             mu_stdio_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd_
                               if os.path.isfile(os.path.join(d_, "stdio.h"))), "/usr/include/stdio.h")
-            mu_rd_ = [tam_.units_reads_ok(mu_rr_, {"source": {"reads": rd_}}, mu_cwd_, mu_sd_) for rd_ in
-                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/fixtures/tracker-units/include/cfg.h"],
+            mu_stdio_dir_ = os.path.dirname(mu_stdio_)
+            # A private frontend cache: its header directory's bundled
+            # headers, and files that are not (another name, another
+            # directory, a level deeper).
+            mu_fe_ = os.path.join(mu_dir_, "fe", "cfrontend")
+            mu_fe_inc_ = os.path.join(mu_fe_, "include-0.1.0-0123456789abcdef")
+            for n_ in ("math.h", "notes.h", os.path.join("sub", "math.h")):
+                os.makedirs(os.path.dirname(os.path.join(mu_fe_inc_, n_)), exist_ok=True)
+                with open(os.path.join(mu_fe_inc_, n_), "w") as f:
+                    f.write("\n")
+            os.makedirs(os.path.join(mu_fe_, "other"))
+            with open(os.path.join(mu_fe_, "other", "math.h"), "w") as f:
+                f.write("\n")
+            # A link to the system directory (a root as the host may list
+            # it), and one outside the list (an alias).
+            mu_sysln_ = os.path.join(mu_dir_, "sysln")
+            os.symlink(mu_stdio_dir_, mu_sysln_)
+
+            def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_):
+                return tam_.units_reads_ok(rr_, {"source": {"reads": reads_}}, mu_cwd_, sd_, mu_fe_)
+            mu_rd_ = [mu_ok_(rd_) for rd_ in
+                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/fixtures/tracker-units/include/cfg.h",
+                        os.path.join(mu_fe_inc_, "math.h")],
                        ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"],
                        [os.path.join(mu_cache_, "fx", "src", "lib.h")], [os.path.join(ROOT, "tests", "run.sh")],
-                       [os.path.join(mu_dir_, "host", "sdk.h")], ["other/x.h"])]
-            mu_rd_.append(tam_.units_reads_ok(mu_repo_rr_, {"source": {"reads": ["cache/fx/src/lib.h"]}}, mu_cwd_,
-                                              mu_sd_))
+                       [os.path.join(mu_dir_, "host", "sdk.h")], ["other/x.h"],
+                       [os.path.join(mu_fe_inc_, "notes.h")], [os.path.join(mu_fe_inc_, "sub", "math.h")],
+                       [os.path.join(mu_fe_, "other", "math.h")], [os.path.join(mu_sysln_, "stdio.h")],
+                       [os.path.join(mu_stdio_dir_, "..", os.path.basename(mu_stdio_dir_), "stdio.h")])]
+            mu_rd_.append(mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_))
+            # Roots that overlap the repository or a bench cache, or are links
+            # into them: their files are still refused (each guard alone).
+            mu_rd_ += [mu_ok_([os.path.join(ROOT, "tests", "run.sh")], sd_=[ROOT]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=[mu_cache_]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=["/"]),
+                       mu_ok_([os.path.join(mu_cwd_, "repo", "tests", "run.sh")], sd_=[mu_cwd_]),
+                       mu_ok_([os.path.join(mu_cwd_, "cache", "fx", "src", "lib.h")], sd_=[os.path.join(mu_cwd_, "cache")])]
+            # Accepted: a root listed through a link, and overlapping roots.
+            mu_rd_ok_ = [mu_ok_([os.path.join(mu_sysln_, "stdio.h")], sd_=[mu_sysln_]),
+                         mu_ok_([mu_stdio_], sd_=["/", mu_stdio_dir_, mu_stdio_dir_ + "/"])]
             saved_ro_ = tam_.record_of
-            tam_.record_of = lambda *a_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
+            tam_.record_of = lambda *a_, **kw_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
                                                                                      "systemFiles": []},
                                           "source": {"reads": [], "cppArgs": ["-Icache/fx/src"]}}
             try:
@@ -5091,17 +5224,20 @@ try:
             finally:
                 tam_.record_of = saved_ro_
         finally:
-            if mu_saved_[4] is None:
-                os.environ.pop("BENCH_CACHE", None)
-            else:
-                os.environ["BENCH_CACHE"] = mu_saved_[4]
-        check("theorem-ast: a unit of several may read its row's record's files, a system header and this repository's;"
-              " another record's file (by any spelling), its own record's or the repository's by an absolute spelling,"
-              " a host file outside the system directories and a name under neither repo/ nor cache/ are refused, and"
-              " so is any fetched file for a row of this repository's files; a record whose preprocessor arguments are"
-              " not the row's is refused",
+            mu_restore_env_()
+        check("theorem-ast: a unit of several may read its row's record's files, a system header, a bundled header of"
+              " its private frontend cache and this repository's; another record's file (by any spelling), its own"
+              " record's or the repository's by an absolute spelling (also under a root that overlaps them or links"
+              " to them), a host file outside the system directories, a system header by an alias or a '..' spelling,"
+              " a file of the frontend cache that is not a bundled header in its header directory and a name under"
+              " neither repo/ nor cache/ are refused, and so is any fetched file for a row of this repository's"
+              " files; a root listed through a link and overlapping roots are accepted; a record whose preprocessor"
+              " arguments are not the row's is refused"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_rd_) if (x_ is None) != (k_ == 0))
+              + "".join(f" [ok {k_}: {x_}]" for k_, x_ in enumerate(mu_rd_ok_) if x_ is not None),
               mu_rd_[0] is None and all(x_ is not None and "a unit may read only files of this repository" in x_
                                         for x_ in mu_rd_[1:])
+              and mu_rd_ok_ == [None, None]
               and mu_cpp_ is not None and "lib: the record's preprocessor arguments" in mu_cpp_)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.

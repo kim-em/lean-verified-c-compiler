@@ -1505,7 +1505,11 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   taken from lean-cc's AST record, whose `source.reads` lists the files
   its preprocessing read, not existence-only lookups (`__has_include`):
   a header whose existence alone changes the AST is not checked
-  (#1482).
+  (#1482). The compilers, probes and verifiers the script runs are the
+  ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
+  and `bash` for `bench/fetch.sh`): the script removes the environment
+  variables that change their search paths or options, but which
+  programs `PATH` names is a premise about the host, not checked.
 
 ## 2. Semantics
 
