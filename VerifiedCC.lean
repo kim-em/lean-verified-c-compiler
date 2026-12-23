@@ -615,6 +615,7 @@ import VerifiedCC.C.SemTestsEnumAccess
 import VerifiedCC.C.SemTestsEnumAsm
 import VerifiedCC.C.SemTestsEnumAgg
 import VerifiedCC.C.SemTestsEnumInit
+import VerifiedCC.C.SemTestsEnumAlloc
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
