@@ -168,4 +168,28 @@ theorem compObject_heldComp : ∀ {q : QualType} {c n : Nat}, QualType.compObjec
 termination_by q => sizeOf q
 decreasing_by all_goals (subst_vars; simp_wf; omega)
 
+
+/-- An enumerated type's slice kind (`enumSliceKind?`) is a kind of the
+slice (`intKindOk`). -/
+theorem enumSliceKind?_ok {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    intKindOk k = true := by
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1
+    · cases h
+  · cases h
+
+
+/-- An enumerated type's slice kind is its compatible integer type
+(`C.enumKind`). -/
+theorem enumSliceKind?_enumKind {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.enumKind es e = some k := by
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · cases h; assumption
+    · cases h
+  · cases h
+
 end VerifiedCC.Frontend.Slice

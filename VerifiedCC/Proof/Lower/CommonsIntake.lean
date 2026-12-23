@@ -67,6 +67,7 @@ theorem isVlaObj_ctxRw (N : List String) (X : Ctx) : isVlaObj (ctxRw N X) = isVl
 theorem varTy_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).varTy = X.varTy := rfl
 theorem vars_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).vars = X.vars := rfl
 theorem T_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).T = X.T := rfl
+theorem enums_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P.enums = X.P.enums := rfl
 theorem P_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P = rewriteProg N X.P := rfl
 theorem retMem_ctxRw (N : List String) (X : Ctx) (ret : QualType) (e : Expr) :
     retMem (ctxRw N X) ret e = retMem X ret e := rfl
@@ -83,11 +84,11 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
     (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
     (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
-    calleeCompat_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
+    calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
     rewriteProg_functions, *])
   case case73 =>
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
-    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih]
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
     initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
@@ -120,9 +121,10 @@ theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl v
   case case2 _ _ _ _ h =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
   all_goals (intros; first
-    | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
+    | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
         find_rewriteProg, Option.any_map, vmStatic_rewriteCommon, *]; done)
-    | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, retMem_ctxRw, *]))
+    | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, retMem_ctxRw, enums_ctxRw, rewriteProg_enums, varTy_ctxRw, find_rewriteProg,
+        Option.any_map, vmStatic_rewriteCommon, *]))
 
 end Typed
 
@@ -1048,7 +1050,7 @@ theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : Funct
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl
-  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums]
+  cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums] <;> rfl
 
 theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
     (h : Frontend.Typed.checkAt fl P vla vol = true) :

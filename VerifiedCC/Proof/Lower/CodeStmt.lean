@@ -138,9 +138,9 @@ qualifiers `flt?` admits. The lowering itself
 (`LowIAt.store`) has no such guard. The object initialised is not
 volatile, from the intake's `AutoNoVol`, not from this type
 (`done_init`). -/
-def initTy : Bool → QualType → Bool
-  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
-  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
+def initTy (es : Array EnumInfo) : Bool → QualType → Bool
+  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome
+  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
 
 /-- `condStmt X c`: the condition's code and the integer it branches on. -/
 inductive CondSAt (fl : Bool) (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop
