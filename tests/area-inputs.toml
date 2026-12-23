@@ -115,11 +115,14 @@ paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
 
 # scripts/check-axioms.sh: the theorems' axioms, after the build, so the
-# build's inputs and the script's lists.
+# build's inputs and the script's lists, and the elision file (the external
+# registrations' check, scripts/tracker/externalrows.py, refuses a
+# statement that elides).
 [[check]]
 name = "ax"
 paths = ["**"]
 exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
+include = ["tests/statement-deps/elided.txt"]
 
 # scripts/statement-deps.sh: the constants the statements depend on, in the
 # import closure of the theorem lists' modules and of the tool's own
