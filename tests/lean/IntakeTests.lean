@@ -3109,7 +3109,7 @@ theorem range_float_op_rejected : True := by
 #guard [true, false].all fun fl =>
   match elab? "typedef double ad __attribute__((aligned(16))); int f(ad *p) { ad *q = p; return q != 0; }" with
   | some p => let ms := ((checkAt fl p).toList.filter (·.id == "slice.type")).map (·.message)
-      ms.any (·.contains "one-dimensional arrays of them") && ms.any (!·.contains "one-dimensional arrays of them")
+      ms.any (·.contains "to any depth, of them") && ms.any (!·.contains "to any depth, of them")
   | none => false
 -- An aligned structure type (the attribute on its tag, kept in its
 -- layout) and an aligned typedef of the natural alignment (dropped) are
@@ -3130,7 +3130,7 @@ theorem range_float_op_rejected : True := by
   let o := (checkObjTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
   !t.isEmpty && !o.isEmpty &&
     (t ++ o).all (·.endsWith "not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)") &&
-    t.all (!·.contains "one-dimensional arrays of them") && o.all (·.contains "one-dimensional arrays of them")
+    t.all (!·.contains "to any depth, of them") && o.all (·.contains "to any depth, of them")
 -- Off the floats slice, qualified floating arrays and pointees are
 -- storage and addresses as the unqualified ones are (#869's Q1), and a
 -- floating element's designator is refused even under `&`.

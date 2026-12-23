@@ -846,22 +846,27 @@ theorem checkVolMembers_rewriteProg (N : List String) (P : Program) :
   unfold checkVolMembers
   simp only [rewriteProg_functions, volMemberRoot_rewriteProg]
 
+theorem checkVaTag_rewriteProg (N : List String) (P : Program) :
+    checkVaTag (rewriteProg N P) = checkVaTag P := by
+  unfold checkVaTag
+  simp only [rewriteProg_composites]
+
 /-- **The slice of the rewritten unit** (`Slice.checkAt`): no refusal
 when the unit has none, for any names. -/
 theorem checkAt_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : checkAt fl P = #[]) :
     checkAt fl (rewriteProg N P) = #[] := by
   unfold checkAt at h ⊢
   simp only [Array.append_eq_empty_iff] at h ⊢
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨htgt, hasm⟩, hdefs⟩, hdecls⟩, hcomps⟩, hstrs, hd72⟩, hinc⟩, hmay⟩, hvm⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨htgt, hasm⟩, hdefs⟩, hdecls⟩, hcomps⟩, hstrs, hd72⟩, hinc⟩, hmay⟩, hvm⟩, hvt⟩ := h
   obtain ⟨hdefs', href⟩ := defsCheck_rewriteProg N fl P hdefs
   have hU : ∀ s, (defsCheck fl (rewriteProg N P)).refs.toList.contains s = true →
       (defsCheck fl P).refs.toList.contains s = true := by
     intro s hs
     simp only [List.contains_iff_mem, Array.mem_toList_iff] at hs ⊢
     exact href s hs
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, hdefs'⟩, ?_⟩, checkComps_rewriteProg hU hcomps⟩, ?_, checkD72_rewriteProg hU hd72⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, hdefs'⟩, ?_⟩, checkComps_rewriteProg hU hcomps⟩, ?_, checkD72_rewriteProg hU hd72⟩,
     by rw [checkIncomplete_rewriteProg]; exact hinc⟩, by rw [checkMayAlias_rewriteProg]; exact hmay⟩,
-    by rw [checkVolMembers_rewriteProg]; exact hvm⟩
+    by rw [checkVolMembers_rewriteProg]; exact hvm⟩, by rw [checkVaTag_rewriteProg]; exact hvt⟩
   · simp only [rewriteProg_target, fenvPragmas_rewriteProg]; exact htgt
   · simp only [rewriteProg_functions, checkNoreturn_rewriteProg]
     exact hasm
