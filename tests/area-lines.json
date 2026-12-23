@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "f50f093ca21052449dbb54382fc3d34ce9a0185d43bba2a13dd4a3424122025d",
+  "digest": "e1c1ee4a669b93cd9834d773af4acc943af6ebaffff0e94901e35098f659d5df",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
@@ -2898,7 +2898,7 @@
   ]
  },
  "tests/visibility/run.sh": {
-  "digest": "69a5d978f2fe08976002a0443f83d533fda33f42b7b835174c9856c7a6746b10",
+  "digest": "4299da28f84162337f5a86ce348a169a8e8cec89e054ddad644a82d604a6a61e",
   "none": [
    "# Symbol visibility end to end (issue #245; docs/design/LINKING.md,",
    "# reference no unit defines). Run by tests/run.sh --only visibility.",
