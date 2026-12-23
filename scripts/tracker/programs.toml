@@ -262,8 +262,8 @@ root = "nauty/unpacked/nauty2_9_3"
 # nauty-dreadnaut-dense's units and script, built at WORDSIZE 64 (setword
 # unsigned long; the release's configured nauty.h defaults to 32) with no
 # MAXN, so MAXN is 0 and the arrays are allocated to fit the graph.
-# HAVE_HWLZCNT and HAVE_HWPOPCNT are given as 0, the configured nauty.h's
-# own defaults, so FIRSTBITNZ and POPCOUNT stay nauty's table lookups.
+# HAVE_HWLZCNT and HAVE_HWPOPCNT are given as 0, which only repeats the
+# configured nauty.h's own defaults.
 # The script's 121-vertex graphs are two setwords a row (m = 2), so nauty
 # refines with refine (naugraph.c), not refine1, which handles m = 1 only.
 srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
