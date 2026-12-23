@@ -216,7 +216,7 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
     rw [staticScalars_statics hn hi] at he; cases he
 
 theorem objSize_statics {name : String} (hn : name ∈ statics) :
-    ∃ n, objSize (linked o).target ((linked o).comps 0) (staticDef name).type.ty = some n ∧
+    ∃ n, objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef name).type.ty = some n ∧
       ∃ bs, initBytes (linked o) 0 (staticDef name) n = some bs ∧ bs.length = n := by
   simp only [statics, List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl

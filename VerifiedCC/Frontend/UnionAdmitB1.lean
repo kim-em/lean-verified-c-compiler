@@ -83,7 +83,7 @@ leaves out structures and unions, whose accesses (`Red.loadAgg`,
 for which `accessOf` gives no chunk (`Red.loadNullptr` and
 `Red.assignNullptr` choose their chunks themselves). -/
 def SizeAgrees (X : C.Ctx) (size : QualType → Option Nat) : Prop :=
-  ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target q = some (c, al) ∧ n = c.size
+  ∀ q n, size q = some n → ∃ c al, C.accessOf X.L.target (X.L.enums X.act.unit) q = some (c, al) ∧ n = c.size
 
 /-- `p` is not an ambiguous pointer (`Ptr.amb`). -/
 def NotAmb : C.Ptr → Prop
@@ -856,15 +856,6 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
     refine valOk_plainV (fun _ _ _ _ _ _ h => by cases h) ?_ (fun _ _ _ _ _ _ _ h => by cases h; exact h2 rfl)
     unfold Expr.loadOf?; split
     · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq; exact absurd heq.1.1 h1
-    · rfl
-  case convEnumFlt hk _ _ =>
-    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
-    simp only [VT]
-    refine valOk_plainV (fun _ _ _ _ _ _ h => by cases h) ?_ (fun _ _ _ _ _ _ _ h => by
-      cases h; rcases hk with h | h | h <;> cases h)
-    unfold Expr.loadOf?; split
-    · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq
-      rcases hk with h | h | h <;> rw [h] at heq <;> cases heq.1.1
     · rfl
   case memberVal | memberValAgg =>
     obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs

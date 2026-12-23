@@ -42,9 +42,9 @@ result back to `l`'s type `lt`, are conversions of the slice. So
 `__int128 x; x += 1.0` is in the semantics' slice, through
 `Conv.wideToFlt` and `Conv.fltToWide` (`fcompound_int128_inSlice`); the
 compiler's intake still refuses `__int128` (`slice.type`). -/
-def FltCompoundInSlice (T : Target) (o : ArithOp) (k : ArithKind) (lt ct : CType) (tc fc : ConvKind) : Prop :=
+def FltCompoundInSlice (T : Target) (es : Array EnumInfo) (o : ArithOp) (k : ArithKind) (lt ct : CType) (tc fc : ConvKind) : Prop :=
   (fltBinOp o).isSome ∧ (∃ fk f, ct = .float fk ∧ fltFmt T fk = some f ∧ arithFltOf T k = some f) ∧
-    ConvInSlice T tc lt ct ∧ ConvInSlice T (fltBack fc lt) ct lt
+    ConvInSlice T es tc lt ct ∧ ConvInSlice T es (fltBack fc lt) ct lt
 
 /-- `++`/`--` of the slice on a floating lvalue of type `lt`: the
 computation type is `lt` itself (the usual arithmetic conversions of a

@@ -98,7 +98,7 @@ def assignR (v : List AByte) : RExpr :=
 
 theorem b_novol : ¬ VolIn (X.L.comps X.act.unit) bTy := novol_flat (d := bComp) rfl rfl rfl rfl
 
-theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] (.composite 0) i := by
+theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] #[] (.composite 0) i := by
   intro h
   cases h with
   | comp hd hlt _ hp =>
@@ -106,7 +106,7 @@ theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] (.composite 0) i := by
     have hlt' : i < 1 := hlt
     have := hp { name := some "c", type := ucQT, offset := 0, align := 1 } (by simp [bComp])
       ⟨Nat.zero_le _, fun s hs => by
-        rw [show layoutSize T #[bComp] ucQT.ty = some 1 from rfl] at hs; cases hs; dsimp only; omega⟩
+        rw [show layoutSize T #[bComp] #[] ucQT.ty = some 1 from rfl] at hs; cases hs; dsimp only; omega⟩
     cases this
 
 /-- The one copy step from `m`: the read of `u.b` gives `p`'s fragment

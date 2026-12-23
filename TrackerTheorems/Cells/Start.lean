@@ -50,7 +50,7 @@ theorem objDefs_pool : (linked o).objDefs ⟨some 0, "pool"⟩ = [(0, staticDef 
 
 theorem funDecls_pool : (linked o).funDecls ⟨some 0, "pool"⟩ = [] := by rfl
 
-theorem objSize_pool : objSize (linked o).target ((linked o).comps 0) (staticDef "pool").type.ty = some 1024 := by
+theorem objSize_pool {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "pool").type.ty = some 1024 := by
   rfl
 
 theorem initBytes_pool : initBytes (linked o) 0 (staticDef "pool") 1024 = some poolBytes := by rfl

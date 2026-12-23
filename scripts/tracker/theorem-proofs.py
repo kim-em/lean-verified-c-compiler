@@ -24,10 +24,21 @@ TrackerTheorems` has run, that:
   programs.toml row is linked and run (`link = true`, or one bench/run.py
   workload, and `run = true`, since its measured run starts at `main`);
 - the world's `libc` is the row's resolved `libc`, every function of it
-  one with a contract in this revision (`putchar`), and the world has no
-  `stdin`: the parts of `Common.WorldFits` decidable without the units,
-  checked on drafts too (that the whole world fits the units is a
-  conjunct of `CSpecOf`, which the row's proof proves);
+  one with a contract in this revision (`putchar`, `printf`, `puts`,
+  `fputs`, `getchar`), not `getchar` beside `fputs`, and the world has a
+  `stdin` exactly when it lists `getchar`: the parts of
+  `Common.WorldFits` decidable without the units (not `StdinFits`'s
+  clause that no unit uses the object `stdin`), checked on drafts too
+  (that the whole world fits the units is a conjunct of `CSpecOf`, which
+  the row's proof proves);
+- a world's `stdin` is the row's: a row listing `getchar` has a stdin
+  file in its programs.toml row (`stdin`, a regular file committed at
+  this repository's HEAD, whose bytes are read from git, the one
+  collect.py runs the program with), a row
+  with one lists `getchar`, and the world's `stdin` is `some` of exactly
+  that file's bytes (compared byte for byte, its SHA-256 reported), or
+  `none` for a row with no stdin file (docs/design/TRACKER-THEOREMS.md
+  sections 3.6 and 4.6);
 - FACT is `Common.Says W (Common.Piece SEP K S)` or
   `Common.Says W (Common.Word LSEP L WSEP N S)`, with literal arguments
   and a non-empty S;
@@ -83,6 +94,7 @@ statement, unchecked.
 Exit status 1 if any statement fails, 2 on a usage or input error.
 """
 import argparse
+import hashlib
 import importlib.util
 import os
 import re
@@ -114,9 +126,13 @@ WORLD_START = f"{C}.World.start"
 WORLD_LIBC = f"{C}.World.libc"
 WORLD_STDIN = f"{C}.World.stdin"
 # The library functions with a contract in this revision: `WorldFits`
-# refuses a world listing any other, and one with a `stdin`. Checked on
-# drafts too, where a false `WorldFits` has no proof to fail.
-SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs"]
+# refuses a world listing any other, one listing `free` without `malloc`
+# (`Common.LibOK`), a `stdin` without `getchar`, `getchar` without one,
+# and `getchar` beside `fputs` (`StdinFits`). Checked on drafts too, where
+# a false `WorldFits` has no proof to fail. `StdinFits`'s clause on the
+# link (no unit uses `stdin` in a world with `getchar`) needs the units,
+# and is left to the proof, as `MainFits` is.
+SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs", "malloc", "free", "getchar"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.
 STARTS = [f"{C}.Start.main"]
@@ -193,6 +209,24 @@ def factOK (says : Name) (pieces : List Name) (W fact : Expr) : Bool :=
   fact.isAppOfArity says 2 && fact.appFn!.appArg!.consumeMData == W &&
     (pieceOK pieces fact.appArg! || wordOK fact.appArg!)
 
+/-- The bytes of `e`, a `List (BitVec 8)`, as lowercase hexadecimal
+digits: each cell and each byte's value reduced (`whnf`, at the caller's
+transparency) to a literal; none if one does not reduce. -/
+def bytesHex (e : Expr) : Meta.MetaM (Option String) := do
+  let digits := "0123456789abcdef".toList
+  let mut e := e
+  let mut out := ""
+  repeat
+    let w ← Meta.whnf e
+    if w.isAppOfArity ``List.nil 1 then return some out
+    unless w.isAppOfArity ``List.cons 3 do return none
+    let n ← Meta.whnf (mkApp2 (mkConst ``BitVec.toNat) (mkNatLit 8) w.appFn!.appArg!)
+    let some v := natLit? n | return none
+    unless v < 256 do return none
+    out := (out.push digits[v / 16]!).push digits[v % 16]!
+    e := w.appArg!
+  return none
+
 end TheoremProbe
 """
 
@@ -207,6 +241,26 @@ def impure (roots prefixes : List Name) (m : Name) : Bool :=
 
 end TheoremProbe
 """
+
+
+def lean_string(s):
+    """`s` as a Lean string literal: theorem-ast.py's lean_string (the
+    same escapes, so that its lean_unstring reads it back)."""
+    out = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ord(ch) < 0x20 or ch == "\x7f":
+            out.append("\\x%02x" % ord(ch))
+        else:
+            out.append(ch)
+    # As theorem-ast.py writes it: the word scripts/audit_source.py forbids
+    # in Lean source with its first letter escaped.
+    return '"' + "".join(out).replace("ext" + "ern", "\\x65xt" + "ern") + '"'
 
 
 def stmt_check(name, template, module, tag):
@@ -248,12 +302,14 @@ def units_part(c_name, ast_module, units, tag="PAIR", what="the statement"):
     return out
 
 
-def pair_text(row, ast_module, imports, world_module, libc, fact, units=None):
+def pair_text(row, ast_module, imports, world_module, libc, fact, stdin=None, units=None):
     """A Lean file that checks what a row's two statements share, printing
     PROBE-PAIR-OK, or PROBE-PAIR-FAIL and the reason, which fails both verdicts: each
     statement is its place's (stmt_check, the same validator for both); the
     C statement's units are the row's program, its world the row's (start
-    `.main`, the row's libc, no stdin) and its fact a `Says` of a literal
+    `.main`, the row's libc, and its stdin: `none` when STDIN is None, else
+    STDIN = (path, bytes), the row's stdin file, whose bytes the world's
+    `some` holds exactly) and its fact a `Says` of a literal
     Piece or Word; the machine statement states the same units, world and
     fact; and the row's fact is a theorem of its math module."""
     ns = row["namespace"]
@@ -269,6 +325,27 @@ def pair_text(row, ast_module, imports, world_module, libc, fact, units=None):
   unless W == w0 do throwError "PROBE-PAIR-FAIL {c_name}: the statement's world is not \\{{}}, and the row has no world"
 """
     libc_list = ", ".join(f"{LIBFN}.{x}" for x in libc)
+    if stdin is None:
+        stdin_part = """  unless sd.isAppOf ``Option.none do
+    throwError "PROBE-PAIR-FAIL the world has a stdin, and the row's programs.toml row has no stdin file (WorldFits: a stdin only with getchar, which reads the row's file)"
+"""
+    else:
+        path, data = stdin
+        what = f"the bytes of the row's stdin file {shown(path)} ({len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()})"
+        # The messages naming the path are whole Lean string literals
+        # (lean_string), not interpolated ones: a path may hold any
+        # character, '"', a backslash and '{' included; its line
+        # separators are shown escaped (shown), as the error is read by
+        # line.
+        none_msg = lean_string("PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin"
+                               f" file {shown(path)}")
+        bad_msg = lean_string(f"PROBE-PAIR-FAIL the world's stdin is not {what}")
+        stdin_part = f"""  unless sd.isAppOfArity ``Option.some 2 do
+    throwError (toMessageData {none_msg})
+  let some got ← liftTermElabM <| withTransparency .all <| TheoremProbe.bytesHex sd.appArg! | throwError "PROBE-PAIR-FAIL the world's stdin is not a list of bytes that reduces to literals"
+  unless got == "{data.hex()}" do
+    throwError (toMessageData {bad_msg})
+"""
     fact_part = ""
     if fact:
         f_name = f"{ns}.{fact}"
@@ -287,7 +364,7 @@ run_cmd do
   let some us := TheoremProbe.listElems units | throwError "PROBE-PAIR-FAIL {c_name}: the statement's units are not a list as written"
 {units_part(c_name, ast_module, units)}{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W vC.getAppArgs[2]! do
     throwError "PROBE-PAIR-FAIL {c_name}: the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S) or {SAYS} W (TrackerTheorems.Text.Word LSEP L WSEP N S), with literal arguments and a non-empty S"
-  -- The world: its start `.main`, the row's libc, and no stdin (WorldFits).
+  -- The world: its start `.main`, the row's libc, and the row's stdin (WorldFits).
   let st ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_START}) W)
   unless {lean_names(STARTS)}.any (st.getAppFn.isConstOf ·) do
     throwError "PROBE-PAIR-FAIL the world's start is not .main, the only start taken so far"
@@ -295,9 +372,7 @@ run_cmd do
   unless (← liftTermElabM (withTransparency .all (isDefEq (mkApp (mkConst `{WORLD_LIBC}) W) want))) do
     throwError "PROBE-PAIR-FAIL the world's libc is not the row's ({', '.join(libc)})"
   let sd ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_STDIN}) W)
-  unless sd.isAppOf ``Option.none do
-    throwError "PROBE-PAIR-FAIL the world has a stdin, which no function of this revision reads (WorldFits)"
-{stmt_check(m_name, TEMPLATES[1], module, "M")}  unless vM.getAppArgs.map (·.consumeMData) == vC.getAppArgs.map (·.consumeMData) do
+{stdin_part}{stmt_check(m_name, TEMPLATES[1], module, "M")}  unless vM.getAppArgs.map (·.consumeMData) == vC.getAppArgs.map (·.consumeMData) do
     throwError "PROBE-PAIR-FAIL the C and machine statements ({c_name}, {m_name}) do not state the same units, world and fact"
 {fact_part}  logInfo "PROBE-PAIR-OK"
 {"".join(proof_text(row, k, fact) for k in range(len(row["proofs"])))}"""
@@ -547,6 +622,55 @@ def axioms_why(stdout, name):
     return "no axiom report: " + " ".join(stdout.split())[:400]
 
 
+def shown(path):
+    """`path` as a diagnostic shows it, on one line: each character that
+    str.splitlines splits on (\\n, \\r, \\x0b, \\x0c, \\x1c to \\x1e,
+    \\x85, \\u2028, \\u2029) written as its Python escape, since a
+    verdict and Lean's error output are read line by line."""
+    return "".join((f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}")
+                   if len(f"a{ch}b".splitlines()) > 1 else ch for ch in path)
+
+
+def row_stdin(q):
+    """(path, bytes) of the stdin file of the programs.toml row `q`, or
+    None if it has none; ValueError if `stdin` is not a relative path,
+    with no '..', of a regular file committed at this repository's HEAD
+    (the committed file collect.py runs the program with). Redundant '/'
+    and '.' components are dropped (`./a//b/./c` is `a/b/c`, the path
+    returned), and a path ending in '/' or '/.', which names no regular
+    file, is refused. The bytes are HEAD's, read from git, not the
+    checkout's (with replacement objects ignored): the path names exactly
+    one entry of HEAD's tree (matched literally, never as a pattern), a
+    blob of mode 100644 or 100755, not a symbolic link, a submodule or a
+    directory, and its bytes are that blob's."""
+    path = (q or {}).get("stdin")
+    if path is None:
+        return None
+    if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")):
+        raise ValueError(f"its programs.toml stdin {path!r} is not a relative path of this repository with no '..'")
+    canon = "/".join(c for c in path.split("/") if c not in ("", "."))
+    if not canon or path.endswith("/") or path.endswith("/.") or path == ".":
+        raise ValueError(f"its programs.toml stdin {path!r} ends in '/' or '/.', and names no regular file")
+    path = canon
+    git = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    p = subprocess.run(["git", "--no-replace-objects", "-C", REPO, "ls-tree", "-z", "HEAD", "--", path],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
+    entries = [e.partition(b"\t") for e in p.stdout.split(b"\0") if e] if p.returncode == 0 else []
+    exact = [meta.split(b" ") for meta, _, name in entries if name == os.fsencode(path)]
+    if len(exact) != 1:
+        raise ValueError(f"its programs.toml stdin {shown(path)} is not a file committed at this repository's HEAD")
+    mode, kind, oid = exact[0]
+    if kind != b"blob" or mode not in (b"100644", b"100755"):
+        what = "a symbolic link" if mode == b"120000" else f"a {kind.decode()} of mode {mode.decode()}"
+        raise ValueError(f"its programs.toml stdin {shown(path)} is {what} at this repository's HEAD, not a regular"
+                         " file")
+    c = subprocess.run(["git", "--no-replace-objects", "-C", REPO, "cat-file", "blob", oid.decode()],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
+    if c.returncode != 0:
+        raise ValueError(f"its programs.toml stdin {shown(path)}: git cannot read its blob {oid.decode()} at HEAD")
+    return path, c.stdout
+
+
 def programs_rows():
     """programs.toml's rows by name; ValueError if two share a name."""
     return theoremrows.programs(PROGRAMS)
@@ -602,6 +726,21 @@ def row_verdicts(r, q, ws=None):
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
                             f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    if "free" in r["libc"] and "malloc" not in r["libc"]:
+        return all_("FAIL", "the row's libc lists free without malloc, whose blocks are the only ones free's"
+                            " contract accepts (WorldFits: Common.LibOK)")
+    if "getchar" in r["libc"] and "fputs" in r["libc"]:
+        return all_("FAIL", "the row's libc lists getchar beside fputs, which WorldFits refuses (StdinFits)")
+    try:
+        stdin = row_stdin(q)
+    except (ValueError, OSError) as e:
+        return all_("FAIL", str(e))
+    if "getchar" in r["libc"] and stdin is None:
+        return all_("FAIL", "the row's libc lists getchar, and its programs.toml row has no stdin file for the"
+                            " world's stdin (WorldFits: a world with getchar has a stdin)")
+    if stdin is not None and "getchar" not in r["libc"]:
+        return all_("FAIL", f"its programs.toml row has the stdin file {shown(stdin[0])}, and the row's libc does not list"
+                            " getchar, which reads it (WorldFits: a stdin only with getchar)")
     # A row of several units: its constants, in link order, from the rule
     # the replay applies (theoremrows.units_recipe).
     units = None
@@ -616,7 +755,7 @@ def row_verdicts(r, q, ws=None):
             return all_("FAIL", why)
     world_module = module_of(r["world"]) if "world" in r else None
     imports = ["TrackerTheorems"] + [module_of(r[k]) for k in ("file", "world", "math") if k in r]
-    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact"), units))
+    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact"), stdin, units))
     tags = {"PAIR"} | {f"P{k}" for k in range(n) if proofs and proofs[k]}
     why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout, tags)
     if why:

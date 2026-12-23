@@ -300,7 +300,7 @@ theorem cN_held_inner :
   .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
-    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.int (k₂ := .int) (.inl rfl) rfl rfl) rfl rfl (.int (k₂ := .char) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 
@@ -408,7 +408,7 @@ theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) 
   cases h with
   | compoundRead hl _ ha _ _ _ _ _ hb hh =>
     simp only [compoundLhs, pN, Option.some.injEq] at hl; subst hl
-    have : accessOf X.L.target (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
+    have : accessOf X.L.target (X.L.enums X.act.unit) (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
     rw [this] at ha; cases ha
     simp only [pMem, SemTests.mem1] at hb
     split at hb
@@ -465,7 +465,7 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
-    have : accessOf X.L.target SemTestsCharMember.derefQ.ty = some (.int 1 true, 1) := rfl
+    have : accessOf X.L.target (X.L.enums X.act.unit) SemTestsCharMember.derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
@@ -577,7 +577,7 @@ theorem early_read_vol_expose_not_ub :
     ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0 .whole) [], .src rhsE]) vfragMem := by
   refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), ?_⟩
   intro h
-  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq]; done)
+  cases h <;> (try (cases ‹BFRedex _ _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq]; done)
   case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
     simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
     cases ha
@@ -589,7 +589,7 @@ theorem early_read_vol_expose_not_ub :
   case earlyVolObj =>
     have hl : compoundLhs cNq = some _ := ‹_›
     simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
-    cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
+    cases (‹volAccessOf _ _ _ = _› : volAccessOf _ _ _ = _)
     cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
     | mk hres hb hd =>
       cases hres
@@ -643,7 +643,7 @@ theorem early_read_vol_indet_ptr_not_ub :
     ¬ RedUB X (.op cNp ptrTy [.loc (.blk 0 0 .whole) [], .src rhsE]) vuMem := by
   refine ⟨Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel), ?_⟩
   intro h
-  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNp]; done)
+  cases h <;> (try (cases ‹BFRedex _ _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNp]; done)
   case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
     simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
     cases ha
@@ -653,7 +653,7 @@ theorem early_read_vol_indet_ptr_not_ub :
   case earlyVolObj =>
     have hl : compoundLhs cNp = some _ := ‹_›
     simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
-    cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
+    cases (‹volAccessOf _ _ _ = _› : volAccessOf _ _ _ = _)
     cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
     | mk hres _ _ =>
       cases hres
@@ -669,7 +669,7 @@ theorem early_read_vol_call_not_ub :
     ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0 .whole) [], .src (rv SemTestsR1.callNodeI intTy)]) volU := by
   intro h
   have he : RExpr.earlyOk false (.src (rv SemTestsR1.callNodeI intTy)) = false := rfl
-  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, cNq])
+  cases h <;> (try (cases ‹BFRedex _ _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, cNq])
 
 /-- **A call in an arm the conditional may skip still defers the early
 judgement** (`RExpr.earlyOk false`, as `RedUB.earlyRead`): `*(char *)q +=
@@ -686,7 +686,7 @@ theorem early_read_vol_cond_call_late :
   intro h
   have he : RExpr.earlyOk false
       (.src (rv (.cond gI (rv (.intConst 1) intTy) (rv SemTestsR1.callNodeI intTy)) intTy)) = false := rfl
-  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq])
+  cases h <;> (try (cases ‹BFRedex _ _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq])
 
 /-- **... and once only the call-free arm is left, the early read is
 judged** (`RedUB.earlyVolObj`): `*(char *)q += 1`, the conditional's
@@ -745,12 +745,12 @@ operand it is lifted (`pend_lift_seqd`). -/
 theorem pend_waits (st : PendStore) (m : Mem) :
     (¬ ∃ r' m', Red X (.op SemTestsR1.callNodeI intTy [.val (.ptr (.blk 2 0 .whole)) [], .pend st (.val (.int 40) []),
         .val (.int 2) []]) m r' m') ∧
-      ¬ RedInSlice T (.op SemTestsR1.callNodeI intTy [.val (.ptr (.blk 2 0 .whole)) [], .pend st (.val (.int 40) []),
+      ¬ RedInSlice T #[] (.op SemTestsR1.callNodeI intTy [.val (.ptr (.blk 2 0 .whole)) [], .pend st (.val (.int 40) []),
         .val (.int 2) []]) ∧
     (¬ ∃ r' m', Red X (.op SemTestsCompoundCall.popNode intTy [.pend st (.val (.int 15) [])]) m r' m') ∧
-      ¬ RedInSlice T (.op SemTestsCompoundCall.popNode intTy [.pend st (.val (.int 15) [])]) ∧
+      ¬ RedInSlice T #[] (.op SemTestsCompoundCall.popNode intTy [.pend st (.val (.int 15) [])]) ∧
     (¬ ∃ r' m', Red X (.op SemTestsCompoundCall.commaNode intTy [.pend st (.val (.int 1) [])]) m r' m') ∧
-      ¬ RedInSlice T (.op SemTestsCompoundCall.commaNode intTy [.pend st (.val (.int 1) [])]) := by
+      ¬ RedInSlice T #[] (.op SemTestsCompoundCall.commaNode intTy [.pend st (.val (.int 1) [])]) := by
   refine ⟨?_, fun h => ?_, ?_, fun h => ?_, ?_, fun h => ?_⟩
   · rintro ⟨_, _, h⟩; cases h <;> simp_all [liftThrough, SemTestsR1.callNodeI]
   · simpa [RExpr.done] using h.1 (.pend st (.val (.int 40) [])) (by simp)
@@ -778,7 +778,7 @@ def deadMem : Mem := (uMem 0).update 0 { uBlk 0 with alive := false }
 pending store is a redex of the slice (`RedInSlice`) with no step
 (`Red.pendFire` needs the object alive), so `Step.exprUB`. -/
 theorem pend_fire_dead_ub (e : RExpr) :
-    RedInSlice T (.pend st1 e) ∧ ¬ ∃ r' m', Red X (.pend st1 e) deadMem r' m' := by
+    RedInSlice T #[] (.pend st1 e) ∧ ¬ ∃ r' m', Red X (.pend st1 e) deadMem r' m' := by
   refine ⟨trivial, ?_⟩
   rintro ⟨_, _, h⟩
   cases h with

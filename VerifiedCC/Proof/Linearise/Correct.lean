@@ -57,11 +57,11 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
       (bindParams_slots hbp (params_nodup hlf))
     rw [List.append_nil] at htop
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body)
-      (k := .scope bs .stop) (a := { Lc.Act.start u lf with slots := σ }) (L := bs) (m := m₃) (env := []) hlf hdl
+      (k := .scope bs .stop) (a := { Lc.Act.start u lf vs with slots := σ }) (L := bs) (m := m₃) (env := []) hlf hdl
       ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
       (fun y b hy _ => bindParams_none hbp hy)
       (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
-    have hc : cact { Lc.Act.start u lf with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs := by
+    have hc : cact { Lc.Act.start u lf vs with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs vs := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
     exact Goal.step hr (.callIn ((contractOK_iff hs).1 h1) ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi, hva⟩ h3 h4

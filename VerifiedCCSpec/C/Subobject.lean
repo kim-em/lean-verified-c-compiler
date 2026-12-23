@@ -27,11 +27,11 @@ elements from the start), or a member of a structure or union, at
 the offset its table entry gives (6.7.2.1p15, p16), and then a subobject
 of that. A bit-field member is not a subobject here: its initialisation
 is a bit-field write (`bfSubobject`, `Step.initStoreBF`, `Red.litStoreBF`). -/
-def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × QualType)
+def subobject (T : Target) (cs : Array Composite) (es : Array EnumInfo) : QualType → List SubobjectStep → Option (Nat × QualType)
   | ty, [] => some (0, ty)
   | .mk (.array q (.fixed n)) _ _, .element i :: rest =>
       if i < n then
-        match objSize T cs q.ty, subobject T cs q rest with
+        match objSize T cs es q.ty, subobject T cs es q rest with
         | some sz, some (o, t) => some (i * sz + o, t)
         | _, _ => none
       else none
@@ -39,7 +39,7 @@ def subobject (T : Target) (cs : Array Composite) : QualType → List SubobjectS
       if c' = c then
         match memberOf cs c i with
         | some mb => if mb.bitField.isNone then
-            (subobject T cs mb.type rest).map fun (o, t) => (mb.offset + o, t) else none
+            (subobject T cs es mb.type rest).map fun (o, t) => (mb.offset + o, t) else none
         | none => none
       else none
   | _, _ => none
@@ -53,7 +53,7 @@ array along the path, is volatile-qualified (docs/C-SEMANTICS.md,
 *Bit-fields*; a volatile bit-field has no rule). The initialisation of a
 declared object (`Step.initStoreBF`, `Step.initZeroBF`) and of a compound
 literal (`Red.litPickBF` to `Red.litZeroBF`) find their bit-fields so. -/
-def bfSubobject (T : Target) (cs : Array Composite) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
+def bfSubobject (T : Target) (cs : Array Composite) (es : Array EnumInfo) : QualType → List SubobjectStep → Option (Nat × BitFieldLayout)
   | .mk (.composite c) qc _, [.member c' i] =>
       if c' = c ∧ qc.volatile = false then
         match memberOf cs c i with
@@ -62,7 +62,7 @@ def bfSubobject (T : Target) (cs : Array Composite) : QualType → List Subobjec
       else none
   | .mk (.array q (.fixed n)) qa _, .element i :: rest =>
       if i < n ∧ qa.volatile = false then
-        match objSize T cs q.ty, bfSubobject T cs q rest with
+        match objSize T cs es q.ty, bfSubobject T cs es q rest with
         | some sz, some (o, bf) => some (i * sz + o, bf)
         | _, _ => none
       else none
@@ -70,7 +70,7 @@ def bfSubobject (T : Target) (cs : Array Composite) : QualType → List Subobjec
       if c' = c ∧ qc.volatile = false then
         match memberOf cs c i with
         | some mb => if mb.bitField = none then
-            (bfSubobject T cs mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
+            (bfSubobject T cs es mb.type rest).map fun (o, bf) => (mb.offset + o, bf) else none
         | none => none
       else none
   | _, _ => none
@@ -125,14 +125,14 @@ aligned in every placement, which `Mem.Load` and `Mem.Store` require, so
 a compound literal of a type with one is outside the domain
 (`Red.litStartAgg`): stuck, where a later access to the member would
 otherwise be undefined although GNU C defines it. -/
-inductive MisalignedPart (T : Target) (cs : Array Composite) : QualType → Prop
+inductive MisalignedPart (T : Target) (cs : Array Composite) (es : Array EnumInfo) : QualType → Prop
   | here {c q w} {d : Composite} {i : Nat} {mb : Member} {al : Nat} : cs[c]? = some d → d.members[i]? = some mb →
       mb.bitField = none →
-      objAlign T cs mb.type.ty = some al → (mb.offset % al ≠ 0 ∨ d.align % al ≠ 0) →
-      MisalignedPart T cs (.mk (.composite c) q w)
-  | elem {e n q w} : MisalignedPart T cs e → MisalignedPart T cs (.mk (.array e n) q w)
-  | member {c q w i mb} : memberOf cs c i = some mb → MisalignedPart T cs mb.type →
-      MisalignedPart T cs (.mk (.composite c) q w)
+      objAlign T cs es mb.type.ty = some al → (mb.offset % al ≠ 0 ∨ d.align % al ≠ 0) →
+      MisalignedPart T cs es (.mk (.composite c) q w)
+  | elem {e n q w} : MisalignedPart T cs es e → MisalignedPart T cs es (.mk (.array e n) q w)
+  | member {c q w i mb} : memberOf cs c i = some mb → MisalignedPart T cs es mb.type →
+      MisalignedPart T cs es (.mk (.composite c) q w)
 
 /-- The object type `t` holds, at any depth, a structure with a flexible
 array member (C17 6.7.2.1p18; GNU C also lets such a structure be a
@@ -194,13 +194,13 @@ step at a bit-field (`bfSubobject`) fills, every bit of it the field's
 (`bfByteMask`: the step writes all of it, keeping no bit). The other
 bytes are padding, bytes of the members of a union other than the one
 initialised, or bytes of which a bit-field holds only some bits. -/
-def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
+def stepsCover (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
   steps.any fun
-    | .store path _ | .zero path | .string path _ _ => match subobject T cs ty path.toList with
-      | some (off, sty) => match objSize T cs sty.ty with
+    | .store path _ | .zero path | .string path _ _ => match subobject T cs es ty path.toList with
+      | some (off, sty) => match objSize T cs es sty.ty with
         | some n => decide (off ≤ j ∧ j < off + n)
         | none => false
-      | none => match bfSubobject T cs ty path.toList with
+      | none => match bfSubobject T cs es ty path.toList with
         | some (off, bf) =>
           decide (off + bfCoverOff bf ≤ j ∧ j < off + bfCoverOff bf + bfCoverLen bf) &&
             bfByteMask bf (j - (off + bfCoverOff bf)) == 255

@@ -319,16 +319,16 @@ def wfFields (L : Linked) : List (String × Bool) := [
     ("objTypes", decide (
       ∀ (s : Sym), s ∈ L.syms → ∀ (d : Nat × GlobalVar), d ∈ L.objDecls s →
               (d.snd.status ≠ .declaration ∨ (L.units[d.fst]?.any fun P => (usedSyms P).contains d.snd.symbol) = true) →
-                (objSize L.target (L.comps d.fst) d.snd.type.ty).isSome = true)),
+                (objSize L.target (L.comps d.fst) (L.enums d.fst) d.snd.type.ty).isSome = true)),
     ("defTypes", decide (
       ∀ (s : Sym),
         s ∈ L.syms →
           ∀ (d : Nat × GlobalVar),
-            d ∈ L.objDefs s → (objSize L.target (L.comps d.fst) d.snd.type.ty).isSome = true)),
+            d ∈ L.objDefs s → (objSize L.target (L.comps d.fst) (L.enums d.fst) d.snd.type.ty).isSome = true)),
     ("sameSize", decide (
       ∀ (s : Sym), s ∈ L.syms → ∀ (d : Nat × GlobalVar), d ∈ L.objDecls s → ∀ (d' : Nat × GlobalVar),
-              d' ∈ L.objDecls s → ((objSize L.target (L.comps d.fst) d.snd.type.ty).all fun n =>
-                (objSize L.target (L.comps d'.fst) d'.snd.type.ty).all fun n' => n == n') = true)),
+              d' ∈ L.objDecls s → ((objSize L.target (L.comps d.fst) (L.enums d.fst) d.snd.type.ty).all fun n =>
+                (objSize L.target (L.comps d'.fst) (L.enums d'.fst) d'.snd.type.ty).all fun n' => n == n') = true)),
     ("tlsAgree", decide (
       ∀ (s : Sym),
         s ∈ L.syms →
@@ -369,7 +369,7 @@ def wfFields (L : Linked) : List (String × Bool) := [
           ∀ (d : Nat × GlobalVar),
             d ∈ L.objDefs s →
               ∀ (n : Nat),
-                objSize L.target (L.comps d.fst) d.snd.type.ty = some n →
+                objSize L.target (L.comps d.fst) (L.enums d.fst) d.snd.type.ty = some n →
                   ∃ bs, initBytes L d.fst d.snd n = some bs ∧ bs.length = n)),
     ("commons", decide (
       ∀ (s : Sym),
@@ -385,13 +385,13 @@ def wfFields (L : Linked) : List (String × Bool) := [
                             ∀ (g : GlobalVar),
                               g ∈ P.sharedGlobals.toList → g.symbol = d.snd.symbol → g.attrs.weak = false) ∧
                         ∃ n,
-                          objSize L.target (L.comps d.fst) d.snd.type.ty = some n ∧
+                          objSize L.target (L.comps d.fst) (L.enums d.fst) d.snd.type.ty = some n ∧
                             ∀ (d' : Nat × GlobalVar),
                               d' ∈ L.objDecls s →
                                 d'.snd.common = true →
                                   d'.snd.align = d.snd.align ∧
-                                    volRanges L.target (L.comps d'.fst) n d'.snd.type =
-                                      volRanges L.target (L.comps d.fst) n d.snd.type)),
+                                    volRanges L.target (L.comps d'.fst) (L.enums d'.fst) n d'.snd.type =
+                                      volRanges L.target (L.comps d.fst) (L.enums d.fst) n d.snd.type)),
     ("noreturnNames", decide (
       L.noreturnNamesOK = true)),
     ("flexLevel", decide (

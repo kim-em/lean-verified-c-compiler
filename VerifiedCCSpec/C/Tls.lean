@@ -125,7 +125,7 @@ objects' instances (`TlsInstance`, with the bytes it chose). -/
 def Linked.tlsBlockOf (L : Linked) (s : Sym) (t : Nat) : Option Block :=
   if !(L.objDecls s).any (·.2.threadLocal) then none else
   match L.objDefs s with
-  | [(u, g)] => match objSize L.target (L.comps u) g.type.ty with
+  | [(u, g)] => match objSize L.target (L.comps u) (L.enums u) g.type.ty with
     | some n => (initBytes L u g n).map fun bs =>
         { size := n, align := g.align, contents := fun i => bs.getD i .undef, alive := true, addr := none,
           exposed := false, born := t, died := none, kind := .object true, owner := .unit,
