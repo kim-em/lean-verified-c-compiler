@@ -12047,9 +12047,14 @@ which the driver's post-link gate runs, and `--check-image` over its
 `Driver/CheckImage.lean`; issues #91, #1177). An enumerated type elsewhere in a
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
-and the intake refuses it as a parameter or result in a declaration the
-unit uses or defines (`Slice.enumSigReject`, until docs/design/ENUMS.md
-E3-ii). The member-type guard is a
+and the intake refuses it, or a type holding one through pointers and
+arrays (`enum e *`, `Slice.CType.enumHeld`), as a parameter or result in
+a declaration the unit uses or defines and in any function type of the
+slice (`Slice.enumSigReject`, `Slice.sigPart?`, until docs/design/ENUMS.md
+E3-ii): within one unit the semantics compares a call's function types
+with `C.funCompat`, which has no enum table, so `enum e *` and its
+compatible `unsigned int *` would differ there although C17 6.7.2.2p4
+makes them compatible. The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
 `wfCore` checks soundly but not completely. An unused declaration is
 not refused. That leaves a gap: two units whose unused declarations of

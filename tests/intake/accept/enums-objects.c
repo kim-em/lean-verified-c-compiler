@@ -37,9 +37,9 @@ static void digit(int d) {
 
 static int knr(p) struct cell *p; { return p->c + p->d[1]; }
 
-static int sum(enum colour *a, int n) {
+static int sum(int n) {
   int s = 0;
-  for (int i = 0; i < n; i++) s += a[i];
+  for (int i = 0; i < n; i++) s += row[i];
   return s;
 }
 
@@ -50,7 +50,7 @@ int main(void) {
   c++; digit(c);
   c--; c += 2; digit(c);
   d -= 1; digit(d);
-  digit(row[0]); digit(row[2]); digit(sum(row, 4) % 10);
+  digit(row[0]); digit(row[2]); digit(sum(4) % 10);
   digit(steps[0] + steps[2]);
   double x = c;
   digit((int)(x * 2.0));

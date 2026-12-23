@@ -510,6 +510,17 @@ def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .double) q _ => if sliceQuals q then some .double else none
   | _ => none
 
+/-- The type is or holds, through pointers, arrays and atomics, an
+enumerated type: `enum E`, `enum E *`, `enum E [2]` (`sigPart?`,
+`enumSigReject`). A function type it points to is checked on its own
+(`sigPart?` on that type's parameters and result). -/
+def CType.enumHeld : CType → Bool
+  | .enum _ => true
+  | .pointer (.mk t _ _) => CType.enumHeld t
+  | .array (.mk t _ _) _ => CType.enumHeld t
+  | .atomic t _ _ => CType.enumHeld t
+  | _ => false
+
 /-- A parameter or result type of a function type of the slice
 (`Ty.fn`), as the slice type `t?` of `q` (`QualType.slice? q`) gives
 it: that type or, since fn-ptr F3c, `float` or `double` with the
@@ -520,12 +531,18 @@ which a call through it checks at the floats slice's flag
 (`checkCallee`, `checkFunType`). Not an enumerated type, though it has a
 slice type (`enumSliceKind?`): parameters and results of enumerated type,
 and the calls that pass and return them, stay outside the slice until
-docs/design/ENUMS.md E3-ii (`enumSigReject`). -/
+docs/design/ENUMS.md E3-ii (`enumSigReject`). Nor a type that holds one
+through pointers and arrays (`CType.enumHeld`: `enum E *`): the
+semantics compares the function types of a call within one unit without
+the enum table (`C.funCompat`, where an enumerated type is compatible
+only with itself), while C17 6.7.2.2p4 makes `enum E *` and `unsigned
+int *` compatible for an `E` whose compatible type is `unsigned int`;
+until E3-ii, no signature of the slice holds an enumerated type. -/
 def sigPart? (q : QualType) (t? : Option Ty) : Option Ty :=
-  match q.ty, t? with
-  | .enum _, _ => none
-  | _, some t => some t
-  | _, none => (QualType.flt? q).map .flt
+  if CType.enumHeld q.ty then none
+  else match t? with
+  | some t => some t
+  | none => (QualType.flt? q).map .flt
 
 /-- The result of a function type of the slice (`Ty.fn`), of slice type
 `t?` (`sigPart? r (QualType.slice? r)`): `void`, unqualified, or a slice type (a
@@ -1303,9 +1320,9 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
 passing and returning, after E2c's entry values), at the top level of the
 type: a pointer to an enumerated type is a pointer of the slice. -/
 def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
-  if q.ty matches .enum _ then
+  if CType.enumHeld q.ty then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type are a later item (docs/design/ENUMS.md, E3-ii)"
+      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers and arrays, are a later item (docs/design/ENUMS.md, E3-ii)"
   else ok
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -1314,7 +1331,7 @@ type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
 function's parameters and results may hold one (`checkFunType`), but
 without a prototype they stay refused. -/
 def checkSigTy (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  if q.ty matches .enum _ then enumSigReject es loc what q
+  if CType.enumHeld q.ty then enumSigReject es loc what q
   else if CType.fnPtrHeld q.ty then
     reject "slice.type" loc
       s!"{what} has type '{QualType.show es q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
@@ -1330,10 +1347,10 @@ and a call through such a type to the definition's parameters
 def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
   (if isVoidTy f.ret then ok else
     let what := s!"the result of '{name}'"
-    if f.ret.ty matches .enum _ then enumSigReject es loc what f.ret else checkTy es loc what f.ret floats) ++
+    if CType.enumHeld f.ret.ty then enumSigReject es loc what f.ret else checkTy es loc what f.ret floats) ++
   f.params.foldl (fun acc q => acc ++
     let what := s!"a parameter of '{name}'"
-    if q.ty matches .enum _ then enumSigReject es loc what q else checkTy es loc what q floats) ok
+    if CType.enumHeld q.ty then enumSigReject es loc what q else checkTy es loc what q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
 slice): for a variadic function type `fty`, the prototype extended by the
@@ -2957,7 +2974,7 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
       reject "slice.call" loc
         s!"a call of {callee} passes {sseCount (callType fty args).params} arguments counted as of class SSE (its float and double ones); the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ if a.ty.ty matches .enum _ then enumSigReject es loc s!"a variadic argument of '{name}'" a.ty
+      (fun acc a => acc ++ if CType.enumHeld a.ty.ty then enumSigReject es loc s!"a variadic argument of '{name}'" a.ty
         else if CType.fnPtrHeld a.ty.ty then checkTy es loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy es loc name a.ty floats) ok
   else ok
@@ -2969,7 +2986,7 @@ prototype (`checkSigTy`); nor are they of an enumerated type
 (`enumSigReject`, until docs/design/ENUMS.md E3-ii). -/
 def checkUnprotoArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.prototyped then ok else
-    args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty || a.ty.ty matches .enum _ then
+    args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty || CType.enumHeld a.ty.ty then
       checkSigTy es loc s!"an argument of '{name}', called without a prototype," a.ty else ok) ok
 
 /-- The callee of a call: the decayed designator of a named function,
