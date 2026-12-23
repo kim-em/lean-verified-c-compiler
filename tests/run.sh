@@ -9231,41 +9231,54 @@ PY
 then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
 else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
 # A row of several units elaborates when a unit is deep: ast_document%'s
-# term nests a `let` for each distinct type of the unit (Embed.freezeLit),
-# and a real program's unit has thousands (nauty.c more than 32768 deep),
-# beyond Lean's default maxRecDepth (512). A scratch unit of 3000 globals,
-# each an array of another length, so of another type: its module, as
-# units_module_text writes it, elaborates; the same module without its
-# maxRecDepth line does not (so the unit is deep enough to show the line
-# matters).
-deep=$(mktemp -d "${TMPDIR:-/var/tmp}/theorems-deep.XXXXXX")
-if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$cc" "$deep" <<'PY'
-import importlib.util, os, re, sys
+# term nests a `let` for each entry of the unit's frontend type table
+# (Embed.freezeLit), and a real program's unit has thousands of them
+# (a real one needed a depth over 32768), beyond Lean's default maxRecDepth
+# (512). A scratch row of two units, a shallow one and then a deep one
+# (3000 globals, each an array of another length, so 3000 distinct fixed
+# array types): its module, as units_module_text writes it, has the line
+# `set_option maxRecDepth 200000 in` before each unit's constant, and
+# elaborates; the same module without the line of the deep unit, the
+# second, does not (so the unit is deep enough to show the line matters).
+if lake_scratch; then
+  deep=$lake_dir
+  if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$cc" "$deep" <<'PY'
+import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
 ta = importlib.util.module_from_spec(spec)
 sys.dont_write_bytecode = True
 spec.loader.exec_module(ta)
 cc, d = sys.argv[2], sys.argv[3]
-with open(os.path.join(d, "deep.c"), "w", encoding="utf-8") as f:
-    f.write("".join(f"int g{k}[{k + 1}];\n" for k in range(3000)) + "int main(void) { return g2999[0]; }\n")
-r = ta.record_of(cc, ["-O1", "-std=gnu17", "-c", "-x", "c", "deep.c"], "deep.c", d, d)
+srcs = {"shallow": "int shallow(void) { return 1; }\n",
+        "deep": "".join(f"int g{k}[{k + 1}];\n" for k in range(3000)) + "int main(void) { return g2999[0]; }\n"}
+docs = []
+for name in ("shallow", "deep"):
+    u = os.path.join(d, name)
+    os.makedirs(u)
+    with open(os.path.join(u, name + ".c"), "w", encoding="utf-8") as f:
+        f.write(srcs[name])
+    docs.append(ta.record_of(cc, ["-O1", "-std=gnu17", "-c", "-x", "c", name + ".c"], name + ".c", u, u)["unit"]["document"])
 row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
-       "recipe": {"units": [("deep", "repo", "deep.c")], "incs": [], "defs": [], "record": "repo"}}
-text = ta.units_module_text(row, [r["unit"]["document"]], [], ["0" * 64])
-lines = text.count(f"set_option maxRecDepth {ta.UNIT_REC_DEPTH} in\n")
-for name, t in (("Deep.lean", text), ("Shallow.lean", text.replace(f"set_option maxRecDepth {ta.UNIT_REC_DEPTH} in\n", ""))):
+       "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
+                  "record": "repo"}}
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+line = "set_option maxRecDepth 200000 in\n"
+k = text.rindex(line)
+ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")
+for name, t in (("Deep.lean", text), ("Shallow.lean", text[:k] + text[k + len(line):])):
     with open(os.path.join(d, name), "w", encoding="utf-8") as f:
         f.write(t)
-sys.exit(0 if lines == 1 else 1)
+sys.exit(0 if ok else 1)
 PY
-then
-  (cd "$root" && TMPDIR="$deep" lake lean "$deep/Deep.lean") > "$out/theorems-deep.log" 2>&1; drc=$?
-  (cd "$root" && TMPDIR="$deep" lake lean "$deep/Shallow.lean") > "$out/theorems-shallow.log" 2>&1; shrc=$?
-  if [ "$drc" = 0 ] && [ "$shrc" != 0 ] && grep -q "maximum recursion depth" "$out/theorems-shallow.log"; then
-    pass "theorems: a row of several units with a deep unit (3000 types) elaborates, and needs its maxRecDepth line"
-  else fail "theorems: a row of several units with a deep unit (3000 types) elaborates, and needs its maxRecDepth line (exit $drc, without the line $shrc: $(tail -2 "$out/theorems-deep.log"))"; fi
-else fail "theorems: a deep scratch unit's module is written, with one maxRecDepth line"; fi
-rm -rf "$deep"
+  then
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Deep.lean") > "$out/theorems-deep.log" 2>&1; drc=$?
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Shallow.lean") > "$out/theorems-shallow.log" 2>&1; shrc=$?
+    if [ "$drc" = 0 ] && [ "$shrc" != 0 ] && grep -q "maximum recursion depth" "$out/theorems-shallow.log"; then
+      pass "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line"
+    else fail "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line (exit $drc: $(tail -2 "$out/theorems-deep.log"); without the line, exit $shrc: $(tail -2 "$out/theorems-shallow.log"))"; fi
+  else fail "theorems: a deep scratch row's module is written, with a maxRecDepth 200000 line before each unit"; fi
+  rm -rf -- "$deep"
+else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
 
 if area libc; then

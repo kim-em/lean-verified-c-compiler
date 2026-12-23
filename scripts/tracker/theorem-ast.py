@@ -845,9 +845,9 @@ def elaborate_units(row, lean_cc):
 
 # The recursion depth the elaboration of a unit's constant may reach
 # (`maxRecDepth`, default 512): `ast_document%`'s term has a `let` for each
-# distinct type of the unit (`Embed.freezeLit`), nested, and a unit of a
-# real program has thousands (nauty.c needs more than 32768). Fixed, so the
-# module is a function of the documents alone.
+# entry of the unit's frontend type table (`Embed.freezeLit`), nested, and a
+# unit of a real program has thousands (nauty.c needs more than 32768).
+# Fixed, so the module does not depend on the host's Lean defaults.
 UNIT_REC_DEPTH = 200000
 
 

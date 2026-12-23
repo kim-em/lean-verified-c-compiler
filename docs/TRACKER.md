@@ -1196,8 +1196,8 @@ no two alike; its include directories are its `repo_incs`, then its
 `incs` under its `root`; its defines are of the form above. Its `ast`
 module defines one constant per unit, `NAMESPACE.NAME`, in link order
 (each under `set_option maxRecDepth 200000`: `ast_document%`'s term nests
-a `let` for each distinct type of the unit, and a real program's unit
-has thousands, beyond Lean's default of 512), and its statements' units
+a `let` for each entry of the unit's frontend type table, and a real
+program's unit has thousands, beyond Lean's default of 512), and its statements' units
 are the list of them in that order
 (`Common.CSpecOf [NAMESPACE.U1, …, NAMESPACE.Un] W FACT`); a list out of
 order, a unit missing or extra, or a constant of another name, or not
