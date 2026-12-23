@@ -88,8 +88,8 @@ and then `C`'s, as the characters `Common.written` reads off the trace. -/
 def outOf {n : Nat} (σ : Perm n) (C : Graph n) : List Char :=
   (σ.bytes ++ C.bytes).map fun b => Char.ofNat b.toNat
 
-/-- The units, in link order. -/
-def units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, naurng, canonio]
+/-- The units, in link order (the general row's `NAMESPACE.General.units`). -/
+def General.units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, naurng, canonio]
 
 /-- **nauty's canonical labelling decides isomorphism** (C theorem, unproved).
 Some `canon` and `labOf` satisfy three things:
@@ -102,7 +102,7 @@ def CanonStatement : Prop :=
     (∀ (n : Nat) (G H : Graph n), canon n G = canon n H ↔ Iso G H) ∧
     (∀ (n : Nat) (G : Graph n), canon n G = G.relabel (labOf n G)) ∧
     ∀ (n : Nat), 1 ≤ n → n ≤ nMax → ∀ G : Graph n,
-      Common.CSpecOf units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G)))
+      Common.CSpecOf General.units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G)))
 
 /-- **The machine-code corollary** (unproved): `CanonStatement` with
 `Common.MachineSpecOf` beside `Common.CSpecOf`, under the same `canon` and `labOf`,
@@ -112,7 +112,7 @@ def CanonMachineStatement : Prop :=
     (∀ (n : Nat) (G H : Graph n), canon n G = canon n H ↔ Iso G H) ∧
     (∀ (n : Nat) (G : Graph n), canon n G = G.relabel (labOf n G)) ∧
     ∀ (n : Nat), 1 ≤ n → n ≤ nMax → ∀ G : Graph n,
-      Common.CSpecOf units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G))) ∧
-        Common.MachineSpecOf units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G)))
+      Common.CSpecOf General.units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G))) ∧
+        Common.MachineSpecOf General.units (worldOf G) (Common.Says (worldOf G) (· = outOf (labOf n G) (canon n G)))
 
 end TrackerTheorems.NautyCanonIO
