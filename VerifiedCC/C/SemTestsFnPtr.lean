@@ -103,9 +103,9 @@ open LeanCFrontend LeanCFrontend.Ast
 theorem callStep_blk {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (h : CallStep L E log e c k a stk m l s) :
-    ∃ fn args fty gen ty kids r' e' p vs fps b, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 .whole := by
-  cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
+    ∃ fn args fty gen ty kids r' e' p vs fps b s, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 s := by
+  cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
 
 /-- The operands of a call whose callee and arguments are evaluated: the
 callee's value `.ptr q`, then the arguments' values `rest`. -/
@@ -252,7 +252,7 @@ theorem anon_call_ub {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
     {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
     ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m l s := by
   rintro ⟨l, s, h⟩
-  obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hv, hn⟩ := callStep_blk h
+  obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, _, hp, hv, hn⟩ := callStep_blk h
   cases hp with
   | here => rw [callKids_ptr hv] at hn; simp [Mem.norm] at hn
   | kid hi hk =>
