@@ -189,9 +189,9 @@ theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
 of an object of a `Good` type of the slice, or of a pointer to volatile
 or to a function of the invariant at `true` (`ScalV`). -/
-theorem initStep_of {es : Array EnumInfo} (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
+theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc loc' : SrcPos} {ty : QualType}
     (hg : Good X.P.composites X.P.enums ty)
-    (hobj : ObjTy es ty ∨ ScalV es ty)
+    (hobj : ObjTy X.P.enums ty ∨ ScalV X.P.enums ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep X.P.enums loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.enums X.P.functions loc' ty st true).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
@@ -215,8 +215,8 @@ theorem initStep_of {es : Array EnumInfo} (hS : Setting Γ X) (hT : X.T = Target
       simp only at hm1
       have hcond := ite_ok hm1
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.true_and] at hcond
-      have hcond : (((Slice.QualType.sliceV? es sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
-          ValTyV es true sty) ∧ Typed.fits X ty off sty = true := by
+      have hcond : (((Slice.QualType.sliceV? X.P.enums sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
+          ValTyV X.P.enums true sty) ∧ Typed.fits X ty off sty = true := by
         rcases hcond with ⟨h, hf⟩ | ⟨h1, h2⟩
         · refine ⟨?_, fits_of hT hf⟩
           rcases h with h | h
@@ -258,7 +258,7 @@ theorem initStep_of {es : Array EnumInfo} (hS : Setting Γ X) (hT : X.T = Target
           have hpv := hcond.1.2
           rw [nonAtomic_valV hpv] at hte
           have hsm := hvv.same hpv hte
-          have hsv : Typed.sameVal es v.ty sty true = true := by
+          have hsv : Typed.sameVal X.P.enums v.ty sty true = true := by
             simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self]
           simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
           exact ⟨⟨⟨hcond.1.1, hve⟩, hsv⟩, hcond.2⟩
