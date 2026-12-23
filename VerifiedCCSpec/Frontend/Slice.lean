@@ -4763,8 +4763,12 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
 
 /-- An argument type a call without a prototype through a pointer to a
 function passes (fn-ptr F3e, `unprotoIndirectOk`): a pointer to an
-object type or to `void`, not to a function. -/
+object type or to `void`, not to a function, nor to a type holding an
+enumerated one (`CType.enumHeld`: the call is typed at its arguments'
+types, which a signature of the slice may not hold until
+docs/design/ENUMS.md E3-ii, `sigPart?`). -/
 def unprotoPtrArg (q : QualType) : Bool :=
+  !CType.enumHeld q.ty &&
   match q.ty with
   | .pointer (.mk (.function _) _ _) => false
   | .pointer _ => true
