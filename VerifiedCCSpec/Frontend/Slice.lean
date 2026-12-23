@@ -1141,15 +1141,13 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
 
 /-! ### Volatile objects (volatile part (c), c-2c's first flip)
 
-The objects with a volatile part the slice admits, and the one pointer
-value to one it admits: a volatile array's decay, for indexing or as a
-whole statement-level expression (an expression statement, a `for`'s
-third expression, a statement's controlling expression; not the operand
-of a cast to `void` or of a comma, which a parent refuses). Every other
-pointer to an object with a volatile part stays refused (#1190
-(a), a completeness limit): as an object, a parameter or a result
-(`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
-an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
+The objects with a volatile part the slice admits, and the pointers to
+them: a volatile array's decay, and the pointers to volatile
+(`volPtrTy`, #1190 (a)) as objects, parameters, results, addresses (`&`)
+and operands. A pointer to any other object with a volatile part stays
+refused (a completeness limit): as an object, a parameter or a result
+(`checkObjTy`, `checkTy`), as an address and as an operand
+(`ExprNode.volForbidden?`). -/
 
 /-- A type with `volatile` dropped from its qualifiers and its array
 elements' (to any depth), for `checkAlign`: a volatile object of the
@@ -1884,12 +1882,13 @@ def volFreeOperand (e : Expr) : Bool :=
 limits): a compound assignment, `++` or `--` of a volatile lvalue
 (`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
 with a volatile part, and any other use of an operand with a volatile
-part or of a pointer to one (#1190 (a): pointers to volatile objects
-stay refused). Only these are admitted: a designator with a volatile
-part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
-left operand of `assign`), and a pointer to a volatile object (a
-volatile array's decay, `volDecay`) indexed: the operand of `*` and the
-pointer operand of pointer arithmetic. A decay with no parent (an
+part or of a pointer to one other than a pointer to volatile
+(`volPtrTy`, #1190 (a)). Only these are admitted: a designator with a
+volatile part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or
+assigned to (the left operand of `assign`), the address of a volatile
+object (`volObjTy`), a pointer to volatile as any operand, and a pointer
+to a volatile object (a volatile array's decay, `volDecay`) indexed: the
+operand of `*` and the pointer operand of pointer arithmetic. A decay with no parent (an
 expression statement, a `for`'s third expression, a statement's
 controlling expression) meets no operand check; one under a cast to
 `void` or a comma is refused as their operand. -/

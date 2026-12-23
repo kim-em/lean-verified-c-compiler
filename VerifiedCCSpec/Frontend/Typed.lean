@@ -573,9 +573,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
-  -- Not of or to a pointer to an object with a volatile part (#1190 (a),
-  -- c-2c: a volatile array's decay is only indexed, or a whole
-  -- statement-level expression; `Slice.volPointee`).
+  -- Not of or to a pointer to an object with a volatile part other than
+  -- a pointer to volatile (`Slice.volPtrTy`, #1190 (a); c-2c:
+  -- `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
       (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e vo && qIsFnPtr ty vo) &&
       (!Slice.volPointee e.ty || Slice.volPtrTy e.ty) && (!Slice.volPointee ty || Slice.volPtrTy ty)
@@ -640,7 +640,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
   -- forgets pointee qualifiers): the slice check and the frontend's
   -- typing (`WellTyped`) do. With `vla`, the object arm alone.
-  -- Not of an object with a volatile part (#1190 (a), c-2c).
+  -- Not of an object with a volatile part other than a volatile object
+  -- (`Slice.volObjTy`, #1190 (a); c-2c).
   | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
       (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == (match vo with | false => Slice.CType.slice? (.pointer e.ty) | true => Slice.CType.sliceV? (.pointer e.ty))) &&
       (!C.hasVolatile e.ty || Slice.volObjTy e.ty)
