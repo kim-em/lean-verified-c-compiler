@@ -157,7 +157,13 @@ file.
 
 The check's host premises (the checker does not test them): Linux, the
 scratch directory and the checkouts on a local filesystem, a writable
-scratch directory, and no `LD_PRELOAD` or similar loader injection.
+scratch directory, and no `LD_PRELOAD` or similar loader injection. More
+generally, what the host's administrator controls is a premise: files under
+`/etc`, the system's git configuration, templates and attributes, the
+environment beyond `ENV_KEEP`, the kernel, the filesystem and `LD_*`
+settings. The check runs on our own machine, against repositories we would
+build anyway; it guards against what the checked repository, its proofs and
+its dependencies can do.
 
 ## The page
 
