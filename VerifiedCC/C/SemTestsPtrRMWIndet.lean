@@ -584,8 +584,8 @@ it through an lvalue of type `unsigned char * volatile` (`vucPtrTy`), as
 theorem reveal_pick (x : BitVec 8) : (pickM x).bumpAmb.Reveal 0 (pickM x).bumpAmb 16 :=
   .known (blk := Mem.setBytes blkQ 0 (qFill x)) (by simp [Mem.bumpAmb, Mem.update]) rfl rfl
 
-theorem volAbi_a {m : Mem} (hA : m.blocks 1 = some blkA) (k : Nat) :
-    VolAbi T m vucPtrTy.ty (.ptr (.blk 1 k .whole)) m (.mk 64 (BitVec.ofNat 64 (4096 + k))) :=
+theorem volAbi_a {es : Array LeanCFrontend.Ast.EnumInfo} {m : Mem} (hA : m.blocks 1 = some blkA) (k : Nat) :
+    VolAbi T es m vucPtrTy.ty (.ptr (.blk 1 k .whole)) m (.mk 64 (BitVec.ofNat 64 (4096 + k))) :=
   .ptr (by simp [Mem.LivePtr, Mem.norm, Mem.isAlive, hA, blkA]) (.blk (.known hA rfl rfl))
     (by simp [Mem.ptrAddr, Mem.norm, hA, blkA])
 

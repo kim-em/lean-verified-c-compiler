@@ -198,7 +198,7 @@ theorem hv_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') :
   induction h <;> hv_sat <;> hv_close
 theorem hv_toAbi {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_volAbi {T} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : m'.handoffViews = m.handoffViews := by
+theorem hv_volAbi {T es} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 theorem hv_toAbiList {T cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close

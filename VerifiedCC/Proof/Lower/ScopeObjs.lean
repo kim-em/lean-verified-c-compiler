@@ -366,11 +366,12 @@ theorem funBack_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs 
   | enum _ _ _ ih => exact ih
   | _ => exact .refl _
 
-theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by
-  cases h with
+theorem funBack_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : FunBack m m' := by
+  induction h with
   | int => exact .refl _
   | ptr _ h _ => exact funBack_revealPtr h
   | f32 | f64 => exact .refl _
+  | enum _ _ ih => exact ih
 
 theorem funBack_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') :
     FunBack m m' := by

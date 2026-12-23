@@ -1131,7 +1131,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, intTyAt_ty hct⟩⟩)) rfl
+          .inl ⟨hk', (intTyAt_ty (q := x.ty) hix).imp fun _ h => by rw [h]; rfl, intTyAt_ty hct⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
   | fl, vo, _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1151,7 +1151,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice, hc.target]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, intTyAt_ty hct⟩⟩)) rfl
+          .inl ⟨hk', (intTyAt_ty (q := x.ty) hix).imp fun _ h => by rw [h]; rfl, intTyAt_ty hct⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁

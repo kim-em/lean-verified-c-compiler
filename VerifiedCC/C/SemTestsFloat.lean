@@ -577,7 +577,7 @@ theorem decode_nan (m m' : Mem) (v : Val)
 /-- A volatile access of a `double` is an event with its bit pattern
 (docs/C-SEMANTICS.md, *Volatile accesses*): a NaN's included, and no
 other value. -/
-theorem vol_double_bits (m m' : Mem) (av : AbiVal) (h : VolAbi T m (.float .double) (.f64 negQnan64) m' av) :
+theorem vol_double_bits {es : Array LeanCFrontend.Ast.EnumInfo} (m m' : Mem) (av : AbiVal) (h : VolAbi T es m (.float .double) (.f64 negQnan64) m' av) :
     av = .mk 64 negQnan64 := by
   cases h; rfl
 

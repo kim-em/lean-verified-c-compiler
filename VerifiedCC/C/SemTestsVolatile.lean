@@ -89,7 +89,7 @@ def vstore (v : Val) (fp : Footprint) : RExpr :=
   .op (.assign (lv vintTy) (rv intTy)) intTy [.loc (.blk 0 4 .whole) [], .val v fp]
 
 /-- An `int` as an ABI value is its 32 bits. -/
-theorem volAbi_int {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T m (.int .int) (.int x) m' av) :
+theorem volAbi_int {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T es m (.int .int) (.int x) m' av) :
     av = .mk 32 (BitVec.ofInt 32 x) := by
   generalize hc : CType.int IntKind.int = t at h
   cases h with
@@ -98,6 +98,7 @@ theorem volAbi_int {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T m (.int .i
     have : n = 4 := by simp [scalarSize, T, Target.x86_64_linux] at hn; omega
     subst this
     rfl
+  | enum => cases hc
 
 /-! ### Reads -/
 
@@ -320,12 +321,13 @@ theorem private_revealFrags {m m' : Mem} {bs : List AByte} (h : Private m) (hr :
   | other _ _ ih => exact ih h
 
 /-- **A volatile access's event value exposes nothing** (`VolAbi`). -/
-theorem private_volAbi {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : Private m) (hv : VolAbi T m t v m' av) :
+theorem private_volAbi {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : Private m) (hv : VolAbi T es m t v m' av) :
     Private m' := by
-  cases hv with
+  induction hv with
   | int => exact h
   | ptr _ hr => exact private_revealPtr h hr
   | f32 | f64 => exact h
+  | enum _ _ ih => exact ih
 
 /-- A pointer-typed load exposes nothing. -/
 theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Private m)

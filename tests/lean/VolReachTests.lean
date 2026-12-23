@@ -273,7 +273,7 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
     .mk (.blk hb₀ hal₀ (by simp [C.Block.isObject, hkd₀]) (by simp [C.Chunk.size, hsz₀]) hal) hb₀ hwr rfl
   have hb₀' : m₁.blocks 0 = some (C.Mem.setBytes blk₀ 0 bs) := by simp [m₁, C.Mem.update]
   have hrev : m₁.Reveal 0 m₁ a₀ := .known hb₀' hal₀ ha₀
-  have hva : C.VolAbi S.target m₁ (.int .int) (.int 3) m₁ (.mk (8 * 4) (BitVec.ofInt (8 * 4) 3)) :=
+  have hva : ∀ {es}, C.VolAbi S.target es m₁ (.int .int) (.int 3) m₁ (.mk (8 * 4) (BitVec.ofInt (8 * 4) 3)) :=
     .int (by decide +kernel)
   have hnc : ¬ C.WriteClash ([] ++ []) ⟨true, 0, 0, (C.Chunk.int 4 true).size, false, false,
       C.MemberRepr m₀ 0 0 TotalVolTests.gv, C.touchKind (.int 4 true) TotalVolTests.gv⟩ := by

@@ -137,9 +137,10 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
 positive size. -/
 theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ObjPos m) : ObjPos m' := by
-  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
-    cases ha with
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
+    induction ha with
     | ptr _ hr _ => exact objPos_revealPtr hr hp
+    | enum _ _ ih => exact ih
     | _ => exact hp
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))

@@ -251,9 +251,9 @@ def Chunk.isByte (c : Chunk) : Bool := c.size == 1
 
 /-- A chunk of more than one byte every bit pattern of which is a value
 of its type on the target: an integer type other than a character type
-(`.int n s` with `n > 1`, `__int128` among them; an enumerated type has
-no chunk yet, `chunkOf`, and an access through its compatible integer
-type uses that type's), with no padding bits and
+(`.int n s` with `n > 1`, `__int128` among them, and a complete
+enumerated type wider than a byte, which has its compatible integer
+type's chunk, `chunkOf`), with no padding bits and
 no trap representation (C17 6.2.6.2p1, p2: two's complement, the sign
 bit and value bits only), and `float`, `double` and their complex types
 (binary32 and binary64: every pattern a value, a NaN included,

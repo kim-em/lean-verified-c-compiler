@@ -274,9 +274,9 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
 as an explicit `0.0` (`VolAbi` of the non-atomic type: the bit pattern,
 not an SSE value; `Step.initStoreVol`). -/
-theorem atomic_dbl_zero_event (m : Mem) :
+theorem atomic_dbl_zero_event {es : Array LeanCFrontend.Ast.EnumInfo} (m : Mem) :
     (scalarSize T #[] (.atomic (.float .double) 8 8)).map (8 * ·) = some 64 ∧
-      VolAbi T m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
+      VolAbi T es m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
   ⟨rfl, .f64 rfl⟩
 
 /-- Atomic types are compatible when their bases are (C17 6.2.7p1) and

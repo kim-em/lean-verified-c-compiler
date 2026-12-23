@@ -50,7 +50,7 @@ def PtrCompoundTail (r : Bool) (kd : TouchKind) (sz : Nat) (sub : Bool) (p : Ptr
 /-- The rest of `Red.incDec` after the load of `x` into `m₁`. -/
 def IncDecTail (X : Ctx) (inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) (p : Ptr) (fp : Footprint)
     (c : Chunk) (al b off : Nat) (m m₁ : Mem) (x : Val) : Prop :=
-  ∃ kl kc s w xi r m₂, l.ty.ty = .int kl ∧ ct.ty = .int kc ∧ arithIntOf k = some (s, w) ∧ x = .int xi ∧
+  ∃ kl kc s w xi r m₂, intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl ∧ ct.ty = .int kc ∧ arithIntOf k = some (s, w) ∧ x = .int xi ∧
     intArith (if inc then .add else .sub) s w (convInt X.L.target kc xi) 1 = some r ∧
     m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ ∧ ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, C.touchKind c l⟩
 
@@ -86,7 +86,7 @@ whose live objects have positive sizes. Proved from `RedUB.placed`
 (`combinedLoadUB`). -/
 structure CombinedLoadUB (X : Ctx) : Prop where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) →
     (∃ kc, ct.ty = .int kc) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, C.touchKind c l⟩ f₂ →
     m.LoadV c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
@@ -95,7 +95,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     m.LoadV .ptr al p b off m₁ x → ¬ PtrCompoundTail (MemberRepr m b off l) (touchKind .ptr l) sz sub p n f₁ f₂ al b off m₁ x →
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
-    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl) →
     (∃ kc, ct.ty = .int kc) → m.LoadV c al p b off m₁ x →
     ¬ IncDecTail X inc l k ct p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
