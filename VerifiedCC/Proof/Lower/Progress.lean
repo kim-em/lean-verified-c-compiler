@@ -344,11 +344,6 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl (.inl rfl)))
   | refused => exact .inr (.inr (.inl (.inr rfl)))
-  | entry _ _ _ _ _ hb hS hex =>
-    obtain ⟨ρ', m'', hi⟩ := hex
-    rcases hS with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · rw [hb]; exact .inr (.inr (.inr ⟨_, _, .seq⟩))
-    · exact .inr (.inr (.inr ⟨_, _, .instr hi⟩))
 
 /-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (hR : RetsOKAt fl ps)

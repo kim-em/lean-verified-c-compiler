@@ -238,7 +238,7 @@ theorem IntRes.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | vol | atomicVol | initZeroVol | initVol => exact intCallee_recordEv _ hs
   | volRMW => exact intCallee_recordEvs _ hs
   | extRet => simp only [IntRes, WaitInt] at hs ⊢; exact intCallee_congr (by rfl) hs
-  | callIn _ _ _ _ _ _ _ hb | callInVol _ _ _ _ _ _ _ hb =>
+  | callIn _ _ _ _ _ _ hb | callInVol _ _ _ _ _ _ hb =>
     exact intCallee_recordEv _ (intCallee_congr (C.bindParams_resDest hb) (intCallee_of_wait hs))
   | envStep => exact hs
   | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen => exact intCallee_congr (C.enter_resDest hen) hs

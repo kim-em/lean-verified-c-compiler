@@ -771,7 +771,6 @@ theorem func_name {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b :
     split at h
     · cases h
     obtain ⟨_, -, h⟩ := bind_ok h
-    obtain ⟨_, -, h⟩ := bind_ok h
     cases h; rfl
 
 /-- The functions of a lowered unit. -/

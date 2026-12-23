@@ -1213,69 +1213,42 @@ theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body 
   have := ht.funcs f hf; rw [hb] at this; exact this
 
 /-- **The body of a lowered `Typed` function**, for `every_blocks`: its
-slots are the function's objects' and, by `funcMem`, the result slot,
-which the entry's load reads. -/
+slots are the function's objects'. -/
 theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BodyI fn.slots.length) (BodyC fn.slots.length) (BodyR fn.slots.length fn.sig.ret) := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IOkAt true fn.slots.length) (COk fn.slots.length) (ROk fn.slots.length) := by
-    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
-    · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
-      rw [slots_length hfn hm]
-      exact lowS_ok (vo := true) (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-        hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
-    · obtain ⟨rs, hrs, hlen, -, hid, -⟩ := SF.funcMem_resSlot hfn hm
-      obtain ⟨rs', bd, hrs', hbody, n, hl⟩ := funcMem_body hfn hm
-      rw [hrs] at hrs'; cases hrs'
-      rw [hlen, hbody]
-      refine ⟨?_, lowS_ok (vo := true) (N := (funcVars b).length + 1)
-        (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-        hl (fun x s hs => Nat.lt_succ_of_lt (slotOf_lt hs)) htf.1.1.1.2⟩
-      simp [IOkAt, scaleOkB, instrSlots, exprSlots, Cfg.isVol, hid]
+    obtain ⟨n₀, n, hl⟩ : ∃ n₀ n, LowSAt true (funcCtx Target.x86_64_linux p b) b.body n₀ fn.body n := by
+      cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+      · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
+        exact ⟨0, n, hl⟩
+      · obtain ⟨n, hl⟩ := funcMem_body hfn hm
+        exact ⟨1, n, hl⟩
+    rw [slots_length hfn]
+    exact lowS_ok (vo := true) (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+      hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
-/-- The result slot of a lowering by `funcMem` at x86-64: a pointer's
-size and alignment (`Lower.resSlot`). -/
-theorem resSlot_x64 {f : FunctionDecl} {n : Nat} {rs : SlotDecl} (h : Lower.resSlot Target.x86_64_linux f n = .ok rs) :
-    rs.size = 8 ∧ rs.align = 8 := by
-  cases h; exact ⟨rfl, rfl⟩
-
 /-- A slot number below the number of slots is declared. -/
 theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {s : SlotId} (hs : s < fn.slots.length) :
     s ∈ fn.slots.map (·.id) := by
-  by_cases hlt : s < (funcVars b).length
-  · obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
-    exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
-  · cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
-    · rw [slots_length hfn hm] at hs; exact absurd hs hlt
-    · obtain ⟨rs, -, hlen, hrs, hid, -⟩ := SF.funcMem_resSlot hfn hm
-      have : s = (funcVars b).length :=
-        Nat.le_antisymm (Nat.lt_succ_iff.1 (by rw [hlen] at hs; exact hs)) (Nat.not_lt.1 hlt)
-      subst this
-      exact List.mem_map.2 ⟨rs, List.mem_of_getElem? hrs, hid⟩
+  rw [slots_length hfn] at hs
+  obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hs)
+  exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
 
-/-- A slot declaration of a lowered function is that of one of its
-objects, or `funcMem`'s result slot, of a pointer's size and alignment. -/
+/-- A slot declaration of a lowered function is that of one of its objects. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    (∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
-      d.align = C.localAlign Target.x86_64_linux p.composites v) ∨ (d.size = 8 ∧ d.align = 8) := by
+    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
+      d.align = C.localAlign Target.x86_64_linux p.composites v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
-  by_cases hlt : i < (funcVars b).length
-  · obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
-    rw [hi] at hd'; cases hd'
-    exact .inl ⟨_, List.getElem_mem hlt, hsz, hal⟩
-  · have hil := (List.getElem?_eq_some_iff.1 hi).1
-    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
-    · rw [slots_length hfn hm] at hil; exact absurd hil hlt
-    · obtain ⟨rs, hrs, hlen, hrs', -, -⟩ := SF.funcMem_resSlot hfn hm
-      have : i = (funcVars b).length := by omega
-      subst this
-      rw [hi] at hrs'; cases hrs'
-      exact .inr (resSlot_x64 hrs)
+  obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
+  obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
+  rw [hi] at hd'; cases hd'
+  exact ⟨v, List.mem_of_getElem? hv, hsz, hal⟩
 
 theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   cases t with
@@ -1333,11 +1306,7 @@ large as their types. -/
 theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
-  rcases SF.func_params_cases hfn hq with ⟨hm, rfl⟩ | ⟨i, prm, hprm, hi, hst⟩
-  · -- The result slot's pointer.
-    obtain ⟨rs, hrs, -, hrs', hid, -⟩ := SF.funcMem_resSlot hfn hm
-    simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-    exact ⟨rs, List.mem_of_getElem? hrs', hid, by rw [(resSlot_x64 hrs).1]; decide⟩
+  obtain ⟨i, prm, hprm, hi, hst⟩ := SF.func_params_cases hfn hq
   obtain ⟨q₁, t⟩ := q
   dsimp only at hi hst; subst hi
   obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
@@ -1498,11 +1467,10 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
-    · rcases slot_of_mem hlow hd with ⟨v, hv, hsz, hal⟩ | ⟨hsz, hal⟩
-      · obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
-        have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
-        exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
-      · rw [hsz, hal]; decide
+    · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
+      obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
+      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+      exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => exact this.2

@@ -292,13 +292,12 @@ theorem resDests_step (hV : ObjsNoVol ps)
   | atomicVol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
   | initZeroVol | initVol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'
     have hw : C.MInv _ := minv_of_sinv hinv.sinv rfl
-    obtain ⟨-, g₂, -, hw₂⟩ := bindRes_grow hr (inArgs_pres hv ((envOps_pres hops) hw).1).1
-    obtain ⟨-, h₄, -⟩ := bindParams_grow hb (hV.params hdef) hw₂
-    exact ⟨(resDestOK_startIn hv (g₂.trans h₄)).bindParams hb, resDests_recordEv hs _⟩
+    obtain ⟨-, h₄, -⟩ := bindParams_grow hb (hV.params hdef) (inArgs_pres hv ((envOps_pres hops) hw).1).1
+    exact ⟨(resDestOK_startIn hv h₄).bindParams hb, resDests_recordEv hs _⟩
   | @envStep f₀ args hist rt e c k a stk m ops m₁ =>
     intro f hf
     simp only [List.mem_cons] at hf
