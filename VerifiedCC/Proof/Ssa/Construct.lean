@@ -830,7 +830,7 @@ parameters and no edge to its entry. -/
 theorem cert_consistent (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
     (hent : ∀ l b, (l, b) ∈ f.blocks → ∀ e ∈ b.term.edges, e.target ≠ f.entry) : Consistent f (cert f) := by
   have hc := cert_ok hpn hent
-  refine ⟨fun x hx => hc.modN ▸ lt_modulus hx, fun l b hb => (hc.params l b hb).1, ?_, hc.edge⟩
+  refine ⟨fun x hx => hc.modN ▸ lt_modulus hx, fun l b hb => (hc.params l b hb).1, ?_, hc.edge, hc.eenv⟩
   intro l x hx
   rw [hc.modN]
   cases hb : f.block l with

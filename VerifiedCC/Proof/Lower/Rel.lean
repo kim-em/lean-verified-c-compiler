@@ -307,7 +307,7 @@ theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
   have hm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
   obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body hA.fn hm
-  exact ⟨_, _, bd, hb, lowS_noSetRes hS⟩
+  exact ⟨_, _, bd, hb, lowS_noSetRes hS, func_resParam hA.fn⟩
 
 /-- In a related activation with a result object, whose `resTemp` holds
 the result object's address (`ActRAt.resVal`), so is past the entry

@@ -308,7 +308,7 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
+      ActRAt fl ps us P a' { Lc.Act.start u fn vs with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
   have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
@@ -478,7 +478,7 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (.ptr p :: vs) σ' m' bs) :
     ∃ m₂ b bs' a', bs = b :: bs' ∧ C.BindRes (srcL ps) (C.Act.startIn u d body (some p)) m (some p) m₂ [b] ∧
       C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m₂ body.params.toList vs a' m' bs' ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ', temps := Cfg.Temps.init.set ⟨.ptr, Lower.resTemp⟩ (.ptr p) } ∧
+      ActRAt fl ps us P a' { Lc.Act.start u fn (.ptr p :: vs) with slots := σ', temps := (Lc.Act.start u fn (.ptr p :: vs)).temps.set ⟨.ptr, Lower.resTemp⟩ (.ptr p) } ∧
       a'.body = body ∧ a'.resDest = some p ∧
       ∃ rs blk, Lower.resSlot Target.x86_64_linux P.enums d (funcVars body).length = .ok rs ∧ σ' rs.id = some b ∧
         m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ 8 ≤ blk.size ∧ blk.align = 8 ∧

@@ -127,12 +127,12 @@ def evF : C.Event := .callIn 64 [] [] 0 0
 
 theorem track_entry {f : Func} (hname : f.name.name = "f") (hsig : f.abiParams = []) (hps : f.params = [])
     (hva : f.va = none) {eb : Block} (heb : f.block f.entry = some eb) :
-    Track [unitOf f] {} memF (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) [] memF, [evF]) [(f.entry, 0)] := by
+    Track [unitOf f] {} memF (.run eb.body eb.term (Act.start 0 f (fun _ => none) [] []) [] memF, [evF]) [(f.entry, 0)] := by
   have hs : Step instrSem [unitOf f] {} [] (.wait [] memF) (some evF)
-      (.run eb.body eb.term (Act.start 0 f (fun _ => none) []) (recordEv [] evF) memF) :=
+      (.run eb.body eb.term (Act.start 0 f (fun _ => none) [] []) (recordEv [] evF) memF) :=
     Step.callIn (m₂ := memF) (vs := []) (σ := fun _ => none) (m₃ := memF) (bs := []) trivial
       ⟨0, fBlk, "f", rfl, rfl, rfl, rfl, rfl, by simp [funcIn, unitOf, hname], hva⟩ .nil (by rw [hsig]; exact .nil)
-      (by rw [hps]; exact .nil) heb (fun ⟨_, _, _, _, _, _, _, hlt, _⟩ => absurd hlt (Nat.lt_irrefl 0))
+      (by rw [hps, Cfg.Func.slotArgs_nil]; exact .nil) heb (fun ⟨_, _, _, _, _, _, _, hlt, _⟩ => absurd hlt (Nat.lt_irrefl 0))
   exact Track.step Track.start ⟨hs, rfl⟩
 
 #guard Ssa.checkUnit (unitOf vf) && Ssa.checkUnit (unitOf vg)
@@ -156,7 +156,7 @@ theorem vg_reach (hssa : SsaInt (unitOf vg)) :
     ∃ a : Act, Track [unitOf vg] {} memF (.run [] (.ret (some ⟨.cint, tx⟩)) a [] memF, [evF]) [(1, 0)] ∧
       Reachable vg 1 ∧ a.temps ⟨.cint, x⟩ = .int 2 := by
   have t₀ := track_entry (f := vg) (eb := blk [] [.op (.set x (c 2))] (go 1)) rfl rfl rfl rfl rfl
-  let a₀ := Act.start 0 vg (fun _ => none) []
+  let a₀ := Act.start 0 vg (fun _ => none) [] []
   let a₁ : Act := { a₀ with temps := a₀.temps.set ⟨.cint, x⟩ (.int 2) }
   let blk₁ : Block := blk [] [] (.ret (some ⟨.cint, tx⟩))
   have s₁ : (lts [unitOf vg] {}).step (.run [.op (.set x (c 2))] (go 1) a₀ [] memF, [evF]) none
