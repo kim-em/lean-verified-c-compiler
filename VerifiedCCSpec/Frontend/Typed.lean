@@ -797,16 +797,20 @@ def callee (X : Ctx) : Expr → Bool
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type (with
-`floats`, also of its floating type). -/
+`floats`, also of its floating type), and none of an enumerated type
+(the frontend converts an argument to its parameter's type, so an
+enumerated one is an enumerated parameter's, or a trailing or
+unprototyped one: docs/design/ENUMS.md E3-ii and E5, as
+`Slice.enumSigReject` and `Slice.checkConv`). -/
 def argList (X : Ctx) : List Expr → List QualType → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → Bool
   | [], [], _, _, _ => true
-  | e :: es, q :: qs, false, false, vo => expr X e false false vo && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q) && ((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome && argList X es qs false false vo
-  | e :: es, q :: qs, true, false, vo => expr X e true false vo && sameVal X.P.enums e.ty q vo &&
+  | e :: es, q :: qs, false, false, vo => !(e.ty.ty matches .enum _) && expr X e false false vo && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q) && ((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome && argList X es qs false false vo
+  | e :: es, q :: qs, true, false, vo => !(e.ty.ty matches .enum _) && expr X e true false vo && sameVal X.P.enums e.ty q vo &&
       (((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome || (QualType.flt? q).isSome) && argList X es qs true false vo
   -- With `vla`, at the variably modified views (`sameValV`): the two views
   -- of a parameter (`[*]` and `[n]`) agree, the bound erased (C17
   -- 6.7.6.2p6, 6.7.6.3p15).
-  | e :: es, q :: qs, fl, true, vo => expr X e fl true vo && sameValV X.P.enums e.ty q &&
+  | e :: es, q :: qs, fl, true, vo => !(e.ty.ty matches .enum _) && expr X e fl true vo && sameValV X.P.enums e.ty q &&
       ((Slice.QualType.vmSlice? X.P.enums q).isSome || fl && (QualType.flt? q).isSome) && argList X es qs fl true vo
   | _, _, _, _, _ => false
 end
