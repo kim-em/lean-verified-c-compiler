@@ -22,18 +22,9 @@ objects the units allocate have no volatile bit (`C.TyNoVol`, of
 `C.VolatileAt`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
-* `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
-  for units that lower and link (`Linked.WF`), from a valid `InitMem`,
-  given that an incomplete entry of a unit's composite table has no
-  members (`hinc`). An object no unit defines takes the declared type of
-  one declaration of it, used or not (`InitBlock.objEnv`), and the
-  intake checks only the used ones; an unused one is compatible with a
-  used one (`Linked.WF.sameObjType`), but `C.CompMatch` compares the
-  members of complete entries only, so an incomplete entry's members are
-  unconstrained by the link. `novol_init_of` takes the property that an
-  incomplete entry has no members as its premise `hinc`, and its caller
-  `correctAt` derives it from the intake (`Slice.checkIncomplete`,
-  `check_incompleteAt`).
+* `global_good`: a kept global has a `Good` type or, since c-2c admits
+  volatile objects of static storage duration, a volatile part
+  (`Admit.globals`; the startup memory's blocks are `DesigMem.volDeclOK_init`'s).
 
 The route: a type `t` with `hasVolatile t = false` (its own and its
 array elements' qualifiers) whose structures and unions are in a set
@@ -114,7 +105,7 @@ theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyN
 /-! ### The intake -/
 
 open Frontend Frontend.Slice
-open SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' check_functionAt
+open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' check_functionAt
   checkFunction_paramsAt)
 
 /-- An object type `checkObjTy` admits, at either flag, whose structures
@@ -303,14 +294,14 @@ theorem noVolTy_compat {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
+theorem unit_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P vo = .ok U := by
   rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -321,7 +312,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (checkComps p (fun s => (defsOf fl p).refs.toList.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 /-- `WellTyped.global_checked` at the flag `fl`: an object the unit
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
@@ -371,16 +362,23 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     rw [ite_eq_left_of_eq_true _ _ (eq_true hc')] at this
     exact this
 
-/-- **A kept global of a unit in the slice has a `Good` type**
-(`global_checkedAt`, `good_of_checks`). -/
+/-- **A kept global of a unit in the slice has a `Good` type, or a
+volatile part** (`global_checkedAt`, `good_of_checks`; the volatile
+objects of the slice, `checkObjTyV`, since c-2c). -/
 theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) : Good p.composites g.type := by
+    (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
+    Good p.composites g.type ∨ hasVolatile g.type = true := by
   obtain ⟨h1, h2⟩ := global_checkedAt h hg hc
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   unfold compGlobal at h2
   rw [rej_append, isEmpty_append] at h2
-  exact good_of_checks h1.1.1.1.1.1.1.1 h2.1
+  have h1 := h1.1.1.1.1.1.1.1
+  unfold checkObjTyV at h1
+  cases hv : hasVolatile g.type
+  · simp only [hv, Bool.false_eq_true, ↓reduceIte] at h1
+    exact .inl (good_of_checks h1 h2.1)
+  · exact .inr rfl
 
 /-- **The parameters and locals of a definition of a unit in the slice
 have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/
@@ -413,7 +411,10 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     · exact hls v h
   unfold checkLocal at hloc
   simp only [rej_append, isEmpty_append] at hloc
-  exact good_of_checks hloc.1.2 (hvo v hv)
+  have h1 := hloc.1.2
+  split at h1
+  · simp [reject_append_ne] at h1
+  · exact good_of_checks h1 (hvo v hv)
 
 /-! ### Declarations of a symbol -/
 
@@ -491,8 +492,8 @@ open VolFree in
 /-- **The objects of the definitions of units that lower have no
 volatile bit**: their types are `Good` (`def_vars_good`, from
 `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
-theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) :
+theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type := by
@@ -503,66 +504,31 @@ theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : L
   exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
 
 open VolFree in
-/-- **The startup memory's blocks have no volatile bit** (`NoVolMem`),
-for units that lower and link (`Linked.WF`, which gives the
-compatibility of an object's declarations across units, C17 6.2.7p2),
-from a valid startup memory (`InitMem`), given that every incomplete
-entry of the units' composite tables has no members (`hinc`, taken
-explicitly; `correctAt` derives it from the intake,
-`check_incompleteAt`). A function's block and the environment's own
-storage have no declared type (`InitBlock`, `EnvStatic`), and a string
-literal's is an array of characters (`strTy`); a unit's object is a kept
-global (`global_good`); an object no unit defines has the declared type
-of one of its declarations, used or not, each compatible with a kept
-one (`kept_decl`, `Linked.WF.sameObjType`, `noVolTy_compat`). -/
-theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
-    (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
-    IR.NoVolMem m₀ := by
-  intro b blk hb
-  apply IR.NoVolTy.block
-  by_cases hs : b < (srcL ps).syms.length
-  · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
-    rw [hb] at hb'; cases hb'
-    have hsym : (srcL ps).syms[b] ∈ (srcL ps).syms := List.getElem_mem hs
-    cases hib with
-    | fnUnit _ _ _ _ _ hty => rw [hty]; trivial
-    | fnEnv _ _ _ _ _ _ hty => rw [hty]; trivial
-    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hty =>
-      rw [hty]
-      have hmem : (u, g) ∈ (srcL ps).objDefs (srcL ps).syms[b] := by rw [hd]; exact List.mem_singleton_self _
-      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
-      obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
-      have hgood : WellTyped.Good ((srcL ps).comps u) g.type := by
-        rw [CStep.comps_of_unit hP]
-        exact global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))
-      exact noVolTy_good hgood _ _ _
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
-      obtain ⟨d, hd, hdty, -⟩ := hdt
-      rw [hdty]
-      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf rfl hsym (List.ne_nil_of_mem hd0)
-      have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by
-        rw [CStep.comps_of_unit hP₀]; exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
-      obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
-      obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
-      have hq := congrArg Quals.volatile hcvr
-      refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _
-      intro c e hce hcomp
-      rw [CStep.comps_of_unit hP₁] at hce
-      exact hinc P₁ (List.mem_of_getElem? hP₁) e (Array.mem_toList_iff.2 (Array.mem_of_getElem? hce)) hcomp
-  · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
-    · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
-      have hlt : i < (srcL ps).strs.length := Nat.lt_of_add_lt_add_left hss
-      obtain ⟨blk', hb', -, -, -, -, hty⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
-      rw [hb] at hb'; cases hb'
-      rw [hty]
-      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) (by simp [C.strTy, C.hasVolatile])
-        (by simp [C.strTy, C.topComps]) _ _ _
-    by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
-      rw [hb] at hb'; cases hb'
-      rw [hst.2.2.2.2.2.2]; trivial
-    · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+/-- **No subobject of a parameter or an automatic object of a unit that
+lowers is volatile** (`Progress.AutoNoVol`, `Progress.UnitsAt.noVolObj`):
+their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
+`Slice.compFunction`, at either flag of the floats slice and whatever
+the flag `vol` of the typing), and so is each
+subobject (`WellTyped.subobject_good`), whose qualifiers then have no
+`volatile` (`hasVolatile`). -/
+theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
+    Progress.AutoNoVol Target.x86_64_linux P := by
+  intro d hd b hb v hv path off sty hsub
+  exact C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1
+
+open VolFree in
+/-- So for every unit that lowers. -/
+theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
+
+/-- And for a unit of the slice (`Intake`'s `InSlice`, the floats slice's
+flag pinned at `true`). -/
+theorem autoNoVol_of_inSlice {P : Program} (h : Frontend.Slice.InSlice P) :
+    Progress.AutoNoVol Target.x86_64_linux P :=
+  autoNoVol_of_inSliceAt (fl := true) h
 
 
 end VerifiedCC.Proof.Lower

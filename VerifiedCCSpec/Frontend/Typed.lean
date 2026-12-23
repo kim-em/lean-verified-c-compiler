@@ -19,8 +19,11 @@ Typed p` is proved (`Proof.WellTyped.typed_of`), and
 statements). It is about the AST only,
 never about the lowering's result.
 
-The facts, all at the slice's types (`Slice.Ty`: the integer types of
-`Slice.intKindOk` and pointers; `QualType.slice?`):
+The facts, at the slice's types (`Slice.Ty`: the integer types of
+`Slice.intKindOk` and pointers; `QualType.slice?`), but for the result
+of a definition that returns a structure in memory (`C.retInMem`;
+`defRetMemOk` and `retMem`, Quake Q5 PR C1b-ii-b), which the slice
+refuses until that PR's fourth part:
 
 * every variable a function uses is one of its parameters or locals
   (`local`), or a symbol the unit declares (`global`);
@@ -56,15 +59,19 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`); a call
   is to a named function or through a pointer to a function (fn-ptr F3a);
-* an expression used for its value has a value (a slice type, not
+* an expression used for its value has a value (a slice type, with the
+  floats slice a floating type, or the structure value of `retMem`; not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
   comma a `void` right operand;
 * an initialisation names an object of the function and initialises a
   subobject that exists with a value of the subobject's type; every block
   names objects of the function;
-* `return e` returns a value of the function's result type, `return;`
-  occurs in a `void` function;
+* `return e` returns a value of the function's result type or, for a
+  structure result returned in memory, its operand `e` is the lvalue
+  conversion of a local, not volatile, of the result's structure type,
+  whose value is the structure (`retMem`);
+  `return;` occurs in a `void` function;
 * every automatic object a statement names is in scope there: a
   parameter, or a local of an enclosing block (`stmtScoped`);
 * the controlling expression of an `if`, `while`, `do` or `for` is
@@ -243,11 +250,14 @@ argument count (as `callArity` here). `Slice.callType` always
 has a prototype, even for a call through a type without one (whose
 `callType` lists the arguments' promoted types), so the lowered call's
 signature is always a prototype's; a call through a source type without
-a prototype is a direct call of a definition of the unit, or a direct
-call with no arguments of a function the unit only declares
-(`Slice.unprotoCallOk`; the proofs' `CallTarget`, so that an external
-call's source type `fty` is prototyped or the call passes no argument,
-`call_reach`). For
+a prototype is a direct call of a definition of the unit, a direct
+call with no arguments of a function the unit only declares, or, since
+fn-ptr F3e, a call through a pointer whose arguments are pointers to
+object types or to `void` (`Slice.unprotoCallOk`,
+`Slice.unprotoIndirectOk`; the proofs' `CallTarget`, so that an external
+call's source type `fty` is prototyped, or the call passes no argument,
+or is such a call through a pointer, `call_reach`, and, for the last,
+`call_sig_ptr` and `extSigOK_of_extCallOK_ptr`). For
 an external call, C's check of it against the environment's
 definition gives every lowered declaration the call's signature, or, for a
 variadic declaration, a signature whose parameters are a prefix of the
@@ -262,6 +272,22 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → (vol : Bool := false)
   | true, vo => !f.variadic && f.prototyped &&
     f.params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome) &&
     (sigTyOk f.ret vo || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+
+/-- The type of a definition `f` whose structure result is returned in
+memory (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b): its declared
+type `f.type` (the composite type of the unit's declarations of `f`,
+which has a prototype if one of them does, C17 6.2.7p3–4, 6.7.6.3p15,
+even for a K&R definition) has a prototype and is not variadic (the type
+`func` checks otherwise,
+`Slice.namedType (Slice.defType f b)`, is prototyped and not variadic for
+every definition), its parameters those `funTypeOk` admits. Only a definition's type (`func`); a call through
+such a type stays outside the typing (`funTypeOk`, `node'`). -/
+def defRetMemOk (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
+    (floats : Bool := false) → (vol : Bool := false) → Bool
+  | false, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+    (Slice.defType f b).params.all (sigTyOk · vo)
+  | true, vo => C.retInMem T P.composites f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
+    (Slice.defType f b).params.all (fun q => sigTyOk q vo || (QualType.flt? q).isSome)
 
 /-- A call passes as many arguments as the type it passes them as has
 parameters (`Slice.callType`: for a variadic type, at least its named
@@ -283,7 +309,8 @@ def retMatches (f : FunType) (ty : QualType) : (floats : Bool := false) → (vol
       isVoidTy f.ret == isVoidTy ty
 
 /-- The slice type of a pointer to the function type `fty`, if it is a
-pointer to a function of the slice (`Slice.Ty.fn`). -/
+pointer to a function of the slice (`Slice.Ty.fn`; a variadic one too
+since fn-ptr F3d). -/
 def fnPtrTo (fty : FunType) : Option Slice.Ty :=
   match Slice.CType.slice? (.pointer (.mk (.function fty) {} none)) with
   | some (.ptr (.fn r ps)) => some (.ptr (.fn r ps))
@@ -311,16 +338,22 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
-  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
-  -- call's arguments; `Bounds` caps every call's type at the same 22
-  -- INTEGER parameters (`Bounds.maxParams`). The equality is of the slice types
+  -- at most `Slice.maxCallArgs` (22) parameters in all, the slice's bound
+  -- on a call's arguments; `Bounds` caps every call's type at 22 INTEGER
+  -- and 8 SSE parameters counted apart (`Bounds.maxParams`). The equality is of the slice types
   -- (`Slice.Ty`), which drop qualifiers (`QualType.slice?` forgets the
   -- slice's: `F` and `F const` project alike, as do `int (*)(const int
   -- *)` and `int (*)(int *)`); the exact pointee signature, up to the
   -- frontend's type erasure, is the frontend judgement's (its `CallOK`,
   -- C17 6.5.2.2p9, 6.7.3p10, 6.7.6.3p15), which `WellTyped` gives.
+  -- Since fn-ptr F3c, at most `Slice.maxSseArgs` (8) of them of class
+  -- SSE (`float`, `double`), as `Slice.checkCallee` and `Bounds` bound.
+  -- Since fn-ptr F3d the pointee may be variadic (`Slice.TyList.va`, so
+  -- the equality tells a variadic type from a non-variadic one); these
+  -- bound its named parameters, and `callArity` the call's arguments at
+  -- `Slice.callType`, as for a direct variadic call.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
-      decide (fty.params.length ≤ Slice.maxCallArgs)
+      decide (fty.params.length ≤ Slice.maxCallArgs) && decide (Slice.sseCount fty.params ≤ Slice.maxSseArgs)
 
 /-- The member `i` of the structure or union `c` of the unit exists, at
 an offset below `2 ^ 62` (the lowering adds it to the address of the
@@ -562,15 +595,20 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
   -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   -- Or between two pointers to functions (C17 6.3.2.3p8, fn-ptr F3b-i).
+  -- Not of or to a pointer to an object with a volatile part (#1190 (a),
+  -- c-2c: a volatile array's decay is only indexed, or a whole
+  -- statement-level expression; `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
-      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty)
+      (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e && qIsFnPtr ty) &&
+      !Slice.volPointee e.ty && !Slice.volPointee ty
   | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
   -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
   -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
-  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo)
+  | .conv .pointerToInt e _ _ _, fl, vl, vo => expr X e fl vl vo && isPtr e vo && (qIsIntTy ty vo && !qIsBool ty vo) &&
+      !Slice.volPointee e.ty
   | .conv .intToPointer e _ _ _, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && qIsPtr ty vo
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`); or
@@ -621,9 +659,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `qIsPtr` recognises, a slice object pointer or `void *`; `Slice.Ty`
   -- forgets pointee qualifiers): the slice check and the frontend's
   -- typing (`WellTyped`) do. With `vla`, the object arm alone.
+  -- Not of an object with a volatile part (#1190 (a), c-2c).
   | .addrOf e, fl, false, vo => lvalue X e fl false vo &&
-      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))
-  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo
+      (qIsPtr ty vo || fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) &&
+      !C.hasVolatile e.ty
+  | .addrOf e, fl, true, vo => lvalue X e fl true vo && qIsPtr ty vo && !C.hasVolatile e.ty
   -- A structure assignment (`aggAssignOk`): `r` is the lvalue conversion
   -- of a designator, typed as one, not as a value.
   | .assign l r, fl, false, vo => lvalue X l fl false vo && (isScalar l vo && expr X r fl false vo && tyOf r vo == tyOf l vo && (match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty) == tyOf l vo ||
@@ -655,6 +695,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .call fn args fty _, fl, true, vo => callee X fn && funTypeOkV (callType fty args) fl && retMatches fty ty fl vo &&
       callArity fty args && argList X args.toList (callType fty args).params fl true vo &&
       (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
+  -- `va_start(ap, parmN)` and `va_end(ap)` (`C.Red.vaStart`,
+  -- `C.Red.vaEnd`), of type `void`: the one operand `ap` decayed, a
+  -- pointer of the slice (`Slice.checkVaUses` restricts its form).
+  | .builtin .vaStart ⟨[e]⟩ _ _, fl, vl, vo | .builtin .vaEnd ⟨[e]⟩ _ _, fl, vl, vo =>
+      expr X e fl vl vo && isPtr e vo && isVoidTy ty
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl, vl, vo => expr X e fl vl vo && bitBuiltinOk b (tyOf e vo) ((match vo with | false => QualType.slice? ty | true => Slice.QualType.sliceV? ty))
@@ -864,6 +909,25 @@ def vlaAllocs : Stmt → List String
   | .case _ _ s | .default s | .label _ s => vlaAllocs s
   | _ => []
 
+/-- `return x;` of a structure result returned in memory (`C.retInMem`,
+psABI §3.2.3; Quake Q5 PR C1b-ii-b), on the elaborated operand: the
+lvalue conversion (C17 6.3.2.1p2) of the name of a local `x` of the
+function (an automatic object, 6.2.4p5, 6.9.1p9), declared not
+volatile, of the result's structure type. It is the only return of a
+structure the typing admits (#1359); a source operand the frontend
+elaborates to this node (a `_Generic` selecting `x`, 6.5.1.1p3) is
+admitted with it. The conversion's value has the unqualified type of
+`x` (6.3.2.1p2); a return converts its value to the function's return
+type as if by assignment when the types differ (6.8.6.4p3), here the
+same structure type. The types compared are the structure types
+(`QualType.ty`), without qualifiers or typedef spellings. -/
+def retMem (X : Ctx) (ret : QualType) : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local x)) xt _ _) _ _ _) t _ _ =>
+    C.retInMem X.T X.P.composites ret.ty &&
+      (X.varTy x).any (fun vt => !vt.quals.volatile && vt.ty == ret.ty) && !xt.quals.volatile &&
+      xt.ty == ret.ty && t.ty == ret.ty
+  | _ => false
+
 mutual
 /-- The typing facts of a statement of a function with result type `ret`.
 A statement expression at statement position (`Stmt.voidStmtExpr?`) has
@@ -902,9 +966,10 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
       | some e => expr X e true vl vo
       | none => true) && stmt X ret b true vl vo
   | .break, _, _, _ | .continue, _, _, _ => true
-  | .ret (some e), false, vl, vo => expr X e false vl vo && ((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome && tyOf e vo == (match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)
-  | .ret (some e), true, vl, vo => expr X e true vl vo && (((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome || (QualType.flt? ret).isSome) &&
-      sameVal e.ty ret vo
+  | .ret (some e), false, vl, vo => (expr X e false vl vo && ((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome && tyOf e vo == (match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)) ||
+      retMem X ret e
+  | .ret (some e), true, vl, vo => (expr X e true vl vo && (((match vo with | false => QualType.slice? ret | true => Slice.QualType.sliceV? ret)).isSome || (QualType.flt? ret).isSome) &&
+      sameVal e.ty ret vo) || retMem X ret e
   | .ret none, _, _, _ => isVoidTy ret
   | .null, _, _, _ => true
   | .switch e b, fl, vl, vo => expr X e fl vl vo && isIntTy e vo && stmt X ret b fl vl vo &&
@@ -1154,7 +1219,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
       (decide (16 % v.align = 0) && (C.objSize T P.composites v.type.ty).all (0 < ·))) &&
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
-    (funTypeOk (Slice.namedType (Slice.defType f b)) false vo && (f.type.prototyped || !f.type.variadic)) &&
+    ((funTypeOk (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
+      (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1171,7 +1237,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     b.params.toList.all (fun p => ((match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? p.var.type | true => Slice.QualType.sliceV? p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? q | true => Slice.QualType.sliceV? q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
-    (funTypeOk (Slice.namedType (Slice.defType f b)) true vo && (f.type.prototyped || !f.type.variadic)) &&
+    ((funTypeOk (Slice.namedType (Slice.defType f b)) true vo || defRetMemOk T P f b true vo) &&
+      (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
@@ -1277,15 +1344,33 @@ def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := f
 /-- **The typing facts of the language the compiler accepts**: `checkAt`
 with the floats slice. With `Slice.check`, the one place the floats
 flag is pinned: the compiler compiles floating code since #692's S3b
-(docs/design/FLOATS.md, section 16). `vla` and `vol` are `false`. -/
-def check (p : Program) : Bool := checkAt true p
+(docs/design/FLOATS.md, section 16). `vla` is `false`; `vol` is `true`
+(volatile part (c), c-2c's first flip): the intake admits volatile
+objects of integer types and fixed arrays of them, read, assigned and
+indexed (`Slice.volObjTy`, `Slice.ExprNode.volForbidden?`). The flip
+lands once no `generalised by c-2a-iii-2` pin is left in VerifiedCC
+other than the `generalised by c-2a-iii-2d` labels (iii-2d lifts the
+volatile-parameter and local-initialiser completeness limits, which this
+flip keeps); once c-2a-iii-2e (the lowering's totality at `vol := true`),
+c-2a-iii-2f (`vol` threaded through `lowerAt` and `sourceCheckAt`) and
+the strict function-pointer views of `Slice.QualType.sliceV?` and
+`elemV?` (#1405) are in; and once a concrete program with a volatile
+global that the flipped lowering accepts shows the volatile proofs are
+not vacuous: `SettingVolTests`' unit
+`volatile int v; int f(void) { v = 3; return v; }`, which the intake
+refuses at `vol := false`, lowers at `vol := true` to a volatile store
+and load of `v`, links, and has the whole simulation (`rUnit_refines`,
+by `correctAt`); at any state of the simulation whose redex is its read
+of `v`, the lowering's invariant puts the read in `v`'s block
+(`rRead_block`). -/
+def check (p : Program) : Bool := checkAt true p false true
 
 end VerifiedCC.Frontend.Typed
 
 namespace VerifiedCC.Frontend
 
 /-- The typing facts with or without the floats slice (`Typed.checkAt`). -/
-def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p = true
+def TypedAt (floats : Bool) (p : LeanCFrontend.Ast.Program) : Prop := Typed.checkAt floats p false true = true
 
 /-- **`Typed`**, decidable: the typing facts of the first slice's
 lowering (`Typed.check`), with the floats slice (`TypedAt true`):

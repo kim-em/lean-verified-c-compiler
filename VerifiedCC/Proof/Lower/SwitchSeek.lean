@@ -75,7 +75,7 @@ theorem ovfCode_jf (n : Nat) (es : List AExpr) (wk sk rk ep al) : JFree (Overflo
 mutual
 theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → JFree code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
-  | .load h _ _ => (lowL_jf h).append (.instr _)
+  | .load h _ _ _ => (lowL_jf h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_jf h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_jf h
   | .ptrToInt h _ => (lowR_jf h).append (.instr _)
@@ -108,7 +108,7 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
       (.ite _ ((lowR_jf ha).append (.instr _)).seqJF ((lowR_jf hb).append (.instr _)).seqJF)
   | .comma ha hb => (lowR_jf ha).append (lowR_jf hb)
   | .addrOf h => lowL_jf h
-  | .assign hl _ hr _ => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
+  | .assign hl _ hr _ _ => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
   | .assignAgg _ _ hl he _ => ((lowL_jf hl).append (lowL_jf he)).append (.instr _)
   | .compound hl hr _ _ _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
   | .ptrCompound hl hr _ hx =>
@@ -261,8 +261,11 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
   case brk => intro X k n h; exact .brk h
   case cont => intro X k n h; exact .cont h
   case retSome =>
-    intro X e n code r n₁ hl
-    simp only [setPaths, setPaths_seqList_jf B (lowR_jf hl)]; exact .retSome hl
+    intro X e n code r n₁ hk hl
+    simp only [setPaths, setPaths_seqList_jf B (lowR_jf hl)]; exact .retSome hk hl
+  case retMem =>
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hk hv hm hl
+    simp only [setPaths, setPaths_seqList_jf B (lowL_jf hl)]; exact .retMem hk hv hm hl
   case retNone => intro X n; exact .retNone
   case null => intro X n; exact .null
   case switch =>
@@ -498,8 +501,12 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
   case brk => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case cont => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case retSome =>
-    intro X e n code r n₁ hl _
+    intro X e n code r n₁ _ hl _
     rw [lc_seek_seq_left (seek_jf J' (lowR_jf hl).seqJF)]
+    cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case retMem =>
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m _ _ _ hl _
+    rw [lc_seek_seq_left (seek_jf J' (lowL_jf hl).seqJF)]
     cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case retNone => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case null => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]

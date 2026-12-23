@@ -268,7 +268,7 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
     Step SemTestsSmallGaps.LStop EnvSpec.any log
       (.wait [.pending "stop" [] [] aIntTy (.hole []) .discard .stop actA] m) (some (.extRet (some (.mk 32 0)) []))
       .wrong :=
-  .extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
+  .extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
 
 /-- An implicit zero of a `volatile _Atomic double` element
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
@@ -2029,7 +2029,7 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2064,7 +2064,7 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2094,7 +2094,7 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2126,7 +2126,7 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2170,7 +2170,7 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     fun _ h => let ⟨_, hb, ha⟩ := hm; reveal_alive h hb ha
   intro h
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprUB =>
     have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
@@ -2387,8 +2387,8 @@ theorem callIn_atomic_param (log : List Event) :
     split at hb
     · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
     · cases hb
-  refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
-    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
+  refine ⟨⟨_, _, _, .callIn (rs := []) trivial ht (by decide) .nil
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) .none rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩, ?_, ?_, ?_⟩
   · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩ | hm⟩)
     · cases hbad
@@ -2452,8 +2452,8 @@ theorem callInVol_atomic_param (log : List Event) :
   have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int 1) 5 0
       ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LGv.declTy 0 vaIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
-    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
+  exact ⟨_, _, _, .callInVol (rs := []) trivial ht (by decide) .nil
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) .none rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
 
 /-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
@@ -2505,8 +2505,11 @@ declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
 theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
-      (.expr (.val (.int 7) []) c k a [] m.popView) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
+      (.expr (.val (.int 7) []) c k { a with outDest := none } [] m.popView) :=
+  .extRet trivial .nil (by
+    unfold ExtRetVal
+    rw [if_neg (by rw [show retInMem LG.target (LG.comps a.unit) aIntTy.ty = false from rfl]; decide)]
+    exact .val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- ... and so is a result returned to the environment: a function
 `_Atomic int k(void)` returns 7 as a 32-bit `int` (`Step.retOut`,
@@ -2518,6 +2521,7 @@ theorem retOut_atomic (log : List Event) :
     Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
   .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done fun _ ⟨_, _, _, _, _, ⟨hb, _⟩, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic

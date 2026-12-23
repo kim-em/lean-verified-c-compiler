@@ -11,14 +11,14 @@ import VerifiedCC.Proof.Lower.SliceV
 /-!
 # The result type of a lowered expression
 
-`lowR_valOk`: a lowered expression (`LowR`) with the typing facts of
+`lowR_valOkAt`: a lowered expression (`LowR`) with the typing facts of
 `Typed` has a result of the lowered type of its slice type (`ValOk`:
 `styOf?` of the expression's type), by induction over `LowR` (on the
 expression: only `-`/`~`, arithmetic and the comma pass on an operand's
 result). `sigOf?_retAt`: a function type's lowered result type is that of
 its slice result type at the flag `vol`.
 
-With the flag (`LowRAt X true`, `Typed.expr Y e true`), `lowR_valOkT`
+With the flag (`LowRAt X true`, `Typed.expr Y e true`), `lowR_valOkTAt`
 adds `FltOk`: an expression of a floating type (`Slice.QualType.flt?`)
 has a result of its lowered floating type. Its proof follows `expr`'s
 choice between `nodeF` and `node'` (`fltNode`). Where the typing and
@@ -135,7 +135,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn ht.2 _
     | ptrPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      rcases ptrConvTy_of ht.2 with h' | h' | h'
+      rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
       · exact valOkAt_ptr h' _
       · exact valOkAt_voidPtr h' _
       · exact valOkAt_fnPtr h' _
@@ -153,7 +153,10 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOkAt_retag (valOkAt_congr ht.2 (lowR_valOkAt hT e he ht.1.1.2))
     | @builtin _ b e _ _ _ _ _ w s v _ r _ _ he hr =>
-      simp only [Typed.node', Bool.and_eq_true] at ht
+      have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+        constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hr
+      rw [node'_bit hnv] at ht
+      simp only [Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := lowR_valOkAt hT e he ht.1
       have hb := ht.2
@@ -165,7 +168,9 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact valOkAt_some fun τ hτ => by rw [h1, hres τ hτ]
-    | vaStart _ | vaEnd _ => simp [Typed.node', Typed.bitBuiltinOk] at ht
+    | vaStart _ | vaEnd _ =>
+      simp only [Typed.node', Bool.and_eq_true] at ht
+      exact valOkAt_none (sliceAt_void ht.2)
     | unreachable =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨hb, hv⟩ := ht
@@ -205,7 +210,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       · exact fun τ hτ => by rw [sliceAt_void hv.1] at hτ; cases hτ
       · exact valOkAt_congr hs.symm (lowR_valOkAt hT b hb ht.1.2)
     | addrOf _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.2) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.1.2) _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with ht | ha
@@ -247,13 +252,6 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       intro τ hτ
       rw [sigOf?_retAt (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
-
-/-- **The result type of a lowered expression** of `Typed` is the
-lowered type of its slice type (`lowR_valOkAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2c
-theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
-    (h : LowR X e n code r n') (ht : Typed.expr Y e = true) : ValOk e.ty r :=
-  lowR_valOkAt (vo := false) hT e h ht
 
 /-! ### With the flag
 
@@ -597,7 +595,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        rcases ptrConvTy_of ht.2 with h' | h' | h'
+        rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
         · exact ⟨valOkAt_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
         · exact ⟨valOkAt_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
         · exact ⟨valOkAt_fnPtr h' _, fltOk_none (qIsFnPtr_flt? h')⟩
@@ -623,8 +621,12 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         have hv := lowR_valOkTAt hT _ he ht.1.1.2
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.2
         exact ⟨valOkAt_retag (valOkAt_congr ht.2 hv.1), fltOk_none (sliceAt_flt? (ht.2.trans h'))⟩
-    | builtin he hr =>
-      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
+    | @builtin _ b _ _ _ _ _ _ _ _ _ _ _ _ _ he hr =>
+      have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+        constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hr
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte] at ht
+      rw [node'_bit hnv] at ht
+      simp only [Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := (lowR_valOkTAt hT _ he ht.1).1
       have hb := ht.2
@@ -637,7 +639,9 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact ⟨valOkAt_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSomeAt_flt? (vo := vo) hsome)⟩
-    | vaStart _ | vaEnd _ => simp +decide [Typed.fltNode, Typed.nodeF, Typed.node', Typed.bitBuiltinOk] at ht
+    | vaStart _ | vaEnd _ =>
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
+      exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | unreachable =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
       exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
@@ -724,7 +728,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         · exact valOkAt_congr hs.symm (lowR_valOkTAt hT _ hb ht.1.2).1
     | addrOf _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOkAt_ptrFn (addrOf_ty ht.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.2))⟩
+      exact ⟨valOkAt_ptrFn (addrOf_ty ht.1.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.1.2))⟩
     | assign _ hs _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht
@@ -844,12 +848,5 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       have hv := (sigOfT_ret (hT ▸ hsig)).1 _ hr
       rw [Frontend.Slice.callType_ret] at hv
       exact valOkTAt_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkTAt_styOf hv _)
-
-/-- **The result type of a lowered expression, with the flag**
-(`lowR_valOkTAt` at `vol := false`). -/
--- vol := false: generalised by c-2a-iii-2c
-theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (e : Ast.Expr) {n code r n'}
-    (h : LowRAt X true e n code r n') (ht : Typed.expr Y e true = true) : ValOk e.ty r ∧ FltOk e.ty r :=
-  lowR_valOkTAt (vo := false) hT e h ht
 
 end VerifiedCC.Proof.Lower

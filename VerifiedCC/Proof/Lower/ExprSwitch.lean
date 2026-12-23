@@ -35,9 +35,8 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **`switch`, its controlling expression's code done**: the lowered
 `switch` jumps as C's does, or C goes wrong. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl false ps (.expr e (.switchCond body) k a stk m))
+theorem done_switch {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X (.switchCond body) k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -72,7 +71,7 @@ theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m
         obtain ⟨fs, t⟩ := p
         rw [hc] at hsr
         obtain ⟨Y, n₁, n₂, hp, ht⟩ := hsr
-        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good hgc hc)
+        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good (hgc.resolve_right (fun h => nomatch h.1)) hc)
         obtain ⟨a₂, m₂, k₂, heC, hr₂, hfn, hbd, hu, hm₂, hk₂⟩ :=
           enterR (L := srcL ps) hp ⟨hx.act.declTy, hok⟩ hr (fun xs h y hy => (hsz xs h y hy).imp fun _ h => h.1) hx.mem
             (LowKAt.endSwitch hk') hen
@@ -111,7 +110,7 @@ theorem done_switch (hS : SettingAt fl ps us) {i S K a' stk' m' e body k a stk m
         obtain ⟨fs, t⟩ := p
         rw [hc] at hsr
         obtain ⟨Y, n₁, n₂, hp, ht⟩ := hsr
-        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good hgc hc)
+        have hsz := Progress.pathGood_sized hact (Progress.selectCase_good (hgc.resolve_right (fun h => nomatch h.1)) hc)
         have hnoC : ¬ ∃ a₂ m₂ k₂, C.Enter (srcL ps) a m fs (.endSwitch k) a₂ m₂ k₂ := by
           rintro ⟨a₂, m₂, k₂, heC⟩
           exact hno (enterR_c (K := .block K) hp ⟨hx.act.declTy, hok⟩ hx.mem heC)

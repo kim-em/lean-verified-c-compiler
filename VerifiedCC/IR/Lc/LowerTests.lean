@@ -113,7 +113,7 @@ def tags : Lc.Stmt → List String
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
   | .trap => ["trap"]
-  | .dynAlloc s _ => [s!"dynAlloc {s}"]
+  | .dynAlloc s _ _ => [s!"dynAlloc {s}"]
   | .dynFree ss => [s!"dynFree {ss}"]
   | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
   | .alloca .. => ["alloca"]
@@ -631,10 +631,11 @@ theorem string_step_bytes :
       [23, 15, 7, 3, 1].map Lower.pieceLen = [8, 8, 4, 2, 1] := by
   decide +kernel
 
--- Arrays initialised from string literals lower, and a volatile one is
--- refused by `compInitStep` (`slice.init`) besides its type.
+-- Arrays initialised from string literals lower, and an automatic
+-- volatile one is refused, as a local and by `compInitStep`
+-- (`slice.volatile`, c-2c).
 #guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
-#guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
+#guard rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }" = ["slice.volatile", "slice.volatile"]
 -- Rows of an array of arrays, through a member (the type itself in the
 -- slice): refused by the string step's `rowsOnPath`, `slice.init`.
 #guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
@@ -1592,6 +1593,58 @@ theorem typed_fnptr_callee_bound :
       (true, false) := by
   decide +kernel
 
+/-- A function pointer to `double (double, ..., double)` with `n`
+parameters, as a value (fn-ptr F3c). -/
+def fnPtrTyD (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk (.float .double) {} none) (List.replicate n (.mk (.float .double) {} none))
+    false true)) {} none)) {} none
+def calleeFpD (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyD n) .lvalue pos0) false false []) (fnPtrTyD n) .rvalue
+    pos0
+
+/-- A function pointer to `int (int, ..., int, double)` with `n`
+`int`s, as a value. -/
+def fnPtrTyID (n : Nat) : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy (List.replicate n intTy ++ [.mk (.float .double) {} none]) false true)) {} none))
+    {} none
+def calleeFpID (n : Nat) : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrTyID n) .lvalue pos0) false false []) (fnPtrTyID n) .rvalue
+    pos0
+
+/-- `Typed`'s bound on the SSE parameters of a call through a function
+pointer (fn-ptr F3c, `Slice.maxSseArgs`): 8 `double`s pass, 9 do not;
+and its total bound counts both classes: 21 `int`s and a `double` pass,
+22 and a `double` do not. -/
+theorem typed_fnptr_callee_sse :
+    (Frontend.Typed.calleeCompat ctxG (.mk (.mk (.float .double) {} none) (List.replicate 8 (.mk (.float .double) {} none))
+        false true) (calleeFpD 8),
+      Frontend.Typed.calleeCompat ctxG (.mk (.mk (.float .double) {} none) (List.replicate 9 (.mk (.float .double) {} none))
+        false true) (calleeFpD 9),
+      Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 21 intTy ++ [.mk (.float .double) {} none]) false true)
+        (calleeFpID 21),
+      Frontend.Typed.calleeCompat ctxG (.mk intTy (List.replicate 22 intTy ++ [.mk (.float .double) {} none]) false true)
+        (calleeFpID 22)) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A function pointer to the variadic `int (int, ...)`, as a value
+(fn-ptr F3d). -/
+def fnPtrTyVa : LeanCFrontend.Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk intTy [intTy] true true)) {} none)) {} none
+def calleeFpVa : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyVa .lvalue pos0) false false []) fnPtrTyVa .rvalue pos0
+
+/-- A call through a pointer to a variadic function (fn-ptr F3d) is
+through its pointee's type, variadic: not through the non-variadic type
+with the same named parameters, nor the other way round (C17 6.7.6.3p15:
+not compatible). -/
+theorem typed_fnptr_callee_va :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFpVa,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) (calleeFpN 1)) =
+      (true, false, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then
@@ -2216,12 +2269,14 @@ theorem slice_sliceV_fnptr :
 
 -- Calls through, comparisons of and null constants for function
 -- pointers are typed at `vol := true` wherever at `vol := false`; a
--- volatile function pointer object is read at `vol := true`; a signature
+-- volatile function pointer object is refused at every flag (`sliceV?`
+-- keeps a pointer to a function strict: the lowering makes no volatile
+-- access of one, `Lower.volOk`; a completeness limit, #1370); a signature
 -- with a pointer to volatile stays strict (refused at every flag).
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p(1); }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p == g; }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
-#guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
 
 /-- `void (*volatile)(void)`: a volatile object holding a pointer to a
@@ -2234,22 +2289,93 @@ function pointer object `fp` (a read of it) and a store to it. -/
 def volFnPtrSrc : String :=
   "void g(void){} void (* volatile fp)(void) = g; int main(void){ fp(); fp = g; return 0; }"
 
--- At `vol := true` (and not `vla`) the program is typed; the frontend
--- gives `fp` the volatile type `volFnPtrTy`.
-#guard typedFlags volFnPtrSrc = some [false, true, false, false, false, true, false, false]
+-- The frontend gives `fp` the volatile type `volFnPtrTy`, and the
+-- program is refused at every flag: `sliceV?` has no volatile pointer to
+-- a function (a completeness limit, #1370).
+#guard typedFlags volFnPtrSrc = some [false, false, false, false, false, false, false, false]
 #guard (match parse volFnPtrSrc with
   | .ok p => (p.globals.toList.find? (fun (g : Ast.GlobalVar) => g.symbol == "fp")).map (·.type)
   | .error _ => none) = some volFnPtrTy
--- After fn-ptr F3b-i's merge with the flag: its arms keep the volatile
--- object typed at `vol := true` alone, as above. `&g` stored to it (the
+
+/-- `void (*)(void)`, the non-volatile control of `volFnPtrTy`. -/
+def fnVoidPtrTy : Ast.QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none) [] false true)) {} none)) {} none
+
+/-- `void (*volatile[2][3])(void)`, a fixed array of volatile function
+pointer objects (`volatile A` with `typedef void (*F)(void); typedef F
+A[2][3];`, the qualifier on every level). -/
+def volFnPtrArrTy : Ast.QualType :=
+  .mk (.array (.mk (.array volFnPtrTy (.fixed 3)) { volatile := true } none) (.fixed 2)) { volatile := true } none
+
+/-- `void (*[2][3])(void)`, the non-volatile control of `volFnPtrArrTy`. -/
+def fnVoidPtrArrTy : Ast.QualType :=
+  .mk (.array (.mk (.array fnVoidPtrTy (.fixed 3)) {} none) (.fixed 2)) {} none
+
+/-- **A volatile pointer to a function is refused at `vol := true`**
+(#1370): `sliceV?` and `elemV?` take the strict view of a pointer to a
+function, so `void (*volatile)(void)`, and a pointer to one, have no slice
+type at either flag, while the non-volatile `void (*)(void)` keeps its
+type at both (the lowering makes no volatile access of a pointer to a
+function: `Lower.volOk`). A volatile object pointer to a function
+pointer, `void (**volatile)(void)`, keeps its type at `vol := true`: the
+refusal is of the volatile function pointer object only. -/
+theorem sliceV_volFnPtr_refused :
+    Frontend.Slice.QualType.sliceAt? true volFnPtrTy = none ∧
+      Frontend.Slice.QualType.elemAt? true volFnPtrTy = none ∧
+      Frontend.Slice.QualType.sliceAt? true (.mk (.pointer volFnPtrTy) {} none) = none ∧
+      Frontend.Slice.QualType.sliceAt? false volFnPtrTy = none ∧
+      Frontend.Slice.QualType.sliceAt? false (.mk (.pointer volFnPtrTy) {} none) = none ∧
+      (Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy).isSome = true ∧
+      Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy =
+        Frontend.Slice.QualType.sliceAt? false fnVoidPtrTy ∧
+      (Frontend.Slice.QualType.elemAt? true fnVoidPtrTy).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) {} none)).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) { volatile := true } none)).isSome = true ∧
+      Frontend.Slice.QualType.sliceAt? true (.mk (.pointer volFnPtrArrTy) {} none) = none ∧
+      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrArrTy) {} none)).isSome = true := by
+  decide
+
+-- The read of `fp` alone, refused at every flag, against the same read,
+-- and `volFnPtrSrc`'s call and store, of a non-volatile function pointer
+-- object (typed at both values of `vol`).
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ void (*q)(void) = fp; return q == 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ void (*q)(void) = fp; return q == 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ fp(); fp = g; return 0; }" = some [true, true, false, false, true, true, false, false]
+-- A store alone to the volatile function pointer object, refused at every
+-- flag, against the same store to a non-volatile one; a volatile object
+-- pointer to a function pointer, typed at `vol := true`; an array of
+-- function pointers behind a pointer to volatile, refused at every flag,
+-- against the non-volatile array; and a volatile function pointer
+-- parameter the body never reads, refused at every flag (its entry is a
+-- read), against the non-volatile parameter.
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ fp = 0; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ fp = 0; return 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "typedef void (*F)(void); int f(F *volatile slot) { return slot == 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "typedef void (*F)(void); typedef F A[2][3]; int f(volatile A *p) { return (*p)[1][2] == 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "typedef void (*F)(void); typedef F A[2][3]; int f(A *p) { return (*p)[1][2] == 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "typedef void (*F)(void); void f(volatile F cb) { (void)0; }" = some [false, false, false, false, false, false, false, false]
+-- An automatic volatile function pointer object initialised and never
+-- read, refused at every flag, against the non-volatile control.
+#guard typedFlags "typedef void (*F)(void); void f(void) { F volatile fp = 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "typedef void (*F)(void); void f(void) { F fp = 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "typedef void (*F)(void); void f(F cb) { (void)0; }" = some [true, true, true, true, true, true, true, true]
+-- After fn-ptr F3b-i's merge with the flag: its arms refuse the volatile
+-- object at every flag too, as above. `&g` stored to it (the
 -- `&f` arm), a function-pointer argument read from it (a parameter of a
 -- function pointer type), a conversion between two function pointer
 -- types of its value (the fn-to-fn `pointerToPointer` arm) and `&*fp`
 -- (the `deref` arm under `&`).
-#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp(); fp = &g; return 0; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp(); fp = &g; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* volatile fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [false, false, false, false, false, false, false, false]
+-- The `&g` store alone, refused, and the four forms of a non-volatile
+-- function pointer object, typed at `vol := true` as at `vol := false`.
+#guard typedFlags "void g(void){} void (* volatile fp)(void) = &g; int main(void){ fp = &g; return 0; }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = &g; int main(void){ fp = &g; return 0; }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; void run(void (*cb)(void)) { cb(); } int main(void){ run(fp); return 0; }" = some [true, true, false, false, true, true, false, false]
+#guard typedFlags "int h(int x) { return x; } int (* fp)(int) = h; int main(void){ long (*q)(long) = (long (*)(long))fp; return q == 0; }" = some [true, true, true, true, true, true, true, true]
+#guard typedFlags "void g(void){} void (* fp)(void) = g; int main(void){ (&*fp)(); return 0; }" = some [true, true, false, false, true, true, false, false]
 
 /-- **Each access to a volatile function pointer object is a volatile
 access** (c-2a-iii-0, with fn-ptr F3a): the C semantics judges the read
@@ -2300,7 +2426,7 @@ def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn
 /-- **The typing facts' pin** (`Typed.check` is `checkAt true`, #692): a
 floating result is refused off the floats slice, and accepted by the
 typing facts of the language the compiler accepts. -/
-theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit, Frontend.Typed.check dblUnit) = (false, true) := by
+theorem typed_check_pin : (Frontend.Typed.checkAt false dblUnit false true, Frontend.Typed.check dblUnit) = (false, true) := by
   decide +kernel
 
 /- Each operand is checked once (`Typed.fltNode`): 40 nested floating
@@ -2503,18 +2629,150 @@ def extSigsVa (src : String) (d f : String) : Option (List Sig × List Sig × Li
   let s : Sig := { params := [.cint], ret := some .cint, fnParams := [false] }
   some ([s], [s], [(true, [])])
 
-/-! ### `va_start` and `va_end` (varargs-defs PR 1b-i)
+/-- The variadic marks (`Sig.va`) and trailing argument types
+(`Sig.vaTys`) of the calls in function `f`, lowered at `floats`
+without the source predicates. -/
+def callVaF (src : String) (f : String) : Option (List (Bool × List Ast.CType)) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.funcs.find? (·.name.name == f)).map fun fn =>
+        (callSigs fn.body).map fun s => (s.va, s.vaTys)
+    | .error _ => none
+
+-- A call through a pointer to a variadic function (fn-ptr F3d) is
+-- lowered as a direct one is: marked variadic, with its trailing
+-- arguments' C types after the default argument promotions (C17
+-- 6.5.2.2p6, 7), here a `float` and a `char` promoted and a `long`; and
+-- with no trailing argument, marked, with none.
+#guard bodyTagsF "int g(int (*p)(int, ...), char c) { float f = 0.5f; return p(1, f, c, 2L); }" "g" |>.contains "call indirect"
+#guard callVaF "int g(int (*p)(int, ...), char c) { float f = 0.5f; return p(1, f, c, 2L); }" "g" =
+  some [(true, [.float .double, .int .int, .int .long])]
+#guard bodyTagsF "void g(void (*p)(int, ...)) { p(1); }" "g" |>.contains "call indirect"
+#guard callVaF "void g(void (*p)(int, ...)) { p(1); }" "g" = some [(true, [])]
+
+/-! ### `va_start` and `va_end` (varargs-defs PR 1b)
 
 The lowering emits a `vaStart` and a `vaEnd` through the pointer `ap`
-decays to (`Red.vaStart`, `Red.vaEnd`), in order: the unchecked lowering
-(`bodyTagsAny`, `Lower.unit`) emits both, and until PR 1b-ii the source
-predicates refuse each builtin at its own site (`slice.expr`, twice), so
-`Compile.lower` rejects the fixture. -/
+decays to (`Red.vaStart`, `Red.vaEnd`), in order (`bodyTagsAny`,
+`Lower.unit`). The source predicates admit them when, in the
+elaborated tree, the builtin is the whole expression of an expression
+statement, not inside a statement expression or compound literal, and
+its operand is the decay of an automatic `va_list` object named
+directly, neither `const` nor `volatile` (`Slice.checkVaUses`); the object is otherwise used as
+any object is. -/
+
+/-- The source lowers through the checked entry point (`lower`), with
+neither a rejection nor an internal error. -/
+def vaLowers (src : String) : Bool :=
+  match lowerSrc src with
+  | .ok _ => true
+  | .error _ => false
 
 def vaSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }"
 
 #guard (bodyTagsAny vaSrc "f").filter (fun (t : String) => t == "vaStart" || t == "vaEnd") = ["vaStart", "vaEnd"]
-#guard rejections vaSrc = ["slice.expr", "slice.expr"]
+#guard vaLowers vaSrc
+
+/-- The diagnostics' messages, for pinning which `Slice.checkVaUses` check refuses. -/
+def rejectionMsgs (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.message)).toList
+    | _ => []
+
+def vaPre : String :=
+  "int vprintf(const char*, __builtin_va_list); void *echo(__builtin_va_list); "
+
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg) in
+/-- The diagnostics' lines and messages. -/
+def rejectionLines (src : String) : List (Nat × String) :=
+  match parse src with
+  | .error e => [(0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, r.message)).toList
+    | _ => []
+
+open VerifiedCC.Frontend.Slice (vaPlaceMsg vaOperandMsg)
+
+-- Forwarding the list to a `va_list` parameter is admitted (Quake's shape),
+-- and so is a read through a foreign function's alias of it after
+-- `va_end`: `va_end` keeps the bytes (docs/C-SEMANTICS.md, c17-1378-1).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); void *alias = echo(ap); __builtin_va_end(ap); void *saved; __builtin_memcpy(&saved, (unsigned char *)alias + 16, sizeof saved); return saved != 0; }")
+-- The object is used as any object is: returned, copied, read, saved for
+-- use after its block, passed for a variadic argument.
+#guard vaLowers (vaPre ++ "void *f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return ap; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_list c; __builtin_memcpy(c, ap, sizeof ap); __builtin_va_end(ap); return c[0].gp_offset; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { void *p; { __builtin_va_list ap; __builtin_va_start(ap, fmt); p = ap; } return p != 0; }")
+#guard vaLowers (vaPre ++ "int g(int, ...); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); g(1, ap); __builtin_va_end(ap); return n; }")
+-- `sizeof ap` is the constant 24 (C17 6.5.3.4p2: not evaluated), so its
+-- function has no load (`Instr.tag` writes one as `load <type>`); the
+-- control, reading `n`, has one, so the filter can see a load.
+def vaLoads (src : String) : List String :=
+  (bodyTagsAny src "f").filter (fun (t : String) => t.startsWith "load")
+#guard vaLowers (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }")
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return sizeof ap; }") = []
+#guard vaLoads (vaPre ++ "unsigned long f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") ≠ []
+-- A `va_list` local of a nested block or a loop body, and a `va_start` in a
+-- `for` initialiser (an expression statement once desugared).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { for (int i = 0; i < 2; i++) { __builtin_va_list ap; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_end(ap); } return 0; }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; for (__builtin_va_start(ap, n); n; n--) ; __builtin_va_end(ap); return n; }")
+-- Placement: an operand (comma, cast to `void`), a `for` step, or inside a
+-- statement expression, is refused, with the placement message.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n), n++; __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; (void)__builtin_va_start(ap, n); __builtin_va_end(ap); return n; }") = [vaPlaceMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); for (; n; __builtin_va_end(ap)) n = 0; return n; }") = [vaPlaceMsg]
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; ({ for (; n; __builtin_va_start(ap, n)) n = 0; ; }); __builtin_va_end(ap); return n; }")).contains vaPlaceMsg
+#guard (rejectionMsgs (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ __builtin_va_end(ap); ; }); return n; }")).contains vaPlaceMsg
+-- Each offending builtin has its own diagnostic, at its own line: two
+-- misplaced ones in one conditional, and a bad operand beside a good one.
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap)\n  : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
+#guard rejectionLines (vaPre ++ "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(aq);\n__builtin_va_end(ap);\nreturn n; }") =
+  [(3, vaOperandMsg)]
+/-- The diagnostics' lines, columns and messages. -/
+def rejectionCols (src : String) : List (Nat × Nat × String) :=
+  match parse src with
+  | .error e => [(0, 0, e)]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map fun r => ((r.loc.map (·.line)).getD 0, (r.loc.map (·.col)).getD 0, r.message)).toList
+    | _ => []
+-- Two misplaced builtins on one line have their own columns, each its
+-- call's opening parenthesis (columns 21 and 44).
+#guard rejectionCols (vaPre ++ "int f(int n, ...) { __builtin_va_list ap, aq;\n__builtin_va_start(ap, n);\nn ? __builtin_va_end(ap) : __builtin_va_end(aq);\nreturn n; }") =
+  [(3, 21, vaPlaceMsg), (3, 44, vaPlaceMsg)]
+-- A builtin both misplaced and with a bad operand has one diagnostic, the
+-- placement one.
+#guard rejectionLines (vaPre ++ "void f(int n, ...) { static __builtin_va_list ap;\n(void)__builtin_va_end(ap);\n}") =
+  [(2, vaPlaceMsg)]
+/-- `rejectionLines`, only the `Slice.checkVaUses` diagnostics. -/
+def vaRejectionLines (src : String) : List (Nat × String) :=
+  (rejectionLines src).filter fun (_, m) => m == vaPlaceMsg || m == vaOperandMsg
+-- Inside a statement expression or a compound literal's initialiser, each
+-- builtin is misplaced, at its own line, with a bad operand still placement
+-- only.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap;\n__builtin_va_start(ap, n);\n({\n__builtin_va_end(ap);\n__builtin_va_end(ap);\n});\nreturn n; }") =
+  [(4, vaPlaceMsg), (5, vaPlaceMsg)]
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; static __builtin_va_list aq;\nint k = (int){\n(__builtin_va_start(ap, n),\n__builtin_va_end(aq), 1)};\nreturn k; }") =
+  [(3, vaPlaceMsg), (4, vaPlaceMsg)]
+-- The restriction applies to the elaborated tree: a GNU `return` of a
+-- `void` builtin in a `void` function is an expression statement and a
+-- return there, and a `_Generic` selection is its selected association
+-- (C17 6.5.1.1p3), so both are admitted as that statement and operand.
+#guard vaLowers (vaPre ++ "void f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); return __builtin_va_end(ap); }")
+#guard vaLowers (vaPre ++ "int f(int n, ...) { __builtin_va_list ap; _Generic(n, int: __builtin_va_start(ap, n), default: (void)0); __builtin_va_end(_Generic(n, int: ap, default: ap)); return n; }")
+-- Operand: a static, `const` or member `va_list`, with the operand message
+-- at both builtins.
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { static __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "int f(int n, ...) { const __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_end(ap); return 0; }") = [vaOperandMsg, vaOperandMsg]
+#guard rejectionMsgs (vaPre ++ "struct s { __builtin_va_list ap; }; int f(int n, ...) { struct s x; __builtin_va_start(x.ap, n); __builtin_va_end(x.ap); return n; }") = [vaOperandMsg, vaOperandMsg]
+-- A `volatile` list (its element's qualifier, C17 6.7.3p10) has the operand
+-- message at each builtin, beside the typing refusals.
+#guard vaRejectionLines (vaPre ++ "int f(int n, ...) { volatile __builtin_va_list ap;\n__builtin_va_start(ap, n);\n__builtin_va_end(ap);\nreturn 0; }") =
+  [(2, vaOperandMsg), (3, vaOperandMsg)]
 
 end VerifiedCC.IR.Lc.LowerTests

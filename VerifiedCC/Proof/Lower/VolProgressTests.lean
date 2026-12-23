@@ -23,6 +23,8 @@ holds 7 (`mem 8 seven vI2`):
   the event of address 20 and the 32-bit value 7, to the state `vNext`
   holding the value 7; no silent step, and none to undefined behaviour.
   So the step progress gives is that `Step.vol` (`vState_progress_read`);
+- the execution of the read keeps both invariants at `vol := true`
+  (`SInvAt.star`, `SJInvAt.star`), so `vNext` has them (`vNext_inv`);
 - and the invariant holds at `vol := false` too, where `GR` admits the
   read as well (`GR`'s volatile cases do not depend on the flag).
 
@@ -43,7 +45,7 @@ def vState : C.State := .expr vload .discard (.endBlock [] .stop) dblAct [] (mem
 
 /-- The read is a volatile scalar load (`VolOK`). -/
 theorem vload_volOK : Progress.VolOK LD.target (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy :=
-  ⟨rfl, rfl, rfl, id⟩
+  ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 /-- It has the runtime expression facts (`GR`, through `NodeOK`'s
 volatile disjunct). -/
@@ -59,6 +61,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
   defn := ⟨dblFn.symbol, by simp [C.Linked.funDefIn, dblUnit, dblFn, dblAct]⟩
   inj _ _ _ h := by cases h
   resDest := rfl
+  outDest := rfl
   vaLive b hb := by simp [Progress.vaBlocks, dblAct] at hb
   vaLocal _ _ h := by cases h
 
@@ -66,7 +69,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
 the floats flag), proved. -/
 theorem vState_sInv {vo : Bool} : Progress.SInvAt true vo LD vState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
-    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, trivial,
+    act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
 
 /-- And the jump facts. -/
@@ -83,7 +86,9 @@ theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD 
   · cases h
   · cases h
   · cases h
-  · exact h
+  · rcases h with h | h
+    · cases h
+    · exact h
 
 /-- `v` holding 7 reads 7, with the event of address 20, in this
 activation (`VolStep` asks only the target). -/
@@ -255,6 +260,7 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
     rename_i hc
     cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)
   case callPreUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
+  case callPreCompUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case callUB => rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h
   case exprAggUB =>
     rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp only [vload, C.RExpr.op.injEq, reduceCtorEq] at h
@@ -356,5 +362,17 @@ example (r' : C.RExpr) (m' : C.Mem) : ¬ C.Red ⟨LD, dblAct⟩ vload (mem 8 sev
 /-- The invariant at `vol := false` too: `GR`'s volatile cases do not
 depend on the flag. -/
 example : Progress.SInvAt true false LD vState := vState_sInv
+
+/-- **Preservation over the read, at `vol := true`**: the execution of
+the read keeps both invariants (`SInvAt.star`, `SJInvAt.star`, generic in
+`vol` since c-2a-iii-2b-1), so the state it reaches has them. -/
+theorem vNext_inv (E : C.EnvSpec) (log : List C.Event) :
+    Progress.SInvAt true true LD vNext ∧ Progress.JInv vNext := by
+  obtain ⟨l, s', h, rfl, rfl⟩ := vState_progress_read E log
+  have hst : VerifiedCC.Sem.Star (C.openLTS LD E) (vState, log) ((some (.vol false 20 (.mk 32 7))).toList ++ [])
+      (vNext, log ++ (some (.vol false 20 (.mk 32 7))).toList) :=
+    .step (s' := (vNext, log ++ (some (.vol false 20 (.mk 32 7))).toList)) ⟨h, rfl⟩ (.refl _)
+  exact ⟨Progress.SInvAt.star (vo := true) dblUnit_unitsAt hst vState_sInv,
+    (Progress.SJInvAt.star (vo := true) dblUnit_unitsAt hst ⟨vState_sInv, vState_jInv⟩).2⟩
 
 end VerifiedCC.Proof.Lower.VolProgressTests

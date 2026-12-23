@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.StepCases
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The memory bridge: lemmas for calls
@@ -91,7 +92,8 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     · omega
     · rw [hsz]; omega
   · subst hR
-    obtain ⟨r, blkR, -, hfv, hr, hR, -, -, hRs, hRt, -⟩ := h.va vf hvf
+    obtain ⟨r, blkR, -, hfv', hr, hR, -, -, hRs, hRt, -⟩ := h.va vf hvf
+    have hfv : fa.fn.va.isSome = true := by rw [hfv']; rfl
     rw [hblk] at hR; cases hR
     rw [hx] at hRt; cases hRt
     obtain ⟨r', hr', -, h1, h2, -⟩ := hwf.va hfv
@@ -105,7 +107,7 @@ theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa
     obtain ⟨r, -, blkO, -, -, -, -, -, -, -, hO, -, -, hOs, hOt, -⟩ := h.va vf hvf
     rw [hblk] at hO; cases hO
     rw [hx] at hOt; cases hOt
-    exact .inr ⟨vf, hvf, rfl, rfl, hOs⟩
+    exact .inr ⟨vf, hvf, rfl, rfl, hOs.2⟩
 
 /-! ### The stack -/
 
@@ -387,9 +389,10 @@ flat machine resolves. -/
 theorem callee_sym (hwf : FL.WF gs) {f : FMem} (hI : MemInv ta m f) (hsr : SymRel gs FL ta m) {ca : Cfg.Act}
     {fa : FAct} (ha : ActRel FL ta m ca fa) (hfun : FunInv (genvOf gs) gs FL ta m) {g : Callee} {p : Ptr}
     {b : BlockId} {blk : C.Block} {uo : Option Nat} {x : String}
-    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : m.norm p = .blk b 0 .whole)
+    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : ∃ s, m.norm p = .blk b 0 s)
     (hb : m.blocks b = some blk) (hk : blk.kind = .function uo x) :
     ∃ s, resolveCallee gs FL fa g = some s ∧ FunKindOK gs s uo x := by
+  obtain ⟨_, hn⟩ := hn
   obtain ⟨-, -, s, hg, hta, hfs, hok⟩ := hfun b blk uo x hb hk
   refine ⟨s, ?_, hok⟩
   cases g with
@@ -484,6 +487,17 @@ theorem toAbiList_shape : ∀ {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {ab
       · have hg := toAbi_grow ha
         exact .inr (.inl ⟨h1, p, h2, by rw [← hg.norm, ← hg.livePtr_iff]; exact h3⟩)
       · exact .inr (.inr h)
+
+/-- A conversion with some addresses chosen (`Mem.withAddrs`) has the
+shape of one at the memory itself: choosing addresses resolves and
+keeps alive the same pointers. -/
+theorem toAbiList_shape_withAddrs {m : Mem} {g} {tvs : List (Sty × Val)} {m' : Mem} {abis : List AbiVal}
+    (h : ToAbiList (m.withAddrs g) tvs m' abis) : ∀ tv ∈ tvs, AbiShape m tv := by
+  intro tv htv
+  rcases toAbiList_shape h tv htv with h | ⟨h1, p, h2, h3⟩ | h
+  · exact .inl h
+  · exact .inr (.inl ⟨h1, p, h2, by simpa using h3⟩)
+  · exact .inr (.inr h)
 
 /-- The source can pass the arguments as the flat machine's ABI values. -/
 theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {fvs : List FVal},

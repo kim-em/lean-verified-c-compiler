@@ -82,8 +82,8 @@ theorem dblUnit_checkAt {vo : Bool} : ∀ P ∈ [dblUnit], Typed.checkAt true P 
   intro P hP
   simp only [List.mem_singleton] at hP; subst hP
   cases vo
-  · exact dblUnit_typedAt _ (by simp)
   · decide +kernel
+  · exact dblUnit_typedAt _ (by simp)
 
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`, at either `vol`
@@ -136,6 +136,13 @@ example {vo : Bool} {L : C.Linked} (m : C.Mem) :
     .unfold rfl
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
   unfold C.PlugRed; split <;> exact .here
+
+/-- `dblUnit`'s definition returns no result in memory (`C.NoSret`). -/
+theorem dblUnit_noSret : ∀ P ∈ [dblUnit], C.NoSret P := fun P hP d hd b hb => by
+  simp only [List.mem_singleton] at hP; subst hP
+  have hd' : d = dblFn := by simpa [dblUnit] using hd
+  subst hd'
+  decide +kernel
 
 /-! ### A call in from the environment, through `TInvAt.cstep` -/
 
@@ -198,6 +205,13 @@ example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBod
 theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = true := fun P hP => by
   simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1
 
+/-- `volUnit`'s definition returns no result in memory (`C.NoSret`). -/
+theorem volUnit_noSret : ∀ P ∈ [volUnit], C.NoSret P := fun P hP d hd b hb => by
+  simp only [List.mem_singleton] at hP; subst hP
+  have hd' : d = volFn := by simpa [volUnit] using hd
+  subst hd'
+  decide +kernel
+
 /-- Every C step from the waiting state of `volUnit`, its call in to `f`
 (`Step.callInVol`, entering `C.volEntry`) among them, keeps the invariant
 at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
@@ -207,14 +221,17 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     TInvAt [volUnit] false true s' :=
   TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
 
-/-- The initialisation context of a `volatile int` object (`Step.initVol`)
-is good (`GoodCAt`) at `vol := true`, and not at `vol := false`. -/
+/-- The initialisation context of a `volatile int` automatic object
+(`Step.initVol`) is good (`GoodCAt`) at `vol := true`, and not at
+`vol := false`. -/
 example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
-    {b : C.BlockId} {off : Nat} :
-    Progress.GoodCAt false true L P a B (.init b off volParam.var.type) ∧
-      ¬ Progress.GoodCAt false false L P a B (.init b off volParam.var.type) := by
-  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h⟩, fun h => ?_⟩
-  have h2 : volParam.var.type.quals.volatile = false := h.2
+    {b : C.BlockId} {x : String} {lv : LocalVar} (hx : x ∈ B) (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hty : lv.type = volParam.var.type) :
+    Progress.GoodCAt false true L P a B (.init b 0 volParam.var.type) ∧
+      ¬ Progress.GoodCAt false false L P a B (.init b 0 volParam.var.type) := by
+  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h,
+    x, lv, [], hx, hb, hlv, by rw [hty]; rfl⟩, fun h => ?_⟩
+  have h2 : volParam.var.type.quals.volatile = false := h.2.1
   revert h2; decide
 
 /-- `volatile double _Complex`. -/
@@ -227,6 +244,6 @@ example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : 
     {b : C.BlockId} {off : Nat} :
     (C.accessOf L.target vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
   refine ⟨by rw [hT]; decide, fun h => ?_⟩
-  exact h.2 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
+  exact h.2.1 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
 
 end VerifiedCC.Proof.Lower.TInvTests

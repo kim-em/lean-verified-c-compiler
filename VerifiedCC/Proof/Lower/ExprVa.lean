@@ -18,8 +18,10 @@ variadic frame, the lowered context's being the C activation's
 condition of the C rules holds (`NodeEnv.T`). If the lowered instruction
 has no step, neither has C's redex once its operand has caught up to a
 pointer, and that redex is in the C semantics' coverage (`RedInSlice`:
-the target's `va_list` is System V's; the intake's `Slice.checkExpr`
-still refuses both builtins): C goes wrong. No `pendLift` alternative of
+the target's `va_list` is System V's): C goes wrong. The lowered
+`vaStart` is also undefined on a volatile byte of the structure
+(`IR.NoVolHit`, as a store), where C's redex is undefined
+(`RedUB.volVa`, by `OrdAccess.va` and `NodeEnv.volAcc`). No `pendLift` alternative of
 `Red` applies, the redex having no pending operand.
 
 Owner: lane A (`Lower.correct`).
@@ -40,11 +42,10 @@ theorem vaList_sysv (h : L.target = Target.x86_64_linux) : L.target.vaList = .sy
 
 /-- **The start of `va_start`**: C catches up on the operand, then the
 lowered `vaStart` is `Red.vaStart`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem va_startHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
+theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
@@ -53,27 +54,32 @@ theorem va_startHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : 
   have hvl := vaList_sysv henv.T
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (fun _ hr => by cases hr) hb.1 fun hst => ?_
   · cases hi with
-    | vaStart hva hp hR hbk hw =>
+    | vaStart hva hp hR hbk hw _ =>
       refine CUm.op1 hcu fun v fp hv => ?_
       obtain rfl := Option.some.inj (hv.1.symm.trans hp)
       exact CUm.red (.vaStart (hA.va.symm.trans hva) hR hbk hw hvl) (.inl rfl)
   · rcases hcu with ⟨v, fp, hs, hv⟩ | hw
-    · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl (.inl ⟨inSlice1 rfl hvl, ?_⟩)⟩
+    · -- An undefined redex (a volatile structure, `RedUB.volVa`) goes wrong;
+      -- otherwise the store hits no volatile byte (`OrdAccess.va`).
+      by_cases hu : C.RedUB ⟨L, a⟩ (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [.val v fp]) m
+      · exact ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl (.inr hu)⟩
+      refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl (.inl ⟨inSlice1 rfl hvl, ?_⟩)⟩
       rintro ⟨r', m', hred⟩
       cases hred with
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-      | vaStart hva hR hbk hw _ => exact hst ⟨_, _, .vaStart (hA.va.trans hva) hv.1 hR hbk hw⟩
+      | vaStart hva hR hbk hw _ =>
+        exact hst ⟨_, _, .vaStart (hA.va.trans hva) hv.1 hR hbk hw
+          ((henv.star (hs.ctx (isCtx_one _ _))).volAcc.here (.va rfl hR (inSlice1 rfl hvl)) hu)⟩
       | builtin h' => simp [C.bitBuiltin] at h'
       | fltBuiltin hf _ => simp [C.fltBuiltinOp] at hf
     · exact hw.ctx (isCtx_one _ _)
 
 /-- **The start of `va_end`**: C catches up on the operand, then the
 lowered `vaEnd` is `Red.vaEnd`. -/
--- vol := false: generalised by c-2a-iii-2c
-theorem va_endHead {fl : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
+theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl false (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
@@ -100,7 +106,7 @@ end
 
 /-- **The own code of `va_start` and `va_end`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start h =>

@@ -129,12 +129,18 @@ inductive LowIsAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : List Ini
 abbrev LowIs := LowIsAt false
 
 /-- The subobject types the match of an initialiser's value asks for
-(`StartAt.init`, `FullRAt.init`), as `Typed.initStep` does: the slice's
-scalar types, and with the floats slice also its unqualified floating
-types. The lowering itself (`LowIAt.store`) has no such guard. -/
+(`StartAt.init`, `FullRAt.init`): a guard common to both flags `vol`,
+wider than `Typed.initStep` at `vol := false` (which asks `slice?`);
+`initStore_init` gives it from the flag's typing. It admits the slice's
+scalar types with `volatile` admitted (`sliceV?`, of which `slice?` is a
+part), and with the floats slice also `float` and `double` with the
+qualifiers `flt?` admits. The lowering itself
+(`LowIAt.store`) has no such guard. The object initialised is not
+volatile, from the intake's `AutoNoVol`, not from this type
+(`done_init`). -/
 def initTy : Bool → QualType → Bool
-  | false, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome
-  | true, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
+  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
+  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
 
 /-- `condStmt X c`: the condition's code and the integer it branches on. -/
 inductive CondSAt (fl : Bool) (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop
@@ -184,7 +190,19 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
       LowStepAt fl X step n₂ st n₃ → LowSAt fl X (.for none step body fi) n (.loop (.seq .skip (.seq (.block b) st))) n₃
   | brk {X k n} : X.brk = some k → LowSAt fl X .break n (.exit k) n
   | cont {X k n} : X.cont = some k → LowSAt fl X .continue n (.exit k) n
-  | retSome {X e n code r n₁} : LowRAt X.E fl e n code r n₁ → LowSAt fl X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
+  | retSome {X e n code r n₁} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ →
+      LowSAt fl X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
+  /-- `return x;`, `x` an automatic object's name, of a structure
+  (`Lower.retMem`; the enclosing lowering, `Lower.funcMem`, gives the
+  memory-result context and sets `resTemp`): the address of `x`, then the copy into the result object, the
+  exposure of the stored fragments and the return of the object's
+  address (`Lower.resTemp`). -/
+  | retMem {X v xt xc xl fc fe rp ty c l k n code a n₁ m} : ty.ty = .composite k →
+      (ty.quals.volatile || xt.quals.volatile) = false → C.objSize X.E.T X.E.P.composites ty.ty = some m →
+      LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n code a n₁ →
+      LowSAt fl X (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) n
+        (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites k m)))
+          (.seq (.instr (.exposeFrags (.temp resTemp) m)) (.ret (some ⟨.ptr, .temp resTemp⟩))))) n₁
   | retNone {X n} : LowSAt fl X (.ret none) n (.ret none) n
   | null {X n} : LowSAt fl X .null n .skip n
   | switch {X e body n sc v n₁ b n₂} : SwVAt fl X e n sc v n₁ → LowSAt fl X.switchBody body n₁ b n₂ →
@@ -806,12 +824,32 @@ theorem sinv_continue {X : SCtx} : SInvAt fl X .continue := by
 theorem sinv_retSome {X : SCtx} {e} : SInvAt fl X (.ret (some e)) := by
   intro s st s' h
   rw [stmt] at h
-  obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
-  obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
-  obtain ⟨rfl, rfl⟩ := run_pure k₁
-  obtain ⟨code, hem, hl⟩ := rvalue_inv _ _ _ _ h₂
-  refine ⟨?_, ho⟩
-  rw [em_nil hem, hn]; exact .retSome hl
+  split at h
+  · rename_i k hk
+    unfold retMem at h
+    split at h
+    · rename_i x fc fe rp ty c l
+      split at h
+      · exact (run_fail h).elim
+      · rename_i hv
+        split at h
+        · rename_i m hm
+          obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
+          obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
+          obtain ⟨rfl, rfl⟩ := run_pure k₁
+          obtain ⟨code, hem, hl⟩ := lvalue_inv _ _ _ _ h₂
+          refine ⟨?_, ho⟩
+          rw [em_nil hem, hn]
+          exact .retMem hk (by simpa [Ast.Expr.ty] using hv) hm hl
+        · exact (run_fail h).elim
+    · exact (run_fail h).elim
+  · rename_i hk
+    obtain ⟨⟨st₁, r⟩, s₁, h₁, k₁⟩ := run_bind h
+    obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
+    obtain ⟨rfl, rfl⟩ := run_pure k₁
+    obtain ⟨code, hem, hl⟩ := rvalue_inv _ _ _ _ h₂
+    refine ⟨?_, ho⟩
+    rw [em_nil hem, hn]; exact .retSome (fun k h => hk k h) hl
 
 theorem sinv_retNone {X : SCtx} : SInvAt fl X (.ret none) := by
   intro s st s' h

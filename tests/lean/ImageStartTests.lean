@@ -129,7 +129,9 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     fun b blk hb => by
     rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+    revert hb; simp only [mU, mU₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb⟩
   · rw [syms_U] at h
     match b, h with
     | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -206,7 +208,7 @@ theorem image_start_witness (s₀ : MachineState) :
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] [] 0 0))
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
-    .callIn trivial hct rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
+    .callIn (rs := []) trivial hct rfl .nil (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
@@ -224,6 +226,8 @@ theorem image_start_witness (s₀ : MachineState) :
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp.recordRet) :=
     .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
+      (.done fun _ ⟨_, b, blk, _, _, ⟨hb, _, hobj, _⟩, _⟩ => by
+        obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); cases hobj)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
   let e₁ : Event := .callIn 0x401000 [] [] 0 0
@@ -543,7 +547,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     fun b blk hb => by
     rw [Linked.loaderDataOf_nil rfl b]; revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+    revert hb; simp only [mYr, mYr₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; first | exact trivial | (simp only [bYr, bY]; split <;> exact trivial)) | simp at hb⟩
   · rw [syms_Y] at h
     match b, h with
     | 0, h =>

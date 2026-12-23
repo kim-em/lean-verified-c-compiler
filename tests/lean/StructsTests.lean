@@ -130,6 +130,136 @@ def sretIntake : Bool :=
   ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
     !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
 #guard sretIntake
+
+/-- The definition `f` of a program and its body. -/
+def defF? (p : Ast.Program) : Option (FunctionDecl × FunctionBody) :=
+  (p.functions.toList.find? (fun d => d.name == "f" && d.body.isSome)).bind fun d => d.body.map (d, ·)
+
+/-- The typing context of the body `b` of a definition of `p`. -/
+def ctxOf (p : Ast.Program) (b : FunctionBody) : Typed.Ctx :=
+  { P := p, vars := b.params.toList.map (·.var) ++ b.locals.toList }
+
+/-- The typing facts (`Typed.stmt`, at the floats flag `fl`) of the body of
+definition `f`, with the definition's objects, without the slice's other
+checks. -/
+def typedBody? (src : String) (fl : Bool) : Option Bool :=
+  (elab? src).bind fun p => (defF? p).map fun (d, b) => Typed.stmt (ctxOf p b) d.type.ret b.body fl
+
+/-- The typing facts (`Typed.stmt`, at the flag `fl`) of the last statement
+of the body of `f` alone, a `return`, in the body's context: the verdict
+on the return, apart from the statements before it. -/
+def typedRet? (src : String) (fl : Bool) : Option Bool :=
+  (elab? src).bind fun p => (defF? p).bind fun (d, b) =>
+    match b.body with
+    | .block _ ss => match ss.back? with
+      | some (.ret (some e)) => some (Typed.stmt (ctxOf p b) d.type.ret (.ret (some e)) fl)
+      | _ => none
+    | _ => none
+
+/-- `typedBody?` at both flags of the floats slice. -/
+def typedBoth? (src : String) : Option Bool × Option Bool := (typedBody? src false, typedBody? src true)
+
+/-- `typedRet?` at both flags of the floats slice. -/
+def typedRetBoth? (src : String) : Option Bool × Option Bool := (typedRet? src false, typedRet? src true)
+
+/-- **`return x;` of a structure returned in memory** (Quake Q5 PR
+C1b-ii-b, `Typed.retMem`): the typing admits it for `x` the name of a
+local of the function, not volatile, of the result's structure type. The
+slice still refuses the definition (its result type), so no compiled
+program changes. -/
+def sretLocal : String :=
+  "struct s { long a, b, c; };\nstruct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3;\nreturn v; }"
+#guard typedBoth? sretLocal == (some true, some true)
+#guard typedRetBoth? sretLocal == (some true, some true)
+#guard !accepted sretLocal
+
+/-- Whether `Slice.checkAt fl` refuses the result type of `f` (`slice.type`,
+at the declaration of `f` on line `line`): the signature's own refusal,
+apart from the one at the return operand's lvalue conversion. -/
+def refusesResultAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
+  (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
+    r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length > 1 && r.loc.map (·.line) == some line
+
+/-- Whether `Slice.checkAt fl` refuses, on line `line`, something other than
+the result of `f` (`slice.type`): the return operand's lvalue conversion. -/
+def refusesOperandAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
+  (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
+    r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length == 1 && r.loc.map (·.line) == some line
+
+#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some true
+#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some true
+#guard [false, true].all fun fl => refusesResultAt sretLocal 3 fl == some false
+
+/-- The typing facts of definition `f` (`Typed.func`, at the flag `fl`). -/
+def typedFunc? (src : String) (fl : Bool) : Option Bool :=
+  (elab? src).bind fun p => (defF? p).map fun (d, b) => Typed.func Target.x86_64_linux p d b fl
+
+/-- `typedFunc?` at both flags of the floats slice. -/
+def typedFuncBoth? (src : String) : Option Bool × Option Bool := (typedFunc? src false, typedFunc? src true)
+
+-- The definition's type is admitted (`Typed.defRetMemOk`) though the
+-- intake refuses it (above).
+#guard typedFuncBoth? sretLocal == (some true, some true)
+/-- The definition-type check alone (`Typed.defRetMemOk`) of `f`, at both
+flags of the floats slice. -/
+def defRetMemBoth? (src : String) : Option Bool × Option Bool :=
+  let at_ fl := (elab? src).bind fun p => (defF? p).map fun (d, b) =>
+    Typed.defRetMemOk Target.x86_64_linux p d b fl
+  (at_ false, at_ true)
+
+#guard defRetMemBoth? sretLocal == (some true, some true)
+-- A floating parameter only with the floats slice, in the definition's
+-- type check too.
+#guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(float x) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some true)
+#guard defRetMemBoth? "struct s { long a, b, c; }; struct s f(float x) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some true)
+-- Not a result in registers: the definition's type check alone, on a body
+-- that reaches its `}`.
+#guard defRetMemBoth? "struct s { long a, b; }; struct s f(void) { }" == (some false, some false)
+-- Not a variadic definition, or a K&R definition without a prototype, and
+-- not a result in registers.
+#guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(long x, ...) { struct s v; v.a = x; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some false)
+#guard typedFuncBoth? "struct s { long a, b, c; }; struct s f(x) long x; { struct s v; v.a = x; v.b = 2; v.c = 3; \
+    return v; }" == (some false, some false)
+#guard typedFuncBoth? "struct s { long a, b; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; return v; }" ==
+  (some false, some false)
+-- A parameter object of the result type is an automatic object too, and
+-- a `const` one is returned by its unqualified value (C17 6.3.2.1p2).
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(struct s v) { return v; }" == (some true, some true)
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(const struct s v) { return v; }" == (some true, some true)
+-- A `_Generic` selecting the local elaborates to its lvalue conversion,
+-- and typedef names of the same structure compare by the structure.
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3; \
+    return _Generic(0, int: v); }" == (some true, some true)
+#guard typedBoth? "typedef struct { long a, b, c; } A; typedef A B; A f(void) { B v; v.a = 1; v.b = 2; v.c = 3; \
+    return v; }" == (some true, some true)
+-- 17 bytes is returned in memory.
+#guard typedBoth? "struct s { char a[17]; }; struct s f(void) { struct s v; v.a[0] = 1; return v; }" ==
+  (some true, some true)
+-- The elaborated operands refused (#1359): an indirection, a global, a
+-- block-scope static, a member, a compound literal and a call.
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(struct s *p) { return *p; }" == (some false, some false)
+#guard typedBoth? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == (some false, some false)
+#guard typedBoth? "struct s { long a, b, c; }; struct s f(void) { static struct s v; return v; }" ==
+  (some false, some false)
+#guard typedBoth? "struct s { long a, b, c; }; struct t { struct s m; }; struct s f(void) { struct t w; \
+    w.m.a = 1; w.m.b = 2; w.m.c = 3; return w.m; }" == (some false, some false)
+#guard typedRetBoth? "struct s { long a, b, c; }; struct s f(void) { return (struct s){1, 2, 3}; }" ==
+  (some false, some false)
+#guard typedRetBoth? "struct s { long a, b, c; }; struct s g(void); struct s f(void) { return g(); }" ==
+  (some false, some false)
+-- A volatile object is refused at its return (its declaration's
+-- initialisation is refused apart), a non-volatile one admitted.
+#guard typedRetBoth? "struct s { long a, b, c; }; struct s f(void) { volatile struct s v; return v; }" ==
+  (some false, some false)
+#guard typedRetBoth? "struct s { long a, b, c; }; struct s f(void) { struct s v; return v; }" == (some true, some true)
+-- A result in registers (16 bytes) and a union are refused.
+#guard typedBoth? "struct s { long a, b; }; struct s f(void) { struct s v; v.a = 1; v.b = 2; return v; }" ==
+  (some false, some false)
+#guard typedBoth? "union u { long a[3]; }; union u f(void) { union u v; v.a[0] = 1; return v; }" ==
+  (some false, some false)
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the
@@ -775,7 +905,7 @@ def atomicComps : Array Composite :=
 -- into the atomic member, whose volatile member `C.VolPart` does not see
 -- either, so the refusal is the atomic member's (`enumOK`), not #979's.
 #guard (((Driver.CLinkCheck.problem
-    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+    ((commonsOf atomicComps (.mk (.composite 1) {} none)).units.map (C.Profile.base, ·))).getD "").splitOn "atomic type").length == 2
 
 -- The link check refuses a common symbol named as one GNU ld assigns, and one
 -- with a weak alternate name in its unit, saying which.
@@ -1671,8 +1801,8 @@ theorem agg_assign_source : True := by
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
     | some (CType.composite c) => Slice.copyOk p.composites c
     | _ => true)) (some false)
-  run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.expr"])
-  run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.type", "slice.type"])
+  run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.volatile", "slice.type", "slice.expr"])
+  run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.volatile", "slice.type"])
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
   run_tac expectEq (ids? "struct s { char c[4097]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (accepted "struct s { char c[4096]; } x, y; void f(void) { x = y; }") true

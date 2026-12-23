@@ -305,7 +305,7 @@ theorem mR_init : C.InitMem SR mR := by
     fun b blk hb => by
       rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
-    rfl, by decide⟩
+    rfl, by decide, fun b blk hb _ i => ?_⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>
@@ -345,7 +345,7 @@ theorem mR_init : C.InitMem SR mR := by
   · intro i hi
     rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact .inl ⟨_, rfl⟩
-    · refine .inr ⟨0, 0, 0, .whole, bxR, Nat.zero_le _, by simpa [bpR] using hi, Nat.le_refl _, ?_, rfl,
+    · refine .inr ⟨0, 0, 0, bxR, Nat.zero_le _, by simpa [bpR] using hi, Nat.le_refl _, ?_, rfl,
         .inl ⟨⟨none, "x"⟩, by rw [sr_syms]; rfl, rfl⟩, by decide, ?_⟩
       · simp [C.Mem.getBytes, bpR, List.range, List.range.loop]
       · intro s hs d hd
@@ -362,6 +362,8 @@ theorem mR_init : C.InitMem SR mR := by
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      simp only [bxR, bpR, bgR] <;> (try split) <;> simp [C.AByte.Whole]
 
 /-- `SR` links: its link check passes (`Driver.CLinkCheck.wfCheck_sound`). -/
 theorem SR_wf : SR.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
@@ -472,7 +474,7 @@ theorem g_returns_seven :
       [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
   refine ⟨Proof.CStep.snapOf mR, mR.recordRet, ?_⟩
   refine stepS (s := .wait [] mR) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
-    (C.Step.callIn (bs := []) trivial g_target (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
+    (C.Step.callIn (bs := []) (rs := []) trivial g_target (by decide +kernel) .nil (.scalar rfl .nil) .none rfl .nil
       (C.Mem.not_envMeets_zero _ _)) ?_
   refine stepS (l := none) C.Step.retSome ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
@@ -496,8 +498,8 @@ theorem g_returns_seven :
   refine stepS (l := none) (C.Step.retV (by simp)) ?_
   refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf mR)))
     (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
-      (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
-  rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+      (.done fun _ _ b _ _ blk _ hb => ?_) (Proof.CStep.snapOK_snapOf mR_minv)) (.refl _)
+  all_goals rcases mR_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- **From an initial state, `g` returns 7**: the trace of
 `g_returns_seven` starts at an initial state of the open semantics
@@ -554,7 +556,7 @@ theorem mI_init : C.InitMem SR mI := by
     fun b blk hb => by
       rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
         exact (C.Linked.loaderDataOf_nil (by decide) _).symm,
-    rfl, by decide⟩
+    rfl, by decide, fun b blk hb _ i => ?_⟩
   · rw [sr_syms] at h
     match b, h with
     | 0, h =>
@@ -604,6 +606,8 @@ theorem mI_init : C.InitMem SR mI := by
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  · rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      simp only [bxR, bpI, bgR] <;> (try split) <;> simp [C.AByte.Whole]
 
 /-- `(.wait [] mI, [])` is an initial state of the open semantics of `srcAt`. -/
 theorem SI_boots : C.openInit SR (.wait [] mI, []) := by
@@ -669,7 +673,7 @@ the concrete memory. -/
 local macro "gI_run" cs:term:max hcs:term:max : tactic => `(tactic| (
   refine ⟨Proof.CStep.snapOf (mIc $cs).bumpAmb, (mIc $cs).bumpAmb.recordRet, ?_⟩
   refine stepS (s := .wait [] (mIc $cs)) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
-    (C.Step.callIn (bs := []) trivial (gI_target $cs) (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
+    (C.Step.callIn (bs := []) (rs := []) trivial (gI_target $cs) (by decide +kernel) .nil (.scalar rfl .nil) .none rfl .nil
       (C.Mem.not_envMeets_zero _ _)) ?_
   refine stepS (l := none) C.Step.retSome ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
@@ -693,8 +697,8 @@ local macro "gI_run" cs:term:max hcs:term:max : tactic => `(tactic| (
   refine stepS (l := none) (C.Step.retV (by simp)) ?_
   refine stepS (l := some (C.Event.retOut (some (.mk 32 7)) (Proof.CStep.snapOf (mIc $cs).bumpAmb)))
     (C.Step.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl)) (.done fun b blk _ hb => ?_)
-      (Proof.CStep.snapOK_snapOf (mIb_minv $cs $hcs))) (.refl _)
-  rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl))
+      (.done fun _ _ b _ _ blk _ hb => ?_) (Proof.CStep.snapOK_snapOf (mIb_minv $cs $hcs))) (.refl _)
+  all_goals rcases mI_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl))
 
 /-- **`g` returns 7 from the loaded address bytes**: the run of
 `g_returns_seven` from `mI`, whose `p` holds `&x` as the image's integer

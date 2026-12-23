@@ -149,8 +149,10 @@ theorem step_extCall_zero {s s' : State} {f : String} {abis : List AbiVal} {sp :
   cases h with
   | call hc hcs hr =>
     cases hcs with
-    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ =>
-      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄) hr
+    | external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ =>
+      exact .call hc (.external h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆) hr
+    | externalMem h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ h₁₇ h₁₈ h₁₉ h₂₀ h₂₁ =>
+      exact .call hc (.externalMem h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ h₁₃ h₁₄ h₁₅ h₁₆ h₁₇ h₁₈ h₁₉ h₂₀ h₂₁) hr
   | vol _ _ hv => exact absurd rfl ((volStep_plain hv).2 _ _ _)
   | atomicVol _ _ hv => exact absurd rfl ((atomicVolStep_plain hv).2 _ _ _)
   | emitCons => exact absurd rfl (hne _ _)
@@ -214,9 +216,10 @@ theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : S
   simp only at hs hp; subst hs; subst hp
   have hsp : sp = 0 := hg.1.2 _ _ _ (List.mem_append_right _ (List.mem_singleton_self _))
   subst hsp
-  obtain ⟨v, hof⟩ : ∃ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic
-      (some (.mk 32 ((cv.truncate 8).zeroExtend 32))) m v :=
-    ⟨_, by rw [hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl hsz)⟩
+  have hrm : retInMem L.target (L.comps a.unit) rt.ty = false := by
+    revert hrt; cases rt.ty <;> simp [retInMem, CType.nonAtomic]
+  obtain ⟨v, hof⟩ : ∃ v, ExtRetVal L m a rt (some (.mk 32 ((cv.truncate 8).zeroExtend 32))) m v :=
+    ⟨_, by unfold ExtRetVal; rw [if_neg (by rw [hrm]; decide), hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl hsz)⟩
   have hbr : ¬ RetBreach (p ++ [.extCall "putchar" [.mk 32 cv'] 0]) m := by
     unfold RetBreach activeCalls
     rw [List.foldl_append]
@@ -325,8 +328,8 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
       (some (.callIn (gridAddr b) [] [] 0 0))
       (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) []
         (startMem (linkOf units os))) := by
-    refine .callIn ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
-      (.scalar hrim (by rw [hpar]; exact .nil)) F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
+    refine .callIn (rs := []) ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
+      (.scalar hrim (by rw [hpar]; exact .nil)) .none F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
     simp [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
       Libc.NoReads, Libc.NoAllocs, syms]
     exact VerifiedCC.Proof.CStep.histViewOf_eq_nil.2 rfl
@@ -354,7 +357,7 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
   have hrs : (openLTS (linkOf units os) (envW units os syms A)).step (.ret (.int 0) k a [] m₂, [.callIn (gridAddr b) [] [] 0 0] ++ evs)
       (some (.retOut (some (.mk 32 0)) sn)) (.wait [] (m₂.freeAll k.scopes).recordRet,
         [.callIn (gridAddr b) [] [] 0 0] ++ evs ++ [.retOut (some (.mk 32 0)) sn]) :=
-    ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc hsn, rfl⟩
+    ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc (.done hok₂.sharedResolved) hsn, rfl⟩
   refine ⟨A, (.wait [] (startMem (linkOf units os)), []), syms, _, _,
     ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, ?_, ?_,
     Star.step ⟨hs₁, rfl⟩ (hst.trans (Star.single hrs)), ⟨_, rfl⟩, ?_, ?_⟩

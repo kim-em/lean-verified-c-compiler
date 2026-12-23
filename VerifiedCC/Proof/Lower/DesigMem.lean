@@ -105,6 +105,12 @@ theorem revealDead {m m' : C.Mem} {q : C.Ptr} (h : RevealDead m q m') : TyKeep m
   | none => exact refl _
   | other => exact refl _
 
+theorem revealShared {m m' : C.Mem} (h : RevealShared m m') : TyKeep m m' := by
+  induction h with
+  | done => exact refl _
+  | step _ hd _ ih => exact (revealDead hd).trans ih
+  | live _ _ hr _ ih => exact (reveal hr).trans ih
+
 theorem revealFrags {m m' : C.Mem} {bs : List C.AByte} (h : RevealFrags m bs m') : TyKeep m m' := by
   induction h with
   | nil => exact refl _
@@ -334,7 +340,7 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite hw
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
-  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl))
+  | vaEnd => exact (commit _ _ _).trans (of_blocks rfl)
   | vaCopy _ hg => exact (vaListGet hg).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl)))
   | vaArgReg _ _ hg _ _ hl => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
@@ -397,7 +403,7 @@ theorem VolDeclOK.keep {m m' : C.Mem} (h : VolDeclOK m) (hk : TyKeep m m') : Vol
 /-- D1 after allocating a block whose declared type has no volatile bit
 or a volatile part. -/
 theorem VolDeclOK.alloc {m : C.Mem} (h : VolDeclOK m) {n al t k o} {rl : Bool}
-    (ht : ∀ O, t = .declared O → (∀ j k, ¬ C.VolatileAt O n j k) ∨ hasVolatile O.type = true) :
+    (ht : ∀ O, t = .declared O → (∀ j k, ¬ C.VolatileAt .empty O n j k) ∨ hasVolatile O.type = true) :
     VolDeclOK (m.alloc n al t k o rl).1 := by
   intro b blk O hb hty
   rw [alloc_blocks] at hb
@@ -577,6 +583,22 @@ theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List 
       · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
       · exact h₃ b hb, h₄⟩
 
+/-- The result slot `BindRes` allocates is a pointer object whose own type
+`resSlotTy` gives no volatile qualifier, so it has no volatile byte: the memory grows as `bindParams_grow`'s does. -/
+theorem bindRes_grow {L : C.Linked} {a : C.Act} {m m' : C.Mem} {dest : Option C.Ptr} {rs : List C.BlockId}
+    (h : BindRes L a m dest m' rs) (hw : MInv m) :
+    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' rs ∧ MInv m' := by
+  rcases h with _ | ⟨_, _, hc, hin⟩
+  · exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
+  · have hw₁ := (alloc_pres hc hw).1
+    have hk := TyKeep.initialise hin
+    have hn : IR.NoVolTy (L.declTy a.unit (resSlotTy a.fn)) :=
+      VolFree.tyNoVol_noComp (cs := L.comps a.unit) rfl rfl _ _ _
+    exact ⟨(tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow, (nvBack_alloc _ _ _ _ hn).trans hk.nvBack,
+      fun b hb => by
+        rcases List.mem_singleton.1 hb with rfl
+        exact (localNoVol_alloc _ _ _ _ hn).back hk.nvBack, (initialise_pres hin hw₁).1⟩
+
 theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     a'.body = a.body ∧ a'.unit = a.unit := by
   induction h with
@@ -621,8 +643,7 @@ open VolFree in
 /-- **D1 at startup** (`VolDeclOK`), for units each of which `Admit`s
 and that link (`Linked.WF`) and retain nothing (`Linked.retained`, as
 `srcOf`: a declaration a commons rewrite retains could give a startup
-block with no kept declaration), from a valid startup memory (`InitMem`), as
-`novol_init_of`: a function's block and the environment's own storage
+block with no kept declaration), from a valid startup memory (`InitMem`): a function's block and the environment's own storage
 have no declared type, a string literal's is an array of characters; a
 unit's object is a kept global (`Admit.globals`); an object no unit
 defines has the declared type of one of its declarations, compatible

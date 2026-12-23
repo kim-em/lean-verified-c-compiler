@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprInstr
+import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SEStep
 
@@ -170,8 +171,33 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
       ∀ f ∈ stk, TypedFAt ps fl vo f
   | .expr e c k a stk _ => (ExprTAt ps fl vo e c k a ∨ SETAt ps fl vo e c k a) ∧ ∀ f ∈ stk, TypedFAt ps fl vo f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl vo f
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvAt ps fl vo s
+
+/-- The operand of a typed `return e;` of a function whose result is no
+structure or union is of a slice or floating type, so no structure or
+union either (`Typed.retMem` is of a structure result): `Lower.retMem`'s
+lowering (`LowSAt.retMem`) is of no such statement. -/
+theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+    ∀ k, e.ty.ty ≠ .composite k := by
+  intro k hk
+  have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
+  have h2 : Slice.QualType.flt? e.ty = none := by
+    revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
+    intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
+      Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
+  cases fl <;> cases vl <;> cases vo <;>
+    simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
+      Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>
+    (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
+    first
+    | (rw [← hy] at hx; cases hx)
+    | (obtain ⟨he, hf⟩ := hy
+       have hf' : Slice.QualType.flt? ret = none := by
+         revert hf; cases Slice.QualType.flt? ret <;> simp
+       rw [← he, hf'] at hx; simp at hx)
 
 /-- **The typing invariant** without `floats`: of the units with `Typed`, at `vol := false`. -/
 abbrev TInv (ps : List Program) := TInvAt ps false false
@@ -237,7 +263,7 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P 
 reliance at `vol := false` (`Typed.func_noVolParamAt`). At `vol := true`
 a call to a function with a volatile parameter enters it by `volEntry`
 (`tinv_volEntry`). -/
-theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false false = true) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
@@ -303,7 +329,10 @@ theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
       Slice.QualType.flt? (C.paramRead p).ty = none := by
   obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hs
   have hqs : Slice.sliceQualsAt true qs = true := by
-    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'; split at h' <;> simp_all
+    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'
+    split at h'
+    · exact sliceQualsAt_true_of ‹_›
+    · cases h'
   obtain ⟨⟨x, src, ty, rest⟩, inc⟩ := p
   simp only at hq hx; subst hq
   simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs

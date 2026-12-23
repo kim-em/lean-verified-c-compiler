@@ -330,7 +330,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
   | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
-  | vaEnd => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
+  | vaEnd => exact (commit_pres _ _ _).trans (setLive_pres _ _ _ _)
   | vaCopy _ hg =>
     exact (vaListGet_pres hg).trans (((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _))
   | vaArgReg _ _ hg _ _ hl =>
@@ -457,6 +457,19 @@ theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op 
   intro h
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn | hn <;> simp [NodeInSlice, bitWidthOk, AggOK, VolOK] at hn
+
+/-- A call of the progress invariant (`GR`) returns no structure or union
+(`NodeOK`'s call clause). -/
+theorem GR.call_retNotComp {f args fty gen ty kids} (h : GR L a (.op (.call f args fty gen) ty kids)) :
+    ∀ c, fty.ret.ty ≠ .composite c := by
+  cases h with
+  | op hn =>
+    rcases hn with hn | ⟨_, _, _, _, he, -, -, -, hc, -⟩ | ⟨_, _, hn⟩ | hn | hn
+    · simp [NodeInSlice] at hn
+    · cases he; exact hc
+    · cases hn
+    · simp [AggOK] at hn
+    · simp [VolOK] at hn
 
 /-! ### The operands of a volatile access (`VolKids`)
 
@@ -685,16 +698,17 @@ no structure or union, whose named parameters have a layout (`vaFixed`),
 and whose arguments have classes and chunks, on System V's `va_list`:
 the clause names types only. -/
 theorem not_vaCallOut {L : Linked}
-    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
     (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hvar, -, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
-  · exact hR hd c hc
+  · exact hR hd hvar c hc
   · have := hF hd; rw [hf] at this; cases this
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
     obtain ⟨h₁, h₂⟩ := hA x hx
@@ -826,7 +840,7 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, hva⟩ | ⟨nm, fe, rfl⟩ | hn | hn
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty, -, hva⟩ | ⟨nm, fe, rfl⟩ | hn | hn
       · exact .inr (.inl ⟨hall, hn⟩)
       · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hva, hall⟩))
       · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))
@@ -964,7 +978,8 @@ theorem vol_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
     (hT : L.target.vaList = .sysvX86_64)

@@ -9,6 +9,7 @@ import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Ptr
+import VerifiedCCSpec.C.PtrSub
 import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
@@ -49,6 +50,7 @@ import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCCSpec.Frontend.Typed
@@ -61,6 +63,7 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
 import VerifiedCCSpec.Hardening
+import VerifiedCCSpec.ImageGuarantee
 
 /-!
 # The specification
@@ -70,7 +73,9 @@ the C semantics (`C/`) and its behaviours (`Sem/`), the x86-64 target
 model (`Target/X64/`, the first target instance), the intake's acceptance
 predicates (`Frontend/`), the object interface the statements mention
 (`Target/X64/Obj.lean`, `Compile/Error.lean`) and the statements
-themselves (`Correctness.lean`), for an arbitrary compiler. It imports
+themselves (`Correctness.lean`, with the hardening guarantees in
+`Hardening.lean` and the image guarantee of a function specification in
+`ImageGuarantee.lean`), for an arbitrary compiler. It imports
 nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 `scripts/spec-imports.sh` checks; it moves to its own repository once it
 stabilises (PLAN.md, *Components*).
