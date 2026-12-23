@@ -1136,11 +1136,15 @@ def bcQ : QualType := .mk (.composite 4) {} none
 /-- `int f(struct bc)`. -/
 def bcFty : FunType := .mk intTy [bcQ] false true
 
-/-- `enum E { A, B }`, complete, compatible with `unsigned int`: the
-enumerated member of `cs2`'s `struct e` (entry 11). -/
+/-- `enum E`, an incomplete table entry (compatible with `unsigned int`
+once complete): the enumerated member of `cs2`'s `struct e` (entry 11).
+Incomplete so that `struct e` has no layout (`e_noLayout`): since E1b a
+member of a complete enumerated type is sized as its compatible type
+(`SemTestsStructAbi.layoutSize_enum_member`), and the structure would
+be laid out. -/
 def enumE : EnumInfo :=
-  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
-    complete := true }
+  { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[],
+    complete := false }
 
 def unitBc (t : FunType) : Program where
   target := "x86_64-linux"
@@ -1489,13 +1493,17 @@ theorem pt_presome (t : FunType) (u₀ : Nat) (hu : u₀ = 0) : ExtPreSome (LBc 
 
 /-! ### A structure argument with no layout: every byte may be filled (#1294, Codex round 5) -/
 
-open VerifiedCC.C.SemTestsStructAbi (eComp pad_store_enum_out)
+open VerifiedCC.C.SemTestsStructAbi (eComp)
 
 /-- `struct e` (`SemTestsStructAbi.eComp`, entry 11 of `cs2`: `enum E e;
-char c;`, with `enum E` complete, `enumE`), bytes 5 to 7 padding, though
-with its enumerated member it has no layout here (`LaidOut`): a valid
-C17 structure whose layout the model does not compute (#1294 round 6
-P3-1). -/
+char c;`, with `enum E` an incomplete entry, `enumE`), bytes 5 to 7
+padding, though with its enumerated member of no size it has no layout
+here (`LaidOut`): a structure whose layout the model does not compute
+(#1294 round 6 P3-1). Since E1b no valid C17 structure lacks a layout:
+`layoutSize` sizes every complete member type, an enumerated one as its
+compatible integer type. So the example takes an incomplete entry, which
+a valid program cannot have as a member (C17 6.7.2.1p3); it pins the
+semantics' no-layout path, not a C17 program. -/
 def eQ : QualType := .mk (.composite 11) {} none
 
 /-- `int f(struct e)`. -/

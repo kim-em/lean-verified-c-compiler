@@ -214,6 +214,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+  rw [← hA.enums] at hal
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl

@@ -278,10 +278,10 @@ compatible integer type is `unsigned int` (C17 6.7.2.2p4). No unit
 defines `x`, so its startup block may have unit 1's type
 (`InitBlock.objEnv`; `xEnumBlk` is such a block). The slice's type check
 of a global (`Slice.checkGlobal`) is not run on that unused declaration,
-though `wfCheck` compares it with unit 0's, and `Compile.coversB` refuses
-it (an enumerated scalar has no `objSize`); every byte of it is still
-volatile, from unit 0's admitted type (`volScopeB`) and the
-declarations' compatibility. Unit 2 declares, unused and without
+though `wfCheck` compares it with unit 0's; `Compile.coversB` accepts it
+(a complete enumerated type has its compatible type's `objSize`, C17
+6.7.2.2p4), and every byte of it is volatile, also from unit 0's
+admitted type (`volScopeB`) and the declarations' compatibility. Unit 2 declares, unused and without
 defining it, `volatile unsigned int x[]` (compatible, C17 6.7.6.2p6), which has no size, so
 no block has its type and the coverage asks nothing of it. -/
 
@@ -312,10 +312,11 @@ def eS : C.Linked :=
 theorem eS_wf : eS.WF := Driver.CLinkCheck.wfCheck_sound (by decide +kernel)
 
 /-- Unit 1's declaration has a size (its unit's enum table gives `E` one)
-and `coversB` refuses it: the case `volsCoveredAt_of_volScope` covers
-beyond `coversB`. -/
+and `coversB` accepts it, with its own unit's table; with an empty table
+it would not (the enumerated element has no `objSize` then). -/
 example : (C.typedSize eS.target (eS.comps 1) (eS.enums 1) volEnumArr.ty).isSome = true ∧
-    Compile.coversB eS.target (eS.comps 1) (eS.enums 1) Compile.constCoverFuel volEnumArr = false := by decide +kernel
+    Compile.coversB eS.target (eS.comps 1) (eS.enums 1) Compile.constCoverFuel volEnumArr = true ∧
+    Compile.coversB eS.target (eS.comps 1) #[] Compile.constCoverFuel volEnumArr = false := by decide +kernel
 
 /-- Unit 2's declaration of unknown length has no size. -/
 example : C.typedSize eS.target (eS.comps 2) (eS.enums 2) volUIntInc.ty = none := by decide

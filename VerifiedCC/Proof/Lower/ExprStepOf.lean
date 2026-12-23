@@ -507,6 +507,7 @@ theorem exprCode_volStep {vo : Bool}
     have bl := MLAt.bounds hl
     obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
     rw [hTL] at hs hal hk hst
+    rw [← hAt.enums] at hal hk hst
     obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
     obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) e'.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
@@ -539,7 +540,7 @@ theorem exprCode_volStep {vo : Bool}
         have hme := hmc _ _ _ [] hval (agree_set bl.1 v)
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
         · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-          refine .expr (hx.stepActNC hnc (by rw [hTL]; exact hst)) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
+          refine .expr (hx.stepActNC hnc (by rw [hTL, ← hAt.enums]; exact hst)) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
             (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _) hx.retRes
           simp [cfg, flatS, hK₁]
         · exact .inl (.inl hb)
@@ -558,6 +559,7 @@ theorem exprCode_volStep {vo : Bool}
     have br := MRAt.bounds hr
     obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
     rw [hTL] at hs hal hk
+    rw [← hAt.enums] at hal hk
     obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
     obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) lv.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩

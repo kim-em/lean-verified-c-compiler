@@ -131,14 +131,7 @@ theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : 
       C.typedSize S.target (S.comps d.1) (S.enums d.1) (.enum e) = some (S.target.intLayout k).size := by
     intro e k he
     simp only [C.Linked.enumRel, C.Linked.enumInt] at he
-    simp only [C.typedSize]
-    split at he
-    · rename_i i hi
-      rw [hi]
-      split at he
-      · cases he; simp [*]
-      · cases he
-    · cases he
+    simp [C.typedSize, C.layoutSize, C.scalarSize, he]
   have hn := Proof.Lower.VolWhole.typedSize_of_compat_volScope (cs' := S.comps u) (es' := S.enums u) hE constCoverFuel hsc hc hts
   obtain ⟨n, hn'⟩ := Option.isSome_iff_exists.1 hts
   refine ⟨n, hn', ⟨(u, g), hd, hn ▸ hn'⟩, fun j hj k hk => ?_⟩

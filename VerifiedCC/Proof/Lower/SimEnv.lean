@@ -992,7 +992,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₄ h₄ => by
         cases h₄
-        exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv))))
+        exact objPos_bindParams hb' (by rw [show (srcL ps).enums (C.Act.start u d body).unit = P.enums by simp [C.Linked.enums, C.Act.start, hP]]; exact hok.pos) (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv))))
     · -- A result returned in memory (`Lower.funcMem`): C reads the
       -- result object's address as `Lc` does, checks the object, binds
       -- the result slot and then the parameters; `Lc` loads the slot into
@@ -1039,7 +1039,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
           (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
         have hinv' := InvAt.step hU hV hst hinv (fun m₄ h₄ => by
           cases h₄
-          exact objPos_bindParams hb' hok.pos (objPos_bindRes hres (by show 0 < Target.x86_64_linux.pointer.size; decide) (objPos_inArgs hin hpC)))
+          exact objPos_bindParams hb' (by rw [show (srcL ps).enums (C.Act.startIn u d body (some p)).unit = P.enums by simp [C.Linked.enums, C.Act.startIn, C.Act.start, hP]]; exact hok.pos) (objPos_bindRes hres (by show 0 < Target.x86_64_linux.pointer.size; decide) (objPos_inArgs hin hpC)))
         obtain ⟨rs₀, hrs₀, -, -, -, bd, hbd, nS, hS⟩ := hok.entry.res
         rw [hrs] at hrs₀; cases hrs₀
         have hrs' := resSlot_eq hrs
@@ -1095,7 +1095,8 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
       obtain ⟨rfl, rfl⟩ := hr.of_none
       rw [C.Act.startIn_none] at hb
       have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
-      obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs]; exact hok.entry.params)
+      have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
+      obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (fun t => declTy_of_func hP hf t) (by rw [hcs, hes]; exact hok.entry.params)
         (entryIds hok.entry.params hv')
       exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
     · -- A result returned in memory: once C has decoded the arguments

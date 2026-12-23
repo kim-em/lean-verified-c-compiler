@@ -76,6 +76,26 @@ def atomicScalarOk (T : Target) : CType → Nat → Bool
   | .float k, sz => (fltFmt T k).isSome && (T.floatLayout k).size == sz
   | _, _ => false
 
+/-! ### Enumerated types -/
+
+/-- The compatible integer type of entry `e` of the enum table `es` (C17
+6.7.2.2p4; `EnumInfo.compatible`, GCC's choice, or a C23 fixed
+underlying type), if the entry is complete. An incomplete one (a GNU
+forward declaration `enum e;` never completed, which ISO C rules out,
+6.7.2.3p3) has none: its compatible type is not yet known. -/
+def enumKind (es : Array EnumInfo) (e : EnumId) : Option IntKind :=
+  match es[e]? with
+  | some i => if i.complete then some i.compatible else none
+  | none => none
+
+/-- The integer kind of an integer type, or of a complete enumerated type
+of the table `es` its compatible integer type (`enumKind`); none for any
+other type. -/
+def intKindIn (es : Array EnumInfo) : CType → Option IntKind
+  | .int k => some k
+  | .enum e => enumKind es e
+  | _ => none
+
 /-- The size in bytes of a scalar type of the slice. -/
 def scalarSize (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .int k => some (T.intLayout k).size
@@ -87,6 +107,10 @@ def scalarSize (T : Target) (es : Array EnumInfo) : CType → Option Nat
   -- Atomics: the atomic version of an integer or pointer type, of the
   -- frontend's size, which is its base's (docs/C-SEMANTICS.md, *Atomics*).
   | .atomic b sz _ => if atomicScalarOk T b sz then some sz else none
+  -- A complete enumerated type: its compatible integer type's (C17
+  -- 6.7.2.2p4: the enumerated type is compatible with it, so it has its
+  -- size; `enumKind`). An incomplete one has none.
+  | .enum e => (enumKind es e).map fun k => (T.intLayout k).size
   | _ => none
 
 /-- The alignment in bytes of a scalar type of the slice. -/
@@ -99,10 +123,12 @@ def scalarAlign (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .nullptr => some T.pointer.align
   -- Atomics: the frontend's alignment of the atomic type (`Target.atomicAlign`).
   | .atomic b sz al => if atomicScalarOk T b sz then some al else none
+  -- A complete enumerated type: its compatible integer type's (`enumKind`).
+  | .enum e => (enumKind es e).map fun k => (T.intLayout k).align
   | _ => none
 
-/-- The size in bytes of a scalar whose layout `scalarSize` gives (an
-enumerated type, say, has none: `scalarSize` has no enum arm yet), or of a one-dimensional
+/-- The size in bytes of a scalar whose layout `scalarSize` gives (a
+structure, say, has none), or of a one-dimensional
 array of a fixed number of them (C11 6.2.5p20: `n` contiguous
 elements); `none` otherwise, also for an array of arrays (`int [2][3]`,
 an object type of the slice since aggregates PR C), which `objSize`
@@ -111,8 +137,8 @@ def sizeOf (T : Target) (es : Array EnumInfo) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (scalarSize T es t).map (n * ·)
   | t => scalarSize T es t
 
-/-- The alignment of a scalar whose layout `scalarAlign` gives (an
-enumerated type, say, has none), or of a one-dimensional array of them (an array's is
+/-- The alignment of a scalar whose layout `scalarAlign` gives (a
+structure, say, has none), or of a one-dimensional array of them (an array's is
 its element type's); `none` otherwise, also for an array of arrays, which
 `objAlign` aligns at any depth where its element's layout is known. -/
 def alignOf (T : Target) (es : Array EnumInfo) : CType → Option Nat
@@ -294,24 +320,17 @@ def constObj : QualType → Bool
   | .mk (.array q' _) q _ => q.const || constObj q'
   | .mk _ q _ => q.const
 
-/-- The size in bytes of an object type, as `layoutSize` gives it, and
-also of an enumerated type, through the enum table `es`: the size of its
-compatible integer type once it is complete (C17 6.7.2.2p4), to any
-depth of arrays, and of a complex type, the target's complex layout, as
+/-- The size in bytes of an object type, as `layoutSize` gives it (an
+enumerated type through the enum table `es`, as `objSize` sizes it), to
+any depth of arrays, and of a complex type, the target's complex layout, as
 `scalarSize` and the frontend's `sizeof` give it (`layoutSize`'s twice the
 real type's size is the padding rules' view), and of an atomic type, the
 frontend's recorded size once its base has a size (an atomic type whose
 base is never completed records size 0 and is incomplete, as its base
 is: C17 6.2.5p1, p22, 6.7.2.4; lean-c-frontend `docs/AST.md`, *Atomic
-types*, gives it its base's size once the base is completed).
-`layoutSize` gives no size for an enumerated type; the typed attributes
-need one. -/
+types*, gives it its base's size once the base is completed). -/
 def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (typedSize T cs es t).map (n * ·)
-  | .enum e =>
-      match es[e]? with
-      | some d => if d.complete then some (T.intLayout d.compatible).size else none
-      | none => none
   | .complex k => some (T.complexLayout k).size
   | .atomic b sz _ => (typedSize T cs es b).map fun _ => sz
   | t => layoutSize T cs es t

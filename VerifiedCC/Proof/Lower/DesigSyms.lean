@@ -81,9 +81,8 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
       obtain ⟨k', hk', hkk⟩ := hc
       obtain rfl := IntKind.eq_of_beq' hkk
       simp only [Linked.enumRel, Linked.enumInt] at hk'
-      simp only [typedSize, objSize, scalarSize] at ht ho
-      revert hk' ht; cases (L.enums u)[a]? <;> simp
-      intro _ hm _ hk; subst hm hk; cases ho; rfl
+      simp only [typedSize, layoutSize, objSize, scalarSize, hk', Option.map_some] at ht ho
+      cases ht; cases ho; rfl
     case float.float a b =>
       cases a <;> cases b <;> simp only [tyCompatIn] at hc <;> try cases hc
       all_goals simp only [typedSize, layoutSize, objSize, scalarSize, Option.map_eq_some_iff] at ht ho <;>
@@ -105,6 +104,33 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
           · cases b <;> simp [tyCompatIn, atomicScalarOk] at hc hok
           · cases h
       · cases ho
+    case int.enum k b =>
+      simp only [tyCompatIn, Option.any_eq_true] at hc
+      obtain ⟨k', hk', hkk⟩ := hc
+      obtain rfl := IntKind.eq_of_beq' hkk
+      simp only [Linked.enumRel, Linked.enumInt] at hk'
+      simp only [typedSize, layoutSize, objSize, scalarSize, hk', Option.map_some, Option.some.injEq] at ht ho
+      rw [← ht, ← ho]
+    case enum.enum a b =>
+      simp only [typedSize, layoutSize, objSize, scalarSize, Option.map_eq_some_iff] at ht ho
+      obtain ⟨k₁, h₁, rfl⟩ := ht
+      obtain ⟨k₂, h₂, rfl⟩ := ho
+      simp only [tyCompatIn, Linked.enumRel] at hc
+      split at hc
+      · subst_vars
+        obtain rfl := beq_iff_eq.1 hc
+        rw [h₁] at h₂; cases h₂; rfl
+      · unfold enumKind at h₁ h₂
+        cases he : (L.enums u)[a]? <;> cases he' : (L.enums u')[b]? <;> simp only [he, he'] at hc h₁ h₂ <;>
+          try cases hc
+        all_goals try cases h₁
+        all_goals try cases h₂
+        rename_i e e'
+        split at h₁ <;> split at h₂ <;> cases h₁ <;> cases h₂
+        rename_i hc₁ hc₂
+        simp only [enumMatch, hc₁, hc₂, Bool.and_self, Bool.not_true, Bool.false_or, Bool.and_eq_true,
+          beq_iff_eq] at hc
+        rw [IntKind.eq_of_beq' hc.2.1.1.1]
     all_goals first
       | (simp only [typedSize, layoutSize, objSize, scalarSize] at ht ho; cases ht; cases ho; rfl)
       | (simp [tyCompatIn] at hc; done)

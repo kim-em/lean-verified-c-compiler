@@ -52,17 +52,23 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
-* `enum_member_designation`: for `union { enum E e; volatile long v; } u`,
+* `enum_member_designation`: for `union { enum E e; volatile long v;
+  enum E ea[2]; enum E a2[2][2]; } u`,
   `*(unsigned char *)&u.e` is a byte of `u.e` (the enumerated type,
   complete in the unit, has the size of its compatible type,
-  `nameSize`), and touches nothing; `((unsigned char *)&u.e)[5]`, past
-  `u.e`'s four bytes, is judged by the block's bits, and touches none
+  `typeSize`), and touches nothing; `VolTouch` asked directly at offset
+  5 (the expression `((unsigned char *)&u.e)[5]`, past `u.e`'s four
+  bytes and so outside the arithmetic C17 6.5.6p8 allows from `&u.e`,
+  stands only for the supplied offset) falls back to the block's bits,
+  and touches none
   (each bit of `u.v` there is also `u.ea[1]`'s); and
   `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
-  (`elemLoc` sizes the elements by `nameSize`), and
+  (`elemLoc` sizes the elements by `typeSize`), and
   `*(unsigned char *)&u.a2[1][0]` one of row 1 of `enum E a2[2][2]`
-  (`nameSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
-  enumerated member takes a union's every byte (stricter than C17);
+  (`typeSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
+  enumerated member whose entry the table lacks (an unsized test
+  fixture) takes a union's every byte, conservatively; with a complete
+  entry compatible with `unsigned int` it takes its own four;
 * `bf_vol_read_ub`, `bf_member_not_touch`, `bf_shared_byte`: a bit-field
   access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
   is undefined, by the field's bits; `s.f` beside a volatile member `s.v`
@@ -677,12 +683,18 @@ def uveComp : Composite :=
     members := #[{ name := some "x", type := .mk (.enum 0) { volatile := true } none, offset := 0, align := 4 },
       { name := some "b", type := .mk (.array ucharTy (.fixed 16)) {} none, offset := 0, align := 1 }] }
 
-/-- **A volatile member of an enumerated type takes a union's every
-byte** (stricter than C17, docs/C-SEMANTICS.md: the rules size no
-enumerated type), so a character access by the bytes past it,
-`((unsigned char *)&u)[12]`, meets it. The intake refuses the member
-(`union-volatile-enum-member.c`). -/
-theorem volRanges_union_enum : volRanges T #[uveComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
+/-- `enum E { A }`, compatible with `unsigned int`. -/
+def uveEs : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
+/-- **A volatile member of an enumerated type the table does not size
+takes a union's every byte** (a conservative range for an unsized test
+fixture; here the table is empty): the range contains byte 12. With a
+complete entry compatible with `unsigned int` the member is sized at
+its own four bytes (C17 6.7.2.2p4), and the range does not. The intake
+refuses the member (`union-volatile-enum-member.c`). -/
+theorem volRanges_union_enum : volRanges T #[uveComp] #[] 16 (.mk (.composite 0) {} none) = [(0, 16)] ∧
+    volRanges T #[uveComp] uveEs 16 (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
 /-- `*(unsigned int *)&u.e`. -/
 def uintOfE : Ast.Expr :=

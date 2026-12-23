@@ -473,7 +473,7 @@ theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv
     ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl (fun b hb' => hs b (by subst h₁; exact hb')) hk⟩
 
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
-    (hl : ∀ x ∈ B, a'.locals x = a.locals x) (hr : a'.resDest = a.resDest) (h : GoodCAt fl vo L P a B c) :
+    (hu : a'.unit = a.unit) (hl : ∀ x ∈ B, a'.locals x = a.locals x) (hr : a'.resDest = a.resDest) (h : GoodCAt fl vo L P a B c) :
     GoodCAt fl vo L P a' B c := by
   cases c with
   | ret => exact hr.trans h
@@ -485,7 +485,7 @@ theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'
       by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩
   | init =>
     obtain ⟨h₁, h₂, x, lv, path, hx, hxb, hlv, hsub⟩ := h
-    exact ⟨h₁, h₂, x, lv, path, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hsub⟩
+    exact ⟨hu ▸ h₁, h₂, x, lv, path, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hsub⟩
   | _ => exact h
 
 /-! ### Variables of the activation -/

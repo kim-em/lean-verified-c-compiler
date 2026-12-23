@@ -81,42 +81,6 @@ theorem decl_of_mem_syms {S : Linked} {s : Sym} (hs : s ∈ S.syms) : S.objDecls
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     exact .inr (List.ne_nil_of_mem (mem_funDecls hP (List.mem_filter.1 hf).1))
 
-theorem scalarSize_compat {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
-    (hn : scalarSize T es t = some n) (hn' : scalarSize T es t' = some n') : n = n' := by
-  cases t <;> cases t' <;> simp [scalarSize, tyCompatIn] at hn hn' h
-  · rw [← hn, ← hn', IntKind.eq_of_beq' h]
-  · rename_i a b
-    obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
-  · rename_i a b
-    obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
-    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
-  · rw [← hn, ← hn']
-  · rw [← hn, ← hn']
-  · rcases h.2 with hs | hs
-    · rw [← hn.2, ← hn'.2, hs]
-    · rename_i a _ _ _ _ _
-      cases a <;> simp_all [atomicScalarOk]
-
-theorem sizeOf_compat {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
-    (hn : C.sizeOf T es t = some n) (hn' : C.sizeOf T es t' = some n') : n = n' := by
-  cases t with
-  | array e k =>
-    cases t' with
-    | array e' k' =>
-      obtain ⟨t, q, w⟩ := e; obtain ⟨t', q', w'⟩ := e'
-      cases k <;> cases k' <;> simp [C.sizeOf, scalarSize, tyCompatIn, qtCompatIn] at hn hn' h
-      rename_i a b
-      obtain ⟨⟨-, hc⟩, hk⟩ := h
-      have hab : a = b := by simpa [arrayLenCompat] using hk
-      obtain ⟨x, hx, rfl⟩ := hn; obtain ⟨y, hy, rfl⟩ := hn'
-      rw [scalarSize_compat (es := es) hc hx hy, hab]
-    | _ => simp [tyCompatIn] at h
-  | _ =>
-    cases t' with
-    | array => simp [tyCompatIn] at h
-    | _ => exact scalarSize_compat (T := T) (es := es) h hn hn'
-
 /-- The declaration with the largest alignment (the first such). -/
 def maxDecl : List (Nat × GlobalVar) → Option (Nat × GlobalVar)
   | [] => none

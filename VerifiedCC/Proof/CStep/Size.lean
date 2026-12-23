@@ -38,8 +38,8 @@ theorem objSize_of_sizeOf {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {
   | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
     simp [C.sizeOf, scalarSize] at h
   | .int _, h | .pointer _, h | .float _, h | .complex _, h | .nullptr, h => simpa [C.sizeOf, objSize] using h
-  | .atomic .., h => simpa [C.sizeOf, objSize] using h
-  | .void, h | .enum _, h | .function _, h | .composite _, h =>
+  | .atomic .., h | .enum _, h => simpa [C.sizeOf, objSize] using h
+  | .void, h | .function _, h | .composite _, h =>
     simp [C.sizeOf, scalarSize] at h
 
 /-- `objAlign` is `alignOf` where that has an alignment. -/
@@ -52,8 +52,8 @@ theorem objAlign_of_alignOf {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo}
   | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
     simp [alignOf, scalarAlign] at h
   | .int _, h | .pointer _, h | .float _, h | .complex _, h | .nullptr, h => simpa [alignOf, objAlign] using h
-  | .atomic .., h => simpa [alignOf, objAlign] using h
-  | .void, h | .enum _, h | .function _, h | .composite _, h =>
+  | .atomic .., h | .enum _, h => simpa [alignOf, objAlign] using h
+  | .void, h | .function _, h | .composite _, h =>
     simp [alignOf, scalarAlign] at h
 
 end VerifiedCC.Proof.CStep
