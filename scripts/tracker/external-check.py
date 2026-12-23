@@ -18,13 +18,16 @@ The check, in a fresh scratch directory (under /var/tmp by default):
     git package at a commit Y; Y is an ancestor of this repository's main
     (`--lvcc-ref`, origin/main by default); the repository's lean-toolchain
     is Y's, and this checkout's (whose scripts run in the build: another
-    toolchain is this side's trouble); the row's theorem_file is a regular
-    file of the commit;
+    toolchain is this side's trouble); lakefile.toml sets no srcDir,
+    buildDir or packagesDir; the row's theorem_file is a regular file of
+    the commit;
  4. `lake build +THEOREM_MODULE`, with that toolchain's own lake (resolved
     through elan, whatever overrides the environment has), the artifact
-    cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS; then
-    the dependency's checkout under .lake/packages is still exactly Y (HEAD
-    and its tracked files);
+    cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
+    `lake env true` has fetched the dependencies (a failure there is this
+    side's trouble); then the dependency's checkout under .lake/packages is
+    still exactly Y (HEAD and its tracked files), and the repository's
+    tracked files are unchanged;
  5. scripts/ExternalProbe.lean, run in the built environment: no module
     has two .olean files on the search path, the theorem's module is the
     repository's own build's, the theorem's type is exactly the statement
@@ -38,8 +41,12 @@ The check, in a fresh scratch directory (under /var/tmp by default):
 
 A refusal in 2-6 is recorded as a failed check, with its reason; exit 1. A
 check that passes exits 0. A bad row, or trouble on this side (no git or
-elan, a clone or fetch that fails, a timed-out clone, missing history, a
-local I/O error, no write), exits 2 and leaves the records as they were.
+elan, a clone, fetch or dependency fetch that fails, a timed-out clone,
+missing history or ref, a local I/O error, a write that fails), exits 2
+and leaves the records as they were. A commit the repository's remote
+says it does not have is a refusal. With an override of --lvcc-ref,
+--lvcc-url, --lvcc-root, --clone-from or --golden-dir, the registry's
+own records file is not written (exit 2): use --no-write or --results.
 
 Running the build runs the external repository's code (Lean elaboration
 can do anything a program can). The check is against honest mistakes and
@@ -57,6 +64,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -77,6 +85,13 @@ PACKAGES_DIR = ".lake/packages"
 # and no ELAN_TOOLCHAIN (the toolchain is resolved explicitly).
 ENV_KEEP = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "ELAN_HOME", "LAKE_ARTIFACT_CACHE",
             "LAKE_CACHE_DIR", "XDG_CACHE_HOME")
+# The signals that cancel a check: taken in a step's wait, so its process
+# group is killed and reaped and the scratch directory removed (as
+# collect.py does).
+TAKEN = frozenset({signal.SIGTERM, signal.SIGHUP, signal.SIGINT})
+# Keys of lakefile.toml that move the sources, the build or the packages
+# from the layout the check reads: refused.
+LAYOUT_KEYS = ("srcDir", "buildDir", "packagesDir")
 # LEAN_NUM_THREADS of the build: at most this.
 MAX_JOBS = 8
 TIMEOUT = 4 * 3600
@@ -107,7 +122,8 @@ def run(cmd, cwd=None, env=None, timeout=None, check=True, timeout_is_trouble=Fa
     own that is killed and reaped when it is done (procgroup.run_group)."""
     timeout = TIMEOUT if timeout is None else timeout
     try:
-        p = procgroup.run_group(cmd, timeout, cwd=cwd, env=base_env() if env is None else env, input=None)
+        p = procgroup.run_group(cmd, timeout, cwd=cwd, env=base_env() if env is None else env, input=None,
+                                taken=TAKEN)
     except OSError as e:
         raise Trouble(f"cannot run {cmd[0]}: {e}") from e
     except subprocess.TimeoutExpired as e:
@@ -210,6 +226,12 @@ def check(entry, a, rec):
         raise Refused("the repository has a lakefile.lean (Lake would read and run it); use lakefile.toml only")
     if not os.path.isfile(os.path.join(work, "lakefile.toml")):
         raise Refused("the repository has no lakefile.toml")
+    with open(os.path.join(work, "lakefile.toml"), encoding="utf-8", errors="replace") as f:
+        lf = f.read()
+    for k in LAYOUT_KEYS:
+        if re.search(rf"^\s*{k}\s*=", lf, re.M):
+            raise Refused(f"lakefile.toml sets {k}; only the default layout (sources at the root, .lake/build,"
+                          " .lake/packages) is accepted")
     if os.path.lexists(os.path.join(work, ".lake")):
         raise Refused("the commit has a .lake directory")
     try:
@@ -226,10 +248,15 @@ def check(entry, a, rec):
     _, shallow, _ = git("rev-parse", "--is-shallow-repository", cwd=lvcc_root)
     if shallow.strip() != "false":
         raise Trouble(f"{lvcc_root} is a shallow clone: its history cannot decide the pin's ancestry")
+    rc, ref_sha, err = git("rev-parse", "--verify", "--quiet", f"{a.lvcc_ref}^{{commit}}", cwd=lvcc_root,
+                           check=False)
+    if rc != 0:
+        raise Trouble(f"{lvcc_root} has no commit {a.lvcc_ref}: {one_line(err)}")
+    ref_sha = ref_sha.strip()
     if not has_commit(y, lvcc_root):
         raise Refused(f"the pinned lvcc commit {y} is not a commit of lvcc")
     rec["lvcc_commit"] = y
-    rc, _, err = git("merge-base", "--is-ancestor", y, a.lvcc_ref, cwd=lvcc_root, check=False)
+    rc, _, err = git("merge-base", "--is-ancestor", y, ref_sha, cwd=lvcc_root, check=False)
     if rc == 1:
         raise Refused(f"the pinned lvcc commit {y[:12]} is not an ancestor of {a.lvcc_ref}")
     if rc != 0:
@@ -252,6 +279,11 @@ def check(entry, a, rec):
     env = dict(base_env(), PATH=b + os.pathsep + os.environ.get("PATH", ""), LEAN_NUM_THREADS=str(a.jobs),
                LAKE_RESTORE_ARTIFACTS="true")
     lake, lean = os.path.join(b, "lake"), os.path.join(b, "lean")
+    # The dependencies first (`lake env` materializes them): a fetch that
+    # fails is this side's trouble, not the proof's.
+    rc, out, err = run([lake, "env", "true"], cwd=work, env=env, check=False, timeout_is_trouble=True)
+    if rc != 0:
+        raise Trouble(f"cannot fetch the repository's dependencies: {one_line(err or out)}")
     rc, out, err = run([lake, "build", "+" + entry["theorem_module"]], cwd=work, env=env, check=False)
     with open(os.path.join(a.scratch_dir, "build.log"), "w", encoding="utf-8") as f:
         f.write(out + err)
@@ -267,6 +299,9 @@ def check(entry, a, rec):
     _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=pdir)
     if dirty.strip():
         raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} was modified: {one_line(dirty)}")
+    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=work)
+    if dirty.strip():
+        raise Refused(f"the build modified the repository's tracked files: {one_line(dirty)}")
     # 5. The probe.
     pout = os.path.join(a.scratch_dir, "probe.out")
     rc, out, err = run([lake, "env", lean, "--run", PROBE, entry["theorem_module"], entry["theorem"],
@@ -310,13 +345,20 @@ def check(entry, a, rec):
         f.write(listing)
 
 
-def write_record(path, entries, name, rec):
+def write_record(path, entries, name, rec, reload_rows=None):
     """Merge `rec` into the records at `path`, under a lock of the
-    directory (a concurrent check's record is kept), atomically."""
+    directory (a concurrent check's record is kept), atomically; not if
+    the row, reloaded under the lock (`reload_rows`), names other values
+    than the record (it changed during the check): ValueError."""
     d = os.path.dirname(os.path.abspath(path))
     dfd = os.open(d, os.O_RDONLY)
     try:
         fcntl.flock(dfd, fcntl.LOCK_EX)
+        if reload_rows is not None:
+            entries = reload_rows()
+            now = next((e for e in entries if e["name"] == name), None)
+            if now is None or any(now[k] != rec[k] for k in externalrows.IDENTITY):
+                raise ValueError(f"the row {name!r} changed during the check; its record is not written")
         results = externalrows.load_results(path, entries)
         results = dict(results, **{name: rec})
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".externals-results.")
@@ -358,10 +400,25 @@ def main(argv=None):
     if not 1 <= a.jobs <= MAX_JOBS:
         print(f"external-check: -j must be 1 to {MAX_JOBS} (a shared machine)", file=sys.stderr)
         return 2
-    if a.timeout <= 0:
-        print("external-check: --timeout must be positive", file=sys.stderr)
+    if not 0 < a.timeout <= 7 * 24 * 3600:
+        print("external-check: --timeout must be 1 to 604800 seconds", file=sys.stderr)
+        return 2
+    if ":" in os.path.abspath(a.scratch):
+        print("external-check: the scratch directory's path has a ':', which LEAN_PATH cannot carry",
+              file=sys.stderr)
         return 2
     TIMEOUT = a.timeout
+    # A record in the registry itself is checked against this repository's
+    # main, by its URL, from the row's own repository: the overrides are for
+    # dry runs (--no-write) and other results files (the tests).
+    overrides = [o for o, v, d in (("--lvcc-ref", a.lvcc_ref, "origin/main"), ("--lvcc-url", a.lvcc_url, LVCC_URL),
+                                   ("--lvcc-root", os.path.realpath(a.lvcc_root), os.path.realpath(REPO)),
+                                   ("--clone-from", a.clone_from, None), ("--golden-dir", a.golden_dir, None))
+                 if v != d]
+    if overrides and not a.no_write and os.path.realpath(a.results) == os.path.realpath(externalrows.RESULTS):
+        print(f"external-check: {', '.join(overrides)} cannot write the registry's records {a.results};"
+              " use --no-write or another --results", file=sys.stderr)
+        return 2
     try:
         entries = externalrows.load(a.externals, a.programs, a.external_list, a.statements, elided=a.elided)
         externalrows.load_results(a.results, entries)
@@ -401,28 +458,41 @@ def main(argv=None):
     if rc == 0:
         golden = externalrows.golden_path(entry["statement"], a.golden_dir
                                           or os.path.join(a.lvcc_root, "tests", "statement-deps"))
-        g, note = None, ""
+        g = None
         try:
             with open(golden, "rb") as f:
                 g = f.read()
         except FileNotFoundError:
             pass
         except OSError as e:
-            note = f" (cannot read {golden}: {e})"
+            print(f"external-check: cannot read {golden}: {e}", file=sys.stderr)
+            return 2
         st, why = externalrows.status(entry, rec, g)
-        print(f"external-check: {a.name}: checks; {st} at this checkout ({why}){note}")
+        # About the file named, as it is on disk: the page decides current
+        # from the committed file of its revision.
+        print(f"external-check: {a.name}: checks; against {golden} as it is on disk: {st} ({why})")
     else:
         print(f"external-check: {a.name}: failed: {rec['reason']}")
     if a.no_write:
         print(json.dumps(rec, indent=2, sort_keys=True))
     else:
         try:
-            write_record(a.results, entries, a.name, rec)
+            write_record(a.results, entries, a.name, rec, reload_rows=lambda: externalrows.load(
+                a.externals, a.programs, a.external_list, a.statements, elided=a.elided))
         except (OSError, ValueError) as e:
             print(f"external-check: cannot write {a.results}: {e}", file=sys.stderr)
             return 2
     return rc
 
 
+def _terminate(signum, _frame):
+    """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that the running
+    step's process group is killed and reaped (procgroup.run_group) and
+    the scratch directory removed."""
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    for s_ in TAKEN:
+        signal.signal(s_, _terminate)
     sys.exit(main())

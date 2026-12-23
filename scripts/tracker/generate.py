@@ -2049,8 +2049,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None, e
         n_chk, n_un = externalrows.counts(x["status"] for x in ext_all.values())
         out.append(f'<p class="is-center"><span class="tag bg-success">{n_chk} checked externally by the tracker'
                    f'</span> <span class="tag">{n_un} external, counted as unproved</span> statements of this'
-                   " repository with a theorem in another repository (shown with their programs; only a"
-                   " current check counts, apart from this repository's own proofs)</p>")
+                   " repository registered as having a theorem in another repository (shown on their"
+                   " programs' pages, for the programs this collection has; only a current check counts,"
+                   " apart from this repository's own proofs)</p>")
     tool = [f"<li>lean-cc: {esc(comps.get('lean-cc', {}).get('version') or 'unknown')}</li>",
             f"<li>gcc: {esc(comps.get('gcc', {}).get('version') or 'unknown')}</li>"]
     if clang_ok:
@@ -2536,7 +2537,8 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
     (tests/statement-deps/). A record matching it is current only if the
     published revision `rev` (the results' commit, or None for none) is
     that HEAD, and the file in the checkout is the committed one; otherwise
-    it is unchecked, so counted as unproved, with the reason. `externals`,
+    it is unchecked, so counted as unproved, with the reason (`rev` must be
+    the full commit). `externals`,
     `results` and `paths` (keyword arguments of externalrows.load) are for
     tests."""
     try:
@@ -2545,6 +2547,15 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
         recs = externalrows.load_results(results or externalrows.RESULTS, entries)
     except (OSError, ValueError) as e:
         raise DataError(str(e)) from e
+    # The checkout's commit, resolved once: each listing is read as that
+    # commit's blob, and compared with the file on disk.
+    try:
+        head = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        head = None
+    if head is not None and not REV.fullmatch(head):
+        head = None
     out = {}
     for e in entries:
         rel = os.path.join("tests", "statement-deps", e["statement"] + ".txt")
@@ -2555,12 +2566,20 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
             golden = None
         except OSError as err:
             raise DataError(f"cannot read {rel}: {err}") from err
+        grev = None
+        if golden is not None and head is not None:
+            try:
+                blob = subprocess.run(["git", "-C", root, "show", f"{head}:{rel}"], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, check=True).stdout
+            except (OSError, subprocess.CalledProcessError):
+                blob = None
+            if blob == golden:
+                grev = head
         rec = recs.get(e["name"])
         st, why = externalrows.status(e, rec, golden)
-        grev = checkout_rev(root, rel, golden.decode("utf-8", "replace")) if golden is not None else None
         if st == "current" and grev is None:
             st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
-        elif st == "current" and not (isinstance(rev, str) and REV.match(rev) and grev.startswith(rev)):
+        elif st == "current" and rev != grev:
             st, why = "unchecked", (f"the statement listing was compared at commit {grev[:12]}, not at the"
                                     " published revision")
         item = dict(e, record=rec, status=st, why=why, golden_rev=grev)
@@ -2607,7 +2626,7 @@ def external_html(x, page=False):
         if rec.get("axioms") and st != "failed":
             more.append("axioms: " + ", ".join(f"<code>{esc(a)}</code>" for a in rec["axioms"]))
     more.append(esc(x["why"]))
-    more.append(f'states <code>{esc(x["statement"])}</code>, licence {esc(x["licence"])}')
+    more.append(f'target statement <code>{esc(x["statement"])}</code>, licence {esc(x["licence"])}')
     return head + '<br><span class="small">' + "; ".join(more) + "</span>"
 
 

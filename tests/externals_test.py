@@ -118,9 +118,9 @@ refused("a theorem_file other than the theorem module's", toml_row(theorem_file=
 refused("a statement with elided bodies", toml_row(), "elides bodies",
         elided=write(os.path.join(work, "lists", "elided.txt"), "# x\nStmt.Main Stmt.compile\n"))
 refused("two rows of one name", toml_row() + toml_row(statement="Stmt.Other"), "two rows have this name")
-refused("two rows of one statement", toml_row() + toml_row(name="other"), "two rows prove Stmt.Main")
+refused("two rows of one statement", toml_row() + toml_row(name="other"), "two rows name the statement Stmt.Main")
 refused("a row not in the external list", toml_row() + toml_row(name="other", statement="Stmt.Other"),
-        "the row proving Stmt.Other (Stmt) is not listed in")
+        "the row naming Stmt.Other (Stmt) is not registered in")
 refused("a listed statement with no row", toml_row(),
         "which no row", ext=write(os.path.join(work, "lists", "ext2.txt"), "Stmt Stmt.Main\nStmt Stmt.Other\n"))
 refused("a row whose module is not the list's", toml_row(statement_module="Other"), "which no row")
@@ -297,6 +297,7 @@ try:
     check("page: a page of another revision counts it as unchecked",
           page_status("1" * 40)[0] == "unchecked" and "published revision" in page_status("1" * 40)[1])
     check("page: a page with no revision counts it as unchecked", page_status(None)[0] == "unchecked")
+    check("page: an abbreviated published revision counts it as unchecked", page_status(g_head[:12])[0] == "unchecked")
     write(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"), G.decode() + "# edited\n")
     sh("git", "commit", "-qam", "edit", cwd=G_ROOT)
     g_head2 = sh("git", "rev-parse", "HEAD", cwd=G_ROOT)
@@ -370,7 +371,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
 GOOD = "import Stmt\ntheorem Proof.t : Stmt.Main := trivial\n"
 
 
-def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, **row):
+def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main", **row):
     """Run the checker on a row of commit `sha` (with the external and
     statement lists `lists`, if given); it must exit `want_rc` and print
     `want` (its verdict line, or its error). An exit 1 must record a failed
@@ -382,7 +383,7 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, **row):
     p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
                         "nauty-canon", "--externals", t, "--programs", PROGRAMS, "--external-list", lists[0] or ext_list,
                         "--statements", lists[1] or stmts_list, "--elided", no_elided, "--results", res,
-                        "--lvcc-root", S, "--lvcc-url", S, "--lvcc-ref", "main", "--clone-from", P,
+                        "--lvcc-root", S, "--lvcc-url", S, "--lvcc-ref", ref_, "--clone-from", P,
                         "--scratch", os.path.join(work, "scratch"), "-j", str(jobs_), "--timeout", "600"],
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     rec = None
@@ -401,7 +402,7 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, **row):
 if ready:
     try:
         g_sha = variant(GOOD)
-        rec = run_check("a theorem of exactly the statement checks, and is current", g_sha, 0, "checks; current")
+        rec = run_check("a theorem of exactly the statement checks, and is current", g_sha, 0, ": current (")
         golden1 = open(os.path.join(S, "tests", "statement-deps", "Stmt.Main.txt"), "rb").read()
         check("checker: its record is valid, pins lvcc and has the standard axioms only",
               rec is not None and rec["lvcc_commit"] == Y and rec["toolchain"] == TOOLCHAIN
@@ -413,7 +414,7 @@ if ready:
                   externalrows.status(dict(e0, commit=g_sha), rec, golden2)[0] == "stale")
         sha = variant("import Stmt\ntheorem Proof.t : Stmt.Main := by\n"
                       "  have _h := Classical.em True\n  trivial\n")
-        rec = run_check("a proof using the standard axioms checks", sha, 0, "checks; current")
+        rec = run_check("a proof using the standard axioms checks", sha, 0, ": current (")
         check("checker: its record keeps the standard axioms it uses",
               rec is not None and "Classical.choice" in rec["axioms"]
               and set(rec["axioms"]) <= set(externalrows.STANDARD_AXIOMS))
@@ -465,6 +466,24 @@ if ready:
         sha = variant(GOOD, drop=("Proof.lean",), extra={"Other.lean": GOOD})
         run_check("a theorem_file that is not in the commit is refused", sha, 1, "is not a regular file of the commit")
         run_check("a commit not in the repository is refused", "d" * 40, 1, "is not a commit of")
+        sha = variant(GOOD, extra={"lakefile+": 'srcDir = "src"\n'})
+        run_check("a lakefile that moves the sources is refused", sha, 1, "lakefile.toml sets srcDir")
+        sha = variant('import Stmt\n#eval IO.FS.writeFile "lean-toolchain" "edited\\n"\n'
+                      "theorem Proof.t : Stmt.Main := trivial\n")
+        run_check("a build that edits the repository's tracked files is refused", sha, 1,
+                  "modified the repository's tracked files")
+        run_check("a pin checked against a ref lvcc does not have records nothing", g_sha, 2, "has no commit no-such-ref",
+                  ref_="no-such-ref")
+        before = open(externalrows.RESULTS, "rb").read()
+        p_ = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "external-check.py"),
+                             "nauty-canon", "--externals", write(os.path.join(work, "prod.toml"), toml_row(commit=g_sha)),
+                             "--programs", PROGRAMS, "--external-list", ext_list, "--statements", stmts_list,
+                             "--elided", no_elided, "--lvcc-root", S, "--lvcc-url", S, "--lvcc-ref", "main",
+                             "--clone-from", P, "--scratch", os.path.join(work, "scratch")],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check("checker: overrides cannot write the registry's own records",
+              p_.returncode == 2 and "cannot write the registry's records" in p_.stdout
+              and open(externalrows.RESULTS, "rb").read() == before, p_.stdout[-300:])
         run_check("a branch name for the commit is refused before any check", "main", 2, "branch or tag")
         run_check("more than 8 build threads is refused", g_sha, 2, "-j must be 1 to 8", jobs_=9)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:

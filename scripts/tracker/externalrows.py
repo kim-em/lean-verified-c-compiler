@@ -187,7 +187,7 @@ def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, st
         if name in seen_names:
             raise ValueError(f"{where}: two rows have this name")
         if r["statement"] in seen_stmts:
-            raise ValueError(f"{where}: two rows prove {r['statement']}")
+            raise ValueError(f"{where}: two rows name the statement {r['statement']}")
         seen_names.add(name)
         seen_stmts.add(r["statement"])
         out.append(dict(r, programs=list(ps)))
@@ -207,10 +207,10 @@ def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, st
     have = {(r["statement_module"], r["statement"]) for r in out}
     for m, n in listed:
         if (m, n) not in have:
-            raise ValueError(f"{external_list} lists {m} {n}, which no row of {path} proves"
+            raise ValueError(f"{external_list} registers {m} {n}, which no row of {path} names"
                              f" (with that statement_module)")
     for m, n in sorted(have - set(listed)):
-        raise ValueError(f"{path}: the row proving {n} ({m}) is not listed in {external_list}")
+        raise ValueError(f"{path}: the row naming {n} ({m}) is not registered in {external_list}")
     return out
 
 
