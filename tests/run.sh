@@ -8922,9 +8922,83 @@ case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, n
 case("OwnerM", lambda ns: f"{ns}.MachineSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
      lambda ns: {"Defs.lean": spec(ns, "{}", c=False),
                  "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), m=False)})
+# A row of several units (theoremrows.units_recipe): the first linked and
+# run programs.toml row of several units, its units' constants in a
+# scratch ast module (each fib's program: the probe checks the list, and
+# theorem-ast.py the documents). Its statements listing them in link order
+# are a draft's two SKIPs (Units, in theorems-scratch-units.ok); the units
+# out of order, one missing, one extra, or one constant of another name
+# refuse both statements. None written without such a row.
+sys.path.insert(0, os.path.join(root, "scripts", "tracker"))
+import theoremrows
+
+
+def recipe(p):
+    try:
+        return theoremrows.units_recipe(p["name"], p)
+    except ValueError:
+        return None
+
+
+multi = next((p for p in theoremrows.programs(os.path.join(root, "scripts", "tracker", "programs.toml")).values()
+              if p.get("link") and p.get("run") and theoremrows.several_units(p) and recipe(p)), None)
+units_cases = []
+
+
+def units_case(name, why, consts, listed):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    defs = "".join(f"def {c} : LeanCFrontend.Ast.Program := {fib}\n" for c in consts)
+    say = "(Common.Says {} (Common.Piece '\\n' 38 \"39088169\"))"
+    units = "[" + ", ".join(f"{ns}.{c}" for c in listed) + "]"
+    files = {"Units.lean": f"import TrackerTheorems.Fib.Program\nnamespace {ns}\n{defs}end {ns}\n",
+             "Spec.lean": f"import {ns}.Units\nimport TrackerTheorems.Statements\nnamespace {ns}\nopen TrackerTheorems\n"
+                          f"def CSpec : Prop := Common.CSpecOf {units} {{}} {say}\n"
+                          f"def MachineSpec : Prop := Common.MachineSpecOf {units} {{}} {say}\nend {ns}\n"}
+    for fn, text in files.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    r = dict(program=multi["name"], namespace=ns, ast=f"TrackerTheorems/{scr}/{name}/Units.lean",
+             file=f"TrackerTheorems/{scr}/{name}/Spec.lean", statements=["CSpec", "MachineSpec"],
+             summary="A scratch statement")
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(f"SKIP {multi['name']}: the statement {ns}.{st} checks; no proof named yet\n" if why is None else
+                        f"FAIL {multi['name']}: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+    units_cases.append(name)
+
+
+if multi:
+    cs = [c for c, _, _ in recipe(multi)["units"]]
+    n = len(cs)
+    first = lambda ns: f"{ns}.CSpec: unit 1 of the statement is not {ns}.{cs[0]}, declared in {ns}.Units"
+    units_case("Units", None, cs, cs)
+    units_case("UnitsOrder", first, cs, [cs[1], cs[0]] + cs[2:])
+    units_case("UnitsMissing", lambda ns: f"{ns}.CSpec: the statement has {n - 1} units, and the row {n}", cs, cs[:-1])
+    units_case("UnitsExtra", lambda ns: f"{ns}.CSpec: the statement has {n + 1} units, and the row {n}", cs, cs + cs[:1])
+    units_case("UnitsName", first, [cs[0] + "_x"] + cs[1:], [cs[0] + "_x"] + cs[1:])
+with open(os.path.join(out_dir, "theorems-scratch-units"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[1:]))
+with open(os.path.join(out_dir, "theorems-scratch-units.ok"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[:1]))
 PY
 then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
-for nn in Stdin Libc Fact Interp Owner OwnerM; do
+units_neg=(); units_ok=()
+{ mapfile -t units_neg < "$out/theorems-scratch-units" && mapfile -t units_ok < "$out/theorems-scratch-units.ok"; } 2>/dev/null \
+  || fail "theorems: the scratch rows of several units are listed"
+if [ "${#units_ok[@]}" = 0 ]; then echo "SKIP theorems: a row of several units (no linked and run row of several units)"; fi
+for nn in "${units_ok[@]}"; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  if [ "$src" = 0 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log" | LC_ALL=C sort)" \
+           = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
+    pass "theorems: a scratch row of several units, its units listed in link order, checks ($nn)"
+  else fail "theorems: a scratch row of several units, its units listed in link order, checks ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+for nn in Stdin Libc Fact Interp Owner OwnerM "${units_neg[@]}"; do
   LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
     --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
   sok=1
@@ -9040,6 +9114,55 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
 else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
+# A row of several units elaborates when a unit is deep: ast_document%'s
+# term nests a `let` for each entry of the unit's frontend type table
+# (Embed.freezeLit), and a real program's unit has thousands of them
+# (a real one needed a depth over 32768), beyond Lean's default maxRecDepth
+# (512). A scratch row of two units, a shallow one and then a deep one
+# (3000 globals, each an array of another length, so 3000 distinct fixed
+# array types): its module, as units_module_text writes it, has the line
+# `set_option maxRecDepth 200000 in` before each unit's constant, and
+# elaborates; the same module without the line of the deep unit, the
+# second, does not (so the unit is deep enough to show the line matters).
+if lake_scratch; then
+  deep=$lake_dir
+  if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$cc" "$deep" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+cc, d = sys.argv[2], sys.argv[3]
+srcs = {"shallow": "int shallow(void) { return 1; }\n",
+        "deep": "".join(f"int g{k}[{k + 1}];\n" for k in range(3000)) + "int main(void) { return g2999[0]; }\n"}
+docs = []
+for name in ("shallow", "deep"):
+    u = os.path.join(d, name)
+    os.makedirs(u)
+    with open(os.path.join(u, name + ".c"), "w", encoding="utf-8") as f:
+        f.write(srcs[name])
+    docs.append(ta.record_of(cc, ["-O1", "-std=gnu17", "-c", "-x", "c", name + ".c"], name + ".c", u, u)["unit"]["document"])
+row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
+       "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
+                  "record": "repo"}}
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+line = "set_option maxRecDepth 200000 in\n"
+k = text.rindex(line)
+ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")
+for name, t in (("Deep.lean", text), ("Shallow.lean", text[:k] + text[k + len(line):])):
+    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        f.write(t)
+sys.exit(0 if ok else 1)
+PY
+  then
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Deep.lean") > "$out/theorems-deep.log" 2>&1; drc=$?
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Shallow.lean") > "$out/theorems-shallow.log" 2>&1; shrc=$?
+    if [ "$drc" = 0 ] && [ "$shrc" != 0 ] && grep -q "maximum recursion depth" "$out/theorems-shallow.log"; then
+      pass "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line"
+    else fail "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line (exit $drc: $(tail -2 "$out/theorems-deep.log"); without the line, exit $shrc: $(tail -2 "$out/theorems-shallow.log"))"; fi
+  else fail "theorems: a deep scratch row's module is written, with a maxRecDepth 200000 line before each unit"; fi
+  rm -rf -- "$deep"
+else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
 
 if area libc; then

@@ -1515,18 +1515,28 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   closure. That each document is the one `lean-cc` records for its source
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
-  --check` (the `theorems` area). The files a program module may depend
-  on are taken from lean-cc's AST record: `source.reads`, the files its
+  --check` (the `theorems` area). The files a unit may depend on are
+  taken from lean-cc's AST record: `source.reads`, the files its
   preprocessing read, and `source.lookups`, every `__has_include`,
   `__has_include_next` and `__has_embed` lookup with the file it found
   or none (#1482; a `__has_embed` that finds a resource with a parameter
   it does not support reads nothing, and its lookup is the record's
-  trace of the resource). `theorem-ast.py` refuses a unit that read, or
-  whose lookup found, a fetched record's file, and accepts an absent
-  lookup, which the record keeps. Both lists are lean-cc's own report of
-  what its built-in preprocessor asked its host (`Host.readFile`,
-  `Host.onQuery`; `frontendSliceFull` in `Driver/Frontend.lean`), and
-  are trusted to be complete.
+  trace of the resource). A found file is held to the rule a read is,
+  for both kinds of row: a row of one unit may not read or find a
+  fetched record's file, and a unit of a row of several may read or find
+  only this repository's files, its row's record's and the host's system
+  headers (`units_reads_ok`). An absent lookup is accepted, the record
+  keeping it. Both lists are lean-cc's own report of what its built-in
+  preprocessor asked its host (`Host.readFile`, `Host.onQuery`;
+  `frontendSliceFull` in `Driver/Frontend.lean`), and are trusted to be
+  complete. The compilers, probes and verifiers the script runs are the
+  ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
+  and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
+  environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,
+  `LC_ALL=C` and the few variables that program needs), and
+  `fetch.sh` is accepted only with its success output for the record,
+  but which programs `PATH` names is a premise about the host, not
+  checked.
 
 ## 2. Semantics
 

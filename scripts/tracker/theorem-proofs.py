@@ -13,7 +13,11 @@ TrackerTheorems` has run, that:
   (`Common.CSpecOf UNITS W FACT`, then `Common.MachineSpecOf UNITS W
   FACT` with the same UNITS, W and FACT; TrackerTheorems/Statements.lean);
 - UNITS is the one-element list `[M.program]` of the row's `ast`
-  module's program, declared in that module;
+  module's program, declared in that module; or, for a row of several
+  units (theoremrows.units_recipe: its programs.toml srcs, then its
+  repo_srcs), the list `[M.U1, …, M.Un]` whose k-th element is the
+  constant named after the k-th unit in link order (its source's name
+  without `.c`) in the row's namespace, declared in the ast module;
 - W is the row's `world` module's `world` (declared there), or `{}`
   without one;
 - the world's start is `.main`, the only start so far, and the row's
@@ -191,7 +195,27 @@ def stmt_check(name, template, module, tag):
 """
 
 
-def pair_text(row, ast_module, imports, world_module, libc, fact):
+def units_part(c_name, ast_module, units):
+    """Lean lines checking the C statement's units `us`: without `units`
+    (a row of one unit), the one-element list of a `program` declared in
+    the ast module; with them (a row of several units,
+    theoremrows.units_recipe), the list whose k-th element is the constant
+    `units[k]`, declared in the ast module."""
+    if units is None:
+        return f"""  unless us.length == 1 do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row 1"
+  unless us[0]!.isConst && us[0]!.constName!.getString! == "program" && modOf us[0]!.constName! == some `{ast_module} do
+    throwError "PROBE-PAIR-FAIL {c_name}: unit 1 of the statement is not a program declared in {ast_module}"
+"""
+    out = f"""  unless us.length == {len(units)} do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row {len(units)}"
+"""
+    for k, u in enumerate(units):
+        out += f"""  unless us[{k}]!.isConstOf `{u} && modOf `{u} == some `{ast_module} do
+    throwError "PROBE-PAIR-FAIL {c_name}: unit {k + 1} of the statement is not {u}, declared in {ast_module}"
+"""
+    return out
+
+
+def pair_text(row, ast_module, imports, world_module, libc, fact, units=None):
     """A Lean file that checks what a row's two statements share, printing
     PROBE-PAIR-OK, or PROBE-PAIR-FAIL and the reason, which fails both verdicts: each
     statement is its place's (stmt_check, the same validator for both); the
@@ -228,10 +252,7 @@ run_cmd do
 {stmt_check(c_name, TEMPLATES[0], module, "C")}  let units := vC.getAppArgs[0]!.consumeMData
   let W := vC.getAppArgs[1]!.consumeMData
   let some us := TheoremProbe.listElems units | throwError "PROBE-PAIR-FAIL {c_name}: the statement's units are not a list as written"
-  unless us.length == 1 do throwError "PROBE-PAIR-FAIL {c_name}: the statement has {{us.length}} units, and the row 1"
-  unless us[0]!.isConst && us[0]!.constName!.getString! == "program" && modOf us[0]!.constName! == some `{ast_module} do
-    throwError "PROBE-PAIR-FAIL {c_name}: unit 1 of the statement is not a program declared in {ast_module}"
-{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W vC.getAppArgs[2]! do
+{units_part(c_name, ast_module, units)}{world_part}  unless TheoremProbe.factOK `{SAYS} {lean_names(PIECES)} W vC.getAppArgs[2]! do
     throwError "PROBE-PAIR-FAIL {c_name}: the statement's fact is not {SAYS} W ({PIECES[0]} SEP K S) or {SAYS} W (TrackerTheorems.Text.Word LSEP L WSEP N S), with literal arguments and a non-empty S"
   -- The world: its start `.main`, the row's libc, and no stdin (WorldFits).
   let st ← liftTermElabM <| withTransparency .all <| whnf (mkApp (mkConst `{WORLD_START}) W)
@@ -436,13 +457,21 @@ def row_verdicts(r, q, ws=None):
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
                             f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    # A row of several units: its constants, in link order, from the rule
+    # the replay applies (theoremrows.units_recipe).
+    units = None
+    if theoremrows.several_units(q):
+        try:
+            units = [f"{ns}.{c}" for c, _, _ in theoremrows.units_recipe(r["program"], q)["units"]]
+        except ValueError as e:
+            return all_("FAIL", f"{e}")
     if "math" in r:
         _, why = run_probe(closure_text(module_of(r["math"])))
         if why:
             return all_("FAIL", why)
     world_module = module_of(r["world"]) if "world" in r else None
     imports = ["TrackerTheorems"] + [module_of(r[k]) for k in ("file", "world", "math") if k in r]
-    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact")))
+    rc, stdout = lean_output(pair_text(r, module_of(r["ast"]), imports, world_module, r["libc"], r.get("fact"), units))
     tags = {"PAIR"} | {f"P{k}" for k in range(n) if proofs and proofs[k]}
     why = tagged_why(stdout, "PAIR") or unexplained(rc, stdout, tags)
     if why:
