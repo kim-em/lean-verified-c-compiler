@@ -1266,7 +1266,7 @@ How the statement carries these:
   resolution, so the choice cannot make the load premise impossible.
   With no inline-only definition (`DynNoInlineOnly`, a completeness
   limit), every admitted resolution is that one, so `dynIface` is the
-  chosen resolution's interface (`ifaceOf T R`, which the target image
+  chosen resolution's interface (`Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))`, which the target image
   reads; `VerifiedCC.Compile.DynIfaceAgree.dynIface_agree`).
   The premise that Theorem 2 states as `(srcOf T units).WF` is here that
   some admitted resolution is well formed, and the chosen one must be
@@ -1617,7 +1617,7 @@ external definition of the function (C17 6.7.4p7), or a `gnu_inline`
 one declared with both `inline` and the external storage-class
 specifier (`Ast.FunctionDef.inlineOnly`). Every
 admitted resolution of such units is then the one calling no inline
-copy, so the interface the run reads (`ifaceOf T R`) is the load
+copy, so the interface the run reads (`Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))`) is the load
 interface the premises read (`dynIface`;
 `VerifiedCC.Compile.DynIfaceAgree.dynIface_agree`). A program with an
 inline-only definition is refused, a completeness limit; the pinned
@@ -1727,9 +1727,9 @@ memory marks the loader's data objects (`C.InitMem.loaderData`,
 symbols and statics, which the list does not change. -/
 def DynImageStart (T : Target) (lib : DynImage) (R : List (Opts × Ast.Program)) (P : Link.Linked)
     (s₀ : MachineState) (c : C.State × List C.Event) : Prop :=
-  (dynSrc T lib R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T lib R) m ∧ ImageMem T R P s₀ m ∧
-    ((C.StartupOK (dynSrc T lib R) (pin T R P m) ∧ c.1 = .wait [] (pin T R P m)) ∨
-      (¬ C.StartupOK (dynSrc T lib R) (pin T R P m) ∧ c.1 = .wrong))
+  (dynSrc T lib R).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (dynSrc T lib R) m ∧ ImageMem R (srcOf T R) P s₀ m ∧
+    ((C.StartupOK (dynSrc T lib R) (pin R (srcOf T R) P m) ∧ c.1 = .wait [] (pin R (srcOf T R) P m)) ∨
+      (¬ C.StartupOK (dynSrc T lib R) (pin R (srcOf T R) P m) ∧ c.1 = .wrong))
 
 /-- **No executable definition of a name the loader reaches before the
 handoff** (`Link.preHandoffData`): neither the executable's units nor
@@ -1779,7 +1779,7 @@ def resUnits (units : List (Opts × Ast.Program)) (L' : C.Linked) : List (Opts �
   (units.map (·.1)).zip L'.units
 
 /-- **The load interface of the joint program**: the interface
-(`ifaceOf`) of its units after resolution across the images with every
+(`Open.ifaceOf` of their source, `srcOf`) of its units after resolution across the images with every
 call of an inline-only function calling its external definition
 (`extChoice`). Resolution renames each alias reference to its target and
 drops a checked definition a foreign one overrides, so the interface
@@ -1787,12 +1787,13 @@ asks for what the loaded process provides: a checked alias's address in
 our code, not a foreign piece, and a foreign winner's object with the
 units' declared size. The interface is fixed by this construction, so
 it depends on no choice the compiler makes. That it equals the
-interface of the chosen resolution (`ifaceOf T R`, which the run reads)
+interface of the chosen resolution (`Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))`, which the run reads)
 follows from `DynNoInlineOnly`
 (`VerifiedCC.Compile.DynIfaceAgree.dynIface_agree`). -/
 def dynIface (T : Target) (exe lib : DynImage) : Open.Iface :=
-  ifaceOf T (resUnits (dynUnits exe lib)
-    (((srcOf T (dynUnits exe lib)).demoteLosers (dynImages exe lib)).resolveWith (dynEnv exe lib) extChoice))
+  let R := resUnits (dynUnits exe lib)
+    (((srcOf T (dynUnits exe lib)).demoteLosers (dynImages exe lib)).resolveWith (dynEnv exe lib) extChoice)
+  Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))
 
 /-- **Theorem 2D (refinement of a program with `libc.so`), for a C-level
 target.** For the executable `exe` and `libc.so`'s inputs `lib`, compiled
@@ -1844,7 +1845,8 @@ def RefinesDynAt (T : Target) (compile : Compiler) : Prop :=
         Open.LinkLoaded P st (dynIface T exe lib) s₀ .exe →
         (∀ x, Open.footprint P st (dynIface T exe lib) x → E.imageArea x) →
         ∃ c₀, DynImageStart T lib R P s₀ c₀ ∧
-          RefinesBy (abiRel T R P st) (Open.lts (dynImage lib P st (ifaceOf T R))) (Open.init s₀)
+          let F := Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))
+          RefinesBy (abiRel F P st) (Open.lts (dynImage lib P st F)) (Open.init s₀)
             (C.openLTS (dynSrc T lib R) E) c₀
 
 /-- **Theorem 2D, its statement for x86-64 Linux.** -/

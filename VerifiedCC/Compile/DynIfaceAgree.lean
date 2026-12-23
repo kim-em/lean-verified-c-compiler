@@ -10,8 +10,9 @@ import VerifiedCCSpec.Correctness
 `Main.RefinesDynAt` reads two interfaces. Its load premises
 (`Open.LinkLoaded`, the footprint inside `E.imageArea`) read
 `Main.dynIface T exe lib`: the interface of the units resolved with the
-fixed choice `Main.extChoice`. Its run (`Open.lts (dynImage … (ifaceOf T R))`)
-and `abiRel T R P st` read `ifaceOf T R`, for `R` the units of the
+fixed choice `Main.extChoice`. Its run (`Open.lts (dynImage … F)`) and
+`abiRel F P st` read `F := Open.ifaceOf (srcOf T R) (R.map (·.1.unitTag))`,
+for `R` the units of the
 existentially chosen admitted resolution `L'`, of some `C.LinkChoice`.
 
 Binding across the images (`C.Linked.demoteLosers`) happens before any
@@ -121,7 +122,8 @@ interface `dynIface` that the load premises read. -/
 theorem dynIface_agree {T : Target} {exe lib : DynImage} {L' : C.Linked}
     (h : ∀ u ∈ dynUnits exe lib, ∀ f ∈ u.2.functions.toList, f.definition ≠ .inlineOnly)
     (hL : (srcOf T (dynUnits exe lib)).ResolvesIn (dynImages exe lib) (dynEnv exe lib) L') :
-    ifaceOf T (resUnits (dynUnits exe lib) L') = dynIface T exe lib := by
+    Open.ifaceOf (srcOf T (resUnits (dynUnits exe lib) L'))
+      ((resUnits (dynUnits exe lib) L').map (·.1.unitTag)) = dynIface T exe lib := by
   rw [resolvesIn_eq_ext h hL]
   rfl
 

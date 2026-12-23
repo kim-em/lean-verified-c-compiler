@@ -70,7 +70,7 @@ text, the executable's data), which the global view accepts, fails
 
 `iface_*`: the load interface after resolution (`Main.dynIface`). A
 bodyless alias that another unit calls is not asked of foreign code, as
-the raw interface (`Main.ifaceOf` of the units) asks; and a checked
+the raw interface (`Open.ifaceOf` of the units' source, `Main.srcOf`) asks; and a checked
 weak object a foreign strong one overrides is asked with its declared
 size, so the fit checks refuse a foreign object too small for it, which
 the raw interface admits. The intake refuses `alias` and `weak`
@@ -374,7 +374,7 @@ def clauses (exe lib : Main.DynImage) : List Bool :=
 /-- **A called alias is not asked of foreign code** (review P1.3). The
 library defines `t` and its alias `a` (`int a(void)
 __attribute__((alias("t")))`, a definition with no body), and the
-executable calls `a`. The raw interface (`Main.ifaceOf` of the units)
+executable calls `a`. The raw interface (`Open.ifaceOf` of the units' source, `Main.srcOf`)
 lists `a` as a foreign function, since no unit gives it a body, and its
 `declsFit` asks for `a` in a foreign `.text` piece; the statement's
 interface after resolution (`Main.dynIface`) does not list it. The
@@ -388,11 +388,11 @@ theorem iface_alias : True := by
     let (exe, lib) ← unitsOnly [kE ++ " int a(void); int main(void) { return a(); }"]
       ["int t(void) { return 2; } int a(void) __attribute__((alias(\"t\")));"] [] []
     expectEq (DynPremiseChecks.dynSrcOK T exe lib) true
-    expectEq ((Main.ifaceOf T (Main.dynUnits exe lib)).extNames, (Main.dynIface T exe lib).extNames) (["a"], [])
+    expectEq ((Open.ifaceOf (Main.srcOf T (Main.dynUnits exe lib)) ((Main.dynUnits exe lib).map (·.1.unitTag))).extNames, (Main.dynIface T exe lib).extNames) (["a"], [])
     let (e', l') ← unitsOnly [kE ++ " int t(void); int main(void) { return t(); }"] ["int t(void) { return 2; }"] [] []
     let (e', l') ← resolvedImages e' l'
     let some P := dynLink e' l' envRetL | throwError "dynLink: none"
-    expectEq (Open.declsFit P (Main.dynIface T exe lib), Open.declsFit P (Main.ifaceOf T (Main.dynUnits exe lib)))
+    expectEq (Open.declsFit P (Main.dynIface T exe lib), Open.declsFit P (Open.ifaceOf (Main.srcOf T (Main.dynUnits exe lib)) ((Main.dynUnits exe lib).map (·.1.unitTag))))
       (true, false)
   trivial
 
@@ -420,11 +420,11 @@ theorem iface_weak_override : True := by
       let (exe, lib) ← unitsOnly ["int x __attribute__((weak)) = 3; int main(void) { return x; }"]
         ["int g(void) { return 0; }"] [xC n] []
       expectEq (DynPremiseChecks.dynSrcOK T exe lib) true
-      expectEq ((Main.ifaceOf T (Main.dynUnits exe lib)).objs, (Main.dynIface T exe lib).objs) ([], [("x", 4, 4)])
+      expectEq ((Open.ifaceOf (Main.srcOf T (Main.dynUnits exe lib)) ((Main.dynUnits exe lib).map (·.1.unitTag))).objs, (Main.dynIface T exe lib).objs) ([], [("x", 4, 4)])
       let (e', l') ← resolvedImages exe lib
       let some P := dynLink e' l' envRetL | throwError "dynLink: none"
       let F := Main.dynIface T exe lib
-      let F₀ := Main.ifaceOf T (Main.dynUnits exe lib)
+      let F₀ := Open.ifaceOf (Main.srcOf T (Main.dynUnits exe lib)) ((Main.dynUnits exe lib).map (·.1.unitTag))
       expectEq (Open.objsFit P F, Open.declsFit P F, Open.objsFit P F₀, Open.declsFit P F₀) (fits, fits, true, true)
   trivial
 
