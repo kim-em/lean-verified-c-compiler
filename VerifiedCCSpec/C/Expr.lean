@@ -4008,11 +4008,13 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   slot the register save area or the overflow area gives, `c.size` bytes
   at the chunk of `T`) touches an object defined `volatile` (`VolTouch`,
   by the bytes: the slot is reached through the list's pointers, no
-  designation): `va_arg` reads the argument as a non-volatile object of
-  type `T` (C17 7.16.1.1p2), so that is an access through a non-volatile
-  lvalue (6.7.3p6), as for `volVa`'s structure: a `reg_save_area` and
-  `gp_offset` written so that their sum is the address of a `static
-  volatile long g`, then `va_arg(ap, long)`, reads `g`. The read is
+  designation). Only byte-level corruption of the list reaches this: the
+  argument slots the list's own `va_start` and `va_arg` give are no
+  volatile objects, so a slot that touches one comes from bytes written
+  into the list, which C17 gives no meaning (7.16.1.1p2 reads the next
+  argument): a `reg_save_area` written as the address of a `static
+  volatile long g` and a `gp_offset` of 0, then `va_arg(ap, long)`,
+  would read `g`. The read is
   judged at some placement of the addresses it reveals (`Mem.RevealMore`,
   as `placed`: the placement is the implementation's choice). Only where
   the rules apply (`RedInSlice`). -/

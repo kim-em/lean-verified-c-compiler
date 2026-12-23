@@ -439,7 +439,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   an address of C's choosing). As for
   `vaStart`, undefined on a volatile bit of the structure (`NoVolHit`,
   `RedUB.volVa`), and on one of the argument's bytes (`NoVolHit` of the
-  read, `RedUB.volVaArg`: C17 6.7.3p6). -/
+  read, `RedUB.volVaArg`). -/
   | vaArgReg {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg q' bq oq m₂ v blk} :
       t.isFlt = false → p.eval X ρ = some (.ptr q) →
       C.VaListGet m q b off m₁ gp ovf reg → gp + 8 ≤ C.vaGpEnd →

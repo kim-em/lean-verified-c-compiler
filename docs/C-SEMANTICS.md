@@ -7373,16 +7373,18 @@ the whole `va_list` object, all 24 bytes, whichever fields its rule
 reads or writes (C17 7.16.1.1p2: `va_arg` modifies `ap`), so one whose
 list overlaps an object defined `volatile` is undefined even where the
 rule leaves those bytes alone, as an SSE `va_arg` leaves `gp_offset`
-(`RedUB.volVa`, *Volatile accesses*). `va_arg` also reads the argument,
-as a non-volatile object of type `T` (7.16.1.1p2), so a read whose slot,
-the `c.size` bytes at the chunk of `T` that the register save area or
-the overflow area gives (`VaArgLoad`), at some placement of the
+(`RedUB.volVa`, *Volatile accesses*). A `va_arg` whose read of the
+argument, the `c.size` bytes at the chunk of `T` that the register save
+area or the overflow area gives (`VaArgLoad`), at some placement of the
 addresses the reads reveal (as `RedUB.placed`), touches an object defined
-`volatile` is undefined too (6.7.3p6; `RedUB.volVaArg`): a
-`reg_save_area` and `gp_offset` written so that their sum is the address
-of a `static volatile long g` (say `(char *)&g - 8` and 8), then
+`volatile` is undefined too (`RedUB.volVaArg`). Only byte-level
+corruption of the list reaches it: the slots a list's own `va_start` and
+`va_arg` give are no volatile objects, so a slot that touches one comes
+from bytes written into the list, which C17 gives no meaning (7.16.1.1p2
+reads the next argument). A `reg_save_area` written as `&g`, for a
+`static volatile long g`, with a `gp_offset` of 0, then
 `va_arg(ap, long)`, or an `overflow_arg_area` pointed at `g` with the
-registers used up, reads `g` through a non-volatile lvalue
+registers used up, would read `g`
 (`va_arg_vol_arg_ub`, C/SemTestsVolCases.lean; the compiled read of a
 slot is an ordinary load, as GCC's, which the target refuses on volatile
 bytes).

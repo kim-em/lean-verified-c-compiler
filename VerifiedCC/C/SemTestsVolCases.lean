@@ -1446,7 +1446,7 @@ theorem vg_load : (∃ v, (vgMem 0).Load (.int 8 true) 8 (.blk 1 0 .whole) 1 0 (
       (.indet (by decide) (by decide) (SemTestsVarargs.noFrags _ _ (by decide)) (by decide))⟩⟩
 
 /-- **`va_arg` reading a volatile object as its argument is undefined**
-(C17 7.16.1.1p2, 6.7.3p6; `RedUB.volVaArg`), on both paths: from the
+(`RedUB.volVaArg`: only bytes written into the list reach it, which C17 gives no meaning), on both paths: from the
 register save area, which the list points at `g` (`gp_offset` 0), and
 from the overflow area, which it points at another `volatile long`
 (`gp_offset` 48, the registers used up). The list itself is an ordinary
