@@ -14,8 +14,9 @@ none, and writes each as nauty's packed graph at WORDSIZE 64 with m = 1:
 row i one `setword` (an `unsigned long`), vertex j present at bit 63 - j
 (nauty's bit[j]).
 
-Usage: python3 -I canon16.py > canon16.h
-       python3 -I canon16.py --check   (exit 1 unless canon16.h is current)"""
+Usage: python3 -I canon16.py > canon16.h.new && mv canon16.h.new canon16.h
+       python3 -I canon16.py --check   (exit 1 unless canon16.h is, byte for
+                                        byte, what it writes)"""
 import itertools
 import os
 import sys
@@ -25,10 +26,15 @@ TITLES = [("rook", "the 4 x 4 rook's graph:"), ("shrikhande", "the Shrikhande gr
 
 
 def graph6(s):
+    if not s or any(not 63 <= ord(c) <= 126 for c in s):
+        raise ValueError(f"graph6 {s!r}: a character outside graph6's 63 to 126")
     v = [ord(c) - 63 for c in s]
     n, bits = v[0], [(x >> (5 - i)) & 1 for x in v[1:] for i in range(6)]
     if not 0 < n < 63:
         raise ValueError(f"graph6 {s!r}: only 1 to 62 vertices are decoded")
+    pairs = n * (n - 1) // 2
+    if len(s) != 1 + (pairs + 5) // 6 or any(bits[pairs:]):
+        raise ValueError(f"graph6 {s!r}: not {(pairs + 5) // 6} characters of adjacency with zero padding")
     adj = [[0] * n for _ in range(n)]
     k = 0
     for j in range(1, n):
@@ -45,7 +51,8 @@ def from_dre(path):
         k = next(i for i, l in enumerate(lines) if l == f'"dense nauty, {title}\\n"')
         g6 = lines[k + 1]
         if not (g6.startswith("(") and g6.endswith(")")):
-            raise ValueError(f"{path}: the line after {title!r} is not one graph6 string in parentheses")
+            raise ValueError(f"{path}: the line after {title!r} is not one graph6 string in parentheses"
+                             " (the graph is read from that one line, unwrapped)")
         out[name] = graph6(g6[1:-1])
     return out
 
@@ -83,10 +90,10 @@ def header():
 
 
 if __name__ == "__main__":
-    h = header()
+    h = header().encode("utf-8")
     if sys.argv[1:] == ["--check"]:
-        cur = open(os.path.join(HERE, "canon16.h"), encoding="utf-8").read()
-        sys.exit(0 if cur == h else 1)
+        with open(os.path.join(HERE, "canon16.h"), "rb") as f:
+            sys.exit(0 if f.read() == h else 1)
     elif sys.argv[1:]:
         sys.exit("usage: canon16.py [--check]")
-    sys.stdout.write(h)
+    sys.stdout.buffer.write(h)
