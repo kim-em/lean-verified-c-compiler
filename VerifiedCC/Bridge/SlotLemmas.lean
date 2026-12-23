@@ -238,6 +238,13 @@ theorem zeroBytes_isSome {R W : Nat → Bool} {d : BitVec 64} :
     · cases hst
     · exact zeroBytes_isSome h (writeBytes_isSome hst hx)
 
+theorem storeBytes_isSome {R W : Nat → Bool} {f f' : FMem} {a : Nat} {bs : List (BitVec 8)}
+    (h : storeBytes R W f a bs = some f') {x : Nat} (hx : (f x).isSome) : (f' x).isSome := by
+  unfold storeBytes at h
+  split at h
+  · cases h
+  · exact writeBytes_isSome h hx
+
 theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f' : FMem} {i : Instr}
     {temps : FTemps} (hm : StackMapped FL f) (h : a.instr FL R W f i = some (temps, f')) : StackMapped FL f' := by
   intro x h1 h2
@@ -260,6 +267,11 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
     · cases hst
     · exact writeBytes_isSome hst hx
   case call => simp [FAct.instr] at h
+  case vaArg =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, -, _, -, _, -, f₁, h₁, f₂, h₂, -, rfl⟩ := h
+    exact storeBytes_isSome h₂ (storeBytes_isSome h₁ hx)
   case vaStart =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h

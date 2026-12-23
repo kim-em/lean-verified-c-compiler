@@ -205,6 +205,7 @@ import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
 import VerifiedCC.IR.Lc.SemTestsVa
+import VerifiedCC.IR.Lc.SemTestsVaPlaced
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
@@ -347,6 +348,9 @@ import VerifiedCC.Proof.Select.Terms
 import VerifiedCC.Proof.Select.Vol
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
+import VerifiedCC.Bridge.VaArg
+import VerifiedCC.Bridge.VaArgBack
+import VerifiedCC.Bridge.VaArgSim
 import VerifiedCC.Bridge.State
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.Proof.Linearise.Static

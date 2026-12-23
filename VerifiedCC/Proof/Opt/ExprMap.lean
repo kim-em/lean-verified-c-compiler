@@ -152,6 +152,9 @@ theorem isCall_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isCall (m
 theorem isVol_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isVol (mapInstr k i) = isVol i := by
   cases i <;> rfl
 
+theorem isVaArg_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : (mapInstr k i).isVaArg = i.isVaArg := by
+  cases i <;> rfl
+
 theorem volEv_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) (ev : C.Event) :
     VolEv (mapInstr k i) ev ↔ VolEv i ev := by
   cases i <;> simp only [mapInstr] <;> first | rfl |
@@ -618,6 +621,8 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
     exact .op (by rwa [isCall_map]) (by rwa [isVol_map]) ((hK.exec _ _ _ _ _).mpr he)
   | opUB hc hv hn =>
     exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
+  | vaArgPlacedUB hva hrm hn =>
+    exact .vaArgPlacedUB (by rwa [isVaArg_map]) hrm fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← rwFrame_recordEv]
@@ -762,6 +767,10 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           rw [isCall_map] at hc
           rw [isVol_map] at hv
           exact ⟨_, .opUB hc hv fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
+        | vaArgPlacedUB hva hrm hn =>
+          subst hi
+          rw [isVaArg_map] at hva
+          exact ⟨_, .vaArgPlacedUB hva hrm fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
         | vol hv he hx =>
           subst hi
           rw [isVol_map] at hv

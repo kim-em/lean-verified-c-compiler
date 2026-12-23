@@ -292,6 +292,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     have hn := (OwnK.instr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
+  | vaArgPlacedUB => trivial
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩

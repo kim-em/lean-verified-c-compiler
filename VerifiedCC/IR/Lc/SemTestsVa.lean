@@ -74,6 +74,17 @@ theorem inst_ty (R O : Nat) (l : List VaSlot) : ∀ b blk, (base.vaInstall R O l
 
 theorem noVol (gp o : Nat) : NoVolHit (apAt gp o) 0 0 vaListSize := noVolIn _ (inst_ty _ _ _) gp o
 
+/-- No byte of the register save area (1) or the overflow area (2) is
+volatile: the argument read's `NoVolHit`. -/
+theorem noVolArea (m : Mem) (hm : ∀ b blk, m.blocks b = some blk → ∃ blk₀, base.blocks b = some blk₀ ∧ blk.ty = blk₀.ty)
+    (gp o : Nat) {b : Nat} (hb : b = 1 ∨ b = 2) (off n : Nat) : NoVolHit (apAt gp o m) b off n := by
+  refine NoVolHit.of_none fun blk hb' j k => ?_
+  obtain ⟨blk₁, h₁, e₁⟩ := setAt_ty hb'
+  obtain ⟨blk₀, h₀, e₀⟩ := hm _ _ h₁
+  refine Block.not_volatileAt_of_volFree ?_ j k
+  rcases hb with rfl | rfl <;> simp only [base] at h₀ <;> cases h₀ <;>
+    simp only [Block.volFree, e₁, e₀, blkOf] <;> decide
+
 /-- **`va_arg(ap, int)` reads the first argument, 5**, as `va_arg_first`:
 the same value and memory. -/
 theorem lc_vaArg_first :
@@ -82,7 +93,7 @@ theorem lc_vaArg_first :
   .vaArgReg rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
     (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
-    rfl (by writable_bytes) (noVol 8 0)
+    (noVolArea _ (inst_ty _ _ _) 8 0 (.inl rfl) _ _) rfl (by writable_bytes) (noVol 8 0)
 
 /-- **Past the registers, the overflow area**, as `va_arg_overflow`:
 `gp_offset` 48, the `int` 11 at the overflow area's start, and
@@ -93,7 +104,7 @@ theorem lc_vaArg_overflow :
   .vaArgOvf rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     (by decide) (.blk rfl)
     (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
-    rfl (by writable_bytes) (noVol 48 0)
+    (noVolArea _ (inst_ty _ _ _) 48 0 (.inr rfl) _ _) rfl (by writable_bytes) (noVol 48 0)
 
 /-- **Reading past the last argument steps** in the IR, where C has no
 step (`va_arg_past_last_no_step`, C17 7.16.1.1p2): the IR does not ask
@@ -109,7 +120,7 @@ theorem lc_vaArg_past_last :
       rw [commitAdd_blk]
       exact .mk (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
         (.indet (by decide) (by decide) (noFrags _ _ (by decide)) (by decide)))
-    rfl (by writable_bytes) (noVolIn _ (inst_ty _ _ _) 16 0)⟩
+    (noVolArea _ (inst_ty _ _ _) 16 0 (.inl rfl) _ _) rfl (by writable_bytes) (noVolIn _ (inst_ty _ _ _) 16 0)⟩
 
 /-- The IR type picks the class: a `double` read never takes an INTEGER
 rule (`vaArgReg` and `vaArgOvf` need a destination that is not
