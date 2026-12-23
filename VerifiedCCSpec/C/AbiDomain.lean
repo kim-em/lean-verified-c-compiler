@@ -180,8 +180,14 @@ in memory (`retInMem`: the call in passes its address first), it is not
 variadic, and each parameter its body binds is covered: the type the
 caller passes (`Param.incoming`, the promoted type for a K&R definition)
 is a scalar of the slice, neither it nor the declared type is a `va_list`
-(atomic or not), and the declared type is no enumerated type, atomic or
-not, as no rule binds one (`EnumParams`). The parameters are the body's,
+(atomic or not), and a declared type that is enumerated, atomic or not,
+has a chunk in the unit's enum table `es` (`chunkOf`: the compatible
+type's, for a complete enumeration wider than a byte), as `BindParams`
+binds only such a one: an atomic, one-byte, bit-precise or incomplete
+one is bound by no rule (`EnumParams`). The argument for a covered one is
+read as its compatible integer type (`OfAbi.enum`), or for a K&R
+definition as its promoted type, and converted at entry (`entryVal`).
+The parameters are the body's,
 not the type's: the type can be an earlier compatible declaration's
 (`int cb(enum E);` then `int cb(int x) {...}`, or the other way round),
 or have no prototype (a K&R definition, or `int cb() {...}`, C17
@@ -199,6 +205,6 @@ def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : F
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
-    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
+    (!isEnum q.var.type.ty.nonAtomic || (chunkOf T es q.var.type.ty).isSome) && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
 
 end VerifiedCC.C
