@@ -258,7 +258,8 @@ theorem dyn_goto {l : Nat} {path : List (List SlotId)} (h : (Lc.Stmt.goto l path
   · cases h; rename_i hc; exact ⟨hc, rfl⟩
   · cases h
 
-theorem dyn_dynAlloc {s : SlotId} {n : Expr .size} (h : (Lc.Stmt.dynAlloc s n).dyn Λ T Δ = some Δo) :
+theorem dyn_dynAlloc {s : SlotId} {n : Expr .size} {dims : List (Expr .size)}
+    (h : (Lc.Stmt.dynAlloc s n dims).dyn Λ T Δ = some Δo) :
     s ∉ Δ ∧ Δo = s :: Δ := by
   simp only [Lc.Stmt.dyn] at h; split at h
   · cases h

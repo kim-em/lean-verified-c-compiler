@@ -40,8 +40,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
 | `armw` | `Mem.Load` at `aChunk`, then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
 | `afence` | nothing (`AtomicStep.fence`) |
-| `vaStart` | `Mem.Resolve`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
-| `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setAt` of indeterminate bytes, `Mem.setLive` (`Red.vaEnd`) |
+| `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
+| `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -107,8 +107,8 @@ theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : Block
 
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
-type's, `Block.VolatileAt`). The four ordinary memory instructions
-(`load`, `store`, `init`, `copy`) are undefined on a volatile bit; the
+type's, `Block.VolatileAt`). The ordinary memory instructions
+(`load`, `store`, `init`, `copy`, `vaStart`) are undefined on a volatile bit; the
 volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
 bindings and the environment's operations, `EnvOps.write`, which these
 rules do not cover). This is an IR restriction, stricter than C: C17
@@ -117,11 +117,17 @@ object, so a direct `s.i = 1` of a structure with a volatile member `v`
 beside it is judged by `i`, as the C semantics judges it (`RedUB.volObj`,
 `VolTouch`, #959); here only the bits matter. Which volatile accesses
 the C semantics covers is docs/C-SEMANTICS.md's (*Volatile*); this rule
-makes no claim about them. It adds no undefined behaviour to an accepted
-program because no memory the lowering's simulation meets has a
-volatile bit (`NoVolMem`: the startup memory of units that lower and
-link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
-step, `InvAt.novol`; volatile part (c), c-1c-ii). -/
+makes no claim about them. While the intake refused every volatile
+global, it added no undefined behaviour to an accepted program because
+no memory the lowering's simulation met had a volatile bit (`NoVolMem`:
+the startup memory of units that lower and link, `Linked.WF`, from a
+valid `InitMem`; and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). Since c-2c admits volatile globals, the startup memory of a
+program with one has volatile bits (its declared blocks classified by
+`DesigMem.volDeclOK_init`; the admitted shapes' bits covered by
+`Main.volsCoveredAt_of_volScope`), and each ordinary load or store the
+lowering emits must miss them: `NoVolHit` of that access, an obligation
+of the access, not of the whole memory. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -132,18 +138,19 @@ theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
   exact h blk hb j k hv
 
 /-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
-block's declared type). The lowering's proof keeps it of the C memories
-its simulation meets (`InvAt.novol`), from the startup memory (a valid
-`InitMem`) of units that lower and link, `Linked.WF`
-(`novol_init_of`); the bridge only carries Cfg's `NoVolHit` premises
-through the steps it rebuilds. -/
+block's declared type): the memory-wide property that gives every
+`NoVolHit` (`NoVolHit.of_none`). The lowering's invariant no longer
+carries it (the former `InvAt.novol`): since c-2c a startup memory may
+have volatile bits, and the simulation discharges `NoVolHit` per
+access; the bridge only carries Cfg's `NoVolHit` premises through the
+steps it rebuilds. -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an
 object of any size; storage with no declared type, or with one not
 available, has none (`Block.VolatileAt`). -/
 def NoVolTy : C.DeclTy → Prop
-  | .declared O => ∀ n j k, ¬ C.VolatileAt O n j k
+  | .declared O => ∀ n j k, ¬ C.VolatileAt .empty O n j k
   | .untyped | .unknown => True
 
 /-- A block of a declared type with no volatile bit has none. -/
@@ -305,13 +312,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   (`C.Mem.ExposeFrags`, as `C.Step.retOutMem` does for the bytes it
   stored): `p` normalises to a block offset of a live object, the `n`
   bytes from it within the object, and their fragments are processed in
-  order, by `PtrToInt` for a live pointee and `RevealDead` for a dead
-  one, either of which may leave the memory unchanged. No byte changes. Where the operand is no such range, or the
-  exposure has no witness, there is no step. The C side's step to
-  `.wrong` is `C.Step.retOutMemShareUB`, given its store: where no
-  exposure has a continuation that converts the address and completes
-  the sharing, and also where the exposure this instruction took has
-  none, so that the later return's failure is undefined there too. -/
+  order, a live pointee's block exposed and a dead one's address
+  revealed. No byte changes. Where the operand is no such range there
+  is no step, and the instruction is undefined, as every instruction
+  with no step. Where it is one but the exposure fails
+  (`Cfg.ExposeFails`), the IRs refuse (a fault, `Lc.Step.exposeRefused`,
+  `Cfg.Step.exposeRefused`), not undefined behaviour: C, at the same
+  point, either refuses (`C.Step.retOutMemRefused`, an exposure at some
+  placement of the addresses) or is undefined
+  (`C.Step.retOutMemShareUB`, none). -/
   | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
       m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
       Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
@@ -403,21 +412,23 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   the `va_list` structure at `p`, a live writable object in bounds and
   aligned (`Mem.Resolve`, as for a store), gets the bytes psABI §3.5.7
   gives it (`vaListBytes`), and is marked started (`Mem.setLive`). As
-  `Red.vaStart`, no check of volatile bytes: the C semantics has a separate
-  undefined step for either builtin whose structure touches a volatile
-  object (`RedUB.volVa`, `VolTouch`), so the IR may step there. -/
+  for a store, undefined on a volatile bit of the structure (`NoVolHit`):
+  the C semantics has a separate undefined step for either builtin whose
+  structure touches a volatile object (`RedUB.volVa`, `VolTouch`), and the
+  flat machine's ordinary stores refuse volatile bytes (`Cfg.ordReserved`). -/
   | vaStart {p m q vf b off blk} : X.va = some vf → p.eval X ρ = some (.ptr q) →
       m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
+      NoVolHit m b off C.vaListSize →
       InstrStep X ρ (.vaStart p) m ρ (((m.commit q true).setAt b off (C.vaListBytes vf)).setLive b off true)
   /-- `va_end` (`C.Red.vaEnd`): the structure at `p`, a live writable
   object, started and not ended since (`Mem.vaLive`) or with bytes that
-  read as a started `va_list` (`VaListGet`, `VaStarted`), gets
-  indeterminate bytes and loses its mark. -/
+  read as a started `va_list` (`VaListGet`, `VaStarted`), keeps its
+  bytes and loses its mark. -/
   | vaEnd {p m q b off blk} : p.eval X ρ = some (.ptr q) →
       m.Resolve (m.norm q) C.vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off C.vaListSize →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
       InstrStep X ρ (.vaEnd p) m ρ
-        (((m.commit q true).setAt b off (List.replicate C.vaListSize .undef)).setLive b off false)
+        ((m.commit q true).setLive b off false)
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose
@@ -488,6 +499,20 @@ theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
   cases h <;> rfl
 
+/-- An instruction with a step is no failed exposure (`Cfg.ExposeFails`):
+the exposure's rule (`InstrStep.exposeFrags`) has the same operand
+conditions and a witness of `Mem.ExposeFrags`. -/
+theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : ¬ Cfg.ExposeFails (fun e => e.eval X ρ) m i := by
+  cases h with
+  | exposeFrags hp hn hb _ _ _ hef =>
+    rintro ⟨pp, b, off, sub, blk, hp', hn', hb', -, -, -, hno⟩
+    simp only [hp, Option.some.injEq, C.Val.ptr.injEq] at hp'; subst hp'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    exact hno ⟨_, hef⟩
+  | _ => exact id
+
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call or a volatile access by
 `InstrStep`, and volatile accesses by `VolInstrStep`. `Cfg.lts` is
@@ -504,7 +529,7 @@ def instrSem : Cfg.InstrSem where
 pointer to the start of a live function block (C11 6.5.2.2p1,
 6.3.2.3p8), as the C semantics' `CallStep` requires. -/
 def CalleeBlock (m : Mem) (v : Val) (b : BlockId) (kind : BlockKind) : Prop :=
-  ∃ p blk, v = .ptr p ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
+  ∃ p blk, v = .ptr p ∧ (∃ s, m.norm p = .blk b 0 s) ∧ m.blocks b = some blk ∧ blk.alive ∧ blk.kind = kind
 
 /-- The current instances of a function's slots. -/
 abbrev Slots := SlotId → Option BlockId

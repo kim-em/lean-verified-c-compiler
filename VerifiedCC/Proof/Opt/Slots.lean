@@ -292,6 +292,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     have hn := (OwnK.instr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
+  | exposeRefused => trivial
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
@@ -306,9 +307,11 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.op.mono hn
       · exact (h.2 fr hf').mono hn
+    | placeRefused => trivial
     | _ =>
-      rename_i hta _ hec
-      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+      rename_i hta _ hec hrs
+      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow
+        ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.op.mono hn
@@ -379,10 +382,10 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
       rw [hlive]; exact h4.filter _
   -- A dynamic allocation takes the memory's `next`, which no slot of the
   -- activation names; a `dynAlloc`'s slot is dynamic, outside the claim.
-  | @dynAlloc s n body term a stk m sz d _ hdd _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ hdd _ _ _ =>
     obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4, h5, h6⟩ := h.1
     have hn : m.next ≤ (allocDyn m sz (.object true)).1.next := Nat.le_succ _
-    have hb : (allocDyn m sz (.object true)).2 = m.next := rfl
+    have hb : (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 = m.next := rfl
     have hsd := mem_dynIds_of_dynDecl hdd
     refine ⟨⟨⟨A, hA, D, by simpa [tailOk] using hD, fun x hx hxd => ?_⟩, fun x b hx => ?_, fun b hb' => ?_, ?_, h5,
       fun i hi s hs => h6 i (List.mem_cons_of_mem _ hi) s hs⟩, stk_mono h.2 hn⟩
@@ -432,10 +435,12 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     have hfr := h.2 _ (List.mem_cons_self ..)
     exact ⟨(ActDisc.setDst hfr dst v).mono hn, stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn⟩
   | retIndetUB => trivial
-  | retOut _ _ hta hec =>
-    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+  | retOut _ _ hta hec hrs =>
+    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow
+      ((Bridge.exposeClosure_grow hec).trans (Bridge.revealShared_grow hrs)))).next
     exact stk_recordEv (stk_mono h.2 hn) _
   | retOutUB => trivial
+  | retOutRefused => trivial
   | retUB => trivial
   | trap => trivial
   | extRet hops hor =>

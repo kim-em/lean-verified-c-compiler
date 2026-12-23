@@ -228,7 +228,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -299,7 +299,9 @@ theorem str_startup_witness : InitMem LS mS := by
     fun b blk hb => by
     revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb ho _ => by
+    revert hb; simp only [mS, mS₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; simp [bP, bS, Block.isObject] at ho) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -426,7 +428,9 @@ theorem str_exported_witness : InitMem LX mX := by
     fun b blk hb => by
     revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb ho _ => by
+    revert hb; simp only [mX, mX₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; simp [bPX, bSX, bP, bS, Block.isObject] at ho) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

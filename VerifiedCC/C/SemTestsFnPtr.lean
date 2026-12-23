@@ -85,6 +85,14 @@ fires is #1386.
 c17-162 (#908), `&*` of a call reaching its closing brace:
 `void_deref_no_step`. An imported function's body address (c17-151,
 #859): `no_block_addr`.
+
+fn-ptr F3e, calls through a pointer to a function type without a
+prototype (Quake's net_main.c poll procedures): `unproto_compat`,
+`extra_arg_not_ok` (the undefined `pp->procedure(pp->arg)` of a
+procedure defined `(void)`), `voidPtr_arg_ok`, `voidPtr_charPtr_knr_ok`,
+`voidPtr_charPtr_proto_not_ok`, and the mismatched pointer argument
+(`int f(int *)` called through `int (*)()` with a `char *` or a
+`void *`): `ptr_mismatch_proto_not_ok`, `ptr_mismatch_knr_not_ok`.
 -/
 
 namespace VerifiedCC.C.SemTestsFnPtr
@@ -95,9 +103,9 @@ open LeanCFrontend LeanCFrontend.Ast
 theorem callStep_blk {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (h : CallStep L E log e c k a stk m l s) :
-    ∃ fn args fty gen ty kids r' e' p vs fps b, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 .whole := by
-  cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
+    ∃ fn args fty gen ty kids r' e' p vs fps b s, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 s := by
+  cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
 
 /-- The operands of a call whose callee and arguments are evaluated: the
 callee's value `.ptr q`, then the arguments' values `rest`. -/
@@ -177,7 +185,8 @@ theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [compat_fun_variadic hC hdv hdp] at hfv; cases hfv
-  | external hP hV _ hN hB _ hK =>
+  | external hP hV _ hN hB _ hK | placeRefused hP hV _ hN hB _ hK | externalMem hP hV _ hN hB _ hK
+    | placeMemRefused hP hV _ hN hB _ hK =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
 
@@ -222,7 +231,8 @@ theorem nonva_def_va_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [hdv] at hvar; cases hvar
-  | external hP hV _ hN hB _ hK =>
+  | external hP hV _ hN hB _ hK | placeRefused hP hV _ hN hB _ hK | externalMem hP hV _ hN hB _ hK
+    | placeMemRefused hP hV _ hN hB _ hK =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK
 
@@ -242,7 +252,7 @@ theorem anon_call_ub {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
     {ty : QualType} {a fp} {rest : List (Val × Footprint)} :
     ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids (.addr a) fp rest)) c k act stk m l s := by
   rintro ⟨l, s, h⟩
-  obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hv, hn⟩ := callStep_blk h
+  obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, _, hp, hv, hn⟩ := callStep_blk h
   cases hp with
   | here => rw [callKids_ptr hv] at hn; simp [Mem.norm] at hn
   | kid hi hk =>
@@ -668,5 +678,109 @@ theorem no_block_addr {m : Mem} {v : BitVec 64} {p : Ptr} (h : ∀ b, ¬ Mem.Fun
   cases hp with
   | none _ => rfl
   | one hb _ => exact absurd hb (h _)
+
+/-! fn-ptr F3e: calls through a pointer to a function type without a
+prototype, `void (*)()`. Quake's net_main.c keeps its poll procedures as
+`void (*procedure)()` and calls each as `pp->procedure(pp->arg)`, also
+the ones defined `void f(void)`. The two types are compatible (C17
+6.7.6.3p15: the prototyped one has no ellipsis and no parameter whose
+promotion changes it), so the initialisation is defined, but the call
+passes one argument to a function defined with none, which 6.5.2.2p6
+makes undefined. C's check of a call's arguments (`ArgsOK`) refuses it,
+so no call step makes it (`CallStep.internal`, `CallStep.external`) and
+it goes `wrong` (`Step.callUB`). A pointer argument that a parameter of
+the same type takes, or (to an old-style definition) a `void *` argument
+for a `char *` parameter, meets the argument check: `ArgsOK` takes it,
+so such a call is defined when the rest of it is (the callee's type
+compatible with the call's, 6.5.2.2p9). -/
+
+/-- `void ()`, a function type without a prototype. -/
+def voidUnproto : FunType := .mk (.mk .void {} none) [] false false
+
+/-- `void (void)`. -/
+def voidProto : FunType := .mk (.mk .void {} none) [] false true
+
+/-- **`void ()` and `void (void)` are compatible** (C17 6.7.6.3p15). -/
+theorem unproto_compat {L : Linked} {u₁ u₂ : Nat} :
+    L.CompatTy u₁ u₂ (.function voidProto) (.function voidUnproto) :=
+  Linked.compatBy_none (by simp [voidProto, voidUnproto, tyCompatIn, funCompatIn, qtCompatIn])
+
+/-- **One argument for a function defined with no parameter** is
+refused by C's check (6.5.2.2p6), with the exceptions of an old-style
+definition or without. -/
+theorem extra_arg_not_ok {T : Target} {compat : CType → CType → Prop} {exc : Bool} {a : CType} {v : Val} :
+    ¬ ArgsOK T compat exc false [a] [] [v] := by
+  intro h
+  cases h with
+  | extra h => cases h
+
+/-- **A `void *` argument for a `void *` parameter** is taken. -/
+theorem voidPtr_arg_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {exc : Bool} {v : Val} :
+    ArgsOK T (L.CompatTy u₁ u₂) exc false [.pointer (.mk .void {} none)] [.pointer (.mk .void {} none)] [v] :=
+  .cons (.inl (Linked.compatBy_none (by simp [tyCompatIn, qtCompatIn]))) .nil
+
+/-- **And a `void *` argument for an old-style definition's `char *`
+parameter** (an exception of 6.5.2.2p6). -/
+theorem voidPtr_charPtr_knr_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ArgsOK T (L.CompatTy u₁ u₂) true false [.pointer (.mk .void {} none)] [.pointer (.mk (.int .char) {} none)] [v] :=
+  .cons (.inr ⟨rfl, .inr ⟨rfl, rfl⟩⟩) .nil
+
+/-- **But not without the exception**: the two types are not
+compatible. -/
+theorem voidPtr_charPtr_proto_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [.pointer (.mk .void {} none)] [.pointer (.mk (.int .char) {} none)] [v] := by
+  intro h
+  cases h with
+  | cons hc _ =>
+    rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+    · simp [tyCompatIn, qtCompatIn] at hc
+    · cases h
+
+/-! The mismatched pointer argument (6.5.2.2p6, p9): `int (*fp)() = f;`
+for `int f(int *)`, called as `fp(cp)` with a `char *` or a `void *`. The
+call has no prototype and `f`'s definition has one, so `CallStep.internal`
+checks the arguments with no exceptions (`exc = !fty.prototyped &&
+body.knr = false`), and `ExtTypeOK` does the same for an environment
+definition whose contract gives the exact type with `knr = false`
+(without a contract type `ExtCallOK` applies the exceptions,
+docs/C-SEMANTICS.md c17-46). `char *` and `void *` are not compatible with
+`int *` (6.7.6.1p2: their pointees are not compatible), so `ArgsOK`
+fails, no call step makes the call, and it goes `wrong` (`Step.callUB`).
+An old-style `int f(p) int *p;` takes the exceptions, but `C.ArgExc`
+excepts only character and `void` pointers on both sides, so the call
+fails there too: the `int *` cases fail with the exceptions enabled as
+well as without (`ptr_mismatch_knr_not_ok`). -/
+
+/-- `int *`, `char *`, `void *`. -/
+def intPtr : CType := .pointer (.mk (.int .int) {} none)
+def charPtr : CType := .pointer (.mk (.int .char) {} none)
+def voidPtr : CType := .pointer (.mk .void {} none)
+
+/-- **A `char *` or `void *` argument for a prototyped definition's
+`int *` parameter is refused** (6.5.2.2p6: not compatible after the
+promotions). -/
+theorem ptr_mismatch_proto_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [charPtr] [intPtr] [v] ∧
+      ¬ ArgsOK T (L.CompatTy u₁ u₂) false false [voidPtr] [intPtr] [v] := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · cases h with
+    | cons hc _ =>
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨h, -⟩
+      · simp [charPtr, voidPtr, intPtr, tyCompatIn, qtCompatIn] at hc <;> exact absurd hc (by decide)
+      · cases h
+
+/-- **And for an old-style definition's `int *` parameter**, with the
+exceptions: neither is one of `ArgExc`'s. -/
+theorem ptr_mismatch_knr_not_ok {T : Target} {L : Linked} {u₁ u₂ : Nat} {v : Val} :
+    ¬ ArgsOK T (L.CompatTy u₁ u₂) true false [charPtr] [intPtr] [v] ∧
+      ¬ ArgsOK T (L.CompatTy u₁ u₂) true false [voidPtr] [intPtr] [v] := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · cases h with
+    | cons hc _ =>
+      rcases hc with ⟨R, -, -, hc⟩ | ⟨-, ⟨k, k', x, (⟨h1, -⟩ | ⟨h1, -⟩), -⟩ | ⟨-, hp⟩⟩
+      · simp [charPtr, voidPtr, intPtr, tyCompatIn, qtCompatIn] at hc <;> exact absurd hc (by decide)
+      · cases h1
+      · cases h1
+      · simp [intPtr, charOrVoidPtr] at hp
 
 end VerifiedCC.C.SemTestsFnPtr

@@ -81,7 +81,7 @@ example : MidEnterAt true := midEnter_holds true
 
 /-- **The expression-step theorem at the flag**, with every part and
 seam proved at `true`. -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true ps us) {E : C.EnvSpec} {log : List C.Event}
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (hS : SettingAt true vo ps us) {E : C.EnvSpec} {log : List C.Event}
     {i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt true vo ps (.expr e c k a stk m)) (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m'))
@@ -377,10 +377,13 @@ def ppS : Lc.Stmt → String
   | .goto l path => s!"goto {l} {path}"
   | .switch e b => s!"switch {ppE e} {br (ppS b)}"
   | .trap => "trap"
-  | .dynAlloc sl n => s!"dynAlloc {sl} {ppE n}"
+  | .dynAlloc sl n dims => s!"dynAlloc {sl} {ppE n} [{", ".intercalate (dims.map ppE)}]"
   | .dynFree ss => s!"dynFree {ss}"
   | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
   | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
+
+-- The printer keeps the dimensions, in order.
+#guard ppS (.dynAlloc 1 (.const 24) [.const 2, .const 3]) == "dynAlloc 1 24:u64 [2:u64, 3:u64]"
 
 /-- A lowered path frame, with its payload. -/
 def ppF : Lc.PathFrame → String

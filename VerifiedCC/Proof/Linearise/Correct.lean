@@ -157,7 +157,10 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'
         · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc (by simpa using hv) h⟩
-        · exact ⟨none, _, .opUB hc (by simpa using hv) h⟩
+        · by_cases hx : Cfg.ExposeFails (instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps) m i
+          · cases i <;> simp only [Cfg.ExposeFails] at hx
+            exact ⟨none, _, .exposeRefused hx⟩
+          · exact ⟨none, _, .opUB hc (by simpa using hv) h hx⟩
       · cases i with
         | call dst f sig args =>
           by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) lg (cact a live) dst f sig args rest term stk m l c
@@ -174,16 +177,18 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         simp only [cact, Cfg.Func.slotDecl, Option.isSome_iff_exists]
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
-    | dynAlloc s n =>
-      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n) (by rw [hbody]; simp) s
+    | dynAlloc s n dims =>
+      have hs := hF.dynAllocs lb blk (lookup_mem hb) (.dynAlloc s n dims) (by rw [hbody]; simp) s
         (by simp [Cfg.Inst.dynSlots])
       obtain ⟨d, hd⟩ : ∃ d, (cact a live).fn.dynDecl s = some d := by
         simp only [Cfg.Func.dynIds, List.mem_map] at hs
         obtain ⟨d, hd, rfl⟩ := hs
         exact Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨d, hd, by simp⟩)
-      by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
-          ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl
-      · obtain ⟨sz, h1, h2⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2⟩
+      by_cases h : ∃ sz ds t, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
+          evalDims (instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps) dims = some ds ∧
+          dynSnap (cact a live).fn.tables d.type ds sz = some t ∧
+          ∃ pl, Mem.Consistent (allocDyn m sz (.object true) ((cact a live).fn.tables.declTy (cact a live).unit t)).1 pl
+      · obtain ⟨sz, ds, t, h1, h2, h3, h4⟩ := h; exact ⟨none, _, .dynAlloc h1 hd h2 h3 h4⟩
       · exact ⟨none, _, .dynAllocUB hd h⟩
     | alloca x n =>
       by_cases h : ∃ sz, instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps n = some (.int sz) ∧
@@ -234,24 +239,38 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
-        · obtain ⟨m₁, x, m₃, sn, hT, hE, hsn⟩ := hex
-          exact .inr ⟨_, _, .retOut hn hrv hT hE hsn⟩
-        · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
-          · obtain ⟨m₁, x, hT⟩ := hT
+        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
+        · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
+          exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
+        by_cases hrf : (∃ f' m₁ x m₃, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃) ∧
+            ¬ ∃ m₁ x m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+              (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+        · obtain ⟨⟨f', m₁, x, m₃, hT, hE⟩, hno⟩ := hrf
+          exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
+        · by_cases hT : ∃ f' m₁ x, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x
+          · obtain ⟨f', m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
             refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩
             rintro l' ⟨s', lg'⟩ ⟨h, -⟩
             cases h with
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
-            | retOut _ hT' hE' hsn' =>
-              obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
-              exact hex ⟨m₁', _, _, _, hT'', by rw [← he]; exact hE', hsn'⟩
+            | retOut _ hT' hE' hrs' hsn' =>
+              obtain ⟨m₁', hT'', he⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+              rw [C.Mem.withAddrs_none] at hT''
+              exact hex ⟨m₁', _, _, _, _, hT'', by rw [← he]; exact hE', hrs', hsn'⟩
+            | retOutRefused _ hT' hE' hno' =>
+              obtain ⟨m₁', hT'', he⟩ := hB _ _ _ hT'
+              refine hrf ⟨⟨_, m₁', _, _, hT'', by rw [← he]; exact hE'⟩, ?_⟩
+              rintro ⟨m₁, x, m₃, m₄, h₁, h₂, h₃⟩
+              obtain ⟨m₁'', h₁', he'⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+              rw [C.Mem.withAddrs_none] at h₁'
+              exact hno' ⟨m₁'', x, m₃, m₄, h₁', by rw [he']; exact h₂, h₃⟩
             | retOutUB _ hno =>
-              obtain ⟨m₁', hT', -⟩ := hA _ _ hT
-              exact hno ⟨_, _, hT'⟩
+              obtain ⟨m₁', hT', -⟩ := hA _ _ _ hT
+              exact hno ⟨_, _, _, hT'⟩
           · exact .inr ⟨none, _, .retOutUB hn hrv hT⟩
   · exact .inr (code_progress hck L lg hsuf fun r f h => hret ⟨r, f, h⟩)
 
@@ -286,6 +305,7 @@ theorem step_goal (hok : ∀ U ∈ us, OkD U) {i t s lg l t'} (h : Rel us i t s)
   | wait hstk => exact step_wait hok hstk hs
   | halted => cases hs
   | trapped => cases hs
+  | refused => cases hs
   | envWrong => cases hs
   | wrong => cases hs
 
@@ -316,6 +336,7 @@ def sim (hok : ∀ U ∈ us, OkD U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lt
       | cons => simp [Cfg.lts, Cfg.ltsWith] at hf
     | halted => exact .inr ⟨_, .refl _, trivial⟩
     | trapped => simp [Cfg.lts, Cfg.ltsWith] at hf
+    | refused => simp [Cfg.lts, Cfg.ltsWith] at hf
     | envWrong => simp [Cfg.lts, Cfg.ltsWith] at hf
     | wrong => simp [Cfg.lts, Cfg.ltsWith] at hf
   ub := by
@@ -368,6 +389,7 @@ def sim (hok : ∀ U ∈ us, OkD U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lt
           exact hc ⟨l, c, hc'⟩
     | halted => exact absurd trivial hnf
     | trapped => exact .inr (.inr (.inr (.inl trivial)))
+    | refused => exact .inr (.inr (.inl trivial))
     | envWrong => exact .inl ⟨_, .refl _, .inr trivial⟩
     | wrong => exact .inl ⟨_, .refl _, .inl trivial⟩
   step := by

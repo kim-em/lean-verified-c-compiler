@@ -181,7 +181,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | armw _ _ hL _ hS => exact (load hL).trans (store hS)
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
-  | vaEnd => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
+  | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
@@ -416,6 +416,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | op _ _ hx =>
     simp only [LA, liveOf, memOf] at h ⊢; exact LA.mono h (KeepA.instr hx)
   | opUB => exact hnil
+  | exposeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | vol _ _ hx =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.vinstr hx)
   | volUB => exact hnil
@@ -426,18 +427,19 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
       obtain ⟨hk', hf'⟩ := vaEntry_fresh hva hk.next hf
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct, Cfg.Act.start] at h ⊢
       exact LA.fresh h (hk.trans hk') hf'
+    | placeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
     | _ =>
-      rename_i hta _ hec
+      rename_i hta _ hec hrs
       simp only [LA, liveOf, memOf, LiveOwner.stkLive_cons, frameAct] at h ⊢
-      exact LA.mono h (((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec))).trans
-        (KeepA.ofEq rfl rfl))
+      exact LA.mono h ((((KeepA.toAbiList hta).trans (KeepA.ofGrow (exposeClosure_grow hec))).trans
+        (KeepA.ofGrow (revealShared_grow hrs))).trans (KeepA.ofEq rfl rfl))
   | callUB => exact hnil
   | alloc hal =>
     obtain ⟨hk, hf⟩ := allocSlots_fresh hal
     simp only [LA, liveOf, memOf, List.append_assoc] at h ⊢
     exact LA.fresh h hk hf
   | allocUB => exact hnil
-  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+  | @dynAlloc s n dims body term a stk m sz d ds t _ _ _ _ _ =>
     simp only [LA, liveOf, memOf] at h ⊢
     exact LA.fresh (bs := [_]) h (KeepA.alloc _ _ _ _ _ _) (fresh_alloc m _ _ _ _)
   | dynAllocUB => exact hnil
@@ -471,12 +473,14 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     exact LA.free h (L' := a'.live ++ stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h.1 b hb (retFrees_sub a first b hb')
   | retIndetUB => exact hnil
-  | @retOut r first a stk m v m₁ x m₃ sn _ _ hta hec _ =>
+  | @retOut r first a stk m v m₁ x m₃ m₄ sn _ _ hta hec hrs _ =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢
     have h₀ := LA.mono h (KeepA.toAbiRet hta)
     have h₁ := LA.free h₀ (L' := stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h₀.1 b hb (retFrees_sub a first b hb')
-    exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans (KeepA.ofGrow (Grow.recordRet _)))
+    exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans
+      ((KeepA.ofGrow (revealShared_grow hrs)).trans (KeepA.ofGrow (Grow.recordRet _))))
+  | retOutRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | retOutUB => exact hnil
   | retUB => exact hnil
   | trap => exact hnil

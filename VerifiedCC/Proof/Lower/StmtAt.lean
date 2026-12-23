@@ -39,30 +39,30 @@ open VerifiedCC.Sem
   resumesExt _ us := exprMatch_resumesExt us
   resumesInt _ us := exprMatch_resumesInt us
   start := by
-    intro ps us _ _ vo P X e c k code B a a' stk m mL hA hX hinv h hm
+    intro vo ps us _ _ P X e c k code B a a' stk m mL hA hX hinv h hm
     exact .inl ⟨exprMatch_start hA hX hinv.typed h, hm⟩
   step := by
-    intro ps us _ hS vo E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc hlr h
+    intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc hlr h
     exact exprMatch_step_all hS hms hinv hnc hlr h
   codeOK := by
-    intro ps us _ _ P X e c k a m mL code B a' hA hX h
+    intro vo ps us _ _ P X e c k a m mL code B a' hA hX h
     exact exprMatch_codeOK hA hX h
   call := by
-    intro ps us _ hS vo E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
+    intro vo ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
     exact exprMatch_call hS hms hinv
 
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
-theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
+theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt fl vo ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt_of_call (exprFactsAt fl)
-    (fun hS => by intro _ _ hU _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hU hms hinv hR h)
-    hS hU hms hinv hlr h
+    (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hms hinv hR h)
+    hS hms hinv hlr h
 
 /-- **The steps of a matching state at the flag `fl`**: every step of
 the target from a state matched by `MSAt` at `fl` (at a statement, an
@@ -73,13 +73,13 @@ target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
 `call_reach`; the entry's are `entry_reach`; the returns' and the
 environment's are `ret_step` and `wait_step`; the windows of the return
 of a result in memory (`MSAt.retMem`) are `retMemWin_reach`. -/
-theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
+theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)
     (h : Lc.Step us E log t l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
-  | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS hU (.stmt hA hX hV hs hi hstk hd) hinv hlr h
+  | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
   | entry hp hA hX hV hst hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst hb hS' hex huq hi hstk hd h).2
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
@@ -90,31 +90,32 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hU hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
-      · exact call_reach hS hU hms hinv hr h
+      · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hU hms₂ (InvAt.star hU hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
   | ret hA hk hrv hstk hd hm hrn =>
-    exact Matched.reach (ret_step (i := i) hU hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
       hinv hlr h)
   | retMem hp hA hn hal hps hst hstk hd hw =>
-    exact retMemWin_reach hU hS.novol hinv hp hA hn hal hps hst hstk hd hw h
+    exact retMemWin_reach hS.units hS.novol hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
-    exact Matched.reach (wait_step (i := i) hU hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
+    exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
 
 /-- **The backward simulation at the flag `fl`**, for the expression
 match at `fl`, from the setting at `fl`: its steps are `msAt_reach`, its
 progress `rel_progress`. -/
-def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.EnvSpec) :
+def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) (E : C.EnvSpec) :
     BSim (Lc.lts us E) (C.openLTS (srcL ps) E) where
-  R := RelAt (exprMatchAt fl us) ps us fl false E
+  R := RelAt (exprMatchAt fl us) ps us fl vo E
   final := fun h hf => RelAt.final h hf
   ub := fun h hu => RelAt.ub h hu
   envBad := fun h hu => RelAt.envBad h hu
@@ -123,13 +124,13 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
     rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
-    · exact .inr (.inr (.inr h))
+    · exact .inr (.inr h)
   step := fun {i t s l t'} h hst => by
     obtain ⟨t, log⟩ := t
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS.objs hS.novol hS.units h (fun hlr => lcRes_step hlr hst) fun s₁ hms hinv hlr => msAt_reach hS hS.units hms hinv hlr hst
+    exact RelAt.reach hS.objs hS.novol hS.units h (fun hlr => lcRes_step hlr hst) fun s₁ hms hinv hlr => msAt_reach hS hms hinv hlr hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
@@ -141,7 +142,7 @@ object sizes from the lowering and the startup memory's `InitMem`
 (`objPos_init`). The memory is a startup memory up to
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
-theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
+theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
@@ -156,11 +157,12 @@ theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
     (fun m h => by cases h; exact fun _ h => nomatch h), trivial⟩
 
-/-- **The setting at the flag `fl`, from the lowering**: units that
-lower at `fl` (`lowerAt fl`) and link are `SettingAt fl`, with the
-facts of their definitions, results and objects (`sliceFacts_setting`). -/
-theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl ps us := by
+/-- **The setting at the flags `fl` and `vo`, from the lowering**: units
+that lower at them (`lowerAt fl · vo`) and link are `SettingAt fl vo`,
+with the facts of their definitions, results and objects
+(`sliceFacts_setting`). -/
+theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) : SettingAt fl vo ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
@@ -179,9 +181,10 @@ conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),
 covering the floats slice; at `false` it is the integer slice's. Both
 come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
-`sourceCheckAt fl`). -/
-theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
+`sourceCheckAt fl`). Either holds at every flag `vo` of volatile
+lvalues (`lowerAt fl · vo`); `lower` is the instance at `false`. -/
+theorem correctAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
+    (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hm
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)

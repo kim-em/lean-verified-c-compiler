@@ -342,6 +342,7 @@ inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
   | wait {stk stk' m} : StackR stk stk' → Rel us 0 (.wait stk m) (.wait stk' m)
   | halted : Rel us 0 .halted .halted
   | trapped : Rel us 0 .trapped .trapped
+  | refused : Rel us 0 .refused .refused
   | envWrong : Rel us 0 .envWrong .envWrong
   /-- Undefined behaviour reached by a labelled step (a call in whose
   parameters cannot be placed). -/
@@ -634,10 +635,14 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
     exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 hbp hva⟩
-  | @external p vs b blk sym m₁ abis m₂ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
+  | @external p vs b blk sym m₁ abis m₂ _ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
-    exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10⟩
+    exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
+  | @placeRefused p vs b blk sym _ _ _ _ h1 h2 h3 h4 h5 h6 hx hsa h8 h9 h10 h11 =>
+    rw [ctx_cact] at h1 h2
+    rw [decls_linearise] at hx
+    exact ⟨_, _, .refused, .placeRefused h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx hsa h8 h9 h10 h11⟩
 
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
 theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term L}
@@ -651,10 +656,14 @@ theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {ds
     rw [← ctx_cact us a L] at h1 h2
     exact ⟨_, .internal h1 h2 h3a h3b h3c h3d (by rw [funcIn_linearise, h4]; rfl) h5 h6 (bindParams_iff.2 h7) hva
       hentry⟩
-  | external h1 h2 h3 hx h5 h6 h7 =>
+  | external h1 h2 h3 hx h5 h6 h7 h8 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a L] at h1 h2
-    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7⟩
+    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7 h8⟩
+  | placeRefused h1 h2 h3 hx hsa h5 h6 h7 h8 =>
+    obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
+    rw [← ctx_cact us a L] at h1 h2
+    exact ⟨_, .placeRefused h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) hsa h5 h6 h7 h8⟩
 
 theorem not_toAbi_undef {m t m' x} : ¬ Cfg.ToAbi m t .undef m' x := by
   intro h; cases h
@@ -666,9 +675,9 @@ code, the blocks `fr`). -/
 def RetOK (us : List Lc.Unit) (E : EnvSpec) (X : Lc.State) (lg : List Event) (a : Lc.Act) (stk' : List Lc.Frame)
     (m : Mem) (fr : List BlockId) (v : Val) : Prop :=
   ∃ kk mm, Star (Lc.lts us E) (X, lg) [] (.ret v kk a stk' mm, lg) ∧ mm.freeAll kk.scopes = m.freeAll fr ∧
-    (∀ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x → ∃ m₁', Cfg.ToAbiRet mm a.fn.sig.ret v m₁' x ∧
+    (∀ f m₁ x, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x → ∃ m₁', Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x ∧
       m₁'.freeAll kk.scopes = m₁.freeAll fr) ∧
-    (∀ m₁' x, Cfg.ToAbiRet mm a.fn.sig.ret v m₁' x → ∃ m₁, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+    (∀ f m₁' x, Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x → ∃ m₁, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x ∧
       m₁'.freeAll kk.scopes = m₁.freeAll fr)
 
 theorem RetOK.pre {X Y : Lc.State} {lg a stk' m fr v} (h : Star (Lc.lts us E) (X, lg) [] (Y, lg))
@@ -705,17 +714,27 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     | cons hf' hs' =>
       cases hf' with
       | internal => exact Goal.pre_star hst (Goal.bad (.retIndetUB hi))
-  | retOut hn hv hT hE hsn =>
+  | retOut hn hv hT hE hrs hsn =>
     obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
-    obtain ⟨m₁', hT', hf⟩ := hA _ _ hT
+    obtain ⟨m₁', hT', hf⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+    rw [C.Mem.withAddrs_none] at hT'
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
-    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hsn
+    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hrs hsn
+  | retOutRefused hn hv hT hE hno =>
+    obtain ⟨kk, mm, hst, -, hA, hB⟩ := hX _ hv
+    obtain ⟨m₁', hT', hf⟩ := hA _ _ _ hT
+    refine Goal.pre_star hst (Goal.step .refused ?_)
+    refine .retOutRefused (notInternal hs hn) hT' (by rw [hf]; exact hE) ?_
+    rintro ⟨m₁', x, m₃, m₄, hT', hE', hR⟩
+    obtain ⟨m₁, hT, hf⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
+    rw [C.Mem.withAddrs_none] at hT
+    exact hno ⟨m₁, x, m₃, m₄, hT, by rw [← hf]; exact hE', hR⟩
   | retOutUB hn hv hno =>
     obtain ⟨kk, mm, hst, -, -, hB⟩ := hX _ hv
     refine Goal.pre_star hst (Goal.bad (.retOutUB (notInternal hs hn) ?_))
-    rintro ⟨m₁', x, hT'⟩
-    obtain ⟨m₁, hT, -⟩ := hB _ _ hT'
-    exact hno ⟨m₁, x, hT⟩
+    rintro ⟨f, m₁', x, hT'⟩
+    obtain ⟨m₁, hT, -⟩ := hB _ _ _ hT'
+    exact hno ⟨f, m₁, x, hT⟩
   | retUB hv => exact .inl ⟨hXn hv, .inl rfl⟩
 
 theorem retVal_none (a : Lc.Act) (live : List BlockId) :
@@ -733,7 +752,7 @@ theorem retOK_explicit (a : Lc.Act) (k : Lc.Cont) (stk' : List Lc.Frame) (m : Me
       SilentBad (Lc.lts us E) (.stmt (.ret r) k a stk' m, lg)) := by
   have hT : ∀ v, Lc.Step us E lg (.stmt (.ret r) k a stk' m) none (.ret v k a stk' m) →
       RetOK us E (.stmt (.ret r) k a stk' m) lg a stk' m k.scopes v := fun v h =>
-    ⟨k, m, Star.single (l := none) (lcSilent h), rfl, fun m₁ x h => ⟨m₁, h, rfl⟩, fun m₁ x h => ⟨m₁, h, rfl⟩⟩
+    ⟨k, m, Star.single (l := none) (lcSilent h), rfl, fun _ m₁ x h => ⟨m₁, h, rfl⟩, fun _ m₁ x h => ⟨m₁, h, rfl⟩⟩
   cases r with
   | none =>
     refine ⟨fun v hv => hT v ?_, fun hv => by rw [retVal_none] at hv; cases hv⟩
@@ -762,11 +781,11 @@ theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : M
   have hs : Star (Lc.lts us E) (.stmt .skip (.scope bs .stop) a stk' m, lg) []
       (.ret .void .stop a stk' (m.freeAll bs), lg) :=
     Star.step (l := none) (lcSilent Lc.Step.skipScope) (Star.single (l := none) (lcSilent Lc.Step.skipStop))
-  refine ⟨.stop, m.freeAll bs, hs, rfl, fun m₁ x h => ?_, fun m₁ x h => ?_⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.freeAll bs) h
-    exact ⟨_, h', rfl⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m) h
-    exact ⟨_, h', rfl⟩
+  refine ⟨.stop, m.freeAll bs, hs, rfl, fun f m₁ x h => ?_, fun f m₁ x h => ?_⟩
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := (m.freeAll bs).withAddrs f) h
+    exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
+  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.withAddrs f) h
+    exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
 
 /-- **What the code's return frees**, `Lc` frees: at a return of the
 code, `Lc` reaches silently the `return` (the stack of dynamic slots
@@ -1333,9 +1352,13 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
           hsuf.tail hstk) (.instr hx)
-      | opUB hc hv hno =>
-        refine Goal.bad (.instrUB hc hv fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
-        show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
+      | opUB hc hv hno hnf =>
+        refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩) fun h => hnf ?_)
+        · show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
+        · change Cfg.ExposeFails (instrSem.eval _ _) _ _; rw [ctx_cact]; exact h
+      | exposeRefused hf =>
+        change Cfg.ExposeFails (instrSem.eval _ _) _ _ at hf; rw [ctx_cact] at hf
+        exact Goal.step .refused (.exposeRefused hf)
       | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
@@ -1452,31 +1475,32 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
       rw [ht] at hstep
       cases hstep
       exact Goal.step .trapped .trap
-    | dynAlloc s' n' =>
+    | dynAlloc s' n' dims' =>
       obtain ⟨hsΔ, rfl⟩ := dyn_dynAlloc hd
       cases hstep with
-      | @dynAlloc _ _ _ _ _ _ _ sz d h1 h2 h3 =>
-        rw [ctx_cact] at h1
+      | @dynAlloc _ _ _ _ _ _ _ _ sz d ds t h1 h2 h3 h4 h5 =>
+        rw [ctx_cact] at h1 h3
         have hsd : s' ∈ (lineariseFunc a.fn).dyns.map (·.id) := mem_of_dynDecl h2
-        have hnL : (allocDyn m sz (.object true)).2 ∉ L := fun h' => Nat.lt_irrefl _ (hLA.2 _ h').1
+        have hnL : (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 ∉ L := fun h' => Nat.lt_irrefl _ (hLA.2 _ h').1
         have hLR' := hLR.push hsΔ hsd hnL
-        have hne : ∀ x, x ≠ s' → a.slots.bind s' (allocDyn m sz (.object true)).2 x = a.slots x :=
+        have hne : ∀ x, x ≠ s' → a.slots.bind s' (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 x = a.slots x :=
           fun x hx => by simp [Slots.bind, hx]
-        have hk' := hk.slots (σ' := a.slots.bind s' (allocDyn m sz (.object true)).2)
+        have hk' := hk.slots (σ' := a.slots.bind s' (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2)
           (fun x hx => hne x fun e => hk.nodyn x hx (e ▸ hsd))
           (fun x hx => hne x fun e => params_not_dyn hck x hx (e ▸ hsd))
-        have hax' : AX (lineariseFunc a.fn) (a.slots.bind s' (allocDyn m sz (.object true)).2) k := by
+        have hax' : AX (lineariseFunc a.fn) (a.slots.bind s' (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2) k := by
           intro y b hy hbb
           by_cases hys : y = s'
           · subst hys
             simp only [Slots.bind, ite_true, Option.some.injEq] at hy
             exact absurd (hLR.sub b (base_sub k b hbb)) (hy ▸ hnL)
           · rw [hne y hys] at hy; exact hax y b hy hbb
-        exact Goal.step (Rel.run (a := { a with slots := a.slots.bind s' (allocDyn m sz (.object true)).2 })
-          (t := kt) (L := (allocDyn m sz (.object true)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk)
-          (.dynAlloc h1 h2 h3)
+        exact Goal.step (Rel.run (a := { a with slots := a.slots.bind s' (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 })
+          (t := kt) (L := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk)
+          (.dynAlloc h1 h2 h3 h4 h5)
       | dynAllocUB hd' hno =>
-        exact Goal.bad (.dynAllocUB hd' fun ⟨sz, h1, h2⟩ => hno ⟨sz, by rw [ctx_cact]; exact h1, h2⟩)
+        exact Goal.bad (.dynAllocUB hd' fun ⟨sz, ds, t, h1, h2, h3, h4⟩ =>
+          hno ⟨sz, ds, t, by rw [ctx_cact]; exact h1, by rw [ctx_cact]; exact h2, h3, h4⟩)
     | dynFree ss =>
       obtain ⟨⟨u, rfl⟩, rfl⟩ := dyn_dynFree hd
       rw [List.drop_left] at hk

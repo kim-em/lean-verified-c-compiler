@@ -47,7 +47,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t' P X}
+theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hrn : c = .ret → a.resDest = none) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
@@ -82,6 +82,8 @@ theorem midStep {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {vo 
       · exact .inl (.inl hb)
     · exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl hwr)))
   | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
+  | exposeRefused hf =>
+    exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 fun ⟨_, _, h⟩ => h.not_exposeFails hf))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
   | vol hs => exact absurd (VolInstrStep.isVol hs) (by rw [hiv]; decide)

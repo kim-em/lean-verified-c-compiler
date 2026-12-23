@@ -38,7 +38,7 @@ def _root_.VerifiedCC.C.Frame.act : Frame → Act
 def ActsOK (L : Linked) : State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => ActIn L a ∧ ∀ f ∈ stk, ActIn L f.act
   | .wait stk _ => ∀ f ∈ stk, ActIn L f.act
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => ActsOK L s
 
 variable {L : Linked}
@@ -97,6 +97,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
+    | placeRefused | placeMemRefused => trivial
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
@@ -110,7 +111,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-    | external =>
+    | external | externalMem =>
       intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -188,7 +189,7 @@ waiting stack. -/
 def IntRes : State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => IntCallee a stk
   | .wait stk _ => WaitInt stk
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => IntRes s
 
 theorem intCallee_congr {a a' : Act} (h : a'.resDest = a.resDest) :
@@ -230,11 +231,13 @@ theorem IntRes.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       exact ⟨(C.bindParams_resDest hb).trans rfl, hs⟩
     | external => exact hs
+    | externalMem => simp only [IntRes] at hs ⊢; exact intCallee_congr (by rfl) hs
+    | placeRefused | placeMemRefused => trivial
   | retInternal => exact hs.2
   | retOut hn | retOutMem hn | retOutMemMissing hn => exact waitInt_recordEv _ (waitInt_of hn hs)
   | vol | atomicVol | initZeroVol | initVol => exact intCallee_recordEv _ hs
   | volRMW => exact intCallee_recordEvs _ hs
-  | extRet => exact hs
+  | extRet => simp only [IntRes, WaitInt] at hs ⊢; exact intCallee_congr (by rfl) hs
   | callIn _ _ _ _ _ _ _ hb | callInVol _ _ _ _ _ _ _ hb =>
     exact intCallee_recordEv _ (intCallee_congr (C.bindParams_resDest hb) (intCallee_of_wait hs))
   | envStep => exact hs

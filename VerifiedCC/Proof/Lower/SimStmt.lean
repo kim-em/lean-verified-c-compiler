@@ -62,6 +62,17 @@ theorem reach_stay {i i' : Nat} {log : List C.Event} {s : C.State} {t' : Lc.Stat
     (hms : MSAt EM ps us fl i' t' s) (hi : i' < i) : ReachAt fl EM ps us E i (s, log) none t' :=
   .inr ⟨i', (s, log), .inr ⟨.refl _, hi⟩, .inl hms⟩
 
+/-- **A refusal of the target** is matched by no C step, at any positive
+index (`MSAt.refused` matches every C state, at the index `0`). -/
+theorem reach_refused {i : Nat} {log : List C.Event} {s : C.State} (hi : 0 < i) :
+    ReachAt fl EM ps us E i (s, log) none .refused :=
+  reach_stay .refused hi
+
+/-- A refusal of the target is matched by silent C steps, at every index. -/
+theorem reach_refused_plus {i : Nat} {log : List C.Event} {s : C.State} {s' : C.State × List C.Event}
+    (h : Plus (C.openLTS (srcL ps) E) (s, log) [] s') : ReachAt fl EM ps us E i (s, log) none .refused :=
+  .inr ⟨0, s', .inl h, .inl .refused⟩
+
 /-- **A step of the loop of a zero initialisation** still to run
 (`StRAt.zeroS`, `ZeroRunS.step`) is matched by no C step, with the smaller
 fuel as the index. -/

@@ -348,7 +348,8 @@ scopes to free are `sc`, and `bs'` are the bytes C stores, into the
 memory `mS`. `copied`: before the exposure of the stored fragments,
 `Lc`'s memory equal up to `extDefs` (`MemEq`) to `mS`, the result of C's
 store still pending, not to C's state memory; `exposed`: after it, the memory C's `ExposeFrags` gives
-of `mS` (`mX`); `ret`: the return of the address. -/
+of `mS` (`mX`); `ret`: the return of the address, at a positive index
+(so that a refusal of `Lc` there is a stutter, `reach_refused`). -/
 inductive RetWin (p : C.Ptr) (n : Nat) (sc : List C.BlockId) (bs' : List C.AByte) (mS : C.Mem) (a' : Lc.Act)
     (stk' : List Lc.Frame) : Nat → Lc.State → Prop
   | copied {i S K L B mL} :
@@ -356,7 +357,7 @@ inductive RetWin (p : C.Ptr) (n : Nat) (sc : List C.BlockId) (bs' : List C.AByte
       B.scopes = sc → MemEq mS mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
   | exposed {i S K L B mX mL} : cfg S K = (.ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) → B.scopes = sc →
       mS.ExposeFrags bs' mX → MemEq mX mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
-  | ret {i K mX mL} : K.scopes = sc → mS.ExposeFrags bs' mX → MemEq mX mL →
+  | ret {i K mX mL} : K.scopes = sc → mS.ExposeFrags bs' mX → MemEq mX mL → 0 < i →
       RetWin p n sc bs' mS a' stk' i (.ret (.ptr p) K a' stk' mL)
 
 section
@@ -410,6 +411,10 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
+  /-- A refusal of the target matches every C state: the target has
+  stopped with a fault (`Sem.LTS.fault`), which C need not match; the
+  index is free, for a stutter (`RelAt.refused_step`). -/
+  | refused {i s} : MSAt fl i .refused s
 
 /-- `MSAt` without the floats slice. -/
 abbrev MS := MSAt EM ps us false
@@ -475,6 +480,51 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_wrong _)⟩, .inl hp⟩
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_envWrong _)⟩, .inl hp⟩
     · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv', hres' hres⟩⟩, .inl hp⟩
+
+/-- **A refusal of the target** (a silent step to `.refused`, such as a
+failed exposure, `Lc.Step.exposeRefused`) is matched by no C step: the
+refused state matches every C state (`MSAt.refused`), at the index `0`,
+below every positive index. -/
+theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl vo E i (t, log) s) (hi : 0 < i) :
+    ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
+      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
+  obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
+  · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
+  · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv.1, trivial⟩⟩, .inr ⟨.refl _, hi⟩⟩
+
+/-- The index of a matched statement state is positive: it bounds the
+statement's measure (`meas`), which is. -/
+theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
+    (h : MSAt EM ps us fl i (.stmt S K a' stk' m') s) : 0 < i := by
+  have hS : ∀ S : St, 0 < stSize S := fun S => by cases S <;> simp only [stSize] <;> omega
+  cases h with
+  | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+  | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+  | entry _ _ _ _ _ _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+  | retMem _ _ _ _ _ _ _ _ hw =>
+    cases hw with
+    | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+    | exposed _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+
+/-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
+is matched as `Sem.BSim.step` asks, by no C step at the index `0`: C has
+gone wrong, or the index, which bounds the statement's measure, is
+positive (`MSAt.stmt_pos`). -/
+theorem RelAt.refused_stmt {fl : Bool} {i : Nat} {S K a' stk' m'} {log : List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl vo E i (.stmt S K a' stk' m', log) s) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
+      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
+  · exact .inl hb
+  · exact .inr (RelAt.refused_step ⟨hlog, .inr ⟨s₁, hs, hms, hinv⟩⟩ hms.stmt_pos)
+
+/-- A silent C step, to a state with the invariants, matches a refusal
+of the target (for `RelAt.step`, at the index `0`, whatever the target's). -/
+theorem MatchedAt.refused {fl : Bool} {log : List C.Event} {s s' : C.State}
+    (hst : C.Step (srcL ps) E log s none s') (hinv : InvAt fl vo ps s') :
+    MatchedAt EM ps us fl vo E log s none .refused :=
+  ⟨s', hst, .inr (.inr ⟨0, .refused, hinv⟩)⟩
 
 /-- No matching state of `Lc` is undefined or a contract violation. -/
 theorem msAt_bad {fl : Bool} {i : Nat} {t : Lc.State} {s : C.State} (h : MSAt EM ps us fl i t s) :

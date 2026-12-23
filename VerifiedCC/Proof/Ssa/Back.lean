@@ -87,20 +87,21 @@ theorem free_inv {ss : List SlotId} {rest' : List Inst} (h : RunAt a' (.free ss 
     | dynAlloc => cases hc
     | alloca => cases hc
 
-theorem dynAlloc_inv {s : SlotId} {n' : Expr .size} {rest' : List Inst}
-    (h : RunAt a' (.dynAlloc s n' :: rest') term' a body term l b done) :
-    ∃ n rest, body = .dynAlloc s n :: rest ∧ n' = renE (uRen (cf a.fn).N (σAt a.fn l done)) n ∧
-      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.dynAlloc s n]))
-        ((cf a.fn).baseOf l + (done ++ [Inst.dynAlloc s n]).length) rest := by
+theorem dynAlloc_inv {s : SlotId} {n' : Expr .size} {dims' : List (Expr .size)} {rest' : List Inst}
+    (h : RunAt a' (.dynAlloc s n' dims' :: rest') term' a body term l b done) :
+    ∃ n dims rest, body = .dynAlloc s n dims :: rest ∧ n' = renE (uRen (cf a.fn).N (σAt a.fn l done)) n ∧
+      dims' = dims.map (renE (uRen (cf a.fn).N (σAt a.fn l done))) ∧
+      rest' = rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.dynAlloc s n dims]))
+        ((cf a.fn).baseOf l + (done ++ [Inst.dynAlloc s n dims]).length) rest := by
   have hc := h.cbody
   cases body with
   | nil => cases hc
   | cons j rest =>
     cases j with
-    | dynAlloc s₀ n =>
+    | dynAlloc s₀ n dims =>
       simp only [rwBody, rwInst, List.cons.injEq, Inst.dynAlloc.injEq] at hc
-      obtain ⟨⟨rfl, rfl⟩, hc⟩ := hc
-      refine ⟨n, rest, rfl, rfl, ?_⟩
+      obtain ⟨⟨rfl, rfl, rfl⟩, hc⟩ := hc
+      refine ⟨n, dims, rest, rfl, rfl, rfl, ?_⟩
       rw [hc, RunAt.σAt_snoc]; simp [Nat.add_assoc]
     | op _ | alloc _ | free _ | alloca => cases hc
 
@@ -270,11 +271,23 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hs', hw⟩ := step_ren h.uses hx
       exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
-    | opUB hcall hvol hno =>
+    | opUB hcall hvol hno hnf =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
-      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
-      rintro ⟨ρs', m', hx⟩
-      exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_ ?_, .wrong⟩
+      · rintro ⟨ρs', m', hx⟩
+        exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+      · intro hs
+        apply hnf
+        change ExposeFails (instrSem.eval _ _) _ _
+        rw [h.same.ctx]
+        exact (exposeFails_ren h.uses).2 hs
+    | exposeRefused hf =>
+      obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
+      change ExposeFails (instrSem.eval _ _) _ _ at hf
+      rw [hi, h.same.ctx] at hf
+      have hs := (exposeFails_ren h.uses).1 hf
+      cases i <;> simp only [ExposeFails] at hs
+      exact .inl ⟨_, 0, .exposeRefused hs, .refused⟩
     | vol hvol _ hx =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       change VolInstrStep _ _ _ _ _ _ _ at hx
@@ -315,18 +328,27 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [h.instances_eq]
       refine .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs
       exact ⟨h.same.unit, h.same.slots, by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
-    | dynAlloc h1 h2 h3 =>
-      obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
-      rw [h.eval_inst (fun y hy => hy)] at h1
+    | dynAlloc h1 h2 h3 h4 h5 =>
+      obtain ⟨n, dims, rest, rfl, rfl, rfl, rfl⟩ := h.dynAlloc_inv
+      rw [h.eval_inst (fun y hy => List.mem_append_left _ hy)] at h1
+      rw [evalDims_map (fun e he => h.eval_inst (fun y hy => List.mem_append_right _
+        (List.mem_flatMap.2 ⟨e, he, hy⟩)))] at h3
       rw [h.same.fn] at h2
-      refine .inl ⟨_, 0, .dynAlloc h1 h2 h3, .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
-      exact ⟨h.same.unit, by simp only; rw [h.same.slots], by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
+      have hT := h.same.tables
+      rw [hT, h.same.unit] at h5 ⊢
+      rw [hT] at h4
+      refine .inl ⟨_, 0, .dynAlloc h1 h2 h3 h4 h5, .run ⟨_, _, _, h.skip rfl ?_ rfl rfl rfl⟩ hs⟩
+      exact ⟨rfl, by simp only; rw [h.same.slots], by simp only; rw [h.same.live], h.same.fn, h.same.ok, h.same.va⟩
     | dynAllocUB h1 h2 =>
-      obtain ⟨n, rest, rfl, rfl, rfl⟩ := h.dynAlloc_inv
+      obtain ⟨n, dims, rest, rfl, rfl, rfl, rfl⟩ := h.dynAlloc_inv
       rw [h.same.fn] at h1
       refine .inl ⟨_, 0, .dynAllocUB h1 ?_, .wrong⟩
-      rintro ⟨sz, he, hpl⟩
-      exact h2 ⟨sz, by rw [h.eval_inst (fun y hy => hy)]; exact he, hpl⟩
+      rintro ⟨sz, ds, t, he, hd, ht, hpl⟩
+      have hT := h.same.tables
+      refine h2 ⟨sz, ds, t, ?_, ?_, by rw [hT]; exact ht, by rw [hT, h.same.unit]; exact hpl⟩
+      · rw [h.eval_inst (fun y hy => List.mem_append_left _ hy)]; exact he
+      · rw [evalDims_map (fun e he => h.eval_inst (fun y hy => List.mem_append_right _
+          (List.mem_flatMap.2 ⟨e, he, hy⟩)))]; exact hd
     | alloca h1 h2 =>
       obtain ⟨x, n, rest, rfl, rfl, rfl, rfl⟩ := h.alloca_inv
       rw [h.eval_inst (fun y hy => hy)] at h1
@@ -383,13 +405,20 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
         | internal hsu =>
           rw [h.retVal_eq] at hv
           exact .inl ⟨_, 0, .retIndetUB hv hind, .wrong⟩
-    | retOut hni hv hab hex hsn =>
+    | retOut hni hv hab hex hrs hsn =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
       rw [h.retVal_eq] at hv
       rw [h.same.fn] at hab
       rw [h.retFrees_eq] at hex
-      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hsn, .wait (recordEv_rel hs _)⟩
+      exact .inl ⟨_, 0, .retOut ((notInternal_rel hs).mp hni) hv hab hex hrs hsn, .wait (recordEv_rel hs _)⟩
+    | retOutRefused hni hv hab hex hno =>
+      have := h.nil_inv; subst this
+      obtain ⟨r, rfl, rfl⟩ := h.ret_inv
+      rw [h.retVal_eq] at hv
+      rw [h.same.fn] at hab hno
+      rw [h.retFrees_eq] at hex hno
+      exact .inl ⟨_, 0, .retOutRefused ((notInternal_rel hs).mp hni) hv hab hex hno, .refused⟩
     | retOutUB hni hv hno =>
       have := h.nil_inv; subst this
       obtain ⟨r, rfl, rfl⟩ := h.ret_inv
@@ -448,5 +477,6 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
   | envWrong => cases ht
   | halted => cases ht
   | trapped => cases ht
+  | refused => cases ht
 
 end VerifiedCC.Proof.Ssa

@@ -95,7 +95,7 @@ callers') has `ResDestOK` in memory `m`. -/
 def ResDests (L : Linked) (m : C.Mem) : C.State → Prop
   | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => ResDestOK L m a ∧ ∀ f ∈ stk, ResDestOK L m f.act
   | .wait stk _ => ∀ f ∈ stk, ResDestOK L m f.act
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => ResDests L m s
 
 variable {L : Linked}
@@ -111,7 +111,7 @@ theorem ResDestOK.back {m m' : C.Mem} {a : C.Act} (h : ResDestOK L m a) (hk : NV
 theorem ResDests.back {m m' : C.Mem} : ∀ {s : C.State}, ResDests L m s → NVBack m m' → ResDests L m' s
   | .stmt .., h, hk | .expr .., h, hk | .ret .., h, hk => ⟨h.1.back hk, fun f hf => (h.2 f hf).back hk⟩
   | .wait .., h, hk => fun f hf => (h f hf).back hk
-  | .wrong, _, _ | .envWrong, _, _ | .halted, _, _ | .trapped, _, _ => trivial
+  | .wrong, _, _ | .envWrong, _, _ | .halted, _, _ | .trapped, _, _ | .refused, _, _ => trivial
   | .emit _ s, h, hk => ResDests.back (s := s) h hk
 
 theorem ResDestOK.allocLocals {m : C.Mem} {a a' : C.Act} {m₁ m₁' : C.Mem} {xs bs}

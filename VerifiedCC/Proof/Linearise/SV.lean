@@ -119,6 +119,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     have hn := (OwnK.instr hx).next
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
+  | exposeRefused => trivial
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨h.1.mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
@@ -133,9 +134,11 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.mono hn
       · exact (h.2 fr hf).mono hn
+    | placeRefused => trivial
     | _ =>
-      rename_i hta _ hec
-      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+      rename_i hta _ hec hrs
+      have hn := ((OwnK.toAbiList hta).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+        (Bridge.revealShared_grow hrs)))).next
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.mono hn
@@ -148,8 +151,8 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | @free ss body term a stk m =>
     have hn := (OwnK.freeAll m (a.instances ss)).next
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
-  | @dynAlloc s n body term a stk m sz d _ _ _ =>
-    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align .untyped (.object true) .unit (rl := false)).next
+  | @dynAlloc s n dims body term a stk m sz d ds t _ _ _ _ _ =>
+    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align (a.fn.tables.declTy a.unit t) (.object true) .unit (rl := false)).next
     exact ⟨slotsOK_set h.1.1 h.1.2 s, stk_mono h.2 hn⟩
   | dynAllocUB => trivial
   | @alloca x n body term a stk m sz _ _ =>
@@ -170,9 +173,11 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     refine ⟨actOK_slots ((h.2 _ (List.mem_cons_self ..)).mono hn) (setDst_slots ..), ?_⟩
     exact stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn
   | retIndetUB => trivial
-  | retOut _ _ hta hec =>
-    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow (Bridge.exposeClosure_grow hec))).next
+  | retOut _ _ hta hec hrs =>
+    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+      (Bridge.revealShared_grow hrs)))).next
     exact stk_recordEv (stk_mono h.2 hn) _
+  | retOutRefused => trivial
   | retOutUB => trivial
   | retUB => trivial
   | trap => trivial

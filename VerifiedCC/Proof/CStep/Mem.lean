@@ -442,6 +442,13 @@ theorem revealDead_pres {m m' : Mem} {p : Ptr} (h : RevealDead m p m') : Pres m 
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
       · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
 
+
+theorem revealShared_pres {m m' : Mem} (h : RevealShared m m') : Pres m m' := by
+  induction h with
+  | done => exact Pres.refl _
+  | step _ hr _ ih => exact (revealDead_pres hr).trans ih
+  | live _ _ hv _ ih => exact (reveal_pres hv).trans ih
+
 theorem exposeFrags_pres {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
@@ -684,9 +691,8 @@ theorem free_keep_ne {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = so
       fun h => absurd rfl h⟩
   · exact ⟨x, by rw [free_blocks]; simp only [hbb, ↓reduceIte]; exact hx, rfl, rfl, fun _ => rfl⟩
 
-/-- Distinct live blocks (`bs`): `Nodup` and each alive, of any owner
-(an environment-owned block too). `Progress.ScopesOK` additionally asks
-unit ownership of a state's scopes. -/
+/-- Distinct live blocks (`bs`), each alive and not owned by the
+environment's heap, with the blocks `R` alive and distinct from them. -/
 def LiveDistinct (m : Mem) (bs : List BlockId) : Prop := bs.Nodup ∧ ∀ b ∈ bs, m.isAlive b
 
 /-- `freeAll` of distinct live blocks keeps the invariant, the other

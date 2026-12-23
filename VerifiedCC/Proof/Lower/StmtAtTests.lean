@@ -63,7 +63,10 @@ the floats slice (`fl = true`):
   (`recordEv`); a mixed `float`, `int`, `double`
   prototype and a compatible one lower to one signature
   (`Common.sigOf?_compatIn`), and `extSigOK_of_extCallOK` is
-  instantiated at it.
+  instantiated at it;
+- a refusal of the target (`.refused`) matches every C state, at the
+  index `0` (`MSAt.refused`): `.halted`, which has not gone wrong,
+  matches it, so the refusal is matched by no C step (`reach_refused`).
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
@@ -73,13 +76,13 @@ open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true vo ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hS hU hms hinv hlr h
+  stmtAt_reach hS hms hinv hlr h
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
@@ -88,7 +91,7 @@ example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a
     (hinv : Inv ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hS hS.units hms hinv hlr h
+  stmtAt_reach hS hms hinv hlr h
 
 example :
     ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
@@ -97,18 +100,18 @@ example :
 /-- **The steps of every matched state at `true`**: from the setting,
 the match, the source invariant, the target's `LcRes` and the target's
 step, with no separate `CodeOK` premise. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i t s₁ l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true vo ps s₁) (hlr : LcRes t)
     (h : Lc.Step us E log t l t') :
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
-  msAt_reach hS hU hms hinv hlr h
+  msAt_reach hS hms hinv hlr h
 
 /-- The steps of every matched state at `false` too (with `LcRes`). -/
 example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
     (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (hlr : LcRes t) (h : Lc.Step us E log t l t') :
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
-  msAt_reach hS hS.units hms hinv hlr h
+  msAt_reach hS hms hinv hlr h
 
 /-- **The constructor and dispatch of the last window of a return of a
 result in memory** (`MSAt.retMem` at `RetWin.ret`): `msAt_reach` takes
@@ -117,7 +120,7 @@ and the dispatcher's shapes only: under `UnitsAt` (whose `noSret`
 excludes a result in memory today) and `InvAt`, `a.resDest = some p` is
 contradictory, so the example exercises no transition. The transition
 itself, with satisfiable premises, is `SimRetMemTests`. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
     (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
     (hA : ActRAt true ps us P a a')
@@ -126,20 +129,20 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Prog
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
     (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
-    (hm : mX.MemEq mL) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
+    (hm : C.Mem.MemEq mX mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
     (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
-  msAt_reach hS hU (.retMem hp hA hn hal hps hst hs hdc (.ret hk hef hm)) hinv hlr h
+  msAt_reach hS (.retMem hp hA hn hal hps hst hs hdc (.ret hk hef hm hi)) hinv hlr h
 
 /-! ### Calls, returns and the environment at `true` -/
 
 /-- The step of a ready call at `true`, from the setting alone. -/
-example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : CallHAt true EM ps us E := by
-  intro _ hU _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h
-  exact call_reach hS hU hms hinv hR h
+example {vo : Bool} {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : CallHAt true vo EM ps us E := by
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h
+  exact call_reach hS hms hinv hR h
 
 /-- The calls' readiness at `true`, from the setting alone. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
       (.expr e c k a stk m))
     (hinv : InvAt true vo ps (.expr e c k a stk m)) :
@@ -149,13 +152,13 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i d
   exprMatch_call hS hms hinv
 
 /-- A return's step at `true`, from the setting. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true vo E log (.ret v k a stk m) l t' :=
-  ret_step hU hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
@@ -178,19 +181,19 @@ example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
       CodeOK a'.fn code B)
     {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
+      (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
   rel_progress hR hcode h hf
 
 /-- The environment's step at `true`, from the setting. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps))
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo E log (.wait stk m) l t' :=
-  wait_step hU hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
+  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
-example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : ZeroHAt true ps us E :=
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : ZeroHAt true vo ps us E :=
   zeroH hS
 
 /-! ### A floating initialiser -/
@@ -211,8 +214,8 @@ example : initTy true dblQ = true ∧ ∀ c, dblQ.ty ≠ .composite c :=
 /-- An initialiser's step at `true` takes the `styOf?` at `true` of the
 subobject: a `double` subobject's lowered store is one it covers. -/
 example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F : ExprFactsAt true)
-    (hS : SettingAt true ps us) (hU : Progress.UnitsAt true vo (srcL ps)) (hcall : CallHAt true (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt true (F.EM ps us) ps us E n)
+    (hS : SettingAt true vo ps us) (hcall : CallHAt true vo (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt true vo (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt true ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hT : X.E.T = Target.x86_64_linux)
@@ -227,7 +230,7 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (hinv : InvAt true vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
-  initStore_init F hS hU hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
+  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
 
 /-! ### A ready call at `true` -/
 
@@ -545,5 +548,26 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
     (fun _ => rfl) (fun _ => rfl) decls hd
+
+/-! ### A refusal of the target -/
+
+/-- **A refusal of the target is matched by a C state that has neither
+refused nor gone wrong**: `.halted`, which has no step, is not
+`SilentBad`, and matches `.refused` at the index `0` (`MSAt.refused`, at
+every C state), so a target's refusal (`Lc.Step.exposeRefused`) is
+matched by no C step at any positive index (`reach_refused`,
+`RelAt.refused_step`): the stutter is not one through C's going wrong. -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {log : List C.Event} :
+    ¬ SilentBad (C.openLTS (srcL ps) E) (.halted, log) ∧
+      ReachAt true EM ps us E 1 (.halted, log) none .refused ∧ MSAt EM ps us true 0 .refused .halted := by
+  refine ⟨?_, reach_refused Nat.one_pos, .refused⟩
+  rintro ⟨s', hs, hb⟩
+  have hst : ∀ {t tr u}, Star (C.openLTS (srcL ps) E) t tr u → t = (.halted, log) → u = t := by
+    intro t tr u h
+    induction h with
+    | refl => intro _; rfl
+    | step h _ _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
+  rw [hst hs rfl] at hb
+  rcases hb with h | h <;> exact h
 
 end VerifiedCC.Proof.Lower.StmtAtTests

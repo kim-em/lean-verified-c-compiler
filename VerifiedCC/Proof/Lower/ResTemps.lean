@@ -534,6 +534,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     cases hc
     · exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, h.1.call, h.2⟩
     · exact ⟨h.1.call, h.2⟩
+    · trivial
   case switchV hsel he =>
     rw [(enter_writes he).2.1]
     refine ⟨h.1.plain (by simp) (by simp) fun hk hs => ⟨fun hi => ?_, fun hi => ?_⟩, h.2⟩

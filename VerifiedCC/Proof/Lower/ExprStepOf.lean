@@ -163,13 +163,14 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
         t' = .stmt s' K { a' with temps := ρ' } stk' mL') ∨
-      (CodeStuck (a'.ctx us) a'.temps mL s ∧ t' = .wrong)) := by
+      (CodeStuck (a'.ctx us) a'.temps mL s ∧ (t' = .wrong ∨ t' = .refused))) := by
   cases s with
   | instr i =>
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, .inl rfl⟩⟩
+    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -177,7 +178,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
-    | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
+    | iteUB h => exact ⟨rfl, .inr ⟨h, .inl rfl⟩⟩
   | _ => exact hs.elim
 
 /-! ### The step of a member's offset -/
@@ -301,7 +302,7 @@ A scaled displacement outside the modelled block is the later
 `ptrAdd`'s failure, not this seam's.
 `StepOutAt` also admits a handoff, which that proof never takes. -/
 def MidEnterAt (fl : Bool) : Prop :=
-  ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {vo : Bool} {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
+  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
@@ -439,6 +440,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   cases hst with
   | instr h => have := h.isVol; rw [hv] at this; cases this
   | instrUB _ h => rw [hv] at h; cases h
+  | exposeRefused => simp [Cfg.isVol] at hv
   | call h => cases h <;> simp [Cfg.isCall] at hnc
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
@@ -602,7 +604,7 @@ step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
 undefined, `Step.volUB`, after the target's success or its failure, or C
 goes wrong silently in the catch-up or the surrounding expression); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
-theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
+theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl vo ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
@@ -621,7 +623,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hmi hcs ho hgh hth
     rw [hc] at hcode
     obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-    obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+    obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
     rotate_left
     · exact .inl (.inl (((hok₂ (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
     obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
@@ -662,7 +664,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
       (hinv.volAcc.star hrs).ctx hK⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
-  obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+  obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
   · exact .inl (.inl (((hok.2 (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
   obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
@@ -685,7 +687,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -719,7 +721,7 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us)
+theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

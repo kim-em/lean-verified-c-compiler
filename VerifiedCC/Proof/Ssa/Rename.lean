@@ -223,7 +223,7 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | afence => exact ⟨_, .afence, rfl, rfl⟩
   | vaStart p =>
     cases h with
-    | vaStart hva hp hr hb hw => exact ⟨_, .vaStart hva (by rw [← eval_ren hu]; exact hp) hr hb hw, rfl, rfl⟩
+    | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [← eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
   | vaEnd p =>
     cases h with
     | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [← eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
@@ -295,7 +295,7 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .armw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hnv, _, rfl, rfl⟩
   | afence => exact ⟨_, .afence, rfl, rfl⟩
-  | vaStart hva hp hr hb hw => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw, rfl, rfl⟩
+  | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
   | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
 
 /-- **A volatile access of the renamed instruction is one of the
@@ -326,6 +326,19 @@ theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (r
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
+
+/-- **A failed exposure of the renamed instruction is one of the
+original**, and back (`Cfg.ExposeFails`), from temporaries that agree on
+its operands. -/
+theorem exposeFails_ren {i : Instr} {m} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x) :
+    ExposeFails (instrSem.eval X ρ) m (renI u d i) ↔ ExposeFails (instrSem.eval X ρs) m i := by
+  cases i with
+  | exposeFrags p n =>
+    have he : (renE u p).eval X ρ = p.eval X ρs := eval_ren hu
+    show (∃ pp b off sub blk, (renE u p).eval X ρ = some (.ptr pp) ∧ _) ↔
+      (∃ pp b off sub blk, p.eval X ρs = some (.ptr pp) ∧ _)
+    rw [he]
+  | _ => simp [renI, ExposeFails]
 
 end
 

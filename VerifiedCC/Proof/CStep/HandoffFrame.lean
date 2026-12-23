@@ -42,7 +42,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_reveal, `VerifiedCC.Proof.CStep.hv_expose, `VerifiedCC.Proof.CStep.hv_share,
     `VerifiedCC.Proof.CStep.hv_ptrToInt, `VerifiedCC.Proof.CStep.hv_sameObj, `VerifiedCC.Proof.CStep.hv_zeroPick,
     `VerifiedCC.Proof.CStep.hv_revealDead, `VerifiedCC.Proof.CStep.hv_exposeFrags, `VerifiedCC.Proof.CStep.hv_revealPtr,
-    `VerifiedCC.Proof.CStep.hv_revealFrags, `VerifiedCC.Proof.CStep.hv_decode, `VerifiedCC.Proof.CStep.hv_load,
+    `VerifiedCC.Proof.CStep.hv_revealFrags, `VerifiedCC.Proof.CStep.hv_revealShared, `VerifiedCC.Proof.CStep.hv_decode, `VerifiedCC.Proof.CStep.hv_load,
     `VerifiedCC.Proof.CStep.hv_loadChar, `VerifiedCC.Proof.CStep.hv_pickAt, `VerifiedCC.Proof.CStep.hv_loadV,
     `VerifiedCC.Proof.CStep.hv_store, `VerifiedCC.Proof.CStep.hv_initialise, `VerifiedCC.Proof.CStep.hv_loadAgg,
     `VerifiedCC.Proof.CStep.hv_storeAgg, `VerifiedCC.Proof.CStep.hv_initAgg,
@@ -50,7 +50,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_revealMore, `VerifiedCC.Proof.CStep.hv_readOK,
     `VerifiedCC.Proof.CStep.hv_envOps,
     `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_vaListGetFp, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
-    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_bindRes, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
+    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_bindRes, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_extRetVal, `VerifiedCC.Proof.CStep.hv_allocEq, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
     `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
     `VerifiedCC.Proof.CStep.hv_argStrs, `VerifiedCC.Proof.CStep.hv_argsMem]
   let mut facts : Array (Expr × Expr) := #[]
@@ -142,6 +142,8 @@ theorem hv_revealPtr {m m' : Mem} {p} (h : RevealPtr m p m') : m'.handoffViews =
   cases h <;> hv_sat <;> hv_close
 theorem hv_revealFrags {m m' : Mem} {bs} (h : RevealFrags m bs m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
+theorem hv_revealShared {m m' : Mem} (h : RevealShared m m') : m'.handoffViews = m.handoffViews := by
+  induction h <;> hv_sat <;> hv_close
 theorem hv_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_load {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) : m'.handoffViews = m.handoffViews := by
@@ -226,6 +228,17 @@ theorem hv_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs
 theorem hv_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
+theorem hv_allocEq {m m' : Mem} {n al ty kind owner rl b}
+    (h : m.alloc n al ty kind owner rl = (m', b)) : m'.handoffViews = m.handoffViews := by
+  have := congrArg (fun x => x.1.handoffViews) h
+  simp only [hvf_alloc] at this; exact this.symm
+theorem hv_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a rt r m' v) :
+    m'.handoffViews = m.handoffViews := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
+    rw [hvf_free, hv_loadAgg hl]
+  · exact hv_ofAbiRet h
 theorem hv_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_asmOps {A mem rs} {m m' : Mem} {ops} (h : AsmOps A mem rs m ops m') : m'.handoffViews = m.handoffViews := by

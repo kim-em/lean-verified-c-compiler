@@ -19,15 +19,15 @@ the return to the environment (`RetWin`).
 * `retMemWin_reach`: the steps of `Lc` in the windows, after the copy
   (`RetWin.copied`), after the exposure (`RetWin.exposed`) and at the
   return (`RetWin.ret`). A successful exposure of `Lc` advances to
-  `RetWin.exposed` while C waits; a missing one is the first case of C's
-  fallback `retOutMemShareUB`, in which no exposure has a continuation
-  that both converts the address and completes the closure. At the
-  return, `Lc`'s return to the environment is C's `retOutMem`, with
-  `Lc`'s exposure, and a missing conversion is the fallback's second
-  case, at that exposure;
-* `retMem_retOut_c`, `retMem_retOutUB_c`, `retMemRet_step`: the last
-  window from its data alone, with no invariant (`SimRetMemTests`
-  instantiates them);
+  `RetWin.exposed` while C waits; a failed one (`Lc.Step.exposeRefused`)
+  is a refusal of `Lc`, matched by no C step (`reach_refused`), and the
+  exposure's operand, the result object's address, is never at fault
+  (`retMem_exposeFails`). At the return, `Lc`'s return to the
+  environment is C's `retOutMem`, with `Lc`'s exposure, and `Lc`'s
+  refusal is matched by no C step; `Lc` is never undefined there, as its
+  return has its shape at a choice of addresses (`retMem_lcShape`);
+* `retMem_retOut_c`, `retMemRet_step`: the last window from its data
+  alone, with no invariant (`SimRetMemTests` instantiates them);
 * `retMem_run`: the `copy`, from the statement `return x;` (`StRAt.run`
   of `LowSAt.retMem`): C runs `return x;`, and either fails on the way
   (where the lvalue conversion has no reduction, `exprAggUB` makes it
@@ -44,17 +44,6 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
-
-/-- The result object's pointer is pinned in the memory after the store
-and in every later one of the windows. -/
-theorem retMem_pinned {vo : Bool} {bs k a stk m p n al bs' b off mS mX mL}
-    (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
-    (hst : m.StoreAgg n al p bs' b off mS) (hk : PickKeep mS mX) (hm : MemEq mX mL) :
-    Pinned mL p b off ∧ ∃ blk, mS.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧
-      off + n ≤ blk.size ∧ getBytes blk off n = bs' := by
-  obtain ⟨hP, h⟩ := storeAgg_facts hst (by have := hinv.resSize hp hn; omega)
-  exact ⟨by rw [← hm]; exact (hP.keep hk).keep (pk_withExt _ _), h⟩
 
 /-- `Lc`'s `exposeFrags` of the result object's address, after the
 copy, is C's exposure of the stored bytes. -/
@@ -92,6 +81,24 @@ theorem retMem_expose_lc {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL M
   rw [hm] at this
   exact .exposeFrags hev hns hbL h1 h2 h3 (by rw [hg]; exact this)
 
+/-- **The exposure's operand is never at fault** after the copy: where
+C's exposure of the stored bytes has no witness, `Lc`'s exposure fails
+(`Cfg.ExposeFails`), at the result object, a live object holding them. -/
+theorem retMem_exposeFails {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL}
+    (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL) (hno : ¬ ∃ M, mS.ExposeFrags bs' M) :
+    Cfg.ExposeFails (fun e => e.eval (a'.ctx us) a'.temps) mL (.exposeFrags (.temp resTemp) n) := by
+  obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := retMem_pinned hinv hp hn hst (PickKeep.refl _) hm
+  obtain ⟨s, hns⟩ := hP.norm
+  have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
+  refine ⟨p, b, off, s, blk, by simp [Expr.eval, hA.resVal p hp], hns, hbL, h1, h2, h3, ?_⟩
+  rintro ⟨M, hef⟩
+  rw [hg] at hef
+  have := hef.ext (d := mS.extDefs)
+  rw [← hm.eq_withExt] at this
+  exact hno ⟨_, this⟩
+
 theorem cfg_window {S : St} {K B : Lc.Cont} {L : List St} {x : St} (h : cfg S K = (x :: L, B))
     (hs : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')) {us : List Lc.Unit} {E : C.EnvSpec}
     {log : List C.Event} {a : Lc.Act} {stk : List Lc.Frame} {m : C.Mem} {l : Option C.Event} {t : Lc.State}
@@ -104,24 +111,26 @@ theorem cfg_window {S : St} {K B : Lc.Cont} {L : List St} {x : St} (h : cfg S K 
 is C's `retOutMem`** at the last window (`RetWin.ret`), from the window's
 data alone: C stores the padded bytes `bs'` (`StoreAgg`), exposes them
 as `Lc` did (`ExposeFrags`), converts the address as `Lc` does (`ToAbi`,
-`retAbi_c_of_lc`) and completes the closure rooted at the returned
+`retAbi_c_of_lc`), completes the closure rooted at the returned
 aggregate value `.agg bs` that `Lc`'s closure rooted at the address
-completes (`exposeClosure_ptr_agg`), with `Lc`'s snapshot. -/
+completes (`exposeClosure_ptr_agg`), and resolves the shared bytes as
+`Lc` does (`RevealShared`), with `Lc`'s snapshot. -/
 theorem retMem_retOut_c {L : C.Linked} {E : C.EnvSpec} {log bs k a stk m p n al bs' b off mS mX mL}
-    {K : Lc.Cont} {m₁ r m₃ sn}
+    {K : Lc.Cont} {m₁ r m₃ m₄ sn}
     (hne : ∀ e c k' a'' stk₀, stk ≠ .internal e c k' a'' :: stk₀) (hp : a.resDest = some p)
     (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
     (hal : C.objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hsc : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
     (hm : MemEq mX mL) (hr : Cfg.ToAbiRet mL (some .ptr) (.ptr p) m₁ r)
-    (hx : (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃) (hsn : m₃.SnapOK sn) :
+    (hx : (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
     ∃ w, r = some (.mk 64 w) ∧
       C.ToAbi L.target (L.comps a.unit) (L.enums a.unit) mX (.pointer a.fn.type.ret) (.ptr p)
         (m₁.withExt mX.extDefs) (.mk 64 w) ∧
       ((m₁.withExt mX.extDefs).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extDefs) ∧
+      (m₃.withExt mX.extDefs).RevealShared (m₄.withExt mX.extDefs) ∧
       C.Step L E log (.ret (.agg bs) k a stk m) (some (.retOut r sn))
-        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt mX.extDefs).recordRet) := by
+        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extDefs).recordRet) := by
   have hPL : Pinned mL p b off := by
     rw [← hm]; exact (((storeAgg_facts hst hn0).1).keep (pk_exposeFrags hef)).keep (pk_withExt _ _)
   obtain ⟨w, rfl, hto, hcl⟩ := retAbi_c_of_lc (T := L.target) (cs := L.comps a.unit) (es := L.enums a.unit)
@@ -130,34 +139,19 @@ theorem retMem_retOut_c {L : C.Linked} {E : C.EnvSpec} {log bs k a stk m p n al 
   rw [← hm.eq_withExt] at hto'
   have hcl' := hcl.ext (d := mX.extDefs)
   rw [freeAll_ext, hsc] at hcl'
-  exact ⟨w, rfl, hto', hcl', C.Step.retOutMem (L := L) (E := E) (log := log) hne hp rfl hn hal hps hst hef hto' hcl'
-    (hsn.ext _)⟩
+  have hrs' := hrs.ext (d := mX.extDefs)
+  exact ⟨w, rfl, hto', hcl', hrs', C.Step.retOutMem (L := L) (E := E) (log := log) hne hp rfl hn hal hps hst hef hto'
+    hcl' hrs' (hsn.ext _)⟩
 
-/-- **`Lc`'s undefined return at the last window is C's**: where `Lc`
-cannot convert the address, the exposure `Lc` took leads to no C
-conversion, so C's `retOutMemShareUB` applies (its second case). -/
-theorem retMem_retOutUB_c {L : C.Linked} {E : C.EnvSpec} {log bs k a stk m p n al bs' b off mS mX mL}
-    (hne : ∀ e c k' a'' stk₀, stk ≠ .internal e c k' a'' :: stk₀) (hp : a.resDest = some p)
-    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n)
-    (hal : C.objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al)
-    (hps : C.PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs')
-    (hst : m.StoreAgg n al p bs' b off mS) (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL)
-    (hno : ¬ ∃ m₁ r, Cfg.ToAbiRet mL (some .ptr) (.ptr p) m₁ r) :
-    C.Step L E log (.ret (.agg bs) k a stk m) none .wrong := by
-  refine .retOutMemShareUB hne hp rfl hn hal hps hst (.inr ⟨mX, hef, ?_⟩)
-  rintro ⟨m₂, r, m₃, hto, -⟩
-  have hto' := hto.ext (d := mL.extDefs)
-  rw [hm] at hto'
-  cases hto' with
-  | ptr h1 h2 => exact hno ⟨_, _, .val (.ptr h1 h2)⟩
-
-/-- **Every step of `Lc` at the last window is matched by a step of C**
-with the same label (`retMem_retOut_c`, `retMem_retOutUB_c`), from the
-window's data and the two stacks having no internal frame on top, with
-no invariant: an undefined `Lc` step is an undefined C step; a return
-to the environment is C's `retOutMem` with the same event, and comes
-with C's conversion of the address and closure (which
-`retMemWin_reach` uses to re-establish `InvAt`). -/
+/-- **Every step of `Lc` at the last window is matched** (`retMem_retOut_c`),
+from the window's data, the two stacks having no internal frame on top
+and `Lc`'s return having its shape at some choice of addresses (`hsh`,
+`retMem_lcShape`), with no invariant: `Lc` refuses, or it returns to the
+environment, which is C's `retOutMem` with the same event, and comes
+with C's conversion of the address, closure and resolution of the
+shared bytes (which `retMemWin_reach` uses to re-establish `InvAt`).
+`Lc` is not undefined there: it converts the address at the choice
+`hsh` gives. -/
 theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l t' bs k a stk m a' stk' p n al bs' b
     off mS K mX mL}
     (hne : ∀ e c k' a'' stk₀, stk ≠ .internal e c k' a'' :: stk₀)
@@ -166,24 +160,33 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
     (hal : C.objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hsig : a'.fn.sig.ret = some .ptr) (hsc : K.scopes = k.scopes)
-    (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL) (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
-    (l = none ∧ t' = .wrong ∧ C.Step L E log (.ret (.agg bs) k a stk m) none .wrong) ∨
-      ∃ (r : Option C.AbiVal) (sn : C.Snapshot) (m₁ m₃ : C.Mem) (w : BitVec 64), l = some (.retOut r sn) ∧ r = some (.mk 64 w) ∧
-        t' = .wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet ∧
+    (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL)
+    (hsh : ∃ f m₁ r m₃, Cfg.ToAbiRet (mL.withAddrs f) (some .ptr) (.ptr p) m₁ r ∧
+      (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃)
+    (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
+    (l = none ∧ t' = .refused) ∨
+      ∃ (r : Option C.AbiVal) (sn : C.Snapshot) (m₁ m₃ m₄ : C.Mem) (w : BitVec 64), l = some (.retOut r sn) ∧
+        r = some (.mk 64 w) ∧
+        t' = .wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet ∧
         C.ToAbi L.target (L.comps a.unit) (L.enums a.unit) mX (.pointer a.fn.type.ret) (.ptr p)
           (m₁.withExt mX.extDefs) (.mk 64 w) ∧
         ((m₁.withExt mX.extDefs).freeAll k.scopes).ExposeClosure [.agg bs] (m₃.withExt mX.extDefs) ∧
+        (m₃.withExt mX.extDefs).RevealShared (m₄.withExt mX.extDefs) ∧
         C.Step L E log (.ret (.agg bs) k a stk m) l
-          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt mX.extDefs).recordRet) := by
+          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt mX.extDefs).recordRet) := by
   cases h with
   | retInternal => exact absurd rfl (hn' _ _ _ _)
   | retIndetUB => exact absurd rfl (hn' _ _ _ _)
-  | @retOut _ _ _ _ _ m₁ r m₃ sn _ hr hx hsn =>
+  | @retOut _ _ _ _ _ m₁ r m₃ m₄ sn _ hr hx hrs hsn =>
     rw [hsig] at hr
-    obtain ⟨w, rfl, hto', hcl', hstep⟩ := retMem_retOut_c (E := E) (log := log) hne hp hn hn0 hal hps hst hsc hef hm hr hx hsn
-    exact .inr ⟨_, sn, m₁, m₃, w, rfl, rfl, rfl, hto', hcl', hstep⟩
+    obtain ⟨w, rfl, hto', hcl', hrs', hstep⟩ :=
+      retMem_retOut_c (E := E) (log := log) hne hp hn hn0 hal hps hst hsc hef hm hr hx hrs hsn
+    exact .inr ⟨_, sn, m₁, m₃, m₄, w, rfl, rfl, rfl, hto', hcl', hrs', hstep⟩
+  | retOutRefused => exact .inl ⟨rfl, rfl⟩
   | retOutUB _ hno =>
-    exact .inl ⟨rfl, rfl, retMem_retOutUB_c hne hp hn hal hps hst hef hm (by rwa [hsig] at hno)⟩
+    rw [hsig] at hno
+    obtain ⟨f, m₁, r, -, h₁, -⟩ := hsh
+    exact absurd ⟨f, m₁, r, h₁⟩ hno
 
 /-- **The steps of `Lc` in the windows of the return of a result in
 memory** (`MSAt.retMem`, `RetWin`). -/
@@ -211,10 +214,12 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV 
       refine reach_stay (.retMem hp hA hn hal hps hst hs hdc
         (.exposed (by rw [cfg_skip, hK]) hsc hef (memEq_withExt _ _) (Nat.le_refl _))) ?_
       simp only [meas, stSize] at hi ⊢; omega
-    | instrUB _ _ hno =>
-      refine reach_wrong (.retOutMemShareUB hne hp rfl hn hal hps hst (.inl ?_))
-      rintro ⟨m₁', -, -, -, hef, -, -⟩
-      exact hno ⟨_, _, retMem_expose_lc hinv hp hA hn hst hm hef⟩
+    | instrUB _ _ hno hnf =>
+      by_cases hx : ∃ M, mS.ExposeFrags bs' M
+      · obtain ⟨M, hx⟩ := hx
+        exact absurd ⟨_, _, retMem_expose_lc hinv hp hA hn hst hm hx⟩ hno
+      · exact absurd (retMem_exposeFails hinv hp hA hn hst hm hx) hnf
+    | exposeRefused => exact reach_refused (by simp only [meas, stSize] at hi; omega)
     | vol hv => cases hv
     | volUB hv => cases hv
     | call hc => cases hc
@@ -229,20 +234,21 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV 
     cases h with
     | retSome hv =>
       simp only [hev, Option.some.injEq] at hv; subst hv
-      refine reach_stay (i' := 0) (.retMem hp hA hn hal hps hst hs hdc (.ret ?_ hef hm)) ?_
+      refine reach_stay (i' := 1) (.retMem hp hA hn hal hps hst hs hdc (.ret ?_ hef hm Nat.one_pos)) ?_
       · rw [scopes_kflat, hK]; exact hsc
       · simp only [meas, stSize] at hi; omega
     | retSomeUB hv => simp [hev] at hv
-  | @ret K mX mL hsc hef hm =>
+  | @ret K mX mL hsc hef hm hi0 =>
     rcases retMemRet_step (E := E) (log := log) hne hn' hp hn (by have := hinv.resSize hp hn; omega) hal hps hst hsig
-        hsc hef hm h with ⟨rfl, rfl, hc⟩ | ⟨r, sn, m₁, m₃, w, rfl, -, rfl, hto', hcl', hstep⟩
-    · exact reach_wrong hc
+        hsc hef hm (retMem_lcShape K.scopes hinv hp hn hst hef hm) h with
+      ⟨rfl, rfl⟩ | ⟨r, sn, m₁, m₃, m₄, w, rfl, -, rfl, hto', hcl', hrs', hstep⟩
+    · exact reach_refused hi0
     · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
-        (memEq_withExt m₃.recordRet mX.extDefs), ?_⟩)⟩
-      exact InvAt.step hU hV hstep hinv (fun m₄ h₄ => by
-        cases h₄
-        exact (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
-          (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv))))) : ObjPos (m₃.withExt mX.extDefs)))
+        (memEq_withExt m₄.recordRet mX.extDefs), ?_⟩)⟩
+      exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
+        cases h₅
+        exact (objPos_revealShared hrs' (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
+          (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extDefs)))
 
 /-! ### The copy -/
 
@@ -275,7 +281,7 @@ resolution of the result object's address gives one at alignment 1
 source, of the result's size, at offset 0, so it overlaps the result
 object only exactly, and neither touches a volatile byte (`LocalNoVol`,
 `InvAt.resNoVolHit`). -/
-theorem retMem_run {vo : Bool} (hS : SettingAt fl ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
+theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {log i S K a' stk' m' v xt xc xl fc fe rp ty c l k a stk m l' t' P X n₀ code ad n₁ L B kk sz}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites ty.ty = some sz)
