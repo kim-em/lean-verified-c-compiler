@@ -260,7 +260,7 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {fvs : List FVal} (hroom' : fa.Room)
     (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p))
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs)
-    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive)
+    (hn : ∃ s, m.norm p = .blk b 0 s) (hb : m.blocks b = some blk) (hal : blk.alive)
     (hk : blk.kind = .function none sym) (hx : Lc.ExtSigOK (gs.map (·.decls)) sym sig)
     (hsh : ∀ tv ∈ (args.map (·.1)).zip vs, AbiShape m tv) (hfev : fa.evalList FL args = some fvs) :
     ∃ s', Rel gs E FL m₀ 0 (.wait (.pending fa dst sig.ret sym body term :: fstk) f fa.sp fa.heap) s' ∧

@@ -1439,9 +1439,10 @@ the pair `checkFileCommons_nil` is about), for the driver's freestanding
 start-call check; no second model is built. -/
 def checkFileCommonsWith (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
-    (w : InputWitness) (objs : List UnitObj) : List Problem × Option (Elf.File × Linked) :=
+    (w : InputWitness) (objs : List UnitObj) (ld : Elf.Loader := .glibc) :
+    List Problem × Option (Elf.File × Linked) :=
   if !occDistinct w then ([.commonInputUnknown "two selected inputs have one occurrence identity"], none) else
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => ([.elf e], none)
   | .ok (f, R) =>
     match preStage f units (canonWitness w) objs with
@@ -1454,8 +1455,8 @@ def checkFileCommonsWith (b : ByteArray) (listing : String) (units : List Compil
 /-- **The common check's verdict**: `checkFileCommonsWith`'s problems. -/
 def checkFileCommons (b : ByteArray) (listing : String) (units : List CompiledUnit) (contracts : List ForeignFn)
     (envRet : Label) (start : Option Label) (iface : Option Open.Iface) (protos : List ForeignFn)
-    (w : InputWitness) (objs : List UnitObj) : List Problem :=
-  (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).1
+    (w : InputWitness) (objs : List UnitObj) (ld : Elf.Loader := .glibc) : List Problem :=
+  (checkFileCommonsWith b listing units contracts envRet start iface protos w objs ld).1
 
 end VerifiedCC.Target.ImageCommons
 
@@ -1475,12 +1476,12 @@ theorem checkParsed_eq {f : Elf.File} {R : RawImage} {listing : String} {units :
   unfold checkParsed checkParsedWith
   split <;> rfl
 
-theorem checkFileCommons_eq {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFileCommons_eq {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} :
-    checkFileCommons b listing units contracts envRet start iface protos w objs =
+    checkFileCommons b listing units contracts envRet start iface protos w objs ld =
       if !occDistinct w then [.commonInputUnknown "two selected inputs have one occurrence identity"] else
-      match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+      match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
       | .error e => [.elf e]
       | .ok (f, R) =>
         match preStage f units (canonWitness w) objs with
@@ -2373,11 +2374,11 @@ selected input (`preStage`); and, for the witness the evidence reads
 (`focusOf`: the relevant inputs, in the order of their identities,
 renumbered from 0), the common evidence, the dynamic refusals and the
 witness's internal consistency. -/
-theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFileCommons_nil {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj}
-    (h : checkFileCommons b listing units contracts envRet start iface protos w objs = []) :
-    ∃ f R ours foreign commons L g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
+    (h : checkFileCommons b listing units contracts envRet start iface protos w objs ld = []) :
+    ∃ f R ours foreign commons L g M, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
       Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
       gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (focusOf units objs (canonWitness w)) objs =
@@ -2393,7 +2394,7 @@ theorem checkFileCommons_nil {b : ByteArray} {listing : String} {units : List Co
     cases hp : Elf.parse b with
     | error e => simp [hp, bind, Except.bind] at h
     | ok f =>
-    cases hr : f.toRawImage with
+    cases hr : f.toRawImage ld with
     | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
     | ok R =>
     simp only [hp, hr, bind, Except.bind, Except.map] at h
@@ -2674,12 +2675,12 @@ theorem checkFileCommons_unassoc {b : ByteArray} {listing : String} {units : Lis
 empty, the image is the parsed `b`, and the model is the link
 `checkFileCommons_nil` is about, from the same run: every fact it
 states holds of that `f` and `L`. -/
-theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFileCommons_accepted {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {contracts : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} {w : InputWitness} {objs : List UnitObj} {f : Elf.File} {L : Linked}
-    (h : (checkFileCommonsWith b listing units contracts envRet start iface protos w objs).2 = some (f, L)) :
-    checkFileCommons b listing units contracts envRet start iface protos w objs = [] ∧ Elf.parse b = .ok f ∧
-    ∃ R ours foreign commons g M, f.toRawImage = .ok R ∧
+    (h : (checkFileCommonsWith b listing units contracts envRet start iface protos w objs ld).2 = some (f, L)) :
+    checkFileCommons b listing units contracts envRet start iface protos w objs ld = [] ∧ Elf.parse b = .ok f ∧
+    ∃ R ours foreign commons g M, f.toRawImage ld = .ok R ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧
       Link.linkWith commons (ours ++ foreign) envRet = .ok L ∧
       gather f units (Std.HashSet.ofList (contracts.map (·.name) ++ protos.map (·.name))) (focusOf units objs (canonWitness w)) objs =
@@ -2690,7 +2691,7 @@ theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : Li
       CommonEvidence units objs f R (focusOf units objs (canonWitness w)) g L ∧ DynamicFacts f units L ∧
       WitnessValid units objs (focusOf units objs (canonWitness w)) ∧ preStage f units (canonWitness w) objs = .ok () := by
   -- The run that gave the pair.
-  have hrun : ∃ R g M, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ occDistinct w = true ∧
+  have hrun : ∃ R g M, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ occDistinct w = true ∧
       preStage f units (canonWitness w) objs = .ok () ∧
       commonStage f R units contracts envRet protos (focusOf units objs (canonWitness w)) objs = .ok (g, M) ∧
       postProblems f R M.L (labelMap M.L) listing start iface protos contracts units
@@ -2718,7 +2719,7 @@ theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : Li
       cases hp : Elf.parse b with
       | error e => simp [hp, bind, Except.bind] at hpr
       | ok f₀ =>
-        cases hr : f₀.toRawImage with
+        cases hr : f₀.toRawImage ld with
         | error e => simp [hp, hr, bind, Except.bind, Except.map] at hpr
         | ok R₀ =>
           simp only [hp, hr, bind, Except.bind, Except.map, Except.ok.injEq, Prod.mk.injEq] at hpr
@@ -2727,7 +2728,7 @@ theorem checkFileCommons_accepted {b : ByteArray} {listing : String} {units : Li
           exact ⟨R₀, g, M, rfl, hr, by simpa using hd, hpre, hst, List.isEmpty_iff.mp hps, rfl⟩
     · simp at h
   obtain ⟨R, g, M, hp, hr, hd, hpre, hst, hpost, hL⟩ := hrun
-  have h0 : checkFileCommons b listing units contracts envRet start iface protos w objs = [] := by
+  have h0 : checkFileCommons b listing units contracts envRet start iface protos w objs ld = [] := by
     rw [checkFileCommons_eq]
     simp only [hd, Bool.not_true, Bool.false_eq_true, ite_false, hp, hr, bind, Except.bind, Except.map, hpre]
     rw [checkParsed_eq]
