@@ -979,9 +979,11 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     rw [funTy_some hb]
     have htf := Proof.Lower.typed_func' ht hf hb
     simp only [Typed.func, Bool.and_eq_true] at htf
-    have hfo := htf.1.1.1.1.1.2.1
-    simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-    exact fun q hq => (hfo.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
+    rcases Bool.or_eq_true_iff.1 htf.1.1.1.1.1.2.1 with hfo | hfo
+    · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
+      exact fun q hq => (hfo.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
+    · simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
+      exact fun q hq => (hfo.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
   | none =>
     rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
