@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimStmtGoto
+import VerifiedCC.Proof.Lower.SimRetMem
 
 /-!
 # The statement step lemmas
@@ -279,20 +280,6 @@ theorem not_typed_of {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have h1 := hg.1; rw [hs] at h1; cases h1
 
-/-- The function of an activation of the units returns no structure or
-union: the units return no result in memory (`UnitsAt.noSret`), so
-their types are the slice's (`Progress.def_retNotComp`). Used to exclude
-`return x;` of a memory-result definition (`LowSAt.retMem`) until Quake
-Q5 PR C1b-ii-b 2c-ii-b relates its copy into the result object. -/
-theorem actIn_retNotComp_noSret {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) {a : C.Act}
-    (ha : ActIn (srcL ps) a) : ∀ c, a.fn.type.ret.ty ≠ .composite c := by
-  obtain ⟨sym, hdef⟩ := ha
-  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
-  obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
-  have := hU.noSret P (List.mem_of_getElem? hP) _ hd _ hbd
-  rw [← hU.target, ← CStep.comps_of_unit hP] at this
-  exact Progress.def_retNotComp hU hdef (.inl this)
-
 /-- **The statement step lemmas**, for the C states of every measure. -/
 theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) (hZ : ZeroHAt fl vo ps us E) :
     ∀ n, StmtIHAt fl vo (F.EM ps us) ps us E n := by
@@ -322,10 +309,7 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         | brk hb => exact brk_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
         | cont hb => exact cont_run hA hX hV hb hk (by simpa [flatS] using hc) hm hstk hd hst h
         | retSome hnc hl => exact retSome_run F hS hcall ih hA hX hV hnc hl hk hc hm hi hstk hd hle hinv hlr h
-        | retMem hty _ _ _ =>
-          obtain ⟨_, _, ht, -⟩ := hinv.typed.1
-          have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := actIn_retNotComp_noSret hS.units hinv.acts.1
-          exact absurd hty (ret_notComp_of_typedAt ht hRet _)
+        | retMem hty _ hsz hl => exact retMem_run hS hS.units hA hX hty hsz hl hk hc hm hstk hd hinv hst h
         | retNone => exact retNone_run hA hk (by simpa [flatS] using hc) hm hstk hd hst h
         | null => exact null_run hS ih hA hX hV hk (by simpa [flatS] using hc) hm hi hstk hd hle hinv hst hlr h
         | switch hv hb => exact switch_run F hS hcall ih hA hX hV hv hb hk hc hm hi hstk hd hle hinv hlr h

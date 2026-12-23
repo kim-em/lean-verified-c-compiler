@@ -563,7 +563,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
     · exact .inl (.inl hbad)
     refine .inl (.inr ⟨meas .skip K, _, .inr ⟨hstar, hlt⟩, .inl ?_⟩)
     refine .expr (hx.stepAct (Lc.Step.instr (E := E) (log := log) (stk := stk') hs)) hx.ctx hx.vars (.inr ⟨n, rest ++ tail₀, r, n', tail,
-      ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst
+      ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
     simp [cfg, flatS, hK₁]
   | instrUB _ _ hn => exact .inl (.inl (((hstuck hn).ctx hK).pre hrs).bad)
   | exposeRefused hf =>

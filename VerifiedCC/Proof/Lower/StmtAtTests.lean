@@ -120,6 +120,27 @@ example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
   msAt_reach hS hms hinv hlr h
 
+/-- **The constructor and dispatch of the last window of a return of a
+result in memory** (`MSAt.retMem` at `RetWin.ret`): `msAt_reach` takes
+the window's data to `retMemWin_reach`. This checks the constructor's
+and the dispatcher's shapes only: under `UnitsAt` (whose `noSret`
+excludes a result in memory today) and `InvAt`, `a.resDest = some p` is
+contradictory, so the example exercises no transition. The transition
+itself, with satisfiable premises, is `SimRetMemTests`. -/
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+    {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
+    (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
+    (hA : ActRAt true ps us P a a')
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs')
+    (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
+    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
+    (hm : C.Mem.MemEq mX mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
+    (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
+    ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
+  msAt_reach hS (.retMem hp hA hn hal hps hst hs hdc (.ret hk hef hm hi)) hinv hlr h
+
 /-! ### Calls, returns and the environment at `true` -/
 
 /-- The step of a ready call at `true`, from the setting alone. -/
@@ -158,17 +179,17 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : 
   ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
-return facts, code legality and the units (`UnitsAt`, whose `noSret`
-excludes a result object at a return until Quake Q5 PR C1b-ii-b 2c),
-with no setting (so no flags-off typing or lowering). -/
-example {ps us} [Profiles ps] (hR : RetsOKAt true ps) (hU : Progress.UnitsAt true true (srcL ps))
+return facts and code legality, with no setting (so no flags-off typing
+or lowering) and no units' facts (a result object at a return is
+covered, `MSAt.retMem`). -/
+example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
       CodeOK a'.fn code B)
     {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
-  rel_progress hR hcode hU h hf
+  rel_progress hR hcode h hf
 
 /-- The environment's step at `true`, from the setting. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
@@ -573,6 +594,8 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   desig := by simp [StateDesig]
   paths := by simp [StatePT]
   wf := hwf
+  resDests := by simp [memOf]
+  intRes := trivial
 
 /-- C's `.halted` takes no step: every run from it stays there. -/
 theorem halted_star {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {tr : List C.Event}

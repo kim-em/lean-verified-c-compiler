@@ -71,7 +71,8 @@ memory, a return or the environment), with the source invariant and the
 target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
 `exprMatch_step_all` and, at a call instruction, `exprMatch_call` then
 `call_reach`; the entry's are `entry_reach`; the returns' and the
-environment's are `ret_step` and `wait_step`. -/
+environment's are `ret_step` and `wait_step`; the windows of the return
+of a result in memory (`MSAt.retMem`) are `retMemWin_reach`. -/
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)
@@ -80,8 +81,8 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
   | entry hp hA hX hV hst hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst hb hS' hex huq hi hstk hd h).2
-  | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd =>
-    have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd
+  | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
+    have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
     · rcases exprMatch_step_all hS hms hinv hn hlr h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact hr
@@ -97,8 +98,11 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
         exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
-  | ret hA hk hrv hstk hd hm =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv hlr h)
+  | ret hA hk hrv hstk hd hm hrn =>
+    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+      hinv hlr h)
+  | retMem hp hA hn hal hps hst hstk hd hw =>
+    exact retMemWin_reach hS.units hS.novol hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
     exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
@@ -117,7 +121,7 @@ def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo p
   envBad := fun h hu => RelAt.envBad h hu
   trap := fun h ht => RelAt.trap h ht
   progress := fun h hf => by
-    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) hS.units h hf with h | h | h
+    rcases rel_progress hS.rets (fun hA hX hc => (exprFactsAt fl).codeOK hS hA hX hc) h hf with h | h | h
     · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr h)
@@ -153,7 +157,8 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
-    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
+    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
+    (fun m h => by cases h; exact fun _ h => nomatch h), trivial⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl`, each retaining its retained list

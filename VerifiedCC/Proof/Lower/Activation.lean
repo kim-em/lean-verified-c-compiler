@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimAlloc
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # The match relation, activations
@@ -150,21 +151,6 @@ theorem enter_va {L : C.Linked} {a : C.Act} {m : C.Mem} {fs : List C.PathFrame} 
   | nil => rfl
   | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih
   | block ha _ ih => exact ih.trans (allocLocals_va ha)
-
-/-- Allocating a block's objects keeps the result object. -/
-theorem allocLocals_resDest {L : C.Linked} {a : C.Act} {m : C.Mem} {xs : List String} {a' : C.Act} {m' : C.Mem}
-    {bs : List C.BlockId} (h : C.AllocLocals L a m xs a' m' bs) : a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | cons _ _ _ _ ih => exact ih
-
-/-- So does entering the blocks on a jump's path. -/
-theorem enter_resDest {L : C.Linked} {a : C.Act} {m : C.Mem} {fs : List C.PathFrame} {k : C.Cont} {a' : C.Act}
-    {m' : C.Mem} {k' : C.Cont} (h : C.Enter L a m fs k a' m' k') : a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih
-  | block ha _ ih => exact ih.trans (allocLocals_resDest ha)
 
 /-- A scope's allocation, related as `block_step` relates it. -/
 theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.Act} {σ : Slots}

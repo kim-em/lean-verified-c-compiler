@@ -308,7 +308,7 @@ A scaled displacement outside the modelled block is the later
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
@@ -487,7 +487,7 @@ the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 theorem exprCode_volStep {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
@@ -540,7 +540,7 @@ theorem exprCode_volStep {vo : Bool}
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
         · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
           refine .expr (hx.stepActNC hnc (by rw [hTL]; exact hst)) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _) hx.retRes
           simp [cfg, flatS, hK₁]
         · exact .inl (.inl hb)
       · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
@@ -585,7 +585,7 @@ theorem exprCode_volStep {vo : Bool}
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
         · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
           refine .expr (hx.stepActNC hnc (by first | exact hst | (rw [hTL]; exact hst))) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _) hx.retRes
           simp [cfg, flatS, hK₁]
         · exact .inl (.inl hb)
       · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
@@ -610,7 +610,7 @@ goes wrong silently in the catch-up or the surrounding expression); at every oth
 lifted through the decomposition. -/
 theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl vo ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -642,7 +642,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     · exact .inl (.inl hbad)
     refine .inl (.inr ⟨meas s' K, _, .inr ⟨hstar, by have := codeStep_meas hcs' K; have := hx.meas; omega⟩, .inl ?_⟩)
     refine .expr (hx.stepAct hst) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
-      hx.stk hx.dst
+      hx.stk hx.dst hx.retRes
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
@@ -684,7 +684,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   · exact .inl (.inl hbad)
   refine .inl (.inr ⟨meas s' K, _, .inr ⟨hstar, by have := codeStep_meas hcs' K; have := hx.meas; omega⟩, .inl ?_⟩)
   refine .expr (hx.stepAct hst) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
-    hx.stk hx.dst
+    hx.stk hx.dst hx.retRes
   simp [cfg, hK₁]
 
 
@@ -701,9 +701,9 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
-  | expr hA hX hV hcur hi hstk hdc =>
+  | expr hA hX hV hcur hi hstk hdc hrn =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid
-    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1⟩
+    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩
       rcases hfm with ⟨n, code₀, r, n', tail, hmr, hcode, hf⟩ | ⟨v, fp, t, he, ht, hd⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, he, hr, hc, hcond, hf⟩
       · by_cases hne : code₀ = []
@@ -713,7 +713,7 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
         · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
-    · exact hMid hS hA hX hV hi hstk hdc hinv hnc hns hlr.1 hmid hst
+    · exact hMid hS hA hX hV hi hstk hdc hrn hinv hnc hns hlr.1 hmid hst
 
 end
 
