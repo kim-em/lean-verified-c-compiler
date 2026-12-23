@@ -517,11 +517,15 @@ slice's qualifiers (`QualType.flt?`), as `Ty.flt`: `float (*)(float)`.
 A floating value is never a `Ty` (`QualType.slice?` has none); the
 function type records the class of what its calls pass and return,
 which a call through it checks at the floats slice's flag
-(`checkCallee`, `checkFunType`). -/
+(`checkCallee`, `checkFunType`). Not an enumerated type, though it has a
+slice type (`enumSliceKind?`): parameters and results of enumerated type,
+and the calls that pass and return them, stay outside the slice until
+docs/design/ENUMS.md E3-ii (`enumSigReject`). -/
 def sigPart? (q : QualType) (t? : Option Ty) : Option Ty :=
-  match t? with
-  | some t => some t
-  | none => (QualType.flt? q).map .flt
+  match q.ty, t? with
+  | .enum _, _ => none
+  | _, some t => some t
+  | _, none => (QualType.flt? q).map .flt
 
 /-- The result of a function type of the slice (`Ty.fn`), of slice type
 `t?` (`sigPart? r (QualType.slice? r)`): `void`, unqualified, or a slice type (a
@@ -586,6 +590,16 @@ def QualType.show : QualType → String
   | .mk t q _ => Quals.show q ++ CType.show t
 end
 
+/-- Entry `e` of the table is an enumeration whose constants have the
+enumerated type without a C23 fixed underlying type: the frontend's
+typing of a GNU enumerator outside the range of `int`
+(`EnumInfo.constantsHaveEnumType`), which GCC 14 types otherwise
+(docs/design/ENUMS.md, E3b). -/
+def gnuWideEnum (es : Array EnumInfo) (e : Nat) : Bool :=
+  match es[e]? with
+  | some i => i.constantsHaveEnumType && !i.fixedUnderlying
+  | none => false
+
 /-- The integer kind of the slice that a complete enumerated type of the
 unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.enumKind`, C17 6.7.2.2p4) when that is a kind of the slice
@@ -593,10 +607,12 @@ unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.chunkOf`'s enumerated arm). An incomplete enumerated type, a one-byte
 one (a GCC `packed` enum compatible with a character type, or a C23
 `enum E : bool`) and one with a bit-precise or 128-bit compatible type
-have none. -/
+have none. Nor, until E3b, has an enumeration whose constants have the
+enumerated type without a fixed underlying type (a GNU enumerator
+outside `int`, against the constraint of 6.7.2.2p2, `gnuWideEnum`). -/
 def enumSliceKind? (es : Array EnumInfo) (e : Nat) : Option IntKind :=
   match VerifiedCC.C.enumKind es e with
-  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none
+  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none
   | none => none
 
 mutual
@@ -1275,13 +1291,24 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
       ++ volRestTy es loc what q floats
   else checkObjTy es loc what q floats
 
+/-- The refusal of a parameter, result or argument of enumerated type
+(docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
+passing and returning, after E2c's entry values), at the top level of the
+type: a pointer to an enumerated type is a pointer of the slice. -/
+def enumSigReject (loc : SrcPos) (what : String) (q : QualType) : Result :=
+  if q.ty matches .enum _ then
+    reject "slice.type" loc
+      s!"{what} has type '{QualType.show q}', outside the slice: parameters, results and arguments of an enumerated type are a later item (docs/design/ENUMS.md, E3-ii)"
+  else ok
+
 /-- A parameter or argument type of a function without a prototype (a
 K&R definition's parameters, an unprototyped call's arguments): a slice
 type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
 function's parameters and results may hold one (`checkFunType`), but
 without a prototype they stay refused. -/
 def checkSigTy (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  if CType.fnPtrHeld q.ty then
+  if q.ty matches .enum _ then enumSigReject loc what q
+  else if CType.fnPtrHeld q.ty then
     reject "slice.type" loc
       s!"{what} has type '{QualType.show q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
   else checkTy es loc what q floats
@@ -1294,8 +1321,12 @@ prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
 (`checkUnprotoCall`). -/
 def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
-  (if isVoidTy f.ret then ok else checkTy es loc s!"the result of '{name}'" f.ret floats) ++
-  f.params.foldl (fun acc q => acc ++ checkTy es loc s!"a parameter of '{name}'" q floats) ok
+  (if isVoidTy f.ret then ok else
+    let what := s!"the result of '{name}'"
+    if f.ret.ty matches .enum _ then enumSigReject loc what f.ret else checkTy es loc what f.ret floats) ++
+  f.params.foldl (fun acc q => acc ++
+    let what := s!"a parameter of '{name}'"
+    if q.ty matches .enum _ then enumSigReject loc what q else checkTy es loc what q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
 slice): for a variadic function type `fty`, the prototype extended by the
@@ -1654,8 +1685,16 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
+    -- The default argument promotion of an enumerated value (C17 6.5.2.2p6,
+    -- p7): an argument of a call without a prototype or a trailing one of a
+    -- variadic call, which stays refused (docs/design/ENUMS.md: an
+    -- enumerated type has no variadic class until E5, `C.vaClass`; calls
+    -- passing enumerated values are E3-ii's).
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
-    if intToIntConv es src dst || identityPtrCast es k src dst then ok
+    if k == .defaultArgPromotion && src.ty matches .enum _ then
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (an argument of enumerated type to a variadic function or a function without a prototype)"
+    else if intToIntConv es src dst || identityPtrCast es k src dst then ok
     else match floats with
     | false =>
       -- The frontend makes a cast of a pointer to its own type an identity
@@ -2890,7 +2929,8 @@ def checkVaArgTy (es : Array EnumInfo) (loc : SrcPos) (name : String) (q : QualT
 after the default argument promotions (C17 6.5.2.2p7), a scalar type of
 the slice or, with `floats`, `double` (`checkVaArgTy`), a pointer to a
 function among them (passed as any pointer, fn-ptr F3b-i), and not a
-structure or union (`C.VarAggs`); and the call passes, at the types of
+structure or union (`C.VarAggs`) or an enumerated type (no variadic
+class, `C.vaClass`, until docs/design/ENUMS.md E5; `enumSigReject`); and the call passes, at the types of
 `callType`, at most `maxCallArgs` arguments of class INTEGER and
 `maxSseArgs` of class SSE (its floating ones, named and trailing, with
 the floats flag). The count diagnostics name the call's `callee`: a
@@ -2910,17 +2950,19 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
       reject "slice.call" loc
         s!"a call of {callee} passes {sseCount (callType fty args).params} arguments counted as of class SSE (its float and double ones); the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then checkTy es loc s!"a variadic argument of '{name}'" a.ty
+      (fun acc a => acc ++ if a.ty.ty matches .enum _ then enumSigReject loc s!"a variadic argument of '{name}'" a.ty
+        else if CType.fnPtrHeld a.ty.ty then checkTy es loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy es loc name a.ty floats) ok
   else ok
 
 /-- The arguments of a call without a prototype, which it passes at
 their own types (`callType`), hold no pointer to a function: those would
 be parameters of the call's type, which F3b-i admits only with a
-prototype (`checkSigTy`). -/
+prototype (`checkSigTy`); nor are they of an enumerated type
+(`enumSigReject`, until docs/design/ENUMS.md E3-ii). -/
 def checkUnprotoArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.prototyped then ok else
-    args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty then
+    args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty || a.ty.ty matches .enum _ then
       checkSigTy es loc s!"an argument of '{name}', called without a prototype," a.ty else ok) ok
 
 /-- The callee of a call: the decayed designator of a named function,
@@ -4024,8 +4066,40 @@ def checkStaticInits (es : Array EnumInfo) (loc : SrcPos) : List StaticInit → 
   | i :: is, fl => checkStaticInit es loc i fl ++ checkStaticInits es loc is fl
 end
 
+mutual
+/-- A static initialiser holds an initialisation from a string literal
+(`StaticInit.string`) at some depth. -/
+def StaticInit.hasString : StaticInit → Bool
+  | .string _ => true
+  | .array ⟨xs⟩ | .struct ⟨xs⟩ => StaticInit.listHasString xs
+  | .union _ x => StaticInit.hasString x
+  | .scalar _ | .zero => false
+
+def StaticInit.listHasString : List StaticInit → Bool
+  | [] => false
+  | x :: xs => StaticInit.hasString x || StaticInit.listHasString xs
+end
+
+/-- An array, of arrays to any depth, of an enumerated type. -/
+def CType.enumArr : CType → Bool
+  | .array (.mk (.enum _) _ _) _ => true
+  | .array (.mk t _ _) _ => CType.enumArr t
+  | _ => false
+
 def checkGlobal (es : Array EnumInfo) (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
+  -- An array of an enumerated type initialised from a wide string literal
+  -- (C17 6.7.9p15, for an enumerated type compatible with `wchar_t`,
+  -- `char16_t` or `char32_t`, 6.7.2.2p4): `C.Step.initString` and
+  -- `strArrOk` take a raw integer element type, so the slice refuses it
+  -- for static objects as `strArrOk` does for automatic ones
+  -- (docs/design/ENUMS.md section 4; c17-139). Enumerated members of
+  -- structures and unions are outside the slice (`memberOk`).
+  (match g.init with
+    | some i => if CType.enumArr g.type.ty && StaticInit.hasString i.typed then
+        reject "slice.init" g.loc s!"a string initialiser of {what}, of type '{QualType.show g.type}', is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+      else ok
+    | none => ok) ++
   checkObjTyV es g.loc what g.type floats ++ checkAlign es g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
     reject "slice.global" g.loc s!"{what} is thread-local; thread-local storage is a later slice" else ok) ++

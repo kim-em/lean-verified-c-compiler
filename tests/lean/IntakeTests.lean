@@ -924,12 +924,16 @@ private def ids23? (src : String) : Option (List String) :=
 -- restriction from source, whatever the underlying type; and so does an
 -- enumeration without one with a constant outside the range of `int`,
 -- whose constants all have the enumerated type after its closing brace
--- (C23; the frontend does it in GNU17 too, with a warning). A C17
--- enumeration constant has type `int` (C17 6.7.2.2p3), and is in.
+-- (C23; the frontend does it in GNU17 too, with a warning). Since
+-- docs/design/ENUMS.md E3-i a size of a multi-byte enumerated type with a
+-- fixed underlying type is in (`Lower.memcpyLen?` takes the table); one
+-- of a GNU enumeration outside `int` stays out until E3b
+-- (`Slice.gnuWideEnum`). A C17 enumeration constant has type `int`
+-- (C17 6.7.2.2p3), and is in.
 #guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
-  some ["slice.expr"]
+  some []
 #guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
-  some ["slice.expr"]
+  some []
 #guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
   some ["slice.expr"]
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
@@ -1106,12 +1110,12 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
 #guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
   (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
     !l.isEmpty && l.all (· == some 5)) == some true
--- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
--- array of enumerations is in the slice (`slice.type`), at file scope or
--- automatic, where the string step is refused too.
-#guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
-#guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
-  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): an
+-- array of enumerations is in the slice (docs/design/ENUMS.md E3-i), but
+-- its initialisation from a wide string is not (`slice.init`), at file
+-- scope (`Slice.checkGlobal`) or automatic (`Slice.strArrOk`).
+#guard ids? "enum E { A = 0 }; enum E a[] = U\"ab\";" == some ["slice.init"]
+#guard ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }" == some ["slice.init"]
 -- For its `slice.init` message see `Slice.strWhy` and `QualType.show`.
 #guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
   ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a destination of type '" &&
@@ -2949,7 +2953,7 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 -- An enumerated parameter: of a definition, and of a declaration a call uses
 -- (`Step.callUB` has no binding for it).
-#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
+#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.abi"]
 #guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
 -- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
 -- pass), and with it refused, for a narrowing `int` and for a function pointer.
@@ -3367,15 +3371,15 @@ theorem label_values_rejected :
 #guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
 #guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }" == some []
 
--- Conversions between an enumerated and a floating type stay outside the
--- floats slice (docs/C-SEMANTICS.md, *Enumerated types and the floating
--- types*; tests/intake/reject/enum-to-float.c, float-to-enum.c): the same
--- programs with `unsigned` for the enumerated type are in it.
+-- Conversions between an enumerated and a floating type are in the
+-- floats slice since docs/design/ENUMS.md E3-i, as with `unsigned` for the
+-- enumerated type (docs/C-SEMANTICS.md, *Conversions*); an enumerated
+-- parameter stays out until E3-ii.
 #guard idsAt? true "double f(unsigned x) { return x; }" == some []
 #guard (idsAt? true "enum e { A }; double f(enum e x) { return x; }").map (·.contains "slice.type") == some true
+#guard idsAt? true "enum e { A }; double f(void) { enum e x = A; return x; }" == some []
 #guard idsAt? true "int f(void) { return (unsigned)2.5 == 1; }" == some []
-#guard (idsAt? true "enum e { A, B }; int f(void) { return (enum e)2.5 == B; }").map
-  (·.contains "slice.type") == some true
+#guard idsAt? true "enum e { A, B }; int f(void) { return (enum e)2.5 == B; }" == some []
 
 /-- **The pin** (`check` is `checkAt true`, #692): a function with a
 `double` local is refused without floats and accepted by the intake of

@@ -176,7 +176,7 @@ theorem enumSliceKind?_ok {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enu
   unfold enumSliceKind? at h
   split at h
   · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1
+    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1.1
     · cases h
   · cases h
 
