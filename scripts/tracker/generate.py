@@ -2527,17 +2527,22 @@ def theorem_of(thms, p):
 EXT_CHIP = {"current": "bg-success", "stale": "bg-warning", "failed": "bg-error", "unchecked": ""}
 
 
-def load_externals(root=REPO):
+def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None):
     """{program: [item]} of the rows of scripts/tracker/externals.toml
     (externalrows.load, with its checks; a bad table is a DataError), each
     item a row with its check record (`record`, or None) and its status
     (externalrows.status: `status`, `why`), decided from the statement's
-    golden file in the checkout at `root` (tests/statement-deps/), which
-    must be the checkout's committed file for "current"
-    (`golden_rev`: the commit, or None)."""
+    golden file as committed at the checkout `root`'s HEAD
+    (tests/statement-deps/). A record matching it is current only if the
+    published revision `rev` (the results' commit, or None for none) is
+    that HEAD, and the file in the checkout is the committed one; otherwise
+    it is unchecked, so counted as unproved, with the reason. `externals`,
+    `results` and `paths` (keyword arguments of externalrows.load) are for
+    tests."""
     try:
-        entries = externalrows.load()
-        recs = externalrows.load_results(externalrows.RESULTS, entries)
+        entries = (externalrows.load(**(paths or {})) if externals is None
+                   else externalrows.load(externals, **(paths or {})))
+        recs = externalrows.load_results(results or externalrows.RESULTS, entries)
     except (OSError, ValueError) as e:
         raise DataError(str(e)) from e
     out = {}
@@ -2546,11 +2551,18 @@ def load_externals(root=REPO):
         try:
             with open(os.path.join(root, rel), "rb") as f:
                 golden = f.read()
-        except OSError:
+        except FileNotFoundError:
             golden = None
+        except OSError as err:
+            raise DataError(f"cannot read {rel}: {err}") from err
         rec = recs.get(e["name"])
         st, why = externalrows.status(e, rec, golden)
         grev = checkout_rev(root, rel, golden.decode("utf-8", "replace")) if golden is not None else None
+        if st == "current" and grev is None:
+            st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
+        elif st == "current" and not (isinstance(rev, str) and REV.match(rev) and grev.startswith(rev)):
+            st, why = "unchecked", (f"the statement listing was compared at commit {grev[:12]}, not at the"
+                                    " published revision")
         item = dict(e, record=rec, status=st, why=why, golden_rev=grev)
         for prog in e["programs"]:
             out.setdefault(prog, []).append(item)
@@ -2594,11 +2606,7 @@ def external_html(x, page=False):
                     + (f" against lvcc <code>{esc(lc[:12])}</code>" if lc else ""))
         if rec.get("axioms") and st != "failed":
             more.append("axioms: " + ", ".join(f"<code>{esc(a)}</code>" for a in rec["axioms"]))
-        if rec.get("kernel_rechecked"):
-            more.append("rechecked by Lean's kernel replay")
     more.append(esc(x["why"]))
-    if st == "current" and x.get("golden_rev") is None:
-        more.append("the statement listing was read from the checkout that generated this page, uncommitted")
     more.append(f'states <code>{esc(x["statement"])}</code>, licence {esc(x["licence"])}')
     return head + '<br><span class="small">' + "; ".join(more) + "</span>"
 
@@ -2911,7 +2919,7 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, size
     if thms is None:
         thms = load_theorems()
     if exts is None:
-        exts = load_externals()
+        exts = load_externals(rev=results.get("commit"))
     # Every demo row is checked (a DataError) before it is analysed and
     # before any page is written, so a bad one leaves an earlier site as
     # it was.

@@ -1,5 +1,7 @@
-# The statements of scripts/main-statements.txt that are proved in another
-# repository, one per line as "MODULE NAME" (docs/design/EXTERNAL-PROOFS.md):
+# The statements of scripts/main-statements.txt registered as having a
+# theorem in another repository, one per line as "MODULE NAME"
+# (docs/design/EXTERNAL-PROOFS.md); registration claims nothing, only a
+# current check does:
 # exactly the statements of scripts/tracker/externals.toml's rows. Read by
 # scripts/check-axioms.sh, which refuses an entry that is not a statement,
 # or is also proved here (scripts/main-proved.txt) or listed as unproved

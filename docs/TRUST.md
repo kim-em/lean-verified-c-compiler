@@ -1295,7 +1295,7 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   docs/design/EXTERNAL-PROOFS.md); self-tested. Such a statement is
   *checked externally by the tracker* when
   `scripts/tracker/external-check.py`'s record of it is current (the
-  theorem's type is exactly the statement, its axioms the standard three,
+  theorem's type is exactly the statement, its axioms within the standard three,
   and the statement's listing in that build is this revision's golden
   file); otherwise (stale, failed or unchecked) it counts as unproved,
   and it is never counted with this repository's own proofs. The check

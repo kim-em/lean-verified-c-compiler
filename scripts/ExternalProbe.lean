@@ -11,10 +11,17 @@ it in the external repository's Lake environment, after building that
 repository, as
 
   lake env lean --run scripts/ExternalProbe.lean THEOREM_MODULE THEOREM
-    STATEMENT STATEMENT_MODULE PACKAGE_DIR
+    STATEMENT STATEMENT_MODULE PACKAGE_DIR BUILD_DIR OUT
 
-and it checks, in the environment `THEOREM_MODULE` imports, that:
-* `THEOREM` is a theorem of `THEOREM_MODULE`, with no universe parameters,
+and it checks, in the environment it imports from `THEOREM_MODULE` through
+the search path Lake gives (`LEAN_PATH`), that:
+* no module of that environment has two `.olean` files on the search path
+  (so the environment imported here is the one the build resolved: a
+  repository with a module of the same name as one of lvcc's, which Lake's
+  build would take from the repository itself, is refused);
+* `THEOREM_MODULE`'s `.olean` lies in `BUILD_DIR` (the external
+  repository's own build), and `THEOREM` is a theorem of it, with no
+  universe parameters,
   whose type is exactly the constant `STATEMENT` (`Expr.const STATEMENT
   []`: not its unfolding, not an application), the test
   scripts/CheckStatementType.lean applies to a `Prop` statement;
@@ -25,9 +32,10 @@ and it checks, in the environment `THEOREM_MODULE` imports, that:
 * the theorem depends on no axioms beyond `propext`, `Classical.choice`
   and `Quot.sound`, the test scripts/CheckAxioms.lean applies.
 
-On success it prints one line, `axioms: A,B,...` (sorted), which the
-checker records, and exits 0; otherwise each failure on stderr, prefixed
-`external-probe:`, and exits 1 (2 on a usage error).
+On success it writes one line, `axioms: A,B,...` (sorted), to the file
+`OUT`, which the checker records (not to stdout, where an imported
+initializer may print), and exits 0; otherwise each failure on stderr,
+prefixed `external-probe:`, and exits 1 (2 on a usage error).
 
 That the statement is this repository's statement *as it is now* is not
 checked here: the checker compares the statement's dependency listing
@@ -49,8 +57,9 @@ def inside (dir p : System.FilePath) : Bool :=
   p.toString.startsWith d
 
 unsafe def main (args : List String) : IO UInt32 := do
-  let [thmMod, thm, stmt, stmtMod, pkg] := args
-    | IO.eprintln "usage: ExternalProbe THEOREM_MODULE THEOREM STATEMENT STATEMENT_MODULE PACKAGE_DIR"; return 2
+  let [thmMod, thm, stmt, stmtMod, pkg, buildDir, outFile] := args
+    | IO.eprintln "usage: ExternalProbe THEOREM_MODULE THEOREM STATEMENT STATEMENT_MODULE PACKAGE_DIR BUILD_DIR OUT"
+      return 2
   let thmMod := thmMod.toName; let thmN := thm.toName
   let stmtN := stmt.toName; let stmtMod := stmtMod.toName
   if thmMod.isAnonymous || thmN.isAnonymous || stmtN.isAnonymous || stmtMod.isAnonymous then
@@ -60,12 +69,31 @@ unsafe def main (args : List String) : IO UInt32 := do
   let env ← importModules #[{ module := thmMod }] {} (loadExts := true)
   let modOf (n : Name) : Option Name :=
     (env.getModuleIdxFor? n).map (env.header.moduleNames[·.toNat]!)
+  let modStr (n : Name) : String := ((modOf n).map toString).getD "no module"
   let mut ok := true
+  -- One .olean per imported module on the search path.
+  let sp ← searchPathRef.get
+  for m in env.header.moduleNames do
+    let mut found : Array System.FilePath := #[]
+    for d in sp do
+      let f := modToFilePath d m "olean"
+      if ← f.pathExists then
+        -- A directory on the search path twice is one file.
+        let c ← canonical f
+        unless found.contains c do found := found.push c
+    if found.size > 1 then
+      IO.eprintln s!"external-probe: module {m} has {found.size} .olean files on the search path: {found}"; ok := false
+  -- The theorem's module is the repository's own build's.
+  let bDir ← try canonical buildDir catch _ => pure (System.FilePath.mk "")
+  let tOlean ← try canonical (← findOLean thmMod) catch _ => pure (System.FilePath.mk "")
+  unless !bDir.toString.isEmpty && !tOlean.toString.isEmpty && inside bDir tOlean do
+    IO.eprintln s!"external-probe: {thmMod} was imported from {tOlean}, not from the repository's build {buildDir}"
+    ok := false
   -- The theorem: of its module, exactly the statement constant.
   match env.find? thmN with
   | some (.thmInfo t) =>
     unless modOf thmN == some thmMod do
-      IO.eprintln s!"external-probe: {thmN} is declared in {modOf thmN}, not {thmMod}"; ok := false
+      IO.eprintln s!"external-probe: {thmN} is declared in {modStr thmN}, not {thmMod}"; ok := false
     unless t.levelParams.isEmpty do
       IO.eprintln s!"external-probe: {thmN} has universe parameters {t.levelParams}"; ok := false
     unless t.type == .const stmtN [] do
@@ -80,7 +108,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   | some _ => IO.eprintln s!"external-probe: {stmtN} is not a definition"; ok := false
   | none => IO.eprintln s!"external-probe: {stmtN} not found"; ok := false
   unless modOf stmtN == some stmtMod do
-    IO.eprintln s!"external-probe: {stmtN} is declared in {modOf stmtN}, not {stmtMod}"; ok := false
+    IO.eprintln s!"external-probe: {stmtN} is declared in {modStr stmtN}, not {stmtMod}"; ok := false
   -- The module's .olean, as the import found it, is the dependency's.
   let pkgDir ← try canonical pkg catch _ => pure (System.FilePath.mk "")
   if pkgDir.toString.isEmpty then
@@ -100,5 +128,5 @@ unsafe def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"external-probe: {thmN} depends on non-standard axiom {a}"; ok := false
     if ok then
       let names := (axs.map toString).qsort (· < ·)
-      IO.println s!"axioms: {",".intercalate names.toList}"
+      IO.FS.writeFile outFile s!"axioms: {",".intercalate names.toList}\n"
   return if ok then 0 else 1

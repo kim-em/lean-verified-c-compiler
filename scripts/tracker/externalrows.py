@@ -23,10 +23,14 @@ the entries, or raises ValueError with the reason: the table holds
                     branch or tag moves, so it is refused);
   theorem           the theorem's Lean name, in that repository;
   theorem_module    its module;
-  theorem_file      its file there (a `.lean` path), for the page's link;
-  licence           the repository's licence (an SPDX identifier);
+  theorem_file      its file there, THEOREM_MODULE's path from the repository's
+                    root plus `.lean` (the only layout accepted), for the
+                    page's link;
+  licence           the repository's licence, one of LICENCES (SPDX);
 
-no two rows share a name or a statement; and the statements of the rows are
+no two rows share a name or a statement; no row's statement elides a body
+(tests/statement-deps/elided.txt: its truth could change with its listing
+unchanged); and the statements of the rows are
 exactly those of scripts/main-external.txt (`MODULE NAME` lines), each with
 its module, and each of those is a statement of scripts/main-statements.txt
 with that module (so statement-deps.sh keeps its golden file).
@@ -60,6 +64,7 @@ RESULTS = os.path.join(HERE, "externals-results.json")
 PROGRAMS = os.path.join(HERE, "programs.toml")
 EXTERNAL_LIST = os.path.join(REPO, "scripts", "main-external.txt")
 STATEMENTS = os.path.join(REPO, "scripts", "main-statements.txt")
+ELIDED = os.path.join(REPO, "tests", "statement-deps", "elided.txt")
 GOLDEN = os.path.join(REPO, "tests", "statement-deps")
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -68,30 +73,45 @@ LEAN_FILE = theoremrows.LEAN_FILE
 REPO_URL = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-SPDX = re.compile(r"[A-Za-z0-9.+-]+")
+# The licences a row may name (SPDX identifiers).
+LICENCES = frozenset(("Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "LGPL-2.1-only",
+                      "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "GPL-2.0-only",
+                      "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "CC0-1.0", "Unlicense"))
 TOOLCHAIN = re.compile(r"[A-Za-z0-9._/:+-]+")
 CHECKED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 KEYS = ("name", "statement", "statement_module", "summary", "programs", "repo", "commit", "theorem",
         "theorem_module", "theorem_file", "licence")
 SUMMARY_MAX = theoremrows.SUMMARY_MAX
 STANDARD_AXIOMS = ("Classical.choice", "Quot.sound", "propext")
-RECORD_KEYS = ("repo", "commit", "theorem", "statement", "lvcc_commit", "toolchain", "checked_at", "verdict",
+IDENTITY = ("repo", "commit", "theorem", "theorem_module", "theorem_file", "statement", "statement_module")
+RECORD_KEYS = IDENTITY + ("lvcc_commit", "toolchain", "checked_at", "verdict",
                "reason", "axioms", "statement_listing_sha256", "kernel_rechecked")
+# Duplicate keys (a hand-merged file) are refused, not resolved.
+
+
+def _no_duplicates(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError(f"key {k!r} given twice")
+        d[k] = v
+    return d
 REASON_MAX = 300
 
 
 def read_list(path):
-    """The (module, name) lines of a statement list (scripts/main-*.txt,
-    `MODULE NAME`, `#` comments and blank lines skipped), as
-    scripts/main-theorems.sh reads them; ValueError on a malformed line or
-    a name given twice."""
+    """The (module, name) pairs of a statement list (scripts/main-*.txt):
+    each line not blank and not starting with `#` is two words. Only the
+    shape is checked (scripts/main-theorems.sh checks the lists
+    themselves); ValueError on a line of another shape, or a name given
+    twice."""
     out = []
     with open(path, encoding="utf-8") as f:
         for i, line in enumerate(f, 1):
             w = line.split()
             if not w or w[0].startswith("#"):
                 continue
-            if len(w) != 2 or not all(LEAN_NAME.fullmatch(x) for x in w):
+            if len(w) != 2:
                 raise ValueError(f"{path}:{i}: malformed line (want MODULE NAME): {line.rstrip()!r}")
             if any(n == w[1] for _, n in out):
                 raise ValueError(f"{path}:{i}: {w[1]} listed twice")
@@ -99,7 +119,20 @@ def read_list(path):
     return out
 
 
-def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, statements=STATEMENTS, text=None):
+def elided_statements(path):
+    """The statements the elision file (tests/statement-deps/elided.txt,
+    lines `THEOREM CONSTANT`) elides something for."""
+    out = set()
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            w = line.split("#", 1)[0].split()
+            if w:
+                out.add(w[0])
+    return out
+
+
+def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, statements=STATEMENTS, text=None,
+         elided=ELIDED):
     if text is None:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -128,7 +161,8 @@ def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, st
             raise ValueError(f"{where}: name must be lower-case letters, digits and '-'")
         for k in ("statement", "statement_module", "theorem", "theorem_module"):
             if not LEAN_NAME.fullmatch(r[k]):
-                raise ValueError(f"{where}: {k} {r[k]!r} is not a Lean name")
+                raise ValueError(f"{where}: {k} {r[k]!r} is not a Lean name of this table's grammar"
+                                 " (ASCII letters, digits and _, dot-separated)")
         summ = r["summary"]
         if not (summ and summ == summ.strip() and len(summ) <= SUMMARY_MAX and summ.isprintable()):
             raise ValueError(f"{where}: summary must be one line of at most {SUMMARY_MAX} printable characters,"
@@ -144,10 +178,12 @@ def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, st
         if not COMMIT.fullmatch(r["commit"]):
             raise ValueError(f"{where}: commit must be a commit, 40 lower-case hex digits (a branch or tag"
                              f" moves), not {r['commit']!r}")
-        if not LEAN_FILE.fullmatch(r["theorem_file"]):
-            raise ValueError(f"{where}: theorem_file {r['theorem_file']!r} is not a relative .lean path")
-        if not SPDX.fullmatch(r["licence"]):
-            raise ValueError(f"{where}: licence must be an SPDX identifier, not {r['licence']!r}")
+        if r["theorem_file"] != r["theorem_module"].replace(".", "/") + ".lean":
+            raise ValueError(f"{where}: theorem_file must be theorem_module's file at the repository's root,"
+                             f" {r['theorem_module'].replace('.', '/') + '.lean'}, not {r['theorem_file']!r}")
+        if r["licence"] not in LICENCES:
+            raise ValueError(f"{where}: licence must be one of the SPDX identifiers {sorted(LICENCES)},"
+                             f" not {r['licence']!r}")
         if name in seen_names:
             raise ValueError(f"{where}: two rows have this name")
         if r["statement"] in seen_stmts:
@@ -155,6 +191,14 @@ def load(path=EXTERNALS, programs_path=PROGRAMS, external_list=EXTERNAL_LIST, st
         seen_names.add(name)
         seen_stmts.add(r["statement"])
         out.append(dict(r, programs=list(ps)))
+    # A statement with elided bodies is about whatever those functions are,
+    # at the pin: a later body could change its truth with the listing
+    # unchanged, so it is never checked externally.
+    el = elided_statements(elided)
+    for r in out:
+        if r["statement"] in el:
+            raise ValueError(f"{path}: {r['name']!r}: {r['statement']} elides bodies ({elided}), so an external"
+                             " proof of it could not be compared with this revision's statement")
     listed = read_list(external_list)
     stmts = set(read_list(statements))
     for m, n in listed:
@@ -181,9 +225,16 @@ def check_record(where, rec):
     `kernel_rechecked` a boolean, false unless proved."""
     if not isinstance(rec, dict) or set(rec) != set(RECORD_KEYS):
         raise ValueError(f"{where}: a record has exactly the keys {list(RECORD_KEYS)}")
-    for k in ("repo", "theorem", "statement", "toolchain", "checked_at", "verdict"):
+    for k in IDENTITY + ("toolchain", "checked_at", "verdict"):
         if not isinstance(rec[k], str):
             raise ValueError(f"{where}: {k} must be a string")
+    if not REPO_URL.fullmatch(rec["repo"]):
+        raise ValueError(f"{where}: malformed repo {rec['repo']!r}")
+    for k in ("theorem", "theorem_module", "statement", "statement_module"):
+        if not LEAN_NAME.fullmatch(rec[k]):
+            raise ValueError(f"{where}: malformed {k} {rec[k]!r}")
+    if not LEAN_FILE.fullmatch(rec["theorem_file"]):
+        raise ValueError(f"{where}: malformed theorem_file {rec['theorem_file']!r}")
     if not (isinstance(rec["commit"], str) and COMMIT.fullmatch(rec["commit"])):
         raise ValueError(f"{where}: commit must be 40 hex digits")
     lc = rec["lvcc_commit"]
@@ -202,8 +253,8 @@ def check_record(where, rec):
         raise ValueError(f"{where}: axioms must be a sorted list of distinct names")
     if not (sha is None or isinstance(sha, str) and SHA256.fullmatch(sha)):
         raise ValueError(f"{where}: statement_listing_sha256 must be 64 hex digits or null")
-    if not isinstance(kr, bool):
-        raise ValueError(f"{where}: kernel_rechecked must be a boolean")
+    if kr is not False:
+        raise ValueError(f"{where}: kernel_rechecked must be false (no check replays the kernel yet)")
     if rec["verdict"] == "proved":
         if why is not None:
             raise ValueError(f"{where}: a proved record has no reason (null)")
@@ -214,8 +265,6 @@ def check_record(where, rec):
     elif rec["verdict"] == "failed":
         if not (isinstance(why, str) and why and why.isprintable() and len(why) <= REASON_MAX):
             raise ValueError(f"{where}: a failed record has a one-line reason of at most {REASON_MAX} characters")
-        if kr:
-            raise ValueError(f"{where}: a failed record was not kernel-rechecked")
     else:
         raise ValueError(f"{where}: verdict must be 'proved' or 'failed'")
 
@@ -224,10 +273,10 @@ def load_results(path, entries):
     """{name: record} of the check records at `path` (no file: none)."""
     try:
         with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+            doc = json.load(f, object_pairs_hook=_no_duplicates)
     except FileNotFoundError:
         return {}
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeDecodeError, ValueError) as e:
         raise ValueError(f"{path}: {e}") from e
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: not a JSON object")
@@ -277,15 +326,16 @@ def status(entry, record, golden):
     check): "unchecked"."""
     if record is None:
         return "unchecked", "no check recorded"
-    if any(record[k] != entry[k] for k in ("repo", "commit", "theorem", "statement")):
-        return "unchecked", "the recorded check is of another commit or theorem than the entry names"
+    differ = [k for k in IDENTITY if record[k] != entry[k]]
+    if differ:
+        return "unchecked", "the recorded check is of another " + ", ".join(differ) + " than the row names"
     if record["verdict"] == "failed":
         return "failed", record["reason"]
     if golden is None:
         return "stale", "this revision has no statement listing to compare"
     if listing_sha256(golden) == record["statement_listing_sha256"]:
-        return "current", "the proof's statement listing is this revision's"
-    return "stale", "the statement's dependency listing changed after the proof's lvcc commit"
+        return "current", "the statement listing of the checked build is this revision's"
+    return "stale", "the statement listing of the checked build differs from this revision's"
 
 
 def main(argv=None):
@@ -297,10 +347,11 @@ def main(argv=None):
     ap.add_argument("--programs", default=PROGRAMS)
     ap.add_argument("--external-list", default=EXTERNAL_LIST)
     ap.add_argument("--statements", default=STATEMENTS)
+    ap.add_argument("--elided", default=ELIDED)
     ap.add_argument("--results", default=RESULTS)
     a = ap.parse_args(argv)
     try:
-        entries = load(a.externals, a.programs, a.external_list, a.statements)
+        entries = load(a.externals, a.programs, a.external_list, a.statements, elided=a.elided)
         load_results(a.results, entries)
     except (OSError, ValueError) as e:
         print(f"externalrows: {e}", file=sys.stderr)
