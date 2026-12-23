@@ -272,9 +272,9 @@ the target of its simulation).
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
   never stuck, for the no-stuck theorem *(proved, `Proof/Progress/*`)*:
-  `C.progress_units` takes `Typed` and `Scoped`
-  (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
-  premise `InitMem`, and excludes `.stuck` from the initial state
+  `C.progress_units` takes `Typed`, `Scoped`
+  (`VerifiedCCSpec/Frontend/Scoped.lean`), `IncomingOK` and `NoSret` of
+  each unit and the startup premise `InitMemUpTo`, and excludes `.stuck` from the initial state
   `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
   with any profile for each unit (the units' own, `srcOf`'s, in the
   theorems), in `openLTS`; see the statement.

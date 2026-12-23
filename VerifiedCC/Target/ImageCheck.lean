@@ -2648,6 +2648,94 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
+/-- A callee expression names a function directly, `f` in `f(...)`, the
+form the intake's direct calls have (`Slice.unprotoCallOk`; as
+`C.directCallee`). -/
+def directCallee? : LeanCFrontend.Ast.Expr → Bool
+  | .mk (.conv .functionDecay (.mk (.var (.global _ none)) _ _ _) _ _ _) _ _ _ => true
+  | _ => false
+
+open LeanCFrontend.Ast in
+mutual
+/-- An expression has a call that passes an argument and does not name
+its callee directly (`directCallee?`): a call through a pointer, whose
+target the units do not fix, and which may reach a foreign function the
+units declare without a prototype (`T f();`, `protosOf`). Every form of
+the frontend's is matched, with no catch-all, so a new form with
+subexpressions does not compile until it is added. -/
+def exprArgCallInd : Expr → Bool
+  | .mk n _ _ _ => nodeArgCallInd n
+
+def nodeArgCallInd : ExprNode → Bool
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => exprArgCallInd e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      exprArgCallInd a || exprArgCallInd b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      exprArgCallInd a || exprArgCallInd b || exprArgCallInd c
+  | .call f args _ _ => !directCallee? f && !args.isEmpty || exprArgCallInd f || exprArrArgCallInd args
+  | .builtin _ args _ _ => exprArrArgCallInd args
+  | .compoundLit _ steps => stepArrArgCallInd steps
+  | .stmtExpr _ body v => stmtArrArgCallInd body || optArgCallInd v
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+
+def exprArrArgCallInd : Array Expr → Bool
+  | ⟨es⟩ => exprListArgCallInd es
+
+def exprListArgCallInd : List Expr → Bool
+  | [] => false
+  | e :: es => exprArgCallInd e || exprListArgCallInd es
+
+def optArgCallInd : Option Expr → Bool
+  | none => false
+  | some e => exprArgCallInd e
+
+def stepArrArgCallInd : Array InitStep → Bool
+  | ⟨st⟩ => stepListArgCallInd st
+
+def stepListArgCallInd : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => exprArgCallInd e || stepListArgCallInd st
+  | _ :: st => stepListArgCallInd st
+
+/-- A statement has such a call (`exprArgCallInd`). -/
+def stmtArgCallInd : Stmt → Bool
+  | .expr e => exprArgCallInd e
+  | .init _ steps => stepArrArgCallInd steps
+  | .block _ body => stmtArrArgCallInd body
+  | .ite c t e => exprArgCallInd c || stmtArgCallInd t || stmtArgCallInd e
+  | .while c b | .switch c b => exprArgCallInd c || stmtArgCallInd b
+  | .doWhile b c => stmtArgCallInd b || exprArgCallInd c
+  | .for c st b _ => optArgCallInd c || optArgCallInd st || stmtArgCallInd b
+  | .case _ _ b | .default b | .label _ b => stmtArgCallInd b
+  | .ret e => optArgCallInd e
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprArgCallInd e
+  | .vlaExit _ j => stmtArgCallInd j
+  | .asm _ outs ins => exprArrArgCallInd outs || exprArrArgCallInd ins
+  | .computedGoto e => exprArgCallInd e
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def stmtArrArgCallInd : Array Stmt → Bool
+  | ⟨ss⟩ => stmtListArgCallInd ss
+
+def stmtListArgCallInd : List Stmt → Bool
+  | [] => false
+  | st :: ss => stmtArgCallInd st || stmtListArgCallInd ss
+end
+
+/-- Some function definition of the units of `S` has a call through a
+pointer that passes an argument (`stmtArgCallInd`). -/
+def argCallInd (S : C.Linked) : Bool :=
+  S.units.any fun P => P.functions.toList.any fun f => match f.body with
+    | some b => stmtArgCallInd b.body
+    | none => false
+
 /-- The foreign functions linked C units declare with a prototype, or
 without one and with no parameter list (`T f();`, which the intake
 admits only called with no arguments, `Slice.unprotoDeclOk`,
@@ -2655,8 +2743,21 @@ admits only called with no arguments, `Slice.unprotoDeclOk`,
 them, each declaration counted only when its own unit uses the symbol
 (as `Open.extNamesOf`). A contract comes from a prototype (`protoOf`),
 or, for `T f();`, which says nothing of the parameters (C17 6.7.6.3p14),
-from the admitted call form: arity zero, as its calls pass no argument,
-with its result's class (`protoOf` of the empty list). Of a
+from the admitted call form when every call of the units that may reach
+`f` passes no argument: arity zero, as its direct calls pass none (the
+intake admits no other, `Slice.unprotoCallOk`, and no address of `f`,
+`Slice.unprotoDeclAddr`), with its result's class (`protoOf` of the
+empty list). A call through a pointer may reach `f` all the same, by an
+address foreign code gives (a `get()` that returns `f`), and pass the
+arguments `f`'s definition takes, a defined call (C17 6.5.2.2p6, `f`'s
+declaration being compatible with its definition, 6.7.6.3p15; issue
+#1437): so when some unit has a call through a pointer that passes an
+argument (`argCallInd`), `T f();` gives no contract, and the function's
+must come from the foreign metadata (`--foreign`; without it the link
+model refuses the reference, `LinkError.noArity`). A call through a
+pointer with no argument does not count: it reaches a definition with
+parameters only by a call C17 makes undefined (6.5.2.2p6, or 6.5.2.2p9
+through a prototype). Of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
@@ -2667,11 +2768,37 @@ PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
 arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic) &&
+    if f.linkage == .external &&
+        (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic && !argCallInd S) &&
         (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none
+
+/-- **The functions whose contract `protosOf` withholds** (issue #1437):
+each used, undefined external `T f();` of a unit when some unit has a
+call through a pointer that passes an argument (`argCallInd`). Each needs
+a contract from elsewhere, another unit's prototype or the foreign
+metadata, whether or not the lowered code mentions it: the link model asks
+a contract only of the names our code mentions (`contractProblems`,
+`LinkError.noArity`), and lowering removes a direct reference that
+cannot run (`goto l; f(); l:`), while the call through the pointer still
+reaches `f` (`unprotoProblems`). -/
+def unprotoNeed (S : C.Linked) : List Label :=
+  if argCallInd S then
+    (S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+      if f.linkage == .external && !f.type.prototyped && f.type.params.isEmpty && !f.type.variadic &&
+          (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+          (C.usedSyms P).contains f.symbol then
+        some f.symbol
+      else none).eraseDups
+  else []
+
+/-- The names of `need` (`unprotoNeed`) that no contract of `foreign` (the
+contracts the check declares) names, each refused as the link model
+refuses a mentioned one with none (`LinkError.noArity`). -/
+def unprotoProblems (need : List Label) (foreign : List ForeignFn) : List Problem :=
+  (need.filter fun n => !foreign.any (·.name == n)).map fun n => .link (.noArity n)
 
 /-- **The declared contracts agree with the units' prototypes** (PR 21's
 third review): every foreign function of the units' prototypes (`protos`,
@@ -3018,7 +3145,7 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
       else none
     else if d.shndx == Elf.SHN_ABS then
       if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then
-        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)")
+        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which glibc's loader does not move by the load bias (refused by the checker's profile, for either loader)")
       else none
     else if !inOurs d.value then
       -- Outside our pieces, a name of our definitions glibc's lookup
@@ -3081,9 +3208,9 @@ that builds still reports them); a model that does not build returns its
 own problems before that append, which a unit with a common can reach
 (`Link.link` has no common). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
-    List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := [])
+    (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match modelFast f R units foreign envRet with
@@ -3110,8 +3237,8 @@ has none, `sharedStartProblems`), and `relroMapProblems` and `relroExecProblems`
 eighth and ninth reviews), and a shared object's `sharedLoadProblems`. No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
-def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+def loaderProblems (b : ByteArray) (start : Option Label) (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) => loaderFileProblems f R start
 
@@ -3355,10 +3482,10 @@ executable section, outside our pieces, and (with a startup contract)
 at the startup symbol. A shared object's exports pass
 `sharedExportProblems` (at the model's addresses, `Linked.addr`).
 `L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
-theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFile_nil {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
-    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
@@ -3385,7 +3512,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
   | ok f =>
-    cases hr : f.toRawImage with
+    cases hr : f.toRawImage ld with
     | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
     | ok R =>
       simp only [hp, hr, bind, Except.bind, Except.map] at h
@@ -3532,10 +3659,10 @@ theorem ImageFacts.of_strip {f : Elf.File} {R : RawImage} {L L' : Linked} {listi
 /-- **`checkFile_nil`'s facts as `ImageFacts`**, with the declared
 contracts `foreign` as `contracts`: a passing common-free check
 establishes them of `model`'s `L`. -/
-theorem checkFile_nil_facts {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFile_nil_facts {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
-    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       ImageFacts f R L listing start iface protos foreign units ∧
