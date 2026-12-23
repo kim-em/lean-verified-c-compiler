@@ -4645,6 +4645,26 @@ theorem unproto_param_merge_checked :
     (["slice.function"], []) := by
   decide +kernel
 
+/-- `mergedFn` with its function type's parameter `m`. -/
+private def mergedFnAt (m q : QualType) : FunctionDecl :=
+  { mergedFn q with type := .mk (.mk .void {} none) [m] false true }
+
+/-- `void (*)(volatile int *)`. -/
+private def vfpVolQ : QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none)
+    [.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none] false true)) {} none)) {} none
+
+/-- **The same at the volatile-aware view** (#1190 (a)): a definition's
+parameter `void (*cb)()` against a merged `void (*)(volatile int *)`,
+which has no strict slice type, so that a strict comparison would exempt
+the pair, is refused (`Slice.checkProtoParams` compares `sliceV?`); the
+agreeing pair is not. -/
+theorem unproto_param_merge_checked_vol :
+    (idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpQ) ((mergedFnAt vfpVolQ vfpQ).body.getD default)).rejections,
+      idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpVolQ) ((mergedFnAt vfpVolQ vfpVolQ).body.getD default)).rejections) =
+    (["slice.function"], []) := by
+  decide +kernel
+
 /-- A declaration of `g` at `t.c`, as `DeclLoc`s count them. -/
 private def dl : DeclLoc := { loc := at_ "t.c", scope := .file, status := .declaration, storage := .none }
 

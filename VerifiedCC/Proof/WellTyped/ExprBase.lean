@@ -745,15 +745,6 @@ theorem volPtr_of_obj {p : QualType} {qs : Quals} {w : Option String} (hq : Slic
   obtain ⟨t, pq, pw⟩ := p
   cases t <;> simp_all [VolPtrTy, Lower.volPtrG, Slice.volObjTy]
 
-/-- A volatile array's decay, or pointer arithmetic on it, that the slice
-admits (`Slice.volDecay`) has a pointer to a volatile object's type. -/
-theorem volDecay_volPtr {n : ExprNode} {ty : QualType} (h : Slice.volDecay n ty = true) : VolPtrTy ty := by
-  unfold Slice.volDecay at h
-  split at h
-  all_goals first
-    | (simp only [Bool.and_eq_true] at h; exact volPtr_of_obj h.1.1 h.1.2 h.2)
-    | (cases h)
-
 /-- **What `checkExpr` says of one node** other than a floating constant:
 its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
@@ -781,11 +772,10 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
          refine ⟨hf0, h, .inr ⟨fun hd => ?_, ?_⟩⟩
          · unfold Desig at hd; split at hd <;> simp_all
          simp only [Bool.or_eq_true] at hv
-         rcases hv with ((hv | hv) | hv) | hv
+         rcases hv with (hv | hv) | hv
          · exact .inl (.inl hv)
          · exact (sliceP_cases (by rw [Lower.slicePG_eq]; exact hv)).imp_left fun hv => .inr (.inl hv)
          · exact .inl (.inr (.inr hv))
-         · exact .inr (.inl (volDecay_volPtr hv))
        · split at h
          · simp [reject_ne] at h
          · rw [rej_append, isEmpty_append] at h

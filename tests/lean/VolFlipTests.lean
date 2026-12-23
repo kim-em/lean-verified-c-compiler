@@ -347,13 +347,17 @@ theorem vol_ptr_align : True := by
   trivial
 
 /-- **Completeness limits of #1190 (a)**, each refused:
-* under `vla`, a function is typed at `vol := false` (`Typed.func`'s
-  `vla` clause, c-2c's design), so a pointer to volatile in a function
-  with a variably modified type is refused at every flag, where its
-  plain twin is typed at `vla := true`;
+* under `vla`, a function's signatures and value uses are checked at
+  `vol := false` (`Typed.func`'s `vla` clause, c-2c's design), so a
+  pointer-to-volatile parameter, or such a value used or stored, in a
+  function with a variably modified type is refused at every flag, where
+  its plain twin is typed at `vla := true`;
 * a pointer to a pointer to a function with a pointer-to-volatile
-  parameter, `int (**)(volatile int *)` (`CType.sliceV?` keeps a pointer
-  to a pointer to a function strict);
+  parameter, `int (**)(volatile int *)`: `Typed` alone admits it, but
+  the intake's value view `Slice.QualType.sliceP?` takes the strict
+  branch for it (as for a callback in a function pointer's signature);
+* an array of pointers to volatile (`volatile int *a[2]`), and a
+  nonzero integer converted to one (`(volatile int *)16`);
 * an overflow builtin storing through a pointer to volatile
   (`Slice.checkBuiltinTy`; `Typed.ovfTargetOk` is strict);
 * a pointer to volatile converted to an integer (`vol_decay_conv_refused`). -/
@@ -372,6 +376,35 @@ theorem vol_ptr_limits_refused : True := by
     expectEq (verdict "int o1(volatile int *p) { return __builtin_add_overflow(1, 2, p); }")
       (["slice.volatile"], [], false)
     admitted ["int o2(int *p) { return __builtin_add_overflow(1, 2, p); }"]
+    expectEq (verdict "volatile int *a[2]; int f(void) { return a[0] != 0; }").1
+      ["slice.type", "slice.conv", "slice.type"]
+    admitted ["volatile int (*p)[2]; int f(void) { return (*p)[0]; }"]
+    expectEq (verdict "int f(void) { return (volatile int *)16 != 0; }") (["slice.conv"], [], true)
+  trivial
+
+/-- **A decayed volatile array is admitted through `sliceP?`**: the
+node type of `a + 1` and of the discarded `a`, `volatile int *`, is a
+pointer to volatile, which `checkExpr`'s `sliceP?` disjunct admits. -/
+theorem vol_decay_sliceP_admitted : True := by
+  run_tac do
+    expectEq (Slice.QualType.sliceP? (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)).isSome true
+    admitted ["volatile int a[2]; void f(void) { a + 1; }", "volatile int a[2]; void f(void) { a; }"]
+  trivial
+
+/-- **The access width and an initialiser's leaf see pointers to
+volatile** (`accessSize`, `compInitStepNV`, through `sliceP?`): a store
+to a `volatile int *` object, or a read of one, unsequenced against an
+`int` access through `int *` is no `slice.call-order` conflict (C17
+6.5p7); a structure member of type `volatile int *` or `int (*)(volatile
+int *)` is initialised without `slice.init`. -/
+theorem vol_ptr_size_init_admitted : True := by
+  run_tac do
+    admitted ["static int x; static volatile int *p; int g(void) { return 0; } int f(int *q) { return (p = &x, 0) + (g(), *q); }",
+      "static int x; static volatile int *p; int g(void) { return 0; } int f(int *q) { return (*q = 1, 0) + (g(), p != 0); }",
+      "int f(int x) { struct S { volatile int *p; } s = { &x }; return *s.p; }",
+      "int h(volatile int *p) { return *p; } int f(int x) { struct S { int (*fp)(volatile int *); } s = { h }; return s.fp(&x); }"]
+    -- The source `C.SemTestsVolCopyFrontend.elab_vp_call` steps.
+    admitted ["void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }"]
   trivial
 
 /-- An automatic object or a parameter with a volatile part, and an

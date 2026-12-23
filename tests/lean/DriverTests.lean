@@ -3210,7 +3210,7 @@ theorem link_twins : True := by
   trivial
 
 /-- **A pointer to volatile in a function type across units** (#1190 (a),
-C17 6.7.6.1p2, 6.7.3p11): `int f(void volatile **)` and `int f(void **)`
+C17 6.7.6.1p2, 6.7.3p10, 6.7.6.3p15): `int f(void volatile **)` and `int f(void **)`
 are incompatible, their pointees differing in qualifiers at depth 2
 (`C.qtCompatIn` compares the qualifiers at every level), so the link is
 refused; the agreeing pair links. -/

@@ -2518,11 +2518,11 @@ MUTATIONS += [
          file=SLICE,
          hunks=[('  | _ => use ((ExprNode.volOperands n).all volFreeOperand)\n', '  | _ => none\n')],
          test=("tests/lean/VolFlipTests.lean", "vol_nonvolptr_refused")),
-    dict(id="c2c-slice-voldecay",
-         what="Slice: a volatile array's decay is not admitted",
-         file=SLICE,
-         hunks=[('    sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq\n', '    false\n')],
-         test=("tests/lean/VolFlipTests.lean", "vol_objects_admitted")),
+    # c2c-slice-voldecay is retired (#1190 (a)-2): `checkExpr` no longer
+    # asks `volDecay`, whose node types are pointers to volatile that its
+    # `sliceP?` disjunct admits, so the redundant `|| volDecay node ty`
+    # disjuncts are deleted and no test can see the mutant
+    # (`vol_decay_sliceP_admitted`).
     dict(id="c2c-slice-volobjty-int",
          what='Slice: a volatile integer is not a volatile object of the slice',
          file=SLICE,
@@ -5599,7 +5599,7 @@ MUTATIONS += [
     dict(id="m4s-r2-init-dest",
          what="Slice.compInitStep: a store into a subobject of a type outside the slice (volatile) is accepted",
          file=SLICE,
-         hunks=[('       if ((QualType.slice? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs ty off sty ||',
+         hunks=[('       if ((QualType.sliceP? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs ty off sty ||',
                  '       if initFits cs ty off sty ||')],
          test=(STRUCTS_TESTS, "init_dest")),
     dict(id="m4s-r2-init-dest-obj",

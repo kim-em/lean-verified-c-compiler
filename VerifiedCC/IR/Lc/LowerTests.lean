@@ -2280,6 +2280,12 @@ theorem slice_sliceV_fnptr :
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, true, false, false, false, true, false, false]
+-- A pointer to volatile as the result of a call through a function
+-- pointer, and as a trailing argument of a variadic call (its type
+-- unchanged by the default argument promotions, C17 6.5.2.2p7): typed at
+-- `vol := true` without `vla`, as the parameter is.
+#guard typedFlags "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" = some [false, true, false, false, false, true, false, false]
 
 /-- `void (*volatile)(void)`: a volatile object holding a pointer to a
 function. -/

@@ -337,6 +337,28 @@ read-modify-write stays rejected (#1346) -/
 #guard rejections "int f(volatile int *p) { return *p; }" = []
 #guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = true
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
+
+/-- `acc` of function `f` lowered through the source predicates
+(`lowerSrc`); the error's message otherwise. -/
+def accPub (src : String) (f : String := "f") : List String :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => acc fn.body
+    | none => ["no function"]
+  | .error m => [m]
+
+-- Through the source predicates, a store and a read through `p` are a
+-- `vstore` and a `vload`; a function that only casts, advances, compares
+-- and returns pointers to volatile makes ordinary accesses of its pointer
+-- slots and no volatile one.
+#guard accPub "int f(volatile int *p) { *p = 7; return *p; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "vstore i32 @t0 7:i32 al4", "t1 := load ptr @&slot0 al8 char",
+   "t2 := vload i32 @t1 al4 char", "ret t2", "end"]
+#guard accPub "volatile int *f(volatile int *p, volatile int *q) { volatile char *c = (volatile char *)p; p = p + 1; if (p == q) return (volatile int *)c; return p; }" =
+  ["scope [2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot2 t0 al8", "t1 := load ptr @&slot0 al8 char",
+   "t2 := i64(1:i32)", "t3 := ptrAdd t1 t2 x4 whole none", "store ptr @&slot0 t3 al8", "t4 := load ptr @&slot0 al8 char",
+   "t5 := load ptr @&slot1 al8 char", "instr", "if t6", "t7 := load ptr @&slot2 al8 char", "ret t7", "else", "end",
+   "t8 := load ptr @&slot0 al8 char", "ret t8", "end"]
 #guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
 #guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 

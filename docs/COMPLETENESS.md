@@ -412,22 +412,32 @@ are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
 * a read-modify-write through one (`*p += 1`, `(*p)++`), as of every
   volatile lvalue (#1346; `vol_ptr_rmw_refused`);
 * a conversion of one to an integer (`slice.conv`;
-  `vol_decay_conv_refused`);
+  `vol_decay_conv_refused`), and of a nonzero integer to one
+  (`(volatile int *)16`, refused by `Slice.check` though `Typed` admits
+  it);
+* an array of them (`volatile int *a[2]`; a pointer to an array of
+  volatile integers, `volatile int (*p)[2]`, is admitted);
 * a `__builtin_memcpy` operand that is one, at any depth
   (`Slice.checkMemcpyPtr`), checked before the operand's conversion to
   the builtin's parameter type. So the destination `(void *)vp` and the
   source `(const void *)vp` are refused, but the source `(void *)vp` (or
   `(void *)vpp`) is admitted: its implicit conversion to `const void *`
-  is the outer one checked. The admitted form agrees with C17 both ways
+  is the outer one checked. With a positive count and valid,
+  non-overlapping buffers, the admitted form agrees with C17 both ways
   (`vol_ptr_memcpy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
   `memcpy_volPtr_volatile_ub`);
 * an overflow builtin storing through one (`Slice.checkBuiltinTy`;
   `Typed.ovfTargetOk` is strict);
 * a pointer to a pointer to a function with one in its signature,
-  `int (**)(volatile int *)` (`slice.type`);
-* one in a function with a variably modified type: under `vla` a
-  function is typed at `vol := false` (c-2c's design), so it is refused
-  at every flag, while its plain twin is typed at `vla := true`. Lifting
+  `int (**)(volatile int *)` (`slice.type`): `Typed` alone admits it,
+  but the intake's value view `Slice.QualType.sliceP?` takes the strict
+  branch for it, as for a callback in a function pointer's signature,
+  whose own signature stays strict;
+* in a function with a variably modified type, a parameter of this type
+  or a value of it used or stored: under `vla` a function's signatures
+  and value uses are checked at `vol := false` (c-2c's design), so it is
+  refused at every flag, while its plain twin is typed at
+  `vla := true`. Lifting
   this means typing the `vla` path at `vol` (`Typed.func`'s `vla`
   clause, `usedDeclsOk`, volatile views of the variably modified types),
   measured at 45 trusted lines or more;

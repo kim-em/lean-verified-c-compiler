@@ -1900,15 +1900,6 @@ theorem ScalV.flt {q : QualType} (h : ScalV q) : Slice.QualType.flt? q = none :=
   simp only [QualType.ty] at hp; subst hp
   simp [Slice.QualType.flt?]
 
-/-- A volatile array's decay is of a pointer to volatile. -/
-theorem volDecay_volPointee {n : ExprNode} {ty : QualType} (h : Slice.volDecay n ty = true) :
-    Slice.volPointee ty = true := by
-  unfold Slice.volDecay at h
-  split at h
-  all_goals first
-    | (simp only [Bool.and_eq_true] at h; simp [Slice.volPointee, h.1.2])
-    | cases h
-
 
 theorem ValTyV.volOk {q : QualType} (h : ValTyV true q) : (!Slice.volPointee q || Slice.volPtrTy q) = true := by
   rcases h with h | ⟨-, h | h⟩

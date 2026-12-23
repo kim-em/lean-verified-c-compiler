@@ -591,4 +591,111 @@ theorem frontend_union_vol_array_designations : True := by
     | .error e => throwError m!"{e}"
   trivial
 
+/-! ### From an ordinary object through a pointer to volatile (#1190 (a))
+
+```c
+void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }
+```
+
+The intake admits a pointer to volatile as the source of
+`__builtin_memcpy` when it is cast to `void *` (`VolFlipTests`). The
+frontend elaborates the source operand to the read of `vp`, the explicit
+cast to `void *` and the implicit conversion to `const void *`
+(`elab_vp_call`). Stepped from `vp`'s block holding the pointer to `s`
+(`memVP`: `s`, `d` and `vp` in blocks 0, 1 and 2), the read gives that
+pointer, its provenance whole, with the footprint of the read of `vp`'s
+8 bytes alone, and each conversion gives the same pointer and footprint,
+whatever step it takes (`vp_src_operand`): neither loses provenance or
+makes an access. The copy of 4 bytes from `s` to `d`, distinct valid
+buffers, then takes its step (`copy_vp_steps`, C17 7.24.2.1p2), the
+bytes of `s` in `d`. -/
+
+def vpT : QualType := ptrTo vintT
+def lvVp : Ast.Expr := .mk (.var (.local "vp")) vpT .lvalue (pos 86)
+def rdVp : Ast.Expr := .mk (.conv .lvalue lvVp false false []) vpT .rvalue (pos 86)
+def castVp : Ast.Expr := .mk (.conv .pointerToPointer rdVp true false []) voidPT .rvalue (pos 86)
+
+/-- The source operand: `(void *)vp`, converted to `const void *`. -/
+def srcVpArg : Ast.Expr := .mk (.conv .pointerToPointer castVp false false []) cvoidPT .rvalue (pos 86)
+
+def nodeVP : ExprNode :=
+  .builtin .memcpy #[addrArg "d" intT voidPT 74 false, srcVpArg, countArg 90] "__builtin_memcpy" false
+
+def srcVP : String :=
+  "void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }"
+
+/-- **The frontend elaborates the copy to this.** -/
+theorem elab_vp_call : True := by
+  run_tac do
+    let some p := (parse srcVP).toOption | throwError "rejected"
+    let some d := p.functions.toList.find? (fun (d : FunctionDecl) => d.name == "g") | throwError "no g"
+    let some b := d.body | throwError "no body"
+    let .block _ ss := b.body | throwError "no block"
+    unless ss.toList.getLast? == some (.expr (.mk nodeVP voidPT .rvalue (pos 73))) do
+      throwError "the copy differs"
+    unless (b.locals.toList.map (·.type)) == [intT, intT, vpT] do throwError "the locals differ"
+  trivial
+
+/-- `s` (block 0, holding 1), `d` (block 1) and `vp` (block 2, holding
+the pointer to `s`), each of its declaration's size and type. -/
+def memVP : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (locBlk 4 4 intT (fun _ => .int 1))
+      else if b = 1 then some (locBlk 4 4 intT)
+      else if b = 2 then some (Mem.setBytes (locBlk 8 8 vpT) 0 (ptrBytes (.blk 0 0 .whole)))
+      else none,
+    next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The footprint of the read of `vp`: its 8 bytes, read. -/
+def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKind (.ptr) lvVp⟩]
+
+/-- **The source operand gives the pointer to `s`, with the footprint of
+the read of `vp` alone**: the read, then each conversion, whatever step
+it takes, keeps the pointer, its provenance and the footprint, and the
+memory. -/
+theorem vp_src_operand :
+    Red ctxF (.op (.conv .lvalue lvVp false false []) vpT [.loc (.blk 2 0 .whole) []]) memVP
+      (.val (.ptr (.blk 0 0 .whole)) fpVp) memVP ∧
+    (∀ r m', Red ctxF (.op (.conv .pointerToPointer rdVp true false []) voidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m' →
+      r = .val (.ptr (.blk 0 0 .whole)) fpVp ∧ m' = memVP) ∧
+    (∃ r m', Red ctxF (.op (.conv .pointerToPointer rdVp true false []) voidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m') ∧
+    (∀ r m', Red ctxF (.op (.conv .pointerToPointer castVp false false []) cvoidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m' →
+      r = .val (.ptr (.blk 0 0 .whole)) fpVp ∧ m' = memVP) ∧
+    (∃ r m', Red ctxF (.op (.conv .pointerToPointer castVp false false []) cvoidPT [.val (.ptr (.blk 0 0 .whole)) fpVp]) memVP r m') := by
+  refine ⟨.load rfl rfl
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memVP 2 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
+      (fun ⟨_, hx, _⟩ => by simp at hx), ?_, ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (SemTestsMemcpy.aligned_one _ _))))⟩, ?_,
+      ⟨_, _, .convQualImplicit (by decide)⟩⟩
+  · intro r m' h
+    cases h with
+    | conv hc =>
+      cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
+    | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
+    | convEnumFlt hk => simp at hk
+  · intro r m' h
+    cases h with
+    | conv hc =>
+      cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
+    | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
+    | convEnumFlt hk => simp at hk
+    | convQualImplicit _ => exact ⟨rfl, rfl⟩
+
+theorem noConflict_vp : NoConflict [[], fpVp, []] := by
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- The copy, its operands evaluated as the elaborated ones are: `&d`
+to `d`'s block, the source to `s`'s with `fpVp`, the count 4. -/
+def copyVP : RExpr :=
+  .op nodeVP voidPT [.val (.ptr (.blk 1 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) fpVp, .val (.int 4) []]
+
+/-- **The copy takes its step**: 4 bytes from `s` to `d`, the bytes of
+`s` in `d`. -/
+theorem copy_vp_steps :
+    Red ctxF copyVP memVP (.val (.ptr (.blk 1 0 .whole)) (Footprint.settleCall ([] ++ fpVp ++ [])))
+      (((memVP.commit (.blk 1 0 .whole) true).commit (.blk 0 0 .whole) true).update 1
+        (Mem.setBytes (locBlk 4 4 intT) 0 (Mem.getBytes (locBlk 4 4 intT (fun _ => .int 1)) 0 4))) :=
+  .memcpy noConflict_vp (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+    (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
+
 end VerifiedCC.C.SemTestsVolCopyFrontend
