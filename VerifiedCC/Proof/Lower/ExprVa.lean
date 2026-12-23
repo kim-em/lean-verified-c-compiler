@@ -159,13 +159,13 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
       rw [hc] at h2; cases h2
       exact ⟨_, _, .vaArgReg hf hp h3 (by simpa using h4) h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h))⟩
     · rw [hw] at h1; cases h1
-  | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 _ h11 h12 _ _ =>
+  | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 _ h11 h12 _ _ h15 =>
     have hl := C.VaArgLoad.ovf (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6 h7 h8 h9
     rcases hcl with ⟨hf, hw, -⟩ | ⟨-, hw, -⟩
     · rw [hw] at h1; cases h1
       rw [hc] at h2; cases h2
       subst h8
-      exact ⟨_, _, .vaArgOvf hf hp h3 (by simpa using h4) h5 h9 (hA _ _ _ _ hl) h11 h12 (hS _ _ (by cases h3 with | mk h => exact h))⟩
+      exact ⟨_, _, .vaArgOvf hf hp h3 (by simpa using h4) h5 h9 (hA _ _ _ _ hl) h11 h12 (hS _ _ (by cases h3 with | mk h => exact h)) h15⟩
     · rw [hw] at h1; cases h1
   | vaArgSse h1 h2 h3 h4 h5 h6 _ h8 h9 _ =>
     have hl := C.VaArgLoad.sse (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
@@ -173,12 +173,12 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
     · rw [hw] at h1; cases h1
     · rw [hc] at h2; cases h2
       exact ⟨_, _, .vaArgSse hf hp h3 h4 h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h))⟩
-  | vaArgSseOvf h1 h2 h3 h4 h5 h6 _ h8 h9 _ =>
+  | vaArgSseOvf h1 h2 h3 h4 h5 h6 _ h8 h9 _ h11 =>
     have hl := C.VaArgLoad.sseOvf (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
     rcases hcl with ⟨-, -, hw⟩ | ⟨hf, -, -⟩
     · rw [hw] at h1; cases h1
     · rw [hc] at h2; cases h2
-      exact ⟨_, _, .vaArgSseOvf hf hp h3 h4 h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h))⟩
+      exact ⟨_, _, .vaArgSseOvf hf hp h3 h4 h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h)) h11⟩
   | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
 
 /-- The read's checks hold, and C steps, or they fail, and the redex is
@@ -233,7 +233,7 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       have hR := C.Red.vaArgReg (X := ⟨L, a⟩) (ap := ap) (fp := fp) hw1 hc hg (by simpa using hgp) hadd hl hd hbk hw hvl hsh
       try simp only [Nat.mul_one] at hR
       exact CUm.red hR (valR_set (aload_tyOK hl))
-    | @vaArgOvf _ _ _ _ _ q b off m₁ gp ovf reg bo oo bq oq m₂ v blk hf hp hg hgp hcur hl _ hbk hw _ =>
+    | @vaArgOvf _ _ _ _ _ q b off m₁ gp ovf reg bo oo bq oq m₂ v blk m₃ np hf hp hg hgp hcur hl _ hbk hw _ hn =>
       have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_
       have h₁ := hv₀.1
@@ -251,11 +251,11 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       rcases hd with ⟨u, t', sf, h⟩ | h
       rotate_left
       · have hR := C.Red.vaArgOvf (X := ⟨L, a⟩) (ap := ap) (fp := fp) (u := 0) (t := ty.ty) (sf := 0) hw1 hc hg
-          (by simpa using hgp) hcur hblo (fun h => absurd h (by decide)) rfl hl' (.inr h) hbk hw hvl hsh
+          (by simpa using hgp) hcur hblo (fun h => absurd h (by decide)) rfl hl' (.inr h) hbk hw hvl hsh hn
         try simp only [Nat.mul_one] at hR
         exact CUm.red hR (valR_set (aload_tyOK hl))
       · have hR := C.Red.vaArgOvf (X := ⟨L, a⟩) (ap := ap) (fp := fp) hw1 hc hg
-          (by simpa using hgp) hcur hblo (fun h => absurd h (by decide)) rfl hl' (.inl h) hbk hw hvl hsh
+          (by simpa using hgp) hcur hblo (fun h => absurd h (by decide)) rfl hl' (.inl h) hbk hw hvl hsh hn
         try simp only [Nat.mul_one] at hR
         exact CUm.red hR (valR_set (aload_tyOK hl))
     | @vaArgSse _ _ _ _ _ q b off m₁ fo ovf reg q' bq oq m₂ v blk hf hp hg hgp hadd hl _ hbk hw _ =>
@@ -271,7 +271,7 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       obtain ⟨bo, oo, u, t', sg, hd⟩ := hd
       exact CUm.red (C.Red.vaArgSse (X := ⟨L, a⟩) (ap := ap) (fp := fp) hcs hc hg hgp hadd hl hd hbk hw hvl)
         (valR_set (aload_tyOK hl))
-    | @vaArgSseOvf _ _ _ _ _ q b off m₁ fo ovf reg bo oo bq oq m₂ v blk hf hp hg hgp hcur hl _ hbk hw _ =>
+    | @vaArgSseOvf _ _ _ _ _ q b off m₁ fo ovf reg bo oo bq oq m₂ v blk m₃ np hf hp hg hgp hcur hl _ hbk hw _ hn =>
       have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_
       have h₁ := hv₀.1
@@ -282,10 +282,10 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
         · exact h
       refine vaArg_goodOrBad (hin _ _) (.sseOvf hcs hc hg hgp hcur hl) fun hd => ?_
       rcases hd with ⟨u, t', sg, h⟩ | h
-      · exact CUm.red (C.Red.vaArgSseOvf (X := ⟨L, a⟩) (ap := ap) (fp := fp) hcs hc hg hgp hcur hl (.inl h) hbk hw hvl)
+      · exact CUm.red (C.Red.vaArgSseOvf (X := ⟨L, a⟩) (ap := ap) (fp := fp) hcs hc hg hgp hcur hl (.inl h) hbk hw hvl hn)
           (valR_set (aload_tyOK hl))
       · exact CUm.red (C.Red.vaArgSseOvf (X := ⟨L, a⟩) (ap := ap) (fp := fp) (u := 0) (t := ty.ty) (sg := 0)
-          hcs hc hg hgp hcur hl (.inr h) hbk hw hvl) (valR_set (aload_tyOK hl))
+          hcs hc hg hgp hcur hl (.inr h) hbk hw hvl hn) (valR_set (aload_tyOK hl))
   · -- The lowered instruction has no step: nor has C's redex, or it is undefined.
     rcases hcu with ⟨v, fp, hsK, hv⟩ | hw
     · have hpre := hsK.ctx (isCtx_one (.vaArg ap) ty)

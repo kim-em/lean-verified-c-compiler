@@ -113,6 +113,12 @@ theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt 
   | known h1 h2 h3 => exact .known h1 h2 h3
   | fresh h1 h2 h3 h4 => exact .fresh h1 h2 h3 h4
 
+theorem _root_.VerifiedCC.C.VaOvfNext.ext {m m' : Mem} {b o np} (h : VaOvfNext m b o m' np) :
+    VaOvfNext (m.withExt d) b o (m'.withExt d) np := by
+  cases h with
+  | inBlock h1 h2 => exact .inBlock h1 h2
+  | past h1 h2 h3 => exact .past h1 h2 (h3.ext d)
+
 theorem Expose.ext {m m' : Mem} {b a} (h : Expose m b m' a) : Expose (m.withExt d) b (m'.withExt d) a := by
   cases h with
   | mk h1 h2 => exact .mk (h1.ext d) h2

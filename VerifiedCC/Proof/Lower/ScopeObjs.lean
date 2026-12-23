@@ -120,6 +120,12 @@ theorem funBack_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a
   | known => exact .refl _
   | fresh hb => exact funBack_update_of hb (by rfl)
 
+theorem funBack_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np) :
+    FunBack m m' := by
+  cases h with
+  | inBlock => exact .refl _
+  | past _ _ hr => exact funBack_reveal hr
+
 theorem funBack_expose {m m' : Mem} {b a} (h : Expose m b m' a) : FunBack m m' := by
   cases h with
   | mk hr hb => exact (funBack_reveal hr).trans (funBack_update_of hb (by rfl))
@@ -308,12 +314,12 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGet hg).trans (((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl))
   | vaArgReg _ _ hg _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
-  | vaArgOvf _ _ hg _ _ _ _ _ hl =>
-    exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
+    exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans ((funBack_vaOvfNext hn).trans (funBack_setAt _ _ _ _))))
   | vaArgSse _ _ hg _ _ hl =>
     exact (funBack_vaListGetFp hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
-  | vaArgSseOvf _ _ hg _ _ hl =>
-    exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn =>
+    exact (funBack_vaListGetFp hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans ((funBack_vaOvfNext hn).trans (funBack_setAt _ _ _ _))))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans (funBack_store hs)

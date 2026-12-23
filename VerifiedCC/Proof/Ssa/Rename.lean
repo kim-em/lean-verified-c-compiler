@@ -230,9 +230,9 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | vaArg x p fn =>
     cases h with
     | vaArgReg h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgReg h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
-    | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
+    | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
     | vaArgSse h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSse h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
-    | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSseOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
+    | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgSseOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
@@ -304,9 +304,9 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
   | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
   | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
   | vaArgReg h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgReg h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
-  | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
+  | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
   | vaArgSse h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSse h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
-  | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSseOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
+  | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgSseOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
 
 /-- **A volatile access of the renamed instruction is one of the
 original**, with the same event. -/

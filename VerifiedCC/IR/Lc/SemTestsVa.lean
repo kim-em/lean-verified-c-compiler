@@ -104,7 +104,7 @@ theorem lc_vaArg_overflow :
   .vaArgOvf rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     (by decide) (.blk rfl)
     (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
-    (noVolArea _ (inst_ty _ _ _) 48 0 (.inr rfl) _ _) rfl (by writable_bytes) (noVol 48 0)
+    (noVolArea _ (inst_ty _ _ _) 48 0 (.inr rfl) _ _) rfl (by writable_bytes) (noVol 48 0) (.inBlock rfl (by decide))
 
 /-- **Reading past the last argument steps** in the IR, where C has no
 step (`va_arg_past_last_no_step`, C17 7.16.1.1p2): the IR does not ask

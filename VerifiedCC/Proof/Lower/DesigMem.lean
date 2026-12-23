@@ -92,6 +92,11 @@ theorem reveal {m m' : C.Mem} {b : C.BlockId} {a : Nat} (h : Reveal m b m' a) : 
   | known => exact refl _
   | @fresh blk _ hb => exact update hb rfl rfl
 
+theorem vaOvfNext {m m' : C.Mem} {b : C.BlockId} {o : Nat} {np : C.Ptr} (h : VaOvfNext m b o m' np) : TyKeep m m' := by
+  cases h with
+  | inBlock => exact refl _
+  | past _ _ hr => exact reveal hr
+
 theorem revealPtr {m m' : C.Mem} {q : C.Ptr} (h : RevealPtr m q m') : TyKeep m m' := by
   cases h with
   | blk hr => exact reveal hr
@@ -343,9 +348,9 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vaEnd => exact (commit _ _ _).trans (of_blocks rfl)
   | vaCopy _ hg => exact (vaListGet hg).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (of_blocks rfl)))
   | vaArgReg _ _ hg _ _ hl => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
-  | vaArgOvf _ _ hg _ _ _ _ _ hl => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hl).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
   | vaArgSse _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
-  | vaArgSseOvf _ _ hg _ _ hl => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hl).trans (setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hl).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ => exact (loadV hl).trans ((conv hc₁).trans ((conv hc₂).trans (store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (loadV hl).trans (store hs)
   | intPtrAdd _ _ _ hl _ hc hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans ((conv hc).trans (store hs)))

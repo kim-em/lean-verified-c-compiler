@@ -110,6 +110,12 @@ theorem objPos_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k
   cases h <;> first | exact hp | (rename_i h; exact objPos_ptrToInt h hp)
 
 -- Varargs.
+theorem objPos_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np)
+    (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | inBlock => exact hp
+  | past _ _ hr => exact objPos_reveal hr hp
+
 theorem objPos_setAt {m : Mem} (hp : ObjPos m) (b : BlockId) (off : Nat) (bs : List AByte) :
     ObjPos (m.setAt b off bs) := by
   unfold Mem.setAt
@@ -186,9 +192,9 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaEnd => exact objPos_of_blocks rfl (objPos_commit hp _ _)
   | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn => exact objPos_setAt (objPos_vaOvfNext hn (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGetFp hg hp) _ _)) _ _ _
-  | vaArgSseOvf _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn => exact objPos_setAt (objPos_vaOvfNext hn (objPos_load hl (objPos_commit (objPos_vaListGetFp hg hp) _ _))) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_loadV hl hp)

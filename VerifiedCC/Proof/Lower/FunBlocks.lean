@@ -109,6 +109,12 @@ theorem funBlocks_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m'
   | known => exact hp
   | @fresh blk _ hb => exact funBlocks_update hp fun uo x hk => hp _ blk hb uo x hk
 
+theorem funBlocks_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np)
+    (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | inBlock => exact hp
+  | past _ _ hr => exact funBlocks_reveal hr hp
+
 theorem funBlocks_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : FunBlocks L m) : FunBlocks L m' := by
   cases h with
   | blk hr => exact funBlocks_reveal hr hp
@@ -358,9 +364,9 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vaEnd => exact funBlocks_of_blocks rfl (funBlocks_commit hp _ _)
   | vaCopy _ hg => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn => exact funBlocks_setAt (funBlocks_vaOvfNext hn (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
-  | vaArgSseOvf _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn => exact funBlocks_setAt (funBlocks_vaOvfNext hn (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGetFp hg hp) _ _))) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact funBlocks_store hs (funBlocks_loadV hl hp)
