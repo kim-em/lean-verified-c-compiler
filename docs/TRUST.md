@@ -1441,10 +1441,17 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `kernel-check.sh` only; `check-axioms.sh` also checks that each one's
   type is, syntactically, its statement constant applied to the compiler
   of `scripts/main-compiler.txt` (`scripts/CheckStatementType.lean`;
-  `compile_refines : RefinesStatement Compile.compileObj`), so that a
+  `compile_refines : RefinesStatement Compile.compileObj`), or, for a
+  statement that is a `Prop`, the statement constant alone, so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  above). With the compiler, as `check-axioms.sh` always runs it, a
+  `Prop` statement is taken only if the module that defines it (by the
+  environment's module index, not the list's text) is under
+  `TrackerTheorems` (the rule is the defining module, not registration
+  as a tracker general row);
+  every other statement must be a predicate of the compiler, applied to
+  it, as before (self-tested both ways). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
   by `kernel-check.sh` too, which imports the modules of `driver` and
   `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
   export's declaration roots by name (#110); the equations' text is
@@ -1458,7 +1465,30 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   (intentionally unproved: the schema `TotalStatement`), and then not
   proved, or listed in `scripts/main-external.txt` (a theorem of it in
   another repository, at a pinned commit of this one;
-  docs/design/EXTERNAL-PROOFS.md); self-tested. Such a statement is
+  docs/design/EXTERNAL-PROOFS.md); self-tested. It also lists the
+  tracker's general statements, each about the inputs of a program its
+  proposition says (a reader reviews which)
+  (`scripts/tracker/theorems.toml` rows with `kind = "general"`,
+  docs/TRACKER.md, *Theorems*). `scripts/tracker/theorem-proofs.py`
+  requires each to be a definition of type `Prop` with no universe
+  parameters, declared in the row's `file`, whose value names the row's
+  units constant `NAMESPACE.General.units` and its place's generic
+  statement (`Common.CSpecOf` first, `Common.MachineSpecOf` second), and
+  listed exactly once in `main-statements.txt` with that module (the
+  list's grammar is `scripts/list_grammar.py`, which every reader of the
+  list runs). The
+  units constant is a definition with no universe parameters in the same
+  file whose value is, as written, the units of the checked program
+  module in link order. The listing is checked on every host; the Lean
+  checks are skipped for a row whose program module's check was a SKIP
+  there. Being listed, the statement must have a golden file
+  (`statement-deps.sh` requires one) and is in the cross-check above; a
+  closed `Prop` statement's proof here is a theorem of exactly it, beside
+  the compiler's statements in `main-proved.txt`, which check-axioms
+  takes only for a statement defined under `TrackerTheorems`. The checker does not
+  check where the units occur in the statement, nor any fact form: the
+  statement's text is what is trusted. A statement registered in
+  `main-external.txt` is
   *checked externally by the tracker* when
   `scripts/tracker/external-check.py`'s record of it is current (the
   theorem's type is exactly the statement, the kernel accepts again its
