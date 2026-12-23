@@ -635,6 +635,32 @@ def volOkTy : CType → Bool
   | .pointer (.mk (.function _) _ _) => false
   | _ => true
 
+/-- **A volatile object type of the slice** (c-2c): an integer type of the
+slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
+length of such types, to any depth. Each level has the slice's
+qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
+no `_Bool` (completeness limits: a volatile pointer object assigned a
+dangling pointer or read after its pointee died, and a volatile `_Bool`
+assigned an indeterminate `_Bool` read through an address, would have no
+volatile access in the semantics, `VolAbi`, where C17 allows an execution
+that completes it, the value being possibly an unspecified valid one;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
+structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
+volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
+def volObjTy : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
+  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
+  | _ => false
+
+/-- **A pointer to volatile of the slice** (#1190 (a)): a pointer, with the
+slice's qualifiers (not itself volatile), to a volatile object of the
+slice (`volObjTy`, with a volatile part), to `volatile void`, or to such
+a pointer, at any depth (`volatile int **`). -/
+def volPtrTy : QualType → Bool
+  | .mk (.pointer (.mk .void pq _)) q _ => sliceQuals q && sliceQualsAt true pq && pq.volatile
+  | .mk (.pointer p) q _ => sliceQuals q && (VerifiedCC.C.hasVolatile p && volObjTy p || volPtrTy p)
+  | _ => false
+
 mutual
 /-- `CType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
 def CType.sliceV? : CType → Option Ty
@@ -643,8 +669,14 @@ def CType.sliceV? : CType → Option Ty
   | .pointer (.mk .void q _) => if sliceQualsAt true q then some (.ptr .void) else none
   -- A pointer to a function (fn-ptr F3a), as `CType.slice?` has it: a
   -- function type has no `volatile` (C17 6.7.3p9), and its signature is
-  -- the strict one.
-  | t@(.pointer (.mk (.function _) _ _)) => CType.slice? t
+  -- the strict one, but for its pointers to volatile (`volPtrTy`, #1190 (a)).
+  | .pointer (.mk (.function (.mk r ps v p)) q _) =>
+    if plainQuals q && (p || (ps.isEmpty && !v)) then
+      match fnRet? r (sigPart? r (if volPtrTy r then QualType.sliceV? r else QualType.slice? r)),
+        QualType.sliceParamsV? ps with
+      | some r', some ps' => some (.ptr (.fn r' (if v then ps'.vaEnd else ps')))
+      | _, _ => none
+    else none
   | .pointer q => (QualType.elemV? q).map .ptr
   | _ => none
 
@@ -664,6 +696,14 @@ def QualType.elemV? : QualType → Option Ty
   | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
   -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.
   | .mk t q _ => if sliceQualsAt (volOkTy t) q then CType.sliceV? t else none
+
+/-- `QualType.sliceParams?`, with the pointers to volatile (`volPtrTy`). -/
+def QualType.sliceParamsV? : List QualType → Option TyList
+  | [] => some .nil
+  | q :: qs => match sigPart? q (if volPtrTy q then QualType.sliceV? q else QualType.slice? q),
+      QualType.sliceParamsV? qs with
+    | some t, some ts => if plainQuals q.quals then some (.cons t ts) else none
+    | _, _ => none
 end
 
 /-- The slice type of a qualified type at the flag `vol`: `slice?`, or
@@ -1052,6 +1092,12 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
     else ok
   | _ => ok
 
+/-- The slice type of a value: `slice?`'s, or a pointer to volatile's
+(`volPtrTy`, by `sliceV?`), and a pointer to a function's whose
+signature has them (`CType.sliceV?`). -/
+def QualType.sliceP? (q : QualType) : Option Ty :=
+  if volPtrTy q || CType.isFnPtr q.ty then QualType.sliceV? q else QualType.slice? q
+
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
 rejection: `slice.type`, its message listing the slice's types
 (`scope`) and, for a type holding a pointer to a function of the slice,
@@ -1067,7 +1113,7 @@ abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String)
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
 def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  match QualType.slice? q with
+  match QualType.sliceP? q with
   | some _ => ok
   | none =>
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
@@ -1084,6 +1130,7 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   match QualType.object? q, QualType.compObject? q with
   | some _, _ | _, some _ => ok
   | none, none =>
+    if (QualType.sliceP? q).isSome then ok else
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
@@ -1103,23 +1150,6 @@ pointer to an object with a volatile part stays refused (#1190
 (a), a completeness limit): as an object, a parameter or a result
 (`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
 an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
-
-/-- **A volatile object type of the slice** (c-2c): an integer type of the
-slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
-length of such types, to any depth. Each level has the slice's
-qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
-no `_Bool` (completeness limits: a volatile pointer object assigned a
-dangling pointer or read after its pointee died, and a volatile `_Bool`
-assigned an indeterminate `_Bool` read through an address, would have no
-volatile access in the semantics, `VolAbi`, where C17 allows an execution
-that completes it, the value being possibly an unspecified valid one;
-docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
-structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
-volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
-def volObjTy : QualType → Bool
-  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
-  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
-  | _ => false
 
 /-- A type with `volatile` dropped from its qualifiers and its array
 elements' (to any depth), for `checkAlign`: a volatile object of the
@@ -1231,7 +1261,7 @@ def namedType (f : FunType) : FunType := .mk f.ret f.params false f.prototyped
 /-- The conversions between identical slice types (`int` to `int`, or a
 pointer type to itself): value-preserving no-ops. -/
 def identityConv (src dst : QualType) : Bool :=
-  match QualType.slice? src, QualType.slice? dst with
+  match QualType.sliceP? src, QualType.sliceP? dst with
   | some a, some b => a == b
   | _, _ => false
 
@@ -1243,7 +1273,7 @@ for a `char *s`; the frontend's identity `cast`, lean-c-frontend
 fn-ptr F3a), which stays refused (`identityMsg`). -/
 def identityPtrCast (k : ConvKind) (src dst : QualType) : Bool :=
   k == .cast &&
-    (match QualType.slice? src with
+    (match QualType.sliceP? src with
       | some (.ptr (.fn _ _)) => false
       | some (.ptr _) => true
       | _ => false) &&
@@ -1280,7 +1310,7 @@ pointer constant's (`nullToPointer`). Its value is the
 operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
 none (`C.Red.convQualImplicit`). -/
 def ptrToPtrConv (src dst : QualType) : Bool :=
-  match QualType.slice? src, QualType.slice? dst with
+  match QualType.sliceP? src, QualType.sliceP? dst with
   | some (.ptr (.fn _ _)), some (.ptr (.fn _ _)) => true
   | some (.ptr (.fn _ _)), _ | _, some (.ptr (.fn _ _)) => false
   | some (.ptr _), some (.ptr _) => true
@@ -1328,7 +1358,7 @@ def intToPtrConv (src dst : QualType) : Bool :=
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
 `_Bool` (C17 6.3.1.2: 0 if the value compares equal to 0, else 1). -/
 def toBoolConv (src dst : QualType) : Bool :=
-  (QualType.slice? src).isSome && QualType.slice? dst == some (.int .bool)
+  (QualType.sliceP? src).isSome && QualType.slice? dst == some (.int .bool)
 
 /-- **The floats slice.** A conversion between an integer type of the
 slice and a floating type, or between the floating types (C17 6.3.1.4,
@@ -1442,6 +1472,11 @@ def checkBuiltinTy (loc : SrcPos) (b : Builtin) (args : Array Expr) (ty : QualTy
   | .bswap _, [e] =>
     if QualType.slice? e.ty == QualType.slice? ty then ok else
       reject "slice.builtin" loc "a byte swap whose result type is not its operand's is outside the slice"
+  -- Not through a pointer to volatile (#1190 (a): `Typed.ovfTargetOk`).
+  | .overflow _, [_, _, p] =>
+    if volPointee p.ty then
+      reject "slice.volatile" loc "an overflow builtin whose result is stored through a pointer to volatile is outside the slice"
+    else ok
   | _, _ => ok
 
 /-- What an expression node is, for diagnostics. -/
@@ -1632,9 +1667,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
   -- The operand is a function designator (`checkFnDesignator` checks it),
   -- and the result a pointer to its type (C17 6.3.2.1p4).
   | .functionDecay =>
-    match QualType.slice? dst with
+    match QualType.sliceP? dst with
     | some (.ptr (.fn r ps)) =>
-      if CType.slice? (.pointer src) == some (.ptr (.fn r ps)) then ok else
+      if CType.sliceV? (.pointer src) == some (.ptr (.fn r ps)) then ok else
         reject "slice.conv" loc "a function-to-pointer decay to another type"
     | _ => reject "slice.type" loc (fnPtrTyMsg "a function-to-pointer decay" dst)
   | .toTransparentUnion =>
@@ -1842,7 +1877,8 @@ def ExprNode.volOperands (n : ExprNode) : List Expr :=
 
 /-- An operand that is neither a designator with a volatile part nor a
 pointer to an object with one. -/
-def volFreeOperand (e : Expr) : Bool := !VerifiedCC.C.hasVolatile e.ty && !volPointee e.ty
+def volFreeOperand (e : Expr) : Bool :=
+  !VerifiedCC.C.hasVolatile e.ty && (!volPointee e.ty || volPtrTy e.ty)
 
 /-- The volatile operations outside c-2c's first flip (completeness
 limits): a compound assignment, `++` or `--` of a volatile lvalue
@@ -1866,13 +1902,13 @@ def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
       some ("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice (a volatile read-modify-write)")
     else use ((ExprNode.volOperands n).all volFreeOperand)
   | .addrOf e =>
-    if VerifiedCC.C.hasVolatile e.ty then
+    if VerifiedCC.C.hasVolatile e.ty && !volObjTy e.ty then
       some ("slice.volatile", "the address of an object with a volatile part is outside the slice (pointers to volatile objects)")
-    else use (!volPointee e.ty)
-  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty)
+    else use (volFreeOperand e || volObjTy e.ty)
+  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty || volPtrTy e.ty)
   | .deref p _ => use (!VerifiedCC.C.hasVolatile p.ty)
   | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
-  | .assign l r => use (!volPointee l.ty && volFreeOperand r)
+  | .assign l r => use ((!volPointee l.ty || volPtrTy l.ty) && volFreeOperand r)
   | _ => use ((ExprNode.volOperands n).all volFreeOperand)
 
 /-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
@@ -2006,7 +2042,7 @@ def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)
 a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
 manual, *Pointer Arith*) is an extension the slice refuses. -/
 def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
-  match QualType.slice? p.ty with
+  match QualType.sliceP? p.ty with
   | some (.ptr .void) =>
     reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
   | some (.ptr (.fn _ _)) =>
@@ -2021,7 +2057,7 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
 a relational one (6.5.8p2 asks pointers to object types) is outside the
 slice. -/
 def checkFnCmp (loc : SrcPos) (op : CmpOp) (a : Expr) : Result :=
-  match QualType.slice? a.ty, op with
+  match QualType.sliceP? a.ty, op with
   | some (.ptr (.fn _ _)), .eq | some (.ptr (.fn _ _)), .ne => ok
   | some (.ptr (.fn _ _)), _ =>
     reject "slice.expr" loc "a relational comparison of pointers to functions is outside the slice (C17 6.5.8p2)"
@@ -2485,7 +2521,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || volDecay node ty then checkNode loc ty node
+        if isVoidTy ty || (QualType.sliceP? ty).isSome || volDecay node ty then checkNode loc ty node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
@@ -2508,7 +2544,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode loc ty node true
+        if isVoidTy ty || (QualType.sliceP? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode loc ty node true
         else if isAggAssign ty node then
           (if discarded then checkNode loc ty node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
@@ -2613,9 +2649,9 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     match e.ty.ty with
     | .function _ =>
       derefCallCheck loc e ++
-      (match QualType.slice? ty with
+      (match QualType.sliceP? ty with
        | some (.ptr (.fn r ps)) =>
-         if CType.slice? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
+         if CType.sliceV? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
            reject "slice.expr" loc "the address of a function at another type"
        | _ => reject "slice.type" loc (fnPtrTyMsg "the address of a function" ty)) ++
       checkFnDesignator loc e fl
@@ -2716,8 +2752,8 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
     -- `Typed.node'`'s `pointerToPointer` arm).
-    else if volPointee e.ty || volPointee ty then
-      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects)"
+    else if volPointee e.ty || volPtrTy e.ty || volPointee ty then
+      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to volatile is outside the slice (pointers to volatile objects)"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -2763,7 +2799,7 @@ default argument promotions (C17 6.5.2.2p7): a scalar type of the slice
 `float` argument is promoted to `double`, so none is passed as a `float`;
 one would be refused, as would a `long double`. -/
 def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) : Result :=
-  match floats, QualType.slice? q, QualType.flt? q with
+  match floats, QualType.sliceP? q, QualType.flt? q with
   | _, some _, _ => ok
   | true, none, some .double => ok
   | true, none, _ => typeReject loc s!"a variadic argument of '{name}'" q
@@ -2840,7 +2876,7 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- through `void (*)()`) lists no parameters; its arguments are
   -- `unprotoCallOk`'s.
   | _ =>
-    match QualType.slice? fn.ty with
+    match QualType.sliceP? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++
       (if fty.params.length ≤ maxCallArgs then ok else
         reject "slice.call" loc
@@ -3740,6 +3776,12 @@ def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floa
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
       reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
   | none =>
+    -- A pointer to volatile or to a function of `sliceP?` alone (#1190
+    -- (a)) has its type's alignment, as a pointer of `object?` has.
+    match QualType.sliceP? q with
+    | some t => if align == t.size then ok else
+      reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
+    | none =>
     match floats with
     | false => if align ≤ 16 then ok else
       reject "slice.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
@@ -6697,9 +6739,9 @@ an over-aligned `int`), by the function type's checks. -/
 def checkProtoParams (f : FunctionDecl) (b : FunctionBody) : Result :=
   if !f.type.prototyped then ok
   else if (b.params.toList.zip f.type.params).all (fun (pa, q) =>
-      (QualType.slice? pa.var.type == QualType.slice? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
-        ((QualType.slice? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone) ||
-        ((QualType.slice? q).isNone && (QualType.flt? q).isNone)) then ok
+      (QualType.sliceV? pa.var.type == QualType.sliceV? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
+        ((QualType.sliceV? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone) ||
+        ((QualType.sliceV? q).isNone && (QualType.flt? q).isNone)) then ok
   else reject "slice.function" f.loc
     s!"a parameter of the function '{f.name}' is declared with a type whose function types differ in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different slice types), outside the slice (fn-ptr F3e)"
 
