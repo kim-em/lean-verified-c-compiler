@@ -216,6 +216,7 @@ import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts
@@ -255,6 +256,11 @@ import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
 import VerifiedCC.Proof.Lower.CommonsLower
 import VerifiedCC.Proof.Lower.CommonsLowerTests
+import VerifiedCC.Proof.Lower.CommonsIntake
+import VerifiedCC.Proof.Lower.CommonsLts
+import VerifiedCC.Proof.Lower.CommonsAt
+import VerifiedCC.Proof.Lower.CommonsProgress
+import VerifiedCC.Proof.Lower.CommonsAtTests
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
@@ -541,6 +547,8 @@ import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Proof.Iface.MxAt
+import VerifiedCC.Proof.Iface.MxAtTests
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsIndet
