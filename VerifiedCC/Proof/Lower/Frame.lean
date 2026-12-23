@@ -68,7 +68,7 @@ def abiOf (c : CType) (t : Sty) : AbiTy := ⟨t, isFnPtr c⟩
 theorem sigOf?_fnParams {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
     s.fnParams = fnMarks f.params := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? _ T q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -83,7 +83,7 @@ theorem sigOf?_fnParams {es : Array EnumInfo} {T : Target} {f : FunType} {fl : B
 theorem sigOf?_abiRet {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
     s.abiRet = s.ret.map (abiOf f.ret.ty) := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? _ T q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -107,7 +107,7 @@ theorem noAbiTy_of_styOf {es : Array EnumInfo} {T : Target} {c : CType} {t : Sty
 /-- A slice type, at either flag `vol`, crosses the ABI boundary at its
 lowered type. -/
 theorem abiTyR_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {τ : Frontend.Slice.Ty}
-    (h : Frontend.Slice.QualType.sliceAt? vo q = some τ) : AbiTyR es Target.x86_64_linux q.ty (sty τ) :=
+    (h : Frontend.Slice.QualType.sliceAt? es vo q = some τ) : AbiTyR es Target.x86_64_linux q.ty (sty τ) :=
   ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
 
 /-- On x86-64, at either flag, nor is one the lowering gives a scalar

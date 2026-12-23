@@ -390,10 +390,10 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some v ∧
-      C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m
+      C.Red ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m
         (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩,
           ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
-      C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
+      C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m := by
   have hag := compStage_agree h
   cases h with
   | s₁ | s₂ | s₃ => simp [compSets] at hc
