@@ -150,30 +150,22 @@ theorem global_common_notConst {T : Target} {cs : Array Composite} {g : GlobalVa
   · rfl
   · rw [e] at this; cases this
 
-/-- A lowered object has no volatile part (milestone 4: `Lower.global`
-refuses one until volatile part (c)). -/
-theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) : C.hasVolatile g.type = false := by
-  unfold Lower.global at h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, hv, -⟩ := bind_ok h
-  have := liftOpt_ok hv
-  cases hc : C.hasVolatile g.type
-  · rfl
-  · rw [hc] at this; cases this
-
 /-- **A lowered object's volatile part is of the admitted shape**
 (`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
 (`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
-on volatile globals that `Main.volsCovered` reads. Today it holds
-vacuously, as `Lower.global` refuses every object with a volatile part
-(`global_noVol`); the gate that admits volatile globals (c-2c) asks
-`volScopeB constCoverFuel` of the type of each one it admits, and this
-lemma is re-proved from that check. -/
+on volatile globals that `Main.volsCovered` reads. The gate
+(c-2c) asks `volScopeB constCoverFuel` of the type of each object with a
+volatile part it admits. -/
 theorem global_volScope {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) (hv : C.hasVolatile g.type = true) :
-    Compile.volScopeB Compile.constCoverFuel g.type = true :=
-  absurd hv (by rw [global_noVol h]; decide)
+    Compile.volScopeB Compile.constCoverFuel g.type = true := by
+  unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hg, -⟩ := bind_ok h
+  have := liftOpt_ok hg
+  cases hc : Compile.volScopeB Compile.constCoverFuel g.type
+  · rw [hv, hc] at this; cases this
+  · rfl
 
 /-- A global of a lowered unit is the lowering of a kept object, or a
 string literal's read-only global (`Lower.strGlobal`). -/

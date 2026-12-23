@@ -258,7 +258,7 @@ def failure_in(lines):
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
                         "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
-                        "stmt-expr-attr", "alignof-comma", "fn-addr-pic",
+                        "alignof-comma", "fn-addr-pic",
                         "fn-addr-nopie")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
@@ -288,7 +288,7 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 
 
 # The endings only the driver's located refusals have (the folded '%',
-# the _Bool initialiser and the GNU folds of issues #980 and #997,
+# the _Bool initialiser and the GNU folds of issue #980,
 # Driver/Frontend.lean; a function's address in a PIC or non-PIE compile,
 # Driver/FnAddr.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
@@ -299,7 +299,6 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
                               r"|as another integer object's\) \[driver\.bool-init\]"
                               r"|\(issue #980; refused until lean-c-frontend fixes it\) "
                               r"\[driver\.(?:alignof-function|alignof-assign)\]"
-                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\]"
                               r"|which lean-cc does not emit yet \(#859\) \[driver\.fn-addr-(?:pic|nopie)\])$")
 
 
@@ -308,7 +307,6 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
 # their message holds no newline.
 LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
                                   r"|this __alignof__ of an (?:expression that may|indirection through)"
-                                  r"|this statement expression, whose last block item[ ,]"
                                   r"|the address of '[^']*', a function with external linkage)")
 
 
@@ -576,7 +574,6 @@ DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
                             r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
                             r"|this __alignof__ of an (?:expression that may|indirection through)"
-                            r"|this statement expression, whose last block item[ ,]"
                             r"|the address of '[^']*', a function with external linkage).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 

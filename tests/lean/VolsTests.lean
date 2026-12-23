@@ -21,24 +21,17 @@ interface is (`Proof.Iface.volsOf_mem`: a lowered global, so of its own
 type's size) and the link (`Main.volEntry_of`), whatever the entries.
 
 * **The dependency check**, in the environment of the whole `Main`:
-  `volEntry_of`, `vols_in`, `vols_correspond` and `volHit_initBlock`
-  reach no `Proof.Iface.vols_of`, following the constants of the
-  project's modules (`VerifiedCC.*` and `Main.*`, `opaque` bodies
-  included), and `Main.ifaceOf_vols` is gone. Positive controls that the
-  walk follows imported modules: `vols_in` reaches `volEntry_of` and
-  `Proof.Iface.volsOf_mem`, `vols_correspond` reaches `volHit_initBlock`,
-  and the lowering theorem `Proof.Lower.lower_lcOk` reaches the
-  lowering's refusal (`Proof.Iface.global_noVol`, which the pipeline's
-  totality proof still uses through it until c-2c; the four roots above
-  do not). The coverage of the volatile objects (c-2b-ii):
-  `volsCoveredAt_of_volScope` reaches no `global_noVol` and reaches the
-  shape lemmas (`VolWhole.volatileAt_of_volScope`,
-  `hasLeaf_of_compat_volScope`, `typedSize_of_compat_volScope`), and
-  `volsCovered` reaches it and the gate's one fact
-  (`Proof.Iface.global_volScope`, proved from the refusal until c-2c). Negative
-  controls: a theorem built from `vols_of`, directly or only through an
-  `opaque` body, is refused, and so is an imported module's `opaque`
-  declaration built from it (`VolWholeTests.hidesVolsOf`).
+  `vols_in` reaches `volEntry_of` and `Proof.Iface.volsOf_mem`,
+  `vols_correspond` reaches `volHit_initBlock`, following the constants
+  of the project's modules (`VerifiedCC.*` and `Main.*`, `opaque` bodies
+  included). The coverage of the volatile objects (c-2b-ii):
+  `volsCoveredAt_of_volScope` reaches the shape lemmas
+  (`VolWhole.volatileAt_of_volScope`, `hasLeaf_of_compat_volScope`,
+  `typedSize_of_compat_volScope`), and `volsCovered` reaches it and the
+  gate's one fact (`Proof.Iface.global_volScope`, proved from the
+  lowering's gate since c-2c). The lowering's refusal of every volatile
+  global (`Proof.Iface.global_noVol`), the emptiness of the ranges it
+  gave (`Proof.Iface.vols_of`) and `Main.ifaceOf_vols` are gone.
 * **A concrete link with a volatile range**: the compiled link of
   `CompiledLoadedTests` (`ccL'`), loaded with an interface that lists
   `f`'s label as volatile with the size the link's symbol table gives
@@ -48,10 +41,7 @@ type's size) and the link (`Main.volEntry_of`), whatever the entries.
   loaded with that interface (`Open.LinkLoaded`). This checks the
   range and label mapping against the symbol table's extent; it is not
   an instance of `vols_in`, whose units' symbols (`Bridge.symsOf`) give
-  a function a one-byte extent. No unit compiles a volatile global yet
-  (the lowering refuses one), so the whole of `volEntry_of`'s chain, from
-  the pipeline, has no concrete instance with a nonempty range until
-  c-2c.
+  a function a one-byte extent.
 * **An internal symbol's range** (evaluated, `#guard`: emission's checked
   objects do not reduce in the kernel): two emitted units, tagged `a`
   and `b`, each defining an internal `k`, linked; the range of `b.k` is
@@ -128,54 +118,19 @@ def rejects (n : Name) (avoid : List Name) (why : String) (stop : List Name := [
   | some e => unless e = why do throwError "{n} is refused, but not as expected: {e}"
   | none => throwError "{n} is accepted, but should be refused: {why}"
 
-/-- The emptiness of the lowered units' volatile ranges. -/
-def emptiness : List Name := [``Proof.Iface.vols_of]
-
-/-- Names the coverage lemma and the gate's fact, but proves `VolsCovered`
-from the lowering's refusal of every volatile global. -/
-theorem volsCoveredViaNoVol {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {foreign} : Main.VolsCovered units foreign :=
-  let _a := @Main.volsCoveredAt_of_volScope
-  let _b := @Proof.Iface.global_volScope
-  fun _ _ _ _ _ _ _ hgy hv _ => absurd hv (by rw [Proof.Iface.global_noVol hgy]; decide)
-
-/-- Uses the emptiness directly. -/
-theorem usesVolsOf : True := by have := @Proof.Iface.vols_of; trivial
-
-/-- Uses the emptiness in an `opaque` body only. -/
-opaque hidesVolsOf : Nat := let _h := @Proof.Iface.vols_of; 0
-
-/-- Reaches the emptiness only through `hidesVolsOf`'s body. -/
-theorem viaOpaque : hidesVolsOf = hidesVolsOf := rfl
-
 run_cmd do
-  checkDeps ``Main.volEntry_of (``Proof.Iface.global_noVol :: emptiness)
-  checkDeps ``Main.vols_in (``Proof.Iface.global_noVol :: emptiness) [``Main.volEntry_of, ``Main.volsOf_mem_at]
-  checkDeps ``Main.vols_correspond (``Proof.Iface.global_noVol :: emptiness) [``Main.volHit_initBlock]
-  checkDeps ``Main.volHit_initBlock (``Proof.Iface.global_noVol :: emptiness)
+  checkDeps ``Main.vols_in [] [``Main.volEntry_of, ``Main.volsOf_mem_at]
+  checkDeps ``Main.vols_correspond [] [``Main.volHit_initBlock]
   -- The coverage of the admitted volatile objects comes from their shape
-  -- (`volScopeB`) and the link's compatibility, not the lowering's refusal
-  -- of every volatile global: only `global_volScope`, the gate's one fact
-  -- (proved from that refusal until c-2c's gate), reaches it.
-  checkDeps ``Main.volsCoveredAt_of_volScope (``Proof.Iface.global_noVol :: emptiness)
+  -- (`volScopeB`) and the link's compatibility, and `volsCovered` from
+  -- the lowering's gate (`global_volScope`).
+  checkDeps ``Main.volsCoveredAt_of_volScope []
     [``Proof.Lower.VolWhole.volatileAt_of_volScope, ``Proof.Lower.VolWhole.hasLeaf_of_compat_volScope,
       ``Proof.Lower.VolWhole.typedSize_of_compat_volScope]
-  -- `volsCovered` reaches `global_noVol` only through `global_volScope`
-  -- (not walked into): the c-2c gate re-proves that lemma alone.
-  checkDeps ``Main.volsCovered (``Proof.Iface.global_noVol :: emptiness)
-    [``Main.volsCoveredAt_of_volScope, ``Proof.Iface.global_volScope] [``Proof.Iface.global_volScope]
-  -- Negative control: a proof that names both but uses the refusal itself.
-  rejects ``volsCoveredViaNoVol [``Proof.Iface.global_noVol]
-    "VerifiedCC.VolsTests.volsCoveredViaNoVol depends on VerifiedCC.Proof.Iface.global_noVol"
+  checkDeps ``Main.volsCovered [] [``Main.volsCoveredAt_of_volScope, ``Proof.Iface.global_volScope]
     [``Proof.Iface.global_volScope]
-  if (← getEnv).contains `VerifiedCC.Main.ifaceOf_vols then throwError "Main.ifaceOf_vols is still there"
-  rejects ``usesVolsOf emptiness
-    "VerifiedCC.VolsTests.usesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
-  rejects ``viaOpaque emptiness
-    "VerifiedCC.VolsTests.viaOpaque depends on VerifiedCC.Proof.Iface.vols_of"
-  rejects ``Proof.Lower.VolWholeTests.hidesVolsOf emptiness
-    "VerifiedCC.Proof.Lower.VolWholeTests.hidesVolsOf depends on VerifiedCC.Proof.Iface.vols_of"
-  rejects ``Proof.Lower.lower_lcOk [``Proof.Iface.global_noVol]
-    "VerifiedCC.Proof.Lower.lower_lcOk depends on VerifiedCC.Proof.Iface.global_noVol"
+  for n in [`VerifiedCC.Main.ifaceOf_vols, `VerifiedCC.Proof.Iface.vols_of, `VerifiedCC.Proof.Iface.global_noVol] do
+    if (← getEnv).contains n then throwError "{n} is still there"
 
 /-! ### A concrete link with a volatile range -/
 

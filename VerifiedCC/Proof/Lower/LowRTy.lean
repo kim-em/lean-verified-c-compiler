@@ -135,7 +135,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn ht.2 _
     | ptrPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      rcases ptrConvTy_of ht.2 with h' | h' | h'
+      rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
       · exact valOkAt_ptr h' _
       · exact valOkAt_voidPtr h' _
       · exact valOkAt_fnPtr h' _
@@ -153,7 +153,10 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
       exact valOkAt_retag (valOkAt_congr ht.2 (lowR_valOkAt hT e he ht.1.1.2))
     | @builtin _ b e _ _ _ _ _ w s v _ r _ _ he hr =>
-      simp only [Typed.node', Bool.and_eq_true] at ht
+      have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+        constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hr
+      rw [node'_bit hnv] at ht
+      simp only [Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := lowR_valOkAt hT e he ht.1
       have hb := ht.2
@@ -165,7 +168,9 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact valOkAt_some fun τ hτ => by rw [h1, hres τ hτ]
-    | vaStart _ | vaEnd _ => simp [Typed.node', Typed.bitBuiltinOk] at ht
+    | vaStart _ | vaEnd _ =>
+      simp only [Typed.node', Bool.and_eq_true] at ht
+      exact valOkAt_none (sliceAt_void ht.2)
     | unreachable =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       obtain ⟨hb, hv⟩ := ht
@@ -205,7 +210,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       · exact fun τ hτ => by rw [sliceAt_void hv.1] at hτ; cases hτ
       · exact valOkAt_congr hs.symm (lowR_valOkAt hT b hb ht.1.2)
     | addrOf _ =>
-      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.2) _
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptrFn (addrOf_ty ht.1.2) _
     | @assign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with ht | ha
@@ -590,7 +595,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
       · simp only [Typed.node', Bool.and_eq_true] at ht
-        rcases ptrConvTy_of ht.2 with h' | h' | h'
+        rcases ptrConvTy_of ht.1.1.2 with h' | h' | h'
         · exact ⟨valOkAt_ptr h' _, fltOk_none (qIsPtr_flt? h')⟩
         · exact ⟨valOkAt_voidPtr h' _, fltOk_none (voidPtr_flt? h')⟩
         · exact ⟨valOkAt_fnPtr h' _, fltOk_none (qIsFnPtr_flt? h')⟩
@@ -616,8 +621,12 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         have hv := lowR_valOkTAt hT _ he ht.1.1.2
         obtain ⟨_, h'⟩ := intTyAt_of ht.1.2
         exact ⟨valOkAt_retag (valOkAt_congr ht.2 hv.1), fltOk_none (sliceAt_flt? (ht.2.trans h'))⟩
-    | builtin he hr =>
-      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
+    | @builtin _ b _ _ _ _ _ _ _ _ _ _ _ _ _ he hr =>
+      have hnv : b ≠ .vaStart ∧ b ≠ .vaEnd := by
+        constructor <;> rintro rfl <;> simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hr
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte] at ht
+      rw [node'_bit hnv] at ht
+      simp only [Bool.and_eq_true] at ht
       obtain ⟨k, hk⟩ := bitBuiltin_arg ht.2
       have hv := (lowR_valOkTAt hT _ he ht.1).1
       have hb := ht.2
@@ -630,7 +639,9 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact ⟨valOkAt_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSomeAt_flt? (vo := vo) hsome)⟩
-    | vaStart _ | vaEnd _ => simp +decide [Typed.fltNode, Typed.nodeF, Typed.node', Typed.bitBuiltinOk] at ht
+    | vaStart _ | vaEnd _ =>
+      simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
+      exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | unreachable =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
       exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
@@ -717,7 +728,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
         · exact valOkAt_congr hs.symm (lowR_valOkTAt hT _ hb ht.1.2).1
     | addrOf _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨valOkAt_ptrFn (addrOf_ty ht.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.2))⟩
+      exact ⟨valOkAt_ptrFn (addrOf_ty ht.1.2) _, fltOk_none (qIsPtrFn_flt? (addrOf_ty ht.1.2))⟩
     | assign _ hs _ _ =>
       split at ht
       · simp only [Typed.nodeF, Bool.and_eq_true, fltKind_beq, Typed.isFlt, Typed.fltOf] at ht

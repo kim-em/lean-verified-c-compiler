@@ -114,7 +114,7 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "HandoffCommonsTests", "HandoffCommonsImage", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests", "StdioWorldTests", "SrcAtTests", "ImageGuaranteeTests"]
+roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "HandoffCommonsTests", "HandoffCommonsImage", "LogicTests", "CallInTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "ExposesTests", "StdioWorldTests", "SrcAtTests", "ImageGuaranteeTests", "VolFlipTests"]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's
@@ -164,6 +164,14 @@ path = "tests/intake/reject/atomic-lock-free.c"
 [[input_file]]
 name = "intake-reject-atomic-struct"
 path = "tests/intake/reject/atomic-struct.c"
+
+[[input_file]]
+name = "intake-reject-nested-tag-va-start-body"
+path = "tests/intake/reject/nested-tag-va-start-body.c"
+
+[[input_file]]
+name = "intake-reject-nested-tag-va-start"
+path = "tests/intake/reject/nested-tag-va-start.c"
 
 [[input_file]]
 name = "link-image-rw-main"
@@ -317,11 +325,12 @@ roots = ["StdioRender"]
 needs = ["stdio-render-c", "stdio-render-out"]
 
 # `checkSlice`: tests/intake/{accept,reject}/**/*.c, and by name the
-# two of `profileOnly`.
+# four of `profileOnly`.
 [[lean_lib]]
 name = "IntakeFixtureTests"
 roots = ["VerifiedCC.IR.Lc.SliceCorpusTests"]
-needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct"]
+needs = ["intake-accept", "intake-reject", "intake-reject-atomic-lock-free", "intake-reject-atomic-struct",
+  "intake-reject-nested-tag-va-start-body", "intake-reject-nested-tag-va-start"]
 
 # `checkPipeline`, `checkAccept`, `PosCorpusTests.checkCorpus`:
 # tests/intake/accept/**/*.c.

@@ -30,7 +30,7 @@ namespace VerifiedCC.IR.Cfg.SemTestsHandoff
 open VerifiedCC.IR VerifiedCC.IR.Cfg
 open VerifiedCC.C (Event Mem AbiVal EnvOp)
 open VerifiedCC.C.SemTestsEnvMem VerifiedCC.C.SemTestsHandoff
-open VerifiedCC.Proof.CStep (hv_ptrToInt hv_exposeClosure hv_envOps)
+open VerifiedCC.Proof.CStep (hv_ptrToInt hv_exposeClosure hv_envOps hv_revealShared)
 
 variable (R : InstrSem) (log : List Event)
 
@@ -65,7 +65,7 @@ theorem cfg_external_pushes {gs : List Unit} {a : Act} {dst f sig args body term
     (h : CallStep R gs log a dst f sig args body term stk m (some (.extCall sym abis w)) (.wait (fr :: stk') m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
-  | external _ _ _ _ _ _ _ hta _ hcl => simp [hv_exposeClosure hcl, hv_toAbiList hta]
+  | external _ _ _ _ _ _ _ hta _ hcl hrs => simp [hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem cfg_extRet_pops {gs : List Unit} {E : C.EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -84,7 +84,7 @@ theorem cfg_retOut_records {gs : List Unit} {E : C.EnvSpec} {r} {a : Act} {stk s
     (h : Step R gs E log (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
+  | retOut _ _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
 
 /-! ### The top-level contract sees the units' last return -/
 

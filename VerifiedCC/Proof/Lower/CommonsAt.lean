@@ -70,8 +70,8 @@ theorem oneEntry_of_nodup {N : List String} {P : Ast.Program} (h : (P.globals.to
 
 /-- A unit that lowers has distinct symbols among its globals
 (`Names.check`'s `allSyms`). -/
-theorem globals_nodup_of_lowerKAt {fl : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt fl k P = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
+theorem globals_nodup_of_lowerKAt {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt fl k P vo = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
   have hs := (lowerAt_ok h).1
   unfold sourceRejectionsAt at hs
   rw [Array.isEmpty_iff, Array.append_eq_empty_iff] at hs
@@ -86,9 +86,9 @@ theorem globals_nodup_of_lowerKAt {fl : Bool} {k : List String} {P : Ast.Program
 /-- **Lowering a rewritten unit**, retaining its rewritten entries besides,
 is rewriting the lowered unit: the rewritten unit passes the intake
 (`sourceCheckAt_rewriteProg`) and lowers so (`unit_rewriteCommons`). -/
-theorem lowerKAt_rewriteProg (N : List String) {fl : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt fl k P = .ok U) :
-    lowerKAt fl (k ++ C.commonsOf N P) (rewriteProg N P) = .ok (U.rewriteCommons N) := by
+theorem lowerKAt_rewriteProg (N : List String) {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt fl k P vo = .ok U) :
+    lowerKAt fl (k ++ C.commonsOf N P) (rewriteProg N P) vo = .ok (U.rewriteCommons N) := by
   have hone := oneEntry_of_nodup (N := N) (globals_nodup_of_lowerKAt h)
   have hU := (lowerAt_ok h).2.2
   unfold lowerKAt at h ⊢
@@ -98,10 +98,10 @@ theorem lowerKAt_rewriteProg (N : List String) {fl : Bool} {k : List String} {P 
     exact unit_rewriteCommons hU hone
   · cases h
 
-theorem LowersFrom.rewrite (N : List String) {fl : Bool} {R R' : Nat → List String} :
-    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom fl R n ps us →
+theorem LowersFrom.rewrite (N : List String) {fl vo : Bool} {R R' : Nat → List String} :
+    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us →
       (∀ i (P : Ast.Program), ps[i]? = some P → R' (n + i) = R (n + i) ++ C.commonsOf N P) →
-      LowersFrom fl R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
+      LowersFrom fl vo R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
   | _, [], [], .nil, _ => .nil
   | n, p :: ps, U :: us, .cons h hs, hR => by
     refine .cons ?_ (LowersFrom.rewrite N hs fun i P hP => ?_)
@@ -153,9 +153,9 @@ variable {units foreign}
 /-- **The units of `srcAt` lower**, each retaining what `srcAt` retains,
 to the rewrites of the units the compiler lowers. -/
 theorem lowersAt_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) = .ok lcs) :
-    LowersAt true (srcAt .x86_64_linux units foreign).retained (srcAt .x86_64_linux units foreign).units
+    LowersAt true true (srcAt .x86_64_linux units foreign).retained (srcAt .x86_64_linux units foreign).units
       (lowersAtSrc units foreign lcs) := by
-  have h0 : LowersAt true (fun _ => []) (units.map (·.2)) lcs :=
+  have h0 : LowersAt true true (fun _ => []) (units.map (·.2)) lcs :=
     lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)
   have h1 := LowersFrom.rewrite (shadowedAt units)
     (R' := fun u => [] ++ (((units.map (·.2))[u]?).map (C.commonsOf (shadowedAt units))).getD []) h0
@@ -198,13 +198,15 @@ theorem retained_common {N : List String} {P : Ast.Program} (hn : (P.globals.toL
   have := oneEntry_of_nodup (N := N) hn g hg (List.contains_iff_mem.1 hs)
   exact (Bool.and_eq_true_iff.mp this).1
 
-/-- **The retained declarations of `srcAt` have `Good` types** (A2, for
-`RetainedOK`): each is a rewritten common definition of a unit that
-lowers, a tentative definition, so a kept global of a unit in the slice
-(`VolFree.global_good`), and the rewrites keep its type. -/
-theorem retainedGood_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) = .ok lcs) :
-    RetainedGood (srcAt .x86_64_linux units foreign) := by
-  have h0 : LowersAt true (fun _ => []) (units.map (·.2)) lcs :=
+/-- **The retained declarations of `srcAt` have `RetainedOK`'s facts**
+(A2): each is a rewritten common definition of a unit that lowers, a
+tentative definition, so a kept global of a unit in the slice, of a
+`Good` type or with a volatile part (`VolFree.global_good`), and of a
+size (`Typed.checkAt`'s sizes of the definitions); the rewrites keep its
+type and the unit's composite table. -/
+theorem retainedOK_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower u.2) = .ok lcs) :
+    RetainedOK (srcAt .x86_64_linux units foreign) := by
+  have h0 : LowersAt true true (fun _ => []) (units.map (·.2)) lcs :=
     lowersFrom_of_mapM (fun _ => rfl) (by rw [mapM_map']; exact hl)
   intro u P hP g hg hc
   rw [srcAt_units, List.getElem?_map, List.getElem?_map] at hP
@@ -238,8 +240,20 @@ theorem retainedGood_srcAt {lcs : List Lc.Unit} (hl : units.mapM (fun u => lower
       · rw [e] at this; simp [GlobalVar.isCommonDef] at this
   have hgood := VolFree.global_good (VolFree.inSlice_of_lowers h0 hP₀) hg₀
     (by rw [isCommonDef_status hcd]; rfl)
+  have hP : (srcAt .x86_64_linux units foreign).units[u]? =
+      some (rewriteProg (overriddenAt units foreign) (rewriteProg (shadowedAt units) P₀)) := by
+    rw [srcAt_units, List.getElem?_map, List.getElem?_map, hP₀]; rfl
+  rw [CStep.comps_of_unit hP]
   simp only [Function.comp_apply, rewriteCommon_type, rewriteProg_composites]
-  exact hgood
+  refine ⟨hgood, fun _ => ?_⟩
+  -- The unit's definitions have sizes (`Typed.checkAt`), a common one among them.
+  have ht := (lowerAt_ok hU₀).2.1
+  unfold Frontend.Typed.checkAt at ht
+  simp only [Bool.and_eq_true, List.all_eq_true] at ht
+  have hsz := ht.1.1.2 g₀ (List.mem_filter.2 ⟨hg₀, by rw [isCommonDef_status hcd]; rfl⟩)
+  cases h : C.objSize Target.x86_64_linux P₀.composites g₀.type.ty with
+  | none => rw [h] at hsz; cases hsz
+  | some n => exact ⟨n, h⟩
 
 end SrcAt
 
@@ -255,7 +269,7 @@ theorem chain_form_at (h : CorrectStatement) :
       Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (Main.srcAt .x86_64_linux units foreign) E) (.wait [] m₀, []) := by
   intro units foreign lcs E m₀ hl hwf hm
   have := @h (Main.srcAt .x86_64_linux units foreign).units (profilesAt units foreign) (lowersAtSrc units foreign lcs)
-    E m₀ (lowersAt_srcAt hl) (retainedGood_srcAt hl).ok (typed_srcAt hl) hwf hm
+    E m₀ (lowersAt_srcAt hl) (retainedOK_srcAt hl) (typed_srcAt hl) hwf hm
   rwa [lts_rewriteCommons, lts_rewriteCommons] at this
 
 end VerifiedCC.Proof.Lower

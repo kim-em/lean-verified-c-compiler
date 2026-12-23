@@ -207,13 +207,14 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
   cases hc : Lower.constCommonCheck g with
   | error e => simp [hc, bind, Except.bind] at h
   | ok u =>
-  cases hv : (if C.hasVolatile g.type then none else some ()) with
-  | none => simp [hc, hv, Lower.liftOpt, bind, Except.bind] at h
+  cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
+  | none => rw [hc, hv] at h; simp [Lower.liftOpt, bind, Except.bind] at h
   | some _ =>
     cases hs : C.objSize T cs g.type.ty with
-    | none => simp [hc, hv, hs, Lower.liftOpt, bind, Except.bind] at h
+    | none => rw [hc, hv, hs] at h; simp [Lower.liftOpt, bind, Except.bind] at h
     | some n =>
-        simp only [hv, hs, hc, Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        rw [hc, hv, hs] at h
+        simp only [Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
         subst h
         cases hr : Rewritten names g
         · rw [rewriteCommon_of_not hr]
