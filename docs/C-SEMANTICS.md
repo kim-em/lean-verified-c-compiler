@@ -399,6 +399,32 @@ records the pick for `i`'s class: under its representative `Mem.ambRep i`,
 read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
 alike).
 
+A block or ambiguous pointer also carries the subobject part of its
+provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
+evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
+`C/PtrSub.lean` defines the functions that compute it at a root, a
+member selection, an array decay, a bit-field designator, a complex
+part, a pointer conversion and a typed reload (section 3). In this
+first part of slice S2a every block and ambiguous pointer the semantics
+makes has `PtrSub.whole`, on two conditions: no rule calls those
+functions, so no rule constructs a sub, and every pointer that enters
+from outside is whole, the environment's startup fragments (`EnvBytes`
+asks for `PtrSub.whole`, and `InitMem.fragsWhole` for every slot of a
+function's block and of an environment object past its end, which an
+`asm` contract sees through `Mem.envView`), an initialiser's relocations, `argv`, and a
+pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
+and normalisation keep it, or give `.whole`, as on an ambiguous
+pointer's lower block; a stored fragment carries it), and the
+fragment checks `Mem.wholePtr`, `Mem.WordReach` and `heldBytes` compare
+it as part of a pointer's structural equality, which with only whole
+subs is the comparison of locations they made before. So this part
+changes no program's semantics. The layout relations `Sub` and `Leaf`
+(`Layout.lean`) take a policy of flexible-like trailing arrays
+(`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
+`FlexPolicy.empty`, under which they have exactly the witnesses they
+had before (`Proof.CStep.sub_empty_iff`, `leaf_empty_iff`).
+
 Generalisations of the spike, each needed by C:
 
 * **Per-block alignment** (`Block.align`). The spike aligned every block
@@ -3050,6 +3076,78 @@ destination's padding through a character type is defined. Indeterminate member 
   side, scalar `float` and `double` arguments and results are SSE values
   (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
   (`noAbiTy`, `FltCallOut`).
+* <a id="c17-1360-1"></a>**The result slot (`BindRes`, Quake Q5 PR C1b,
+  Q1 (a)).** A call in to a definition whose result `retInMem` puts in
+  memory binds, before the parameters, one more automatic object of the
+  activation: the result slot, of 8 bytes, the type of a pointer to the
+  result type (`resSlotTy`), initialised with the address the call
+  passed first (`InArgs.mem`), as a parameter is with its argument
+  (`BindParams`). The body's exit frees it with the parameters
+  (`Step.callIn`, `.endBlock`). It is the source model's choice of
+  storage for the psABI's hidden pointer; the lowering of PR C1b-ii-b
+  will keep the pointer there. *An allowance of the model: to ordinary C
+  evaluation and to the projected boundary observations it adds or
+  removes no defined behaviour and changes no observable event, except
+  by running out of address space (restriction 1), as every automatic
+  object does.* The slot is no object of the source: no name binds it
+  (`Act.locals`), no declaration lists it, and no rule of C evaluation
+  reads it; the result's destination stays `Act.resDest`. It starts
+  private (`Owner.unit`, not exposed, not shared). Storing the address in
+  it exposes neither the slot nor the result object. The sharing closure
+  scans the bytes of shared blocks only, so the projections that the
+  environment's contracts are stated over do not show it: `SharedView`,
+  and the history `Mem.histView`, whose earlier return snapshots
+  `retMasks` restricts. A return snapshot (`SnapOK`) constrains only the
+  bytes of live shared objects, so it need not hold the slot's bytes.
+  Raw observers do see it:
+  - `envView`, the memory a trusted `asm` statement's precondition
+    (`AsmContract.pre`) gets, keeps private blocks and their bytes, so
+    such a precondition could depend on the slot (on `next`, say, and
+    take `Step.asmS0UB`); the slice admits no `asm` statement
+    (`slice.asm`);
+  - a raw-memory invariant (`CImplementsFrom`'s `Inv`) can tell the
+    slot's block record apart, even after it is freed.
+
+  What the slot changes is:
+  - the memory's `next` and `clock`;
+  - the lifetime history (a block born at entry and dead at the exit,
+    `Block.born`, `Block.died`);
+  - the placements, which must also fit the slot.
+
+  A call in whose slot cannot be placed is `Step.callInUB`, as for a
+  parameter: restriction 1 (a), an allocation with no placement
+  (`SemTestsRestriction1.table`; `SemTestsRetMem.slot_unplaced_ub`),
+  whatever the cause of the failure. That a memory with a consistent
+  placement before entry keeps one with the slot needs the recorded
+  comparisons not to constrain the fresh block (`alloc_consistent`). After a
+  successful entry, a later step that fails only because of the slot's
+  8 bytes takes whatever outcome its own rule gives to a placement that
+  the bytes of a parameter or a local make fail:
+  - the resource fallback of restriction 1 (b), for a reveal or an
+    exposure;
+  - `EnvBadOps.allocBad`, for a foreign allocation that needs the hole
+    the slot takes.
+
+  When the slot removes the last bounded consistent placement,
+  `Mem.Placement` ranges over all consistent placements, as for any
+  automatic object of that size. Then the placements that observations
+  range over can grow, so:
+  - a `Mem.Aligned` premise that held can fail (a checked conversion to
+    a more strictly aligned pointer type, C17 6.3.2.3p7, can take
+    `Step.exprUB` with no reveal; compare
+    `SemTestsPlacement.forced_aligned`);
+  - `KeepsBound` holds vacuously, so a foreign allocation it refused
+    before can succeed where `ValidAddr` holds.
+
+  PR C1b-ii-b will admit the supported memory-result structure
+  definitions (`retInMem` excludes unions, `not_retInMem_union`) only for
+  calls in from the environment. Until PR C2, the slice refuses the calls
+  with structure or union results in the units. The trusted rules for
+  internal calls and returns handle aggregate values without this
+  binding. PR C1b-ii-b will admit only `return x;` there, with `x` an
+  automatic, non-volatile object of the function of exactly the result
+  type, a parameter included. It will refuse a return of any other
+  expression, a completeness limit (issue #1359).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -13415,7 +13513,7 @@ are about the open semantics `openLTS` in an environment `E`.
   `CallAdmits` (over the arguments `InArgs` reads) (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
-  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  result slot, if any (`BindRes`), and then the parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
   `Step.callInUB` decode in: the operations' outcome, which is the
   memory before them when they change nothing and can differ from it,
   since the operations can change what binds (`p_admits_alloc`: before
@@ -17931,9 +18029,10 @@ refusal.
   annotations and the silent environment step, the callee address of
   `Event.callIn`, the environment's operations with a call pending
   (`Event.envStep`), the ABI-width events, the I/O operations, and the
-  operations of `exit` and `abort`. A callback whose parameters cannot
-  be placed (`Step.callInUB`) has the ordinary `callIn` event at the
-  target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
+  operations of `exit` and `abort`. A callback whose joint binding
+  (result slot, then parameters) fails (`Step.callInUB`) keeps its
+  source `callIn` event before `.wrong`; a related target transfer has
+  the ordinary `callIn` event. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
   they are the environment's listed operations, unconstrained there.
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
   environment's specification: the target does not produce it. The main

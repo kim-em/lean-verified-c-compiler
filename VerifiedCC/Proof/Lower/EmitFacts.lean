@@ -24,8 +24,8 @@ that type, extended by the trailing arguments' types for a variadic
 one; `CallGood`).
 
 `lowR_good` (expressions, by induction on `LowRAt X fl`) and
-`lowS_good` (statements, by induction on `LowSAt fl`) state it at the
-flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
+`lowS_good` (statements, by induction on `LowSAt fl`, of a function
+whose result is no structure or union) state it at the flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
 the shipped `lower` takes `fl = true`.
 
 Owner: lane T (totality).
@@ -907,10 +907,11 @@ theorem testS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P)
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
-/-- **The lowered code of a `Typed` statement** names only good symbols
-and makes only good calls, at either flag `fl`. -/
-theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) {fl : Bool} {X : SCtx} {st n st' n'}
-    (h : LowSAt fl X st n st' n') :
+/-- **The lowered code of a `Typed` statement** of a function whose
+result is no structure or union (`hRet`) names only good symbols and
+makes only good calls, at either flag `fl`. -/
+theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) (hRet : ∀ k, ret.ty ≠ .composite k)
+    {fl : Bool} {X : SCtx} {st n st' n'} (h : LowSAt fl X st n st' n') :
     X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
       st'.Every (IGood E.P S vo) (CGood E.P S) (RGood E.P S) := by
   apply LowSAt.rec
@@ -986,10 +987,13 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P = E.P) 
   case brk => intros; trivial
   case cont => intros; trivial
   case retSome =>
-    intro X e n code r n₁ hR hE _ ht hr
+    intro X e n code r n₁ hne hR hE _ ht hr
     subst hE
-    have := lowR_good hT hY hR (stmt_ret ht) hr
+    have := lowR_good hT hY hR (stmt_ret ht hne) hr
     exact ⟨CodeGood.seq this.1, this.2⟩
+  case retMem =>
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hty _ _ _ _ _ ht _
+    exact absurd hty (ret_notComp_of_typedAt ht hRet _)
   case retNone => intros; exact RGood.none
   case null => intros; trivial
   case switch =>
