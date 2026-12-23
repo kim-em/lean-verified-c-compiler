@@ -121,7 +121,7 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
   | envIdle => exact .envIdle
   | envStep h1 => exact .envStep h1
   | envBad h1 => exact .envBad h1
-  | opUB | vaArgPlacedUB | volUB | callUB | allocUB | dynAllocUB | allocaUB | branchUB | edgeUB | branchEdgeUB | retIndetUB
+  | opUB | volUB | callUB | allocUB | dynAllocUB | allocaUB | branchUB | edgeUB | branchEdgeUB | retIndetUB
   | retOutUB | retUB => exact absurd rfl hw
 
 /-- A run of `ltsWith R` that does not end at `.wrong` is a run of
