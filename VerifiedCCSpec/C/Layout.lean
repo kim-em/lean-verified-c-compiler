@@ -338,7 +338,108 @@ def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType 
 /-- The size of the object type `t` in the tables of `O`. -/
 def ObjType.size (O : ObjType) (t : CType) : Option Nat := typedSize O.target O.comps O.enums t
 
-/-- `Sub O n path o t q`: an object of type `O.type` and `n` bytes has,
+/-! ### Flexible-like trailing arrays
+
+Which trailing arrays of a root view are treated as flexible
+(docs/design/SUBOBJECT-PTR.md, section 3.8, *Trailing arrays and
+`Profile.flexArrays`*): `Sub` and `Leaf` take the set of such array
+paths as an explicit argument, so that `Sub.trailElem` gives the
+elements of one beyond its declared length up to its flexible endpoint
+(`flexEndAt`). The legacy queries pass `FlexPolicy.empty`, under which
+`Sub` and `Leaf` have exactly the witnesses they had before the
+argument was added. -/
+
+/-- A set of array paths of a root view to treat as flexible-like
+(SUBOBJECT-PTR section 3.8): `flex p` for an array at path `p`. -/
+structure FlexPolicy where
+  flex : List SubobjectStep → Bool
+
+/-- The empty policy: no array is flexible-like. Every legacy query
+passes it (SUBOBJECT-PTR section 3.8). -/
+def FlexPolicy.empty : FlexPolicy := ⟨fun _ => false⟩
+
+/-- A trailing array member of length `len` is flexible-like at the
+trailing-array level `lvl`, GCC's `-fstrict-flex-arrays` (SUBOBJECT-PTR
+section 3.8, ruling Q3): level 0 every one, level 1 those declared
+`[]`, `[0]` or `[1]`, level 2 `[]` or `[0]`, level 3 only `[]`. -/
+def flexLenAt (lvl : Fin 4) : ArrayLen → Bool
+  | .incomplete => true
+  | .fixed n => lvl.val = 0 || (lvl.val = 1 && n ≤ 1) || (lvl.val = 2 && n = 0)
+  | _ => lvl.val = 0
+
+/-- One step of a designation path in the tables of `O`, from a
+subobject at offset `o` of type `t` to the member or element the step
+names, with its offset and type; no bound on an element's index is
+checked here. A bit-field has no such step (it has no address, C17
+6.5.3.2p1, so no `Sub` path). -/
+def stepAt? (O : ObjType) : Nat × QualType → SubobjectStep → Option (Nat × QualType)
+  | (o, .mk (.composite c) _ _), .member c' i =>
+      if c = c' then
+        match memberOf O.comps c i with
+        | some mb => if mb.bitField = none then some (o + mb.offset, mb.type) else none
+        | none => none
+      else none
+  | (o, .mk (.array e _) _ _), .element i => (O.size e.ty).map fun sz => (o + i * sz, e)
+  | _, _ => none
+
+/-- The flexible endpoint of the array at path `p` of an object of type
+`O.type` and `n` bytes (SUBOBJECT-PTR sections 3 and 3.8, `Des.flexEnd`):
+the end of the innermost union on `p` that contains the array, clipped
+to `n`, and `n` when there is none. The endpoint is the model's choice
+(ruling R2.4, SUBOBJECT-PTR section 3.8); C17 6.7.2.1p18 specifies only
+an ISO flexible member's replacement array. -/
+def flexEndAt (O : ObjType) (n : Nat) (p : List SubobjectStep) : Nat :=
+  go (0, O.type) n p
+where
+  /-- Walk `p` from the subobject `st`, `e` the end found so far. -/
+  go (st : Nat × QualType) (e : Nat) : List SubobjectStep → Nat
+    | [] => e
+    | s :: rest =>
+      let e' := match st.2 with
+        | .mk (.composite c) _ _ =>
+            match O.comps[c]? with
+            | some d => if d.isUnion then min n (st.1 + d.size) else e
+            | none => e
+        | _ => e
+      match stepAt? O st s with
+      | some st' => go st' e' rest
+      | none => e
+
+/-- The policy of a root view of type `O.type` at the trailing-array
+level `lvl` (SUBOBJECT-PTR section 3.8): an array member is
+flexible-like when its length is (`flexLenAt`) and it is trailing: the
+last member of its structure, and every step of its path above it is to
+the last member of a structure or to a member of a union, with no
+`.element` step. -/
+def FlexPolicy.ofLevel (lvl : Fin 4) (O : ObjType) : FlexPolicy :=
+  ⟨fun p => go O.type p⟩
+where
+  /-- Whether the path `p` from a subobject of type `t` is trailing and
+  ends at a flexible-like array. -/
+  go (t : QualType) : List SubobjectStep → Bool
+    | [] => false
+    | [.member c i] =>
+        match t, O.comps[c]? with
+        | .mk (.composite c') _ _, some d =>
+            c' == c && !d.isUnion && i + 1 == d.members.size &&
+              match d.members[i]? with
+              | some mb => mb.bitField.isNone &&
+                  match mb.type with
+                  | .mk (.array _ len) _ _ => flexLenAt lvl len
+                  | _ => false
+              | none => false
+        | _, _ => false
+    | .member c i :: rest =>
+        match t, O.comps[c]? with
+        | .mk (.composite c') _ _, some d =>
+            c' == c && (d.isUnion || i + 1 == d.members.size) &&
+              match d.members[i]? with
+              | some mb => mb.bitField.isNone && go mb.type rest
+              | none => false
+        | _, _ => false
+    | .element _ :: _ => false
+
+/-- `Sub fx O n path o t q`: an object of type `O.type` and `n` bytes has,
 at the designation `path` (the frontend's members and indices, outermost
 first), a subobject of type `t` at offset `o`, whose qualifiers with
 those of every structure, union and array enclosing it are `q` (C17
@@ -359,27 +460,48 @@ structure larger than the object (with `struct { long n; char a[]; }` in
 9 bytes, `a[0]` is a stored, accessible element here; there it may only
 have its address formed), as GCC's layout of the member gives it. A
 structure with a flexible array member that is itself a member of a
-union (6.7.2.1p3 allows it) has no elements past its own size here (a
-model choice: docs/design/C17-PROFILE.md, section 4.3), so no union's
-representation leaf competes with them; those within its size are
-elements (6.7.2.1p18's replacement array fits there).
+union (6.7.2.1p3 allows it) has no `famElemIn` elements past its own
+size (a model choice: docs/design/C17-PROFILE.md, section 4.3); those
+within its size are elements (6.7.2.1p18's replacement array fits
+there), and a byte of one can also be in a union representation leaf
+(`Leaf.unionRepr`, of a shorter alternative). Under a policy that lists
+the member's path, `trailElem` gives it elements up to the union's end,
+extending that overlap past the structure's size. Choosing between the
+leaves by the access's designation is a later part (SUBOBJECT-PTR
+section 5.2).
 An atomic structure or union is a subobject whose members are not
-(6.5.2.3p5). -/
-inductive Sub (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType → Quals → Prop
-  | self : Sub O n [] 0 O.type O.type.quals
-  | member {p o c qc w q d i mb} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+(6.5.2.3p5). The policy `fx` lists the array paths treated as
+flexible-like (`Sub.trailElem`, docs/design/SUBOBJECT-PTR.md, section
+3.8); under `FlexPolicy.empty` there are no such paths. -/
+inductive Sub (fx : FlexPolicy) (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType → Quals → Prop
+  | self : Sub fx O n [] 0 O.type O.type.quals
+  | member {p o c qc w q d i mb} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.members[i]? = some mb → mb.bitField = none →
-      Sub O n (p ++ [.member c i]) (o + mb.offset) mb.type (mb.type.quals.union q)
-  | elem {p o e k qa w q i sz} : Sub O n p o (.mk (.array e (.fixed k)) qa w) q → i < k →
-      O.size e.ty = some sz → Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
-  | famElem {p o e qa w q i sz} : Sub O n p o (.mk (.array e .incomplete) qa w) q →
+      Sub fx O n (p ++ [.member c i]) (o + mb.offset) mb.type (mb.type.quals.union q)
+  /-- A declared element; of an array the policy lists, of positive
+  size, only one within its flexible endpoint, as `trailElem`. -/
+  | elem {p o e k qa w q i sz} : Sub fx O n p o (.mk (.array e (.fixed k)) qa w) q → i < k →
+      O.size e.ty = some sz → (fx.flex p = true → 0 < sz → o + (i + 1) * sz ≤ flexEndAt O n p) →
+      Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+  | famElem {p o e qa w q i sz} : Sub fx O n p o (.mk (.array e .incomplete) qa w) q →
       O.size e.ty = some sz → o + (i + 1) * sz ≤ n → p.length ≤ 1 →
-      Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+      Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
   | famElemIn {p o e qa w q i sz p' c j o' qc w' q' d} :
-      Sub O n p' o' (.mk (.composite c) qc w') q' → O.comps[c]? = some d → p = p' ++ [.member c j] →
-      Sub O n p o (.mk (.array e .incomplete) qa w) q →
+      Sub fx O n p' o' (.mk (.composite c) qc w') q' → O.comps[c]? = some d → p = p' ++ [.member c j] →
+      Sub fx O n p o (.mk (.array e .incomplete) qa w) q →
       O.size e.ty = some sz → o + (i + 1) * sz ≤ n → o + (i + 1) * sz ≤ o' + d.size →
-      Sub O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+      Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
+  /-- An element of a flexible-like array, one whose path the policy
+  lists, of positive size (it adds no element of size 0, which has no
+  count to fit), that fits below the array's flexible
+  endpoint (`flexEndAt`: the innermost enclosing union's end, or the
+  object's), past the declared length included, inheriting the array's
+  qualifiers like `famElem` (the model's endpoint: ruling R2.4 and
+  SUBOBJECT-PTR section 3.8, a reading of C17 6.7.2.1p18 for
+  flexible-like members). -/
+  | trailElem {p o e len qa w q i sz} : Sub fx O n p o (.mk (.array e len) qa w) q → fx.flex p = true →
+      O.size e.ty = some sz → 0 < sz → o + (i + 1) * sz ≤ flexEndAt O n p →
+      Sub fx O n (p ++ [.element i]) (o + i * sz) e (e.quals.union q)
 
 /-- The view a padding or representation leaf has: an `unsigned char`
 with the qualifiers `q` (C17 6.2.6.1p4: an object's bytes are its
@@ -404,7 +526,7 @@ def arrayQuals : QualType → Quals
   | .mk (.array e _) q _ => (arrayQuals e).union q
   | .mk _ q _ => q
 
-/-- `Leaf O n j k path o t q`: bit `k` of byte `j` of an object of type
+/-- `Leaf fx O n j k path o t q`: bit `k` of byte `j` of an object of type
 `O.type` and `n` bytes lies in its leaf at designation `path`, of type
 `t` at offset `o`, with the inherited qualifiers `q` (as `Sub`). A leaf
 is:
@@ -433,42 +555,44 @@ undefined by 6.7.2.1p8, has bytes with none), and so does every bit of
 each whole element of a flexible array member past them; the bytes of a
 block past those (a partial trailing element) have none, but for the
 reserved byte of a type of no bytes (`Leaf.tail`), and the attributes do
-not hold there (`HasLeaf`). -/
-inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → Nat → QualType → Quals → Prop
-  | scalar {p o t q s j k} : Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
-      O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → Leaf O n j k p o t q
-  | bitField {p o c qc w q d i mb bf j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+not hold there (`HasLeaf`). The policy `fx` is `Sub`'s: under one that
+lists a trailing array, its `Sub.trailElem` elements past the type's
+size (the declared length included) have leaves too. -/
+inductive Leaf (fx : FlexPolicy) (O : ObjType) (n : Nat) : Nat → Nat → List SubobjectStep → Nat → QualType → Quals → Prop
+  | scalar {p o t q s j k} : Sub fx O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
+      O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → Leaf fx O n j k p o t q
+  | bitField {p o c qc w q d i mb bf j k} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.members[i]? = some mb → mb.bitField = some bf → k < 8 → o ≤ j → memberHasBit O mb (j - o) k →
-      Leaf O n j k (p ++ [.member c i]) (o + bf.unitOffset) mb.type (mb.type.quals.union q)
-  | pad {p o c qc w q d j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+      Leaf fx O n j k (p ++ [.member c i]) (o + bf.unitOffset) mb.type (mb.type.quals.union q)
+  | pad {p o c qc w q d j k} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.isUnion = false → o ≤ j → j < o + d.size → k < 8 → (∀ mb ∈ d.members, ¬ memberHasBit O mb (j - o) k) →
-      Leaf O n j k p o (reprTy q) q
-  | unionRepr {p o c qc w q d mb j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+      Leaf fx O n j k p o (reprTy q) q
+  | unionRepr {p o c qc w q d mb j k} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.isUnion = true → o ≤ j → j < o + d.size → k < 8 → mb ∈ d.members → (mb.name.isSome ∨ mb.bitField = none) →
       ¬ memberHasBit O mb (j - o) k →
-      Leaf O n j k p o (reprTy q) q
+      Leaf fx O n j k p o (reprTy q) q
   | tail {j k} : O.size O.type.ty = some 0 → j < n → k < 8 →
-      Leaf O n j k [] 0 (reprTy { const := (arrayQuals O.type).const }) { const := (arrayQuals O.type).const }
+      Leaf fx O n j k [] 0 (reprTy { const := (arrayQuals O.type).const }) { const := (arrayQuals O.type).const }
 
 /-- Bit `k` of byte `j` has a leaf. -/
-def HasLeaf (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf O n j k p o t q
+def HasLeaf (fx : FlexPolicy) (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf fx O n j k p o t q
 
 /-- Bit `k` of byte `j` is `const`: it has a leaf, and every leaf holding
 it is `const` (in a union, a byte of a `const` member is also a byte of
 its other members, so it is `const` only if they all are). A bit with no
 leaf (a type with no layout) is not. -/
-def ConstAt (O : ObjType) (n j k : Nat) : Prop :=
-  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.const = true
+def ConstAt (fx : FlexPolicy) (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf fx O n j k ∧ ∀ p o t q, Leaf fx O n j k p o t q → q.const = true
 
 /-- Bit `k` of byte `j` is volatile: it has a leaf, and every leaf
 holding it is volatile-qualified. -/
-def VolatileAt (O : ObjType) (n j k : Nat) : Prop :=
-  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.volatile = true
+def VolatileAt (fx : FlexPolicy) (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf fx O n j k ∧ ∀ p o t q, Leaf fx O n j k p o t q → q.volatile = true
 
 /-- Byte `j` lies in an atomic object: it has a leaf, and every leaf
 holding any of its bits is of an atomic type. -/
-def AtomicAt (O : ObjType) (n j : Nat) : Prop :=
-  (∃ k, HasLeaf O n j k) ∧ ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
+def AtomicAt (fx : FlexPolicy) (O : ObjType) (n j : Nat) : Prop :=
+  (∃ k, HasLeaf fx O n j k) ∧ ∀ k p o t q, Leaf fx O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
 
 /-- Member `l` of `d` is a bit-field of nonzero width. -/
 def NzBitField (d : Composite) (l : Nat) : Prop :=
@@ -480,7 +604,7 @@ def bitFieldHasBit (mb : Member) (j k : Nat) : Prop :=
   ∃ bf, mb.bitField = some bf ∧ bf.unitOffset * 8 + bf.bitPos ≤ j * 8 + k ∧
     j * 8 + k < bf.unitOffset * 8 + bf.bitPos + bf.width
 
-/-- `MemLoc O n path j k`: bit `k` of byte `j` of an object of type
+/-- `MemLoc fx O n path j k`: bit `k` of byte `j` of an object of type
 `O.type` and `n` bytes lies in the memory location (C17 3.14) designated
 by `path`: a scalar subobject (an atomic object as a whole, aggregates
 included, a model choice: 6.5.2.3p5 makes its members inaccessible),
@@ -492,16 +616,16 @@ nonzero-width bit-field member on its own. Two union bit-fields over the
 same bits are two locations; how accesses to overlapping alternatives
 conflict (5.1.2.4p4) is the concurrency milestone's (#149). Used by no
 rule of the sequential semantics. -/
-inductive MemLoc (O : ObjType) (n : Nat) : List SubobjectStep → Nat → Nat → Prop
-  | scalar {p o t q s j k} : Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
-      O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → MemLoc O n p j k
-  | bfRun {p o c qc w q d i i' l mb j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+inductive MemLoc (fx : FlexPolicy) (O : ObjType) (n : Nat) : List SubobjectStep → Nat → Nat → Prop
+  | scalar {p o t q s j k} : Sub fx O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
+      O.size t.ty = some s → o ≤ j → j < o + s → k < 8 → MemLoc fx O n p j k
+  | bfRun {p o c qc w q d i i' l mb j k} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.isUnion = false → i ≤ l → l ≤ i' → (∀ l', i ≤ l' → l' ≤ i' → NzBitField d l') →
       (i = 0 ∨ ¬ NzBitField d (i - 1)) → ¬ NzBitField d (i' + 1) →
       d.members[l]? = some mb → k < 8 → o ≤ j → bitFieldHasBit mb (j - o) k →
-      MemLoc O n (p ++ [.member c i]) j k
-  | unionBf {p o c qc w q d i mb j k} : Sub O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
+      MemLoc fx O n (p ++ [.member c i]) j k
+  | unionBf {p o c qc w q d i mb j k} : Sub fx O n p o (.mk (.composite c) qc w) q → O.comps[c]? = some d →
       d.isUnion = true → NzBitField d i → d.members[i]? = some mb → k < 8 → o ≤ j →
-      bitFieldHasBit mb (j - o) k → MemLoc O n (p ++ [.member c i]) j k
+      bitFieldHasBit mb (j - o) k → MemLoc fx O n (p ++ [.member c i]) j k
 
 end VerifiedCC.C

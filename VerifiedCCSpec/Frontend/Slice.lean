@@ -6373,13 +6373,20 @@ def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
 
 mutual
 /-- The hits of the full expressions of a statement, as `d72Stmt`
-visits them. -/
+visits them: a GNU statement expression at statement position that
+`Stmt.voidStmtExpr?` recognizes (of type `void`, with no objects and no
+result expression; `checkStmt` checks its body apart, `seStmtsOk`),
+through its body's statements (#1383); a VLA declarator's bound and
+allocation size, and the jump a `vlaExit` wraps. -/
 def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
-  | .expr e => twinFull bad e
+  | .expr e =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => twinStmts bad body
+    | none => twinFull bad e
   | .init _ steps => steps.foldl (fun acc st => match st with
       | .store _ v => acc ++ twinFull bad v
       | _ => acc) #[]
-  | .block _ body => twinStmtList bad body.toList
+  | .block _ body => twinStmts bad body
   | .ite c t e => twinFull bad c ++ twinStmt bad t ++ twinStmt bad e
   | .while c b | .switch c b => twinFull bad c ++ twinStmt bad b
   | .doWhile b c => twinStmt bad b ++ twinFull bad c
@@ -6392,13 +6399,20 @@ def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
       | none => #[]) ++ twinStmt bad b
   | .case _ _ b | .default b | .label _ b => twinStmt bad b
   | .ret (some e) => twinFull bad e
+  | .vlaBound _ e | .vlaAlloc _ e _ => twinFull bad e
+  | .vlaExit _ j => twinStmt bad j
   | _ => #[]
-  termination_by structural x => x
+  termination_by x => sizeOf x
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
+
+def twinStmts (bad : Nat → Bool) : Array Stmt → Array TwinHit
+  | ⟨ss⟩ => twinStmtList bad ss
+  termination_by x => sizeOf x
 
 def twinStmtList (bad : Nat → Bool) : List Stmt → Array TwinHit
   | [] => #[]
   | st :: ss => twinStmt bad st ++ twinStmtList bad ss
-  termination_by structural x => x
+  termination_by x => sizeOf x
 end
 
 /-- **The sites of the twin refusal** of a unit, with the entries `bad`

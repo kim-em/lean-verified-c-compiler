@@ -362,7 +362,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
   have harea : (envW units os syms A).area [] = A :=
     funext fun _ => propext ⟨fun h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls] at hc, .inl⟩
   cases hs with
-  | callIn hok ht _ hops hof _ hbind =>
+  | callIn hok ht _ hops hof hres _ hbind =>
     simp only [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
       Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨⟨rfl, hl, rfl, hnr⟩, hna⟩ := hok
@@ -371,10 +371,11 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨rfl, rfl, rfl⟩ := htg _ _ _ _ _ rfl hops hnr ht
     obtain ⟨hof', rfl⟩ := hof.nil
     obtain ⟨-, rfl, rfl⟩ := ofAbiList_nil hof'
+    obtain ⟨rfl, rfl⟩ := hres.of_none
     rw [params F ho] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
     exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hna, hops, rfl⟩)
-  | callInVol hok ht _ hops hof hvol =>
+  | callInVol hok ht _ hops hof _ hvol =>
     simp only [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
       Event.eraseLog, List.map_eq_nil_iff] at hok
     obtain ⟨⟨rfl, hl, rfl, hnr⟩, hna⟩ := hok
@@ -392,7 +393,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨hof', rfl⟩ := hof.nil
     obtain ⟨-, rfl, rfl⟩ := ofAbiList_nil hof'
     rw [params F ho] at hno
-    exact absurd ⟨_, _, _, .nil⟩ hno
+    exact absurd ⟨_, _, _, _, _, .none, .nil⟩ hno
   | exit hok =>
     simp only [ContractOK, envW_topLevel, hostedW_exit, Libc.hostedTopAt, Libc.hostedTop, Event.erase,
       Event.eraseLog] at hok

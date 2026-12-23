@@ -8132,6 +8132,9 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-twin-union` | Frontend/Slice | compTwin: two complete untagged unions are twins only with their members in one order | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
 | `fnptr-twin-callee` | Frontend/Slice | ExprNode.twin?: an indirect call's callee is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
 | `fnptr-twin-stmt` | Frontend/Slice | twinStmt: an expression statement is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-twin-stmt-expr` | Frontend/Slice | twinStmt: a GNU statement expression at statement position is not walked (#1383; killed once on the PR, `-j 4`, without the artifact cache) | tests/lean/DriverTests `link_twins` | not measured |
+| `fnptr-twin-vla-size` | Frontend/Slice | twinStmt: a VLA bound's and allocation's size are not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
+| `fnptr-twin-vla-exit` | Frontend/Slice | twinStmt: the jump a `vlaExit` wraps is not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
@@ -8322,6 +8325,8 @@ weekly on the hosted runner, never on the merge path).
 | `unproto-decl-shape-va` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have an ellipsis | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
 | `typed1-decl-unproto-va` | Frontend/Typed | check: a used declaration without a prototype may have an ellipsis | IR/Lc/LowerTests `typed_decl_unproto_va` | not measured |
 | `img-protos-unproto` | Target/ImageCheck | protosOf: a used foreign declaration without a prototype gives no contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-argcall` | Target/ImageCheck | protosOf: `T f();` gives arity zero though a unit calls through a pointer with arguments (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
+| `img-unproto-need` | Target/ImageCheck | unprotoNeed: no withheld `T f();` needs a contract (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
 | `img-protos-unproto-params` | Target/ImageCheck | protosOf: a foreign type without a prototype that lists parameters gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `img-protos-unproto-va` | Target/ImageCheck | protosOf: a foreign type without a prototype with an ellipsis gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
@@ -8756,6 +8761,26 @@ PR 2) have no registered mutation yet.
 | `drv-fnaddr-link-defined` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a function another unit of the link defines is still refused | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-inline-only` | Driver/FnAddr | FnAddr.definedFns: an inline definition alone, which emits no symbol, counts as a definition | tests/lean/DriverTests `fn_addr_scans` | not measured |
 | `drv-fnaddr-unbound` | Driver/FnAddr | FnAddr.linkNoPieRefusal: a definition the image does not bind in the executable (bound) still counts | tests/lean/DriverTests `fn_addr_scans` | not measured |
+
+## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
+
+The routes covered: the unit record and the AST record carry the level,
+their copies must agree (`--check-ast-record`), a replayed unit is
+compiled at its unit record's level, and a checked link or image refuses
+kept C units at different levels; the explicit-source image check
+(`--c-unit=`) compiles every source at its own command line's one level,
+and the assembly-only `--emit-c-unit` compiles at level 0, its assembly
+carrying no unit note
+(docs/design/SUBOBJECT-PTR.md, section 3.8). The
+link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
+`wfCore_sound`, so a mutation dropping it is rejected by that proof
+first; these mutate the record routes. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

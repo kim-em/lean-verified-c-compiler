@@ -2331,7 +2331,7 @@ def missingE : Ast.Expr :=
 /-- In `SemTestsVarargs.LV`, block 0 of `mF` is the variadic definition
 `int f(int n, ...)` and nothing else. -/
 theorem lv_callee {b : BlockId} {blk : Block} {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hn : SemTestsVarargs.mF.norm (.blk 0 0 .whole) = .blk b 0 .whole) (hb : SemTestsVarargs.mF.blocks b = some blk)
+    {s : PtrSub} (hn : SemTestsVarargs.mF.norm (.blk 0 0 .whole) = .blk b 0 s) (hb : SemTestsVarargs.mF.blocks b = some blk)
     (hk : blk.kind = .function (some u) sym) (hd : SemTestsVarargs.LV.funDefIn u sym = some (d, body)) :
     d = SemTestsVarargs.fdV ∧ body = SemTestsVarargs.bodyV := by
   simp only [Mem.norm, C.Ptr.blk.injEq] at hn

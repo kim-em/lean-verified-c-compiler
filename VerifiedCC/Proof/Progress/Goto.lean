@@ -110,11 +110,13 @@ theorem body_good (hU : UnitsAt fl vo L) {m : Mem} (hact : ActOK L a m) (hP : L.
 /-! ### The outermost frame -/
 
 /-- The outermost frame of a `GoodK` continuation is the end of the
-function body, its blocks those of the parameters or the variadic
-areas (`vaBlocks`). -/
+function body: each of its blocks is a parameter's, a variadic area
+(`vaBlocks`), or a `SlotBlock` (a block bound by no name in an
+activation with a result object; the slot `BindRes` allocates is one,
+`enter_funMem`). -/
 theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k →
     ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl vo P a (pnames a.body) (.endBlock bs .stop) ∧
-      ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a
+      ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodKAt.base (k := k) h.2
   | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodKAt.base (k := k) h.2
@@ -202,7 +204,7 @@ the path is good for its names. -/
 theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
     ∀ {B : List String} {fs : List PathFrame} {k : Cont} {t : Stmt},
       PathGoodAt fl vo P a B fs t → GoodKAt fl vo P a B k → k.scopes.Nodup →
-        (∀ b ∈ k.scopes, (∃ x ∈ B, a.locals x = some b) ∨ b ∈ vaBlocks a) →
+        (∀ b ∈ k.scopes, (∃ x ∈ B, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b) →
       ∃ B', GoodKAt fl vo P a B' (keptPart a keep fs k).1 ∧ PathGoodAt fl vo P a B' (keptPart a keep fs k).2 t ∧
         (keptPart a keep fs k).1.scopes.Nodup ∧
         ∀ b ∈ (keptPart a keep fs k).1.scopes, b ∈ keep ∨ b ∈ k.scopes
@@ -235,10 +237,12 @@ theorem keptPart_good {m : Mem} (hact : ActOK L a m) {keep : List BlockId} :
         refine List.nodup_append.2 ⟨hb3 hxnd, hnd, fun b hb b' hb' => ?_⟩
         rintro rfl
         obtain ⟨-, x, hx, he⟩ := hb2 b hb
-        rcases hon b hb' with ⟨y, hy, he'⟩ | hva
+        rcases hon b hb' with ⟨y, hy, he'⟩ | hva | hsl
         · exact hfr x hx (hact.inj x y b he he' ▸ hy)
         · exact hact.vaLocal x b he hva
-      have hon' : ∀ b ∈ (Cont.endBlock bs k).scopes, (∃ x ∈ xs ++ B, a.locals x = some b) ∨ b ∈ vaBlocks a := by
+        · exact hsl.2 x he
+      have hon' : ∀ b ∈ (Cont.endBlock bs k).scopes,
+          (∃ x ∈ xs ++ B, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
         intro b hb
         simp only [Cont.scopes] at hb
         rcases List.mem_append.1 hb with hb | hb
@@ -304,7 +308,8 @@ theorem goto_kept (hU : UnitsAt fl vo L) {m : Mem} {k : Cont} {stk : List Frame}
   have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1
   have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
   rw [hbase] at hndb
-  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a := by
+  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes,
+      (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
   obtain ⟨B₁, h1, h2, h3, h4⟩ := keptPart_good hact (keep := k.scopes) hpg hgb hndb honb
   rw [← hbase, hkp] at h1 h2 h3 h4
@@ -338,7 +343,8 @@ theorem goto_sized {vo' : Bool} (hU : UnitsAt fl vo' L) {m : Mem} {k : Cont} {st
   have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1
   have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
   rw [hbase] at hndb
-  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a := by
+  have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes,
+      (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
   obtain ⟨B₁, -, h2, -, -⟩ := keptPart_good hact (keep := k.scopes) hpg (GoodKAt.endStop_vo (vo' := vo') hgb) hndb honb
   rw [← hbase, hkp] at h2

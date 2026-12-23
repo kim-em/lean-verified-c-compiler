@@ -186,6 +186,25 @@ noncomputable def blockFor (S : Linked) (FL : Bridge.FlatLayout) (f₀ : Nat →
         kind := .object ((S.objDecls s).any fun d => !constObj d.2.type),
         owner := .env, ty := envTy S s }
 
+/-- A function's startup block holds `.undef`, an object of the
+environment integers: no fragment of a pointer with a sub. -/
+theorem blockFor_fragsWhole {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Option (BitVec 8)} {sh : Bool}
+    {s : Sym} (h : (blockFor S FL f₀ sh s).owner = .env ∨ (blockFor S FL f₀ sh s).isObject = false) :
+    ∀ i, ((blockFor S FL f₀ sh s).contents i).Whole := by
+  revert h
+  unfold blockFor
+  split
+  · intro _ _; exact trivial
+  · split
+    · intro _ _; exact trivial
+    · split
+      · intro h; simp [Block.isObject] at h
+      · intro _ i
+        simp only
+        split
+        · split <;> exact trivial
+        · exact trivial
+
 /-- The facts of the program the startup blocks need: linking's checks,
 power-of-two alignments (`Bounds.alignPow2`), and a declaration of
 complete, positive size of every object symbol (the lowering's). -/
@@ -565,7 +584,11 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
       rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
       · exact blockFor_loaderData
       · rfl,
-    rfl, by rw [hB.noLoader]; rfl⟩, ⟨rfl, ?_, ?_⟩⟩
+    rfl, by rw [hB.noLoader]; rfl,
+    fun _ _ hb ho => by
+      rcases blockAt_cases (startMem_blocks hb) with ⟨_, -, -, rfl⟩ | ⟨_, -, -, -, rfl⟩
+      · exact blockFor_fragsWhole ho
+      · simp [litBlock, Block.isObject] at ho⟩, ⟨rfl, ?_, ?_⟩⟩
   · intro b s hs
     refine ⟨_, by simp only [startMem, startMem₀, blockAt, hs]; rfl, initBlock_blockFor hB (List.mem_of_getElem? hs) FL f₀ _, blockFor_alive,
       blockFor_born, blockFor_died⟩

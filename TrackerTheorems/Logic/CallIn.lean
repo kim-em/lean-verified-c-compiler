@@ -422,6 +422,7 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     have hops := ‹Mem.EnvOps (E.area log) m ops _›
     obtain ⟨rfl, rfl, rfl⟩ := (htgt _ (narrow hops)).2 _ _ _ ht
     obtain ⟨hd, rfl⟩ := (‹InArgs _ _ _ _ _ _ _ _ _›).scalar_of_retInMem hr
+    obtain ⟨rfl, rfl⟩ := (‹BindRes _ _ _ _ _ _›).of_none
     exact .inr (.inr ⟨_, _, _, _, _, _, hops, ‹ContractOK _ _ _ _ _ _›, ht, hd,
       ‹BindParams _ _ _ _ _ _ _ _›, rfl⟩)
   case callInVol =>

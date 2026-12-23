@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.Frontend.Typed
 
 /-!
 # Results returned in memory, excluded for the units
@@ -24,6 +25,14 @@ theorem retInMem_of_notComp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo}
     retInMem T cs es t = false := by
   cases t <;> simp only [retInMem]
   exact absurd rfl (h _)
+
+/-- A type returned in memory is a `.composite` type. `retInMem`
+refuses unions, so in the current memory-result case it is a structure.
+-/
+theorem comp_of_retInMem {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} (h : retInMem T cs es t = true) :
+    ∃ c, t = .composite c := by
+  cases t <;> simp [retInMem] at h
+  exact ⟨_, rfl⟩
 
 /-- The start of a call in without a result object is `Act.start`. -/
 @[simp] theorem Act.startIn_none {u : Nat} {d : FunctionDecl} {body : FunctionBody} :
@@ -52,6 +61,28 @@ theorem InArgs.scalar_of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionD
     OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧
       dest = none :=
   h.scalar_of_retInMem (retInMem_of_notComp hc)
+
+/-- **Without a result object the result slot binds nothing**
+(`BindRes.none`). -/
+theorem BindRes.of_none {L : Linked} {a : Act} {m m' : Mem} {rs : List BlockId}
+    (h : BindRes L a m Option.none m' rs) : m' = m ∧ rs = [] := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- **Without a result object, the entry binding is the parameters'**:
+a binding of the result slot and the parameters, with no result object,
+is one of the parameters alone. -/
+theorem BindRes.bind_of_none {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val}
+    (h : ∃ m₂' rs a' m₃ bs, BindRes L a m Option.none m₂' rs ∧ BindParams L a m₂' ps vs a' m₃ bs) :
+    ∃ a' m₃ bs, BindParams L a m ps vs a' m₃ bs := by
+  obtain ⟨_, _, a', m₃, bs, hr, hb⟩ := h
+  obtain ⟨rfl, rfl⟩ := hr.of_none
+  exact ⟨a', m₃, bs, hb⟩
+
+/-- The negation's form of `BindRes.bind_of_none`, for `Step.callInUB`. -/
+theorem BindRes.noBind_none {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val}
+    (h : ¬ ∃ a' m₃ bs, BindParams L a m ps vs a' m₃ bs) :
+    ¬ ∃ m₂' rs a' m₃ bs, BindRes L a m Option.none m₂' rs ∧ BindParams L a m₂' ps vs a' m₃ bs :=
+  fun h' => h (BindRes.bind_of_none h')
 
 /-- Whether or not the result is returned in memory, the parameters'
 types have an `OfAbiList` derivation ending in `m₂` and `vs`, from some
@@ -126,5 +157,35 @@ temporary (`CallStep.externalMem` needs `retInMem`). -/
 theorem retInMem_call_false {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {fty : FunType}
     (h : ∀ c, fty.ret.ty ≠ .composite c) : retInMem T cs es fty.ret.ty = false :=
   retInMem_of_notComp h
+
+/-- `Typed.retMem`, the typing of `return x;` for a result returned in
+memory, holds for no function whose result is no structure or union. -/
+theorem typed_retMem_of_notComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, ret.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · simp [retInMem_of_notComp h]
+  · rfl
+
+/-- `Typed.retMem` holds of no operand that is no structure or union. -/
+theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : Expr}
+    (h : ∀ c, e.ty.ty ≠ .composite c) : Frontend.Typed.retMem X ret e = false := by
+  unfold Frontend.Typed.retMem
+  split
+  · rename_i t _ _
+    simp only [Expr.ty] at h
+    cases hb : (t.ty == ret.ty)
+    · simp
+    · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
+  · rfl
+
+/-- **No definition of the unit returns its result in memory**
+(`retInMem`): a standing hypothesis of the proofs until the intake admits
+such definitions (Quake Q5 PR C1b-ii-b's fourth PR), proved from the
+intake (`SliceCheck.noSret_of_check`: it refuses a structure result). The
+typing admits them (`Typed.defRetMemOk`); the proofs that cover them do
+not use it. -/
+def NoSret (P : Program) : Prop :=
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false
 
 end VerifiedCC.C

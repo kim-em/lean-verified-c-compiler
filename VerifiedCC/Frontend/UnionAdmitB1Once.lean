@@ -246,7 +246,7 @@ theorem new_entry {ret : Bool} {r x y r' : C.RExpr} {m m' : C.Mem} {k' : Expr} (
     (hvt : VT (X.L.comps X.act.unit) B addr (Expr.writtenLocals e) k' x)
     {q : List Nat} {t : C.Touch} {d : Desig} (hpa : PlugAt ret e r q x y r') (hm : Made x y t)
     (hpos : 0 < t.size) (hd : occDesig size addr e q = some d) :
-    (∃ n ty f ks, x = .op n ty (.loc (.blk t.blk t.off .whole) f :: ks)) ∧ Passed y [] ∧
+    (∃ n ty s f ks, x = .op n ty (.loc (.blk t.blk t.off s) f :: ks)) ∧ Passed y [] ∧
       ∃ σ, Fixes B σ ∧ Desig.At (X.L.comps X.act.unit) σ d t := by
   obtain ⟨k, hk, hck, hnk⟩ := plugAt_node hpa hc
   rcases k with ⟨n, ty', cat, loc⟩
@@ -259,13 +259,13 @@ theorem new_entry {ret : Bool} {r x y r' : C.RExpr} {m m' : C.Mem} {k' : Expr} (
     obtain ⟨-, hks⟩ := vt_op.mp hvt
     simp only [NodeOf, Expr.mk.injEq] at hnk; obtain ⟨_, _, _, rfl, -⟩ := hnk
     have := hks 0 k₀ rfl; unfold KidVT at this; rw [kids_access0 hl] at this; exact this.nodeOf
-  obtain ⟨⟨n', ty₀, f, ks, rfl⟩, hy, hsize, hrepr⟩ :=
+  obtain ⟨⟨n', ty₀, s, f, ks, rfl⟩, hy, hsize, hrepr⟩ :=
     access_made hred n ty' cat loc l hck hnk hl hamb hk0 t hm hpos ⟨c, al, hacc⟩
-  refine ⟨⟨_, _, _, _, rfl⟩, hy, ?_⟩
+  refine ⟨⟨_, _, _, _, _, rfl⟩, hy, ?_⟩
   simp only [NodeOf, Expr.mk.injEq] at hnk; obtain ⟨_, _, _, rfl, -⟩ := hnk
   obtain ⟨-, hks⟩ := vt_op.mp hvt
   have hv := hks 0 _ rfl; unfold KidVT at hv; rw [kids_access0 hl] at hv; simp only [VT] at hv
-  obtain ⟨σ, hf, b, off, o, kk, hp, hb, hpo, ho⟩ := hv q _ hdp t.blk t.off rfl
+  obtain ⟨σ, hf, b, off, s', o, kk, hp, hb, hpo, ho⟩ := hv q _ hdp t.blk t.off _ rfl
   cases hp
   obtain ⟨hsz', hkind⟩ := hsize c al hacc
   refine ⟨σ, hf, o, kk, hb, hpo, ho, by rw [hsz', hdc], fun hr => ?_, by rw [hkind, desig?_kind hdl hacc]⟩
@@ -300,17 +300,17 @@ theorem Inv.run {pb : String → Option (C.BlockId × Nat)} (hc : Expr.covered e
       refine ⟨hpres q hpass, hσ, fun t' hH' hpos' => ?_⟩
       rcases hH' with hold' | ⟨hpa', hm'⟩
       · exact hsame t' hold' hpos'
-      · obtain ⟨⟨_, _, _, _, rfl⟩, -, -⟩ := hne hpa' hm' hpos' hd
+      · obtain ⟨⟨_, _, _, _, _, rfl⟩, -, -⟩ := hne hpa' hm' hpos' hd
         exact absurd (plugAt_passed hpa' hpass) passed_op
-    · obtain ⟨⟨_, _, _, _, hx⟩, hy, hσ⟩ := hne hpa hm hpos hd
+    · obtain ⟨⟨_, _, _, _, _, hx⟩, hy, hσ⟩ := hne hpa hm hpos hd
       refine ⟨plugAt_passed_new hpa hy, hσ, fun t' hH' hpos' => ?_⟩
       rcases hH' with hold' | ⟨hpa', hm'⟩
       · obtain ⟨hpass', -, -⟩ := ih q t' d hold' hpos' hd
         have := plugAt_passed hpa hpass'; rw [hx] at this; exact absurd this passed_op
-      · obtain ⟨⟨_, _, _, _, hx'⟩, -, -⟩ := hne hpa' hm' hpos' hd
+      · obtain ⟨⟨_, _, _, _, _, hx'⟩, -, -⟩ := hne hpa' hm' hpos' hd
         rw [hx] at hx'
         simp only [C.RExpr.op.injEq, List.cons.injEq, C.RExpr.loc.injEq, C.Ptr.blk.injEq, and_true, true_and] at hx'
-        exact ⟨hx'.2.2.1.1.1.symm, hx'.2.2.1.1.2.symm⟩
+        exact ⟨hx'.2.2.1.1.1.symm, hx'.2.2.1.1.2.1.symm⟩
   | call _ hp _ ih =>
     intro q t d hH hpos hd
     obtain ⟨hpass, hσ, hsame⟩ := ih q t d hH hpos hd

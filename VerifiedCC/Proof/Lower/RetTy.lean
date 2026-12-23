@@ -18,7 +18,10 @@ lowered `e` and the lowered function's result type, by the result type
 of a lowered expression (`lowR_valOkAt`, `LowRTy.lean`) and of a lowered
 function type (`sigOf?_retAt`). With the floats slice, `Typed` asks `e`
 for the function's slice or floating type (`sameVal`), and the result
-type is that of `lowR_valOkTAt` and `sigOf?_ret_of`.
+type is that of `lowR_valOkTAt` and `sigOf?_ret_of`. The signature of the
+definition's source type (`sigOf?` of `Slice.defType`, from `func_inv`;
+`sigOf?_notComp`) first rules out a structure result,
+so the other disjunct of `Typed`'s check, `Typed.retMem`, is not met.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -48,13 +51,15 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
   obtain ⟨P₀, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
+  have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
+    have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.
     have h' : Typed.expr (actY P₀ a) e false false vo = true ∧
         (Slice.QualType.sliceAt? vo a.fn.type.ret).isSome = true ∧
         Typed.tyOf e vo = Slice.QualType.sliceAt? vo a.fn.type.ret := by
-      cases vo <;> (simp only [Typed.stmt, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
+      cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
     obtain ⟨he, hs, hty⟩ := h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
@@ -66,7 +71,8 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
         ((Slice.QualType.sliceAt? vo a.fn.type.ret).isSome = true ∨ (Slice.QualType.flt? a.fn.type.ret).isSome = true) ∧
         Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo a.fn.type.ret ∧
         Slice.QualType.flt? e.ty = Slice.QualType.flt? a.fn.type.ret := by
-      cases vo <;> (simp only [Typed.stmt, Bool.and_eq_true, Bool.or_eq_true, Typed.sameVal, beq_iff_eq,
+      cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, Bool.or_eq_true,
+        Typed.sameVal, beq_iff_eq,
         fltKind_beq] at h; exact ⟨h.1.1, h.1.2, h.2.1, h.2.2⟩)
     obtain ⟨he, hs, hsl, hfl⟩ := h'
     have hsl' : Slice.QualType.sliceAt? vo a.fn.type.ret = Slice.QualType.sliceAt? vo e.ty := hsl.symm

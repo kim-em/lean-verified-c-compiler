@@ -42,11 +42,11 @@ theorem pair_scalars : ScalarMembers pairComp := by
 
 theorem pair_size : OPair.size aIntTy.ty = some 4 := by decide +kernel
 
-theorem pair_w_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt OPair n j k :=
+theorem pair_w_not_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : ¬ C.ConstAt .empty OPair n j k :=
   not_constAt_member (d := pairComp) (i := 0) (mb := pW) rfl rfl pair_scalars rfl
     ⟨4, pair_size, Nat.zero_le _, by simpa [pW] using hj⟩ hk rfl
 
-theorem pair_c_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt OPair n j k := by
+theorem pair_c_const {n j k : Nat} (hj1 : 4 ≤ j) (hj2 : j < 8) (hk : k < 8) : C.ConstAt .empty OPair n j k := by
   refine constAt_members (d := pairComp) rfl rfl pair_scalars rfl (by decide +kernel)
     ⟨1, pC, rfl, 4, by decide +kernel, hj1, by simpa [pC] using hj2⟩ hk ?_
   intro i mb hmb hb

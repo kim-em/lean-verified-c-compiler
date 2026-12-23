@@ -3539,12 +3539,12 @@ with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
 def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
   match blk.ty with
   | .declared O =>
-    ((∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      ∀ p q t' c, Sub O blk.size p off t' q → t'.ty = .composite c → O.size t'.ty = some n →
+    ((∃ p q t' c, Sub .empty O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O blk.size p off t' q → t'.ty = .composite c → O.size t'.ty = some n →
         q.volatile = true) ∨
-    ((¬ ∃ p q t' c, Sub O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
-      (∃ p o q t' s, Sub O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
-      ∀ p o q t' s, Sub O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
+    ((¬ ∃ p q t' c, Sub .empty O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
         q.volatile = true ∨ (arrayQuals t').volatile = true)
   | .untyped | .unknown => False
 
