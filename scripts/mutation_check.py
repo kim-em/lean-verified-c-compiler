@@ -2518,11 +2518,10 @@ MUTATIONS += [
          file=SLICE,
          hunks=[('  | _ => use ((ExprNode.volOperands n).all volFreeOperand)\n', '  | _ => none\n')],
          test=("tests/lean/VolFlipTests.lean", "vol_nonvolptr_refused")),
-    # c2c-slice-voldecay is retired (#1190 (a)-2): `checkExpr` no longer
-    # asks `volDecay`, whose node types are pointers to volatile that its
-    # `sliceP?` disjunct admits, so the redundant `|| volDecay node ty`
-    # disjuncts are deleted and no test can see the mutant
-    # (`vol_decay_sliceP_admitted`).
+    # c2c-slice-voldecay is retired (#1190 (a)-2): its node types are
+    # pointers to volatile, which `checkExpr`'s `sliceP?` disjunct admits,
+    # so the redundant `|| volDecay node ty` disjuncts and then `volDecay`
+    # itself are deleted (`vol_decay_sliceP_admitted`).
     dict(id="c2c-slice-volobjty-int",
          what='Slice: a volatile integer is not a volatile object of the slice',
          file=SLICE,

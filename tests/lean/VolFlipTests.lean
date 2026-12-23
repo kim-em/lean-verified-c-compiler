@@ -18,7 +18,7 @@ sets).
   of the shapes `Slice.volObjTy` and `Bounds.volShape` admit (integer
   scalars other than `_Bool`, fixed arrays of them), at file scope, declared with external linkage, and as a static local;
   their reads and stores; a volatile array's elements, through its decay
-  and pointer arithmetic on it (`Slice.volDecay`), in one and two
+  and pointer arithmetic on it (pointers to volatile), in one and two
   dimensions; a volatile read as a right operand or as the index of the
   designator of an ordinary read-modify-write (`a[v]++`, where `a[v]` is
   ordinary); a read-modify-write that `sizeof` does
