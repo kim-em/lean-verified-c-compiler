@@ -136,6 +136,8 @@ SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could 
 HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
                          r"|Cannot allocate memory|Input/output error|Stale file handle"
                          r"|Resource temporarily unavailable", re.I)
+
+
 def manifest_packages(man):
     """{name: identity} of a lake-manifest.json (its text, or parsed),
     names unquoted, each identity what Lake builds the package from: its
