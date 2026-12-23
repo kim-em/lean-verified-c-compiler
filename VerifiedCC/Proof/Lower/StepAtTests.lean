@@ -175,7 +175,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
 
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
 restrict `SettingAt true`. -/
-example  {es : Array EnumInfo}: RetsOKAt es true [dblUnit] := retsOKAt true _
+example : RetsOKAt true [dblUnit] := retsOKAt true _
 
 /-- Whether a source's unit lowers at the flag and without it
 (`Lower.unit`). -/
