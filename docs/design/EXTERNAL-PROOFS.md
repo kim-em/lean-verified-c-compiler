@@ -89,18 +89,23 @@ scratch directory and only its last 4 MiB kept. In order:
    has), with the Lake artifact cache and its artifacts restored, in an
    environment reduced to `ENV_KEEP` (no `GIT_*`, `ELAN_TOOLCHAIN` or
    other variables of the caller), with `LEAN_NUM_THREADS` at most 8
-   (the checker's `-j`). Then it builds the repository's own modules
-   again, afresh: with its build directory removed and the artifact cache
-   off, the dependencies' artifacts, restored into their build
-   directories, up to date. Lake traces only a module's source and its
-   imports, so a cached artifact can be another commit's whose
-   elaboration read a file that has changed since. A failure counts as
-   the proof's only for a deterministic source error: a Lean diagnostic
-   at a source position (the import header's parser's too, from `lake
-   query`), Lake's refusal of an import, or an import cycle, and no host
-   error (an I/O error with a host's errno, such as EACCES or ESTALE,
-   shows at a source position too); anything else is the checker's
-   trouble. It then checks that the repository is still at
+   (the checker's `-j`), and git's `core.autocrlf` off (the host's git
+   configuration does not convert the checkouts). That first build only
+   restores the dependencies' artifacts into their build directories;
+   its outcome is no verdict. Lake traces only a module's source and its
+   imports, so a cached artifact of the repository's can be another
+   commit's, whose elaboration read a file that has changed since. The
+   checkout is then reset to the commit and cleaned (no file of the first
+   build left), and the verdict's build elaborates the repository's own
+   modules afresh: its build directory removed, the artifact cache off,
+   the dependencies' up to date. A failure counts as the proof's only for
+   a deterministic source error: a Lean diagnostic at a source position
+   (the import header's parser's too, from `lake query`), Lake's refusal
+   of an import, or an import cycle, and no host error. Every Lean I/O
+   error (`(error code: N)`, at a source position too) is the host's, as
+   the errno cannot tell a missing committed file from a missing
+   executable, and so is a Lean child killed by a signal; anything else
+   is the checker's trouble too. It then checks that the repository is still at
    the commit with its tracked files unchanged, and that the dependency's
    checkout under `.lake/packages` is still exactly Y.
 5. It runs `scripts/ExternalProbe.lean`, given the artifacts Lake
@@ -251,10 +256,15 @@ of its modules:
     import header, a module importing itself and an import cycle;
   - with a warm artifact cache, a commit that changes only a file the
     proof's elaboration reads (the module is elaborated afresh);
+- accepted, with a warm cache, a proof whose module of the repository's,
+  restored in the first build, is another commit's; a proof whose build
+  makes a file; and a proof reading a committed file's bytes on a host
+  with `core.autocrlf = true`;
 - and, recording nothing, a branch name, more than 8 build threads, a
   missing comparison ref, a pin not on the comparison clone's main or not
   in it, a build that times out, a host I/O error in the build (an
-  existing record kept as it was), a scratch directory
+  existing record kept as it was), a proof repository shadowing the
+  statement's module (Lake's missing-file errno), a scratch directory
   under `/tmp`, and a write of the registry's own records with other
   inputs or overrides.
 

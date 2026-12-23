@@ -32,10 +32,11 @@ The check, in a fresh scratch directory (under /var/tmp by default):
     through elan, whatever overrides the environment has), the artifact
     cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
     `lake env true` has fetched the dependencies (a failure there is this
-    side's trouble, as is a build that fails with no source error, or with
-    a host error); then the repository's own modules again, afresh (its
-    build directory removed, the artifact cache off: a cached artifact can
-    be another commit's); then the
+    side's trouble), its outcome no verdict; then, the checkout reset to
+    the commit and cleaned, the verdict's build, of the repository's own
+    modules afresh (its build directory removed, the artifact cache off: a
+    cached artifact can be another commit's; a failure with no source
+    error, or with a host error, is this side's trouble); then the
     repository is still at the commit, with its tracked files unchanged,
     and the dependency's checkout under .lake/packages is still exactly Y
     (HEAD and its tracked files), and again after step 6;
@@ -137,15 +138,16 @@ QUERY_BATCH = 400
 SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could not disambiguate the module"
                           r"|^error: \S+\.lean: (?:module imports itself|bad import )|^error: .*build cycle detected",
                           re.M)
-# ... unless a host error shows too (an elaboration-time read or write
-# that fails has a source position as well; Lean formats an I/O error
-# with its errno, `(error code: N)`, here EPERM, EIO, EAGAIN, ENOMEM,
-# EACCES, ENFILE, EMFILE, ENOSPC, EROFS, ESTALE or EDQUOT, the host's,
-# not ENOENT or EISDIR, the commit's): no verdict.
+# ... unless a host error shows too: no verdict. An elaboration-time I/O
+# error has a source position as well, and Lean formats every one with
+# its errno, `(error code: N)`, which cannot tell the commit's (a missing
+# committed file) from the host's (a missing executable, EACCES, ESTALE,
+# ...), so each is the host's; so is a Lean child that Lake reports
+# killed by a signal (exit code 128 + N), while another job's error shows.
 HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
                          r"|Cannot allocate memory|Input/output error|Stale file handle"
-                         r"|Resource temporarily unavailable"
-                         r"|\(error code: (?:1|5|11|12|13|23|24|28|30|116|122)[,)]", re.I)
+                         r"|Resource temporarily unavailable|\(error code: \d+[,)]"
+                         r"|exited with code (?:129|1[3-9]\d|2[0-5]\d)\b", re.I)
 
 
 def classify_failure(what, log):
@@ -218,6 +220,9 @@ def one_line(text, limit=externalrows.REASON_MAX):
 def base_env():
     env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    # A checkout's bytes are the commit's, whatever the host's git
+    # configuration converts (Lake's clones of the dependencies too).
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false")
     if CHILD_TMP is not None:
         env["TMPDIR"] = CHILD_TMP
     return env
@@ -618,24 +623,29 @@ def check(entry, a, rec):
     if not isinstance(srcf, str) or os.path.realpath(os.path.join(work, srcf)) \
             != os.path.realpath(os.path.join(work, entry["theorem_file"])):
         raise Refused(f"Lake builds {mod} from {one_line(srcf)}, not from theorem_file {entry['theorem_file']}")
-    # The whole output (the classification reads all of it). First with
-    # the artifact cache, which restores the dependencies' artifacts into
-    # their build directories; then the repository's own modules again,
-    # elaborated afresh from this commit (with no build directory and no
-    # cache: Lake traces only a module's source and imports, so a cached
-    # artifact can be another commit's, whose elaboration read a file that
-    # has changed since), the dependencies' up to date.
+    # First with the artifact cache, which restores the dependencies'
+    # artifacts into their build directories, whatever its outcome (a
+    # cached module of the repository's can be another commit's: Lake
+    # traces only a module's source and imports, not a file its
+    # elaboration read). Then the checkout is the commit's again (no file
+    # of the first build left), and the verdict's build elaborates the
+    # repository's own modules afresh, with no build directory and no
+    # cache, the dependencies' up to date. The whole output (the
+    # classification reads all of it).
     fresh = dict(env, LAKE_ARTIFACT_CACHE="false")
-    for i, benv in enumerate((env, fresh)):
-        if i == 1:
-            shutil.rmtree(os.path.join(work, ".lake", "build"), ignore_errors=True)
-            if os.path.lexists(os.path.join(work, ".lake", "build")):
-                raise Trouble("cannot remove the repository's first build")
-        rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=benv, check=False, keep=None)
-        with open(os.path.join(a.scratch_dir, f"build{i + 1}.log"), "w", encoding="utf-8") as f:
-            f.write(out + err)
-        if rc != 0:
-            raise classify_failure(f"lake build +{mod}", out + err)
+    _, out, err = run([lake, "build", "+" + mod], cwd=work, env=env, check=False, keep=None)
+    with open(os.path.join(a.scratch_dir, "build1.log"), "w", encoding="utf-8") as f:
+        f.write(out + err)
+    git("reset", "--quiet", "--hard", sha, cwd=work)
+    git("clean", "-ffdxq", "-e", "/.lake/", cwd=work)
+    shutil.rmtree(os.path.join(work, ".lake", "build"), ignore_errors=True)
+    if os.path.lexists(os.path.join(work, ".lake", "build")):
+        raise Trouble("cannot remove the repository's first build")
+    rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=fresh, check=False, keep=None)
+    with open(os.path.join(a.scratch_dir, "build2.log"), "w", encoding="utf-8") as f:
+        f.write(out + err)
+    if rc != 0:
+        raise classify_failure(f"lake build +{mod}", out + err)
     env = fresh
     pdir = os.path.join(work, PACKAGES_DIR, pkg)
     deps = [(os.path.join(work, PACKAGES_DIR, n), n, ident[2]) for n, ident in sorted(lvcc_deps.items())]

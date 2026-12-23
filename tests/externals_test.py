@@ -325,12 +325,17 @@ check("checker: a build failure counts as the proof's only for a source error",
       and xc.SOURCE_ERROR.search("error: ./Proof.lean: module imports itself\n") is not None
       and xc.SOURCE_ERROR.search("error: Proof.lean: could not disambiguate the module `Stmt`\n") is not None
       and xc.SOURCE_ERROR.search("error: build cycle detected:\n  +Proof:x\n") is not None)
+check("checker: a Lean child killed by a signal is this side's trouble, whatever another job's error",
+      isinstance(xc.classify_failure("b", "error: Proof.lean:2:0: unknown identifier\n"
+                                          "error: Lean exited with code 137\n"), xc.Trouble)
+      and isinstance(xc.classify_failure("b", "error: Proof.lean:2:0: unknown identifier\n"
+                                              "error: Lean exited with code 1\n"), xc.Refused))
 check("checker: a Lean I/O error, at a source position too, is a host error",
       xc.HOST_ERRORS.search("error: Proof.lean:3:2: permission denied (error code: 13)\n  file: c.txt\n")
       is not None
       and xc.HOST_ERRORS.search("error: Proof.lean:3:2: input/output error (error code: 5, x)\n") is not None
-      and xc.HOST_ERRORS.search("error: no such file or directory (error code: 2)\n  file: ./A.lean\n") is None
-      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: x (error code: 130)\n") is None
+      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: no such file or directory (error code: 2)\n  file: z3\n")
+      is not None
       and xc.HOST_ERRORS.search("error: Proof.lean:2:31: type mismatch\n  \"Permission denied\"\n") is None)
 
 # --- The checker, against fixture repositories.
@@ -489,7 +494,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     """A commit of the proof repository: Proof.lean is `proof`; the
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
-    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt"):
+    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt", "Data.lean"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
     for d in ("Stmt", "src"):
@@ -594,9 +599,9 @@ if ready:
                       extra={"Stmt.lean": "def Stmt.Main : Prop := False → False\ndef Stmt.Other : Prop := False\n",
                              "lakefile+": 'roots = ["Proof", "Stmt"]\n'})
         # (Lake takes the statement module's import, Stmt.Support, as the
-        # repository's, which has no such file.)
-        run_check("a proof repository that shadows the statement's module is refused", sha, 1,
-                  "lake build +Proof failed: error: Stmt.lean: bad import 'Stmt.Support'")
+        # repository's, which has no such file: an errno, so no verdict.)
+        run_check("a proof repository that shadows the statement's module records nothing", sha, 2,
+                  "lake build +Proof failed on this side: (error code: 2)")
         sha = variant("import Dep\ntheorem Proof.t : Stmt.Main := trivial\n",
                       extra={"Dep.lean": "import Stmt\ntheorem Proof.u : Stmt.Main := trivial\n",
                              "lakefile+": 'roots = ["Proof", "Dep"]\n'})
@@ -749,6 +754,33 @@ if ready:
         sha = variant(cert, extra={"cert.txt": "bad\n"})
         run_check("a changed certificate is elaborated afresh, not restored from the cache", sha, 1,
                   "bad certificate", env_=cenv)
+        # ... and a cached module of the repository's, restored in the
+        # first build, does not fail a proof the fresh build accepts.
+        data = ('import Lean\nopen Lean Elab Command in\nelab "def_n" : command => do\n'
+                '  if (← IO.FS.readFile "cert.txt") == "1\\n" then elabCommand (← `(def $(mkIdent `Data.n) : Nat := 1))\n'
+                '  else elabCommand (← `(def $(mkIdent `Data.n) : Nat := 0))\ndef_n\n')
+        dlib = {"Data.lean": data, "lakefile+": '\n[[lean_lib]]\nname = "Data"\n'}
+        sha = variant("import Stmt\nimport Data\nexample : Data.n = 0 := rfl\ntheorem Proof.t : Stmt.Main := trivial\n",
+                      extra=dict(dlib, **{"cert.txt": "0\n"}))
+        run_check("a proof through a module reading a certificate checks, with the artifact cache", sha, 0,
+                  ": current (", env_=cenv)
+        sha = variant("import Stmt\nimport Data\nexample : Data.n = 1 := rfl\ntheorem Proof.t : Stmt.Main := trivial\n",
+                      extra=dict(dlib, **{"cert.txt": "1\n"}))
+        run_check("a module restored from the cache does not fail a proof the fresh build accepts", sha, 0,
+                  ": current (", env_=cenv)
+        # The fresh build starts from the commit's checkout: no file the
+        # first build made is left.
+        sha = variant('import Stmt\n#eval IO.FS.createDir "generated"\ntheorem Proof.t : Stmt.Main := trivial\n')
+        run_check("a file the first build makes is not left for the fresh build", sha, 0, ": current (")
+        # The host's git configuration does not convert the checkout.
+        fake_home = os.path.join(work, "crlf-home")
+        write(os.path.join(fake_home, ".gitconfig"), "[core]\n\tautocrlf = true\n")
+        henv = dict(env, HOME=fake_home, ELAN_HOME=os.environ.get("ELAN_HOME") or os.path.expanduser("~/.elan"))
+        sha = variant('import Lean\nimport Stmt\nopen Lean Elab Tactic in\nelab "lf_tac" : tactic => do\n'
+                      '  if (← IO.FS.readBinFile "cert.txt").size == 3 then evalTactic (← `(tactic| trivial))\n'
+                      '  else throwError "converted certificate"\ntheorem Proof.t : Stmt.Main := by lf_tac\n',
+                      extra={"cert.txt": "ok\n"})
+        run_check("the host's core.autocrlf does not convert the checkout", sha, 0, ": current (", env_=henv)
         # A stale record: the statement changed on main since the check.
         write(os.path.join(S, "Stmt.lean"), "def Stmt.Main : Prop := True ∧ True\ndef Stmt.Other : Prop := False\n")
         sh(os.path.join(lake_bin, "lake"), "build", "Stmt", cwd=S)
