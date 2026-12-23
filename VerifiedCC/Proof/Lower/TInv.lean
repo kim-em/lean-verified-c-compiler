@@ -52,9 +52,9 @@ def actY (P : Program) (a : C.Act) : Typed.Ctx :=
 types (`isScalar`), or with `floats` also unqualified `float` and `double`
 (`isFlt`). All are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2); a
 `switch` takes an integer one (6.8.4.2p1). -/
-def condTy : Bool → Ast.Expr → (vol : Bool := false) → Bool
-  | false, c, vo => Typed.isScalar c vo
-  | true, c, vo => Typed.isScalar c vo || Typed.isFlt c
+def condTy (es : Array EnumInfo) : Bool → Ast.Expr → (vol : Bool := false) → Bool
+  | false, c, vo => Typed.isScalar es c vo
+  | true, c, vo => Typed.isScalar es c vo || Typed.isFlt c
 
 /-- The step of an initialisation slot (`C.InitSlot`): a held value's is
 its store. -/
@@ -70,7 +70,7 @@ def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : C.Cont �
   | .seq rest k => Typed.stmtList Y ret rest fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .endBlock _ k => TypedKAt Y ret fl vo k
   | .loopWhile c body k =>
-      Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true ∧ TypedKAt Y ret fl vo k
+      Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .endSwitch k => TypedKAt Y ret fl vo k
@@ -93,7 +93,7 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
   | .discard | .init .. | .initBF .. => True
   | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) fl false vo = true
   | .ite t e => Typed.stmt Y ret t fl false vo = true ∧ Typed.stmt Y ret e fl false vo = true
-  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true
+  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true
   | .doCond body c => Typed.stmt Y ret (.doWhile body c) fl false vo = true
   | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) fl false vo = true
   | .switchCond body => Typed.stmt Y ret body fl false vo = true
@@ -182,12 +182,12 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
     (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
-  have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
+  have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
-  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
-      Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? Y.P.enums e.ty | true => Slice.QualType.sliceV? Y.P.enums e.ty) =
+      Slice.QualType.sliceAt? Y.P.enums v e.ty := by intro v; cases v <;> rfl
   cases fl <;> cases vl <;> cases vo <;>
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
       Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>
@@ -297,16 +297,20 @@ theorem stmtList_append {X : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} :
   | s :: a, b => by
     simp only [List.cons_append, Typed.stmtList, stmtList_append (a := a), Bool.and_assoc]
 
+theorem sigTyOk_true_isSome {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q true = true) :
+    (Slice.QualType.sliceV? es q).isSome = true := by
+  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
+
 /-- The facts of `Typed.func` at `vol := true` that the entry of a
 function with volatile parameters (`C.volEntry`) reads. -/
 theorem func_volFacts {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func T P f b fl false true = true) :
     ((b.params.toList.map (·.var) ++ b.locals.toList).map (·.name)).Nodup ∧
       (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, (C.objSize T P.composites P.enums v.type.ty).isSome = true) ∧
-      ∀ p ∈ b.params.toList, (Slice.QualType.sliceV? p.var.type).isSome = true ∨ (Slice.QualType.flt? p.var.type).isSome = true := by
+      ∀ p ∈ b.params.toList, (Slice.QualType.sliceV? P.enums p.var.type).isSome = true ∨ (Slice.QualType.flt? p.var.type).isSome = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
-  · exact ⟨h.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => .inl (h.1.1.1.1.1.1.1.2 p hp)⟩
-  · exact ⟨h.1.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.1.2 v hv).1.1, h.1.1.1.1.1.1.1.1.2⟩
+  · exact ⟨h.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => .inl (sigTyOk_true_isSome (h.1.1.1.1.1.1.1.2 p hp))⟩
+  · exact ⟨h.1.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => (h.1.1.1.1.1.1.1.1.2 p hp).imp_left sigTyOk_true_isSome⟩
 
 theorem flt?_volatile {q : QualType} (h : q.quals.volatile = true) : Slice.QualType.flt? q = none := by
   obtain ⟨t, qs, w⟩ := q
@@ -324,8 +328,8 @@ theorem stmtList_of_forall {X : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} :
 /-- A volatile parameter's read on entry (`C.paramRead`) is typed at
 `vol := true`, of the parameter's slice type, and not floating. -/
 theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
-    (hx : X.varTy p.var.name = some p.var.type) (hs : Slice.QualType.sliceV? p.var.type = some τ) :
-    Typed.expr X (C.paramRead p) fl false true = true ∧ Typed.tyOf (C.paramRead p) true = some τ ∧
+    (hx : X.varTy p.var.name = some p.var.type) (hs : Slice.QualType.sliceV? X.P.enums p.var.type = some τ) :
+    Typed.expr X (C.paramRead p) fl false true = true ∧ Typed.tyOf X.P.enums (C.paramRead p) true = some τ ∧
       Slice.QualType.flt? (C.paramRead p).ty = none := by
   obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hs
   have hqs : Slice.sliceQualsAt true qs = true := by
@@ -336,7 +340,7 @@ theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
   obtain ⟨⟨x, src, ty, rest⟩, inc⟩ := p
   simp only at hq hx; subst hq
   simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs
-  rcases ctype_sliceV ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
+  rcases ctype_sliceV ht with ⟨k, -, (rfl | ⟨e, rfl, he⟩), rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
     cases fl <;> simp_all [C.paramRead, Typed.expr, Typed.node', Typed.lvalue, Typed.isScalar, Typed.tyOf,
       Slice.QualType.sliceV?, Slice.sliceQualsAt, Typed.fltNode, Typed.isFlt, Typed.fltOf, Slice.QualType.flt?,
       QualType.ty, QualType.quals, QualType.written, Expr.ty]
@@ -366,7 +370,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     have hx : Typed.Ctx.varTy { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList }
         p.var.name = some p.var.type := by
       simp only [Typed.Ctx.varTy, find?_name_of_nodup hn hmem, Option.map_some]
-    have hsv : (Slice.QualType.sliceV? p.var.type).isSome = true := by
+    have hsv : (Slice.QualType.sliceV? P.enums p.var.type).isSome = true := by
       rcases hp p hpm with h' | h'
       · exact h'
       · rw [flt?_volatile hv] at h'; cases h'
@@ -374,9 +378,9 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     obtain ⟨hte, hty, hfl⟩ := paramRead_typed (fl := fl) hx hτ
     obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hτ
     have hhc : C.holdsComp p.var.type.ty = false := by
-      rw [hq]; rcases ctype_sliceV ht with ⟨k, -, rfl, -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
+      rw [hq]; rcases ctype_sliceV ht with ⟨k, -, (rfl | ⟨e, rfl, -⟩), -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
     obtain ⟨N, hN⟩ := Option.isSome_iff_exists.1 (hsz _ hmem)
-    have hty' : Slice.QualType.sliceV? (C.paramRead p).ty = some τ := hty
+    have hty' : Slice.QualType.sliceV? P.enums (C.paramRead p).ty = some τ := hty
     cases fl <;>
       simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, C.subobject, hτ, hte, hty', Typed.fits, hN,
         Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf]

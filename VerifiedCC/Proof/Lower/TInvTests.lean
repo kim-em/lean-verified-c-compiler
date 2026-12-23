@@ -47,7 +47,7 @@ open VerifiedCC.IR.Lc.LowerTests
 scoped instance (ps : List Program) : Profiles ps := { profile := fun _ => C.Profile.base }
 
 /-- A floating condition is a controlling expression only with the flag. -/
-example : condTy true oneD = true ∧ condTy false oneD = false := by decide
+example : condTy #[] true oneD = true ∧ condTy #[] false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
 example {vo : Bool} : TypedKAt ctxPv voidTy true vo (.loopWhile oneD .null .stop) := by

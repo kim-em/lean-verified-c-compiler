@@ -153,21 +153,21 @@ theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.1.2, h.2⟩
 
 theorem stmt_while {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.while c b) fl false vo = true) :
-    Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
+    Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 /-- `stmt_while`'s converse: a `while` of a typed condition and body is typed. -/
-theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl false vo = true) (hc : condTy fl c vo = true)
+theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl false vo = true) (hc : condTy Y.P.enums fl c vo = true)
     (hb : Typed.stmt Y ret b fl false vo = true) : Typed.stmt Y ret (.while c b) fl false vo = true := by
   cases fl <;> simp only [condTy] at hc <;> simp [Typed.stmt, he, hc, hb]
 
 theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.doWhile b c) fl false vo = true) :
-    Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
+    Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 theorem stmt_for {fi : ForInit} {Y ret} {c st : Option Ast.Expr} {b : Stmt}
     (h : Typed.stmt Y ret (.for c st b fi) fl false vo = true) :
-    (∀ e, c = some e → Typed.expr Y e fl false vo = true ∧ condTy fl e vo = true) ∧
+    (∀ e, c = some e → Typed.expr Y e fl false vo = true ∧ condTy Y.P.enums fl e vo = true) ∧
       (∀ e, st = some e → Typed.expr Y e fl false vo = true) ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;>
     refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩ <;> subst he
@@ -185,7 +185,7 @@ def TPath (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : List C.Path
   | .seq rest :: fs, t => Typed.stmtList Y ret rest fl false vo = true ∧ TPath Y ret fl vo fs t
   | .block _ :: fs, t | .endSwitch :: fs, t => TPath Y ret fl vo fs t
   | .loopWhile c b :: fs, t =>
-      (Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true) ∧ TPath Y ret fl vo fs t
+      (Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true) ∧ TPath Y ret fl vo fs t
   | .loopDo b c :: fs, t => Typed.stmt Y ret (.doWhile b c) fl false vo = true ∧ TPath Y ret fl vo fs t
   | .loopFor c st b i :: fs, t => Typed.stmt Y ret (.for c st b i) fl false vo = true ∧ TPath Y ret fl vo fs t
 
