@@ -540,7 +540,7 @@ type no rule binds (a packed one, one byte wide), is outside the ABI
 relation's domain** (`DefCovered`; `cb`'s `enum u`, wider, is covered,
 `SemTestsEnumParams.defCovered_enum`): its event is
 `callInUncovered`, the environment's violation (with operations the
-environment keeps), and a `callIn` event at `cb` is impossible, of any
+environment keeps), and a `callIn` event at `cbc` is impossible, of any
 arguments (`CallInShape`): neither a violation nor a step. The target is
 asked for in each memory it is judged in (`CallInMem`, issue #487). -/
 theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops}
@@ -971,6 +971,53 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
                     · exact hc h
                     · cases h
                     · exact hx h
+
+/-- **`((void (*)())cbkx)(1.0, 1u)` is undefined** (C17 6.5.2.2p6):
+the function type is compatible with the old-style `cbkx`'s and the
+number of arguments agrees, but the promoted `double` argument is
+compatible neither with `x`'s promoted type `int` nor with `enum c`, and
+no exception admits it. `x`, of the packed `enum c`, is a parameter no
+rule binds, so `EnumParams` holds and only the argument check keeps the
+call out of `IntEnumCall`: the guard holds. -/
+theorem cbkx_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
+    (hargs : args.toList.map (·.ty.ty) = [.float .double, .int .uint])
+    (hv : valsOf kids = some (.ptr p :: [.f64 x, .int 1], fps)) (hn : m.norm p = .blk b 0 .whole)
+    (hb : m.blocks b = some blk) (hk : blk.kind = .function (some 1) "cbkx") :
+    CallUBGuard L2c E log 1 m args npTy kids := by
+  have hp : cbkxBody.params.toList.map (·.incoming.ty) = [.int .int, .int .uint] := rfl
+  have hc : ¬ L2c.CompatTy 1 1 (.float .double) (.int .int) := by
+    rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+  have hx : ∀ v, ¬ ArgExc T (.float .double) (.int .int) v := by
+    rintro v (⟨k, k', x, (⟨h₁, -⟩ | ⟨h₁, -⟩), -⟩ | ⟨h, -⟩)
+    · cases h₁
+    · cases h₁
+    · cases h
+  refine ⟨.inr ?_, ?_⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rcases h with ⟨_, _, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', -, ha⟩
+    · rw [hk] at hk'; cases hk'
+    · rw [hk] at hk'; cases hk'
+      cases hd'
+      rw [hargs, show cbkxBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .int .uint] from rfl] at ha
+      cases ha with
+      | cons h _ => rcases h with h | ⟨-, h⟩
+                    · exact hc h
+                    · exact hx _ h
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hk] at hk'; cases hk'
+    cases hd'
+    rw [hargs, hp] at ha
+    cases ha with
+    | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
+                  · exact hc h
+                  · cases h
+                  · exact hx _ h
 
 /-- **`((void (*)())cb)(1.0)` is undefined** (C17 6.5.2.2p6): the
 function type is compatible with `cb`'s and the number of arguments

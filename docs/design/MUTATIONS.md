@@ -6092,8 +6092,8 @@ and `DefCovered`'s enumerated parameters. `entryVal` and `EnumParams`
 now take the enum table, so the earlier mutations whose text names them
 were re-anchored and rerun (`c-r2-knr-entry`, `wr-bindparams-store`,
 `ea-enumparams-atomic`, the `ea-intenumcall-*` ones naming
-`EnumParams`, `m50-sig-enum-in`), and those whose tests moved to a
-parameter no rule binds were rerun (`atom-entry-atomic`,
+`EnumParams`, `m50-sig-enum-in`), and the other mutations of the
+entry conversion and of `IntEnumCall` were rerun (`atom-entry-atomic`,
 `atom-entry-atomic-incoming`, `ea-callub-enumparam`,
 `ea-intenumcall-compat`, `ea-intenumcall-fun-unit`,
 `ea-intenumcall-arg-unit`, `ea-intenumcall-pass`,
@@ -6106,7 +6106,11 @@ each killed by its named test. Each mutant below was run once
 killed by the named test (`ep-collide` was first rejected elsewhere, by
 `SemTestsVolatile`'s use of `CallStep.internal`, which the test file
 imported through `SemTestsEnumAccess`; it now imports
-`SemTestsEnumConv` and `WritableTactics` only, and is killed). The
+`SemTestsEnumConv` only, and is killed). `ea-intenumcall-argtype`'s
+test `cb_noproto_double_ub` calls `cb`, whose `enum u` now has a chunk, so
+`EnumParams` fails before the argument check matters; it now names
+`cbkx_noproto_double_ub`, an unprototyped call into the old-style
+`cbkx` (a packed `enum c` parameter) with a `double` argument. The
 compiler's proofs were not run against the mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |

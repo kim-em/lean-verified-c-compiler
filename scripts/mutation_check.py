@@ -17408,7 +17408,7 @@ MUTATIONS += [
          what="IntEnumCall: arguments of any type accepted, only their number checked",
          file=C_STEP,
          hunks=[("(fun a t => L.CompatTy u₀ u a t.nonAtomic ∨ ((", "(fun a t => True ∨ ((")],
-         test=(C_TESTS_EA, "cb_noproto_double_ub")),
+         test=(C_TESTS_EA, "cbkx_noproto_double_ub")),
     dict(id="ea-intenumcall-knr-all",
          what="IntEnumCall: in an unprototyped call into an old-style definition, no argument compared",
          file=C_STEP,
