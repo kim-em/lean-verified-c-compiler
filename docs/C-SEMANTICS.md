@@ -12119,9 +12119,17 @@ identifier among them (an executable's `calloc` interposing on
 `libc.so`'s). C17 allows at most one external definition of such an
 identifier in a program. Defining a reserved identifier (7.1.3p1–p2)
 is c17-1's matter and is unchanged here: the library contracts still
-refuse a unit's definition of an installed library entry. Here the first image's
-definition is the identifier's entity and the later ones are never
-reached (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+refuse a unit's definition of an installed library entry. For an
+identifier more than one image exports, the first image's definition is
+the identifier's entity, and no reference to the identifier reaches a
+later one (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+An identifier that an image defines and does not export is that image's
+own: Theorem 2D's joint link spells it apart in each image
+(`Link.qualName`, `s$i`; `Correctness.lean`, *Namespaces*), so two
+images' definitions of it are both kept, and each is reached from its
+own image's references (`DynLocalTests`, `_init` and `_fini`). That
+too is an identifier with two external definitions in one program, which
+C17 leaves undefined and the joint link defines.
 The extension removes only that undefinedness: a program that the
 admission refuses, or that is undefined for another reason, gains
 nothing. Nothing compiles a multi-image program under this rule yet,
@@ -14326,7 +14334,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
-| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (for an identifier more than one image exports, the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`; one an image does not export is that image's own, spelt apart, and both definitions are kept) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
