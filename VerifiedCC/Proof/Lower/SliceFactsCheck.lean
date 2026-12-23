@@ -191,7 +191,11 @@ theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
 theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
     (h : (checkTy loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
   intro c hc
-  have h1 : Slice.QualType.slice? q = none := slice_comp hc
+  have h1 : Slice.QualType.sliceP? q = none := by
+    have hn : (Slice.volPtrTy q || CType.isFnPtr q.ty) = false := by
+      revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+    unfold Slice.QualType.sliceP?
+    rw [hn]; exact slice_comp hc
   have h2 : CType.fnTyOut q.ty = false := by rw [hc]; rfl
   have h3 : Slice.QualType.flt? q = none := by
     revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
@@ -236,15 +240,15 @@ theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = 
 
 /-- A prototyped definition of a unit the slice accepts at the flag `fl`
 (`checkProtoParams`, fn-ptr F3e): each parameter's declared type has its
-type's parameter's slice and floating types, or the declared type, or
-the type's parameter, has neither a slice nor a floating type
+type's parameter's `sliceV?` and floating types, or the declared type,
+or the type's parameter, has neither
 (`WellTyped.func_of` rules the last two out from its typing facts). -/
 theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) (hp : f.type.prototyped = true) :
-    ∀ x ∈ b.params.toList.zip f.type.params, (QualType.slice? x.1.var.type = QualType.slice? x.2 ∧
+    ∀ x ∈ b.params.toList.zip f.type.params, (QualType.sliceV? x.1.var.type = QualType.sliceV? x.2 ∧
       QualType.flt? x.1.var.type = QualType.flt? x.2) ∨
-      (QualType.slice? x.1.var.type = none ∧ QualType.flt? x.1.var.type = none) ∨
-      (QualType.slice? x.2 = none ∧ QualType.flt? x.2 = none) := by
+      (QualType.sliceV? x.1.var.type = none ∧ QualType.flt? x.1.var.type = none) ∨
+      (QualType.sliceV? x.2 = none ∧ QualType.flt? x.2 = none) := by
   have h₁ := (check_functionAt' h hf (by simp [hb])).2
   simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
   have h₂ := h₁.1
@@ -366,13 +370,35 @@ theorem object_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q =
       unfold QualType.slice? at hs
       split at h <;> split at hs <;> simp_all [CType.slice?]
 
+/-- A floating type of the floats slice is no type of `sliceP?`. -/
+theorem sliceP_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.sliceP? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold QualType.flt? at h
+  split at h <;>
+    simp_all [QualType.sliceP?, volPtrTy, CType.isFnPtr, QualType.ty, QualType.slice?, CType.slice?]
+
 /-- With `floats`, `checkLocal` admits a floating object only at its
 type's alignment (`fltAlign`). -/
 theorem check_align_flt {fn : String} {v : LocalVar} {k : FloatKind} (h : (checkLocal fn v true).rejections.isEmpty = true)
     (hk : QualType.flt? v.type = some k) : v.align = fltAlign k := by
   cases hv : VerifiedCC.C.hasVolatile v.type
   case true => simp [checkLocal, hv, rej_append, reject] at h
-  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, object_none_of_flt hk, hk] at h
+  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, object_none_of_flt hk, hk,
+    sliceP_none_of_flt hk] at h
+  have h2 := h.2
+  split at h2
+  · rename_i hc; exact beq_iff_eq.1 hc
+  · simp [reject_ne] at h2
+
+/-- A local `checkLocal` admits of a type of `sliceP?` that is no object
+type of the first slice (a pointer to volatile, or to a function over
+one, #1190 (a)) has that type's alignment. -/
+theorem check_align_sliceP {fl : Bool} {fn : String} {v : LocalVar} {t : Ty}
+    (h : (checkLocal fn v fl).rejections.isEmpty = true) (ho : QualType.object? v.type = none)
+    (hp : QualType.sliceP? v.type = some t) : v.align = t.size := by
+  cases hv : VerifiedCC.C.hasVolatile v.type
+  case true => simp [checkLocal, hv, rej_append, reject] at h
+  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho, hp] at h
   have h2 := h.2
   split at h2
   · rename_i hc; exact beq_iff_eq.1 hc

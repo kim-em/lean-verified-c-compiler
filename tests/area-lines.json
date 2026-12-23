@@ -2266,14 +2266,14 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "0465488fcaa5014f0fbb47f828c1970a9e1c817f53217fd0520cfca85b9cf547",
+  "digest": "baf90b18e3bcea059dce8d550da9c6878c886f2589c6e6bf4a525b6f638c7d76",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
    "#        tests/run.sh --list",
-   "\"tracker: tests/tracker_test.py\"",
+   "\"tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)\"",
    "\"visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)\"",
    "\"emit: tests/emit/smoke.sh\"",
    "\"lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table\"",
@@ -2898,7 +2898,7 @@
   ]
  },
  "tests/visibility/run.sh": {
-  "digest": "69a5d978f2fe08976002a0443f83d533fda33f42b7b835174c9856c7a6746b10",
+  "digest": "4299da28f84162337f5a86ce348a169a8e8cec89e054ddad644a82d604a6a61e",
   "none": [
    "# Symbol visibility end to end (issue #245; docs/design/LINKING.md,",
    "# reference no unit defines). Run by tests/run.sh --only visibility.",

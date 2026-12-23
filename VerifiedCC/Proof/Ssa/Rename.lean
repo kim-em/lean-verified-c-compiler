@@ -327,6 +327,19 @@ theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (r
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
 
+/-- **A failed exposure of the renamed instruction is one of the
+original**, and back (`Cfg.ExposeFails`), from temporaries that agree on
+its operands. -/
+theorem exposeFails_ren {i : Instr} {m} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x) :
+    ExposeFails (instrSem.eval X ρ) m (renI u d i) ↔ ExposeFails (instrSem.eval X ρs) m i := by
+  cases i with
+  | exposeFrags p n =>
+    have he : (renE u p).eval X ρ = p.eval X ρs := eval_ren hu
+    show (∃ pp b off sub blk, (renE u p).eval X ρ = some (.ptr pp) ∧ _) ↔
+      (∃ pp b off sub blk, p.eval X ρs = some (.ptr pp) ∧ _)
+    rw [he]
+  | _ => simp [renI, ExposeFails]
+
 end
 
 /-! ### Versions -/

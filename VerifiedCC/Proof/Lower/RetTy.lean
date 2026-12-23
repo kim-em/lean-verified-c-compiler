@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.Lower.Stmt
 
 /-!
 # The lowered result of `return e` has the function's result type
@@ -32,6 +33,19 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
+/-- A typed `return e;` whose value is no structure or union is of a
+function whose result is none either: for a `.composite` result,
+`Typed.retMem` (`typed_retMem_of_comp`) asks the value of the result's
+type (`retMem_shape`). So the lowering of `return e` by
+`LowSAt.retSome` is of a function whose result is not returned in
+memory. -/
+theorem ret_notComp_of_val {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (he : ∀ k, e.ty.ty ≠ .composite k) :
+    ∀ k, ret.ty ≠ .composite k := by
+  intro k hk
+  obtain ⟨_, _, _, _, _, _, _, ty, _, _, rfl, -, -, hty⟩ := retMem_shape (typed_retMem_of_comp h hk)
+  exact he k (hty.trans hk)
+
 /-- **`return e` as it starts**, at the flag `fl`: the lowered result of
 `e` is one (the function's result type is not `void`), of the lowered
 function's result type. Without the floats slice,
@@ -42,7 +56,8 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl vo (.expr (.src e) .ret k a stk m)) (hl : LowRAt X.E fl e n code r n₁) :
+    (hinv : TInvAt ps fl vo (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
+    (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
   have hinv' : ExprTAt ps fl vo (.src e) .ret k a := by
     rcases hinv.1 with h | ⟨h, -⟩
@@ -51,8 +66,8 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
   obtain ⟨P₀, _, _, hc, -⟩ := hinv'
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
-  have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
-    have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
+  have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := ret_notComp_of_val h hnc
+  have hrm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = false := C.retInMem_of_notComp hRet
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.
@@ -62,7 +77,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
       cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
     obtain ⟨he, hs, hty⟩ := h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-    have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
+    have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn hrm).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     have hty' : Slice.QualType.sliceAt? vo e.ty = some τ := (tyOf_eq e vo).symm.trans (hty.trans hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOkAt hT e hl he τ hty'
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
@@ -77,7 +92,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     obtain ⟨he, hs, hsl, hfl⟩ := h'
     have hsl' : Slice.QualType.sliceAt? vo a.fn.type.ret = Slice.QualType.sliceAt? vo e.ty := hsl.symm
     have hok := valOkTAt_congr hsl' hfl.symm (lowR_valOkTAt hT e hl he)
-    have hsig := sigOf?_ret_of (func_inv hA.fn).2.1
+    have hsig := sigOf?_ret_of (func_inv hA.fn hrm).2.1
     rcases hs with hs | hs
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hτ' : Slice.QualType.sliceAt? vo a.fn.type.ret = some τ := hτ

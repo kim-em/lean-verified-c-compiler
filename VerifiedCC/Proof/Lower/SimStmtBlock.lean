@@ -57,7 +57,7 @@ theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {log i 
     obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals (L := srcL ps) hA.declTy hok hr hxs hlv ha
     have hal' := hal.ext m.extDefs
     rw [← hm.eq_withExt] at hal'
-    have hA₁ : ActRAt fl ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu (allocLocals_va hal)
+    have hA₁ : ActRAt fl ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu (allocLocals_va hal) (C.allocLocals_resDest hal)
     exact reach_step (.block hal') (.stmt (i := meas (seqList sts) (.scope bs K)) hA₁ (by rw [hbd]; exact hX) (by rw [hbd]; exact hV)
       (.run (LowSAt.null (n := 0)) (.seq hb (.endBlock hk')) (by simp [cfg, flatS, flatS_seqList, kflat])
         (memEq_withExt _ _)) (Nat.le_refl _) hstk hd)

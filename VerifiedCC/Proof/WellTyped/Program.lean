@@ -237,9 +237,17 @@ theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite
       simp only at hobj
       cases hfp : Slice.CType.fnTyOut g.type.ty
       rotate_left
-      · rw [hfp] at hobj; simp [reject_ne] at hobj
+      · by_cases hp : (QualType.sliceP? g.type).isSome = true
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
+          obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
+          simp [hn, hpos]
+        rw [hfp] at hobj; simp [hp, reject_ne] at hobj
+      by_cases hp : (QualType.sliceP? g.type).isSome = true
+      · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
+        obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
+        simp [hn, hpos]
       rw [hfp] at hobj
-      simp only [Bool.false_eq_true, ↓reduceIte] at hobj
+      simp only [hp, Bool.false_eq_true, ↓reduceIte] at hobj
       split at hobj
       · rename_i hf
         obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) (es := es) hf
@@ -263,23 +271,21 @@ theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite
 
 /-- A checked parameter or result type is one of `Typed.sigTyOk` at `vol
 := true` (with its pointers to volatile, #1190 (a)). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q true = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht]
+  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht]
   · split at h <;> simp [reject_ne] at h
 
 /-- A checked parameter or result type of the floats slice is one of
 `Typed.sigTyOk` or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht])
+  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht])
   · split at h
     · simp [reject_ne] at h
     · simp only at h
@@ -317,13 +323,12 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
 /-- A checked parameter or result type of the floats slice, as the proofs
 have it (`Lower.slicePG`, with its pointers to volatile and the pointers
 to functions over them), or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by unfold Lower.slicePG; split <;> simp [Lower.sliceV?_of_slice? ht, ht])
+  · rename_i t ht; exact .inl (by rw [Lower.slicePG_eq, ht]; rfl)
   · split at h
     · simp [reject_ne] at h
     · simp only at h
