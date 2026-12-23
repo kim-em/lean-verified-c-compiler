@@ -608,6 +608,15 @@ def check(entry, a, rec):
             raise Refused(f"the manifest pins lvcc's dependency {bad[0][0]} {bad[0][1]}")
     else:
         lvcc_deps = {}
+    # Only pinned Git checkouts: a path package (in place, or copied under
+    # .lake/packages) is the checked commit's or the first build's, with
+    # its own configuration, and outside the clean between the builds.
+    try:
+        local = [(n, i[0]) for n, i in sorted(manifest_packages(our_man).items()) if i[0] != "git"]
+    except ValueError as e:
+        raise Refused(f"the manifest does not parse: {one_line(e)}") from e
+    if local:
+        raise Refused(f"the manifest's package {local[0][0]} is of type {local[0][1]!r}; only Git packages are checked")
     _, ytc, _ = git("show", f"{y}:lean-toolchain", cwd=lvcc_root)
     if ytc.strip() != toolchain:
         raise Refused(f"the toolchain {toolchain} is not lvcc {y[:12]}'s ({ytc.strip()})")

@@ -219,7 +219,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     trusted := trusted.set! i true
     for imp in env.header.moduleData[i]!.imports do
       if let some j := idx[imp.module]? then todo := todo.push j
-  let mut allowed := #[pkgDir, ← canonical (← getLibDir (← getBuildDir))]
+  let tLib ← canonical (← getLibDir (← getBuildDir))
+  let mut allowed := #[pkgDir, tLib]
   for d in depDirs.splitOn ":" do
     unless d.isEmpty do allowed := allowed.push (← canonical d)
   for i in [0:names.size] do
@@ -228,6 +229,14 @@ unsafe def main (args : List String) : IO UInt32 := do
         if inside bDir o then
           IO.eprintln s!"external-probe: {names[i]!}, which this repository's modules import, is the repository's build's"
           return 1
+        -- A root the toolchain has is the toolchain's alone: the listing
+        -- reads those modules from the toolchain.
+        let root := names[i]!.getRoot.toString
+        if (← (tLib / root).pathExists) || (← (tLib / (root ++ ".olean")).pathExists) then
+          unless inside tLib o do
+            IO.eprintln (s!"external-probe: {names[i]!}, which this repository's modules import, is from {o}, " ++
+              s!"not from the toolchain, whose root {root} it is under")
+            return 1
         unless allowed.any (inside · o) do
           IO.eprintln (s!"external-probe: {names[i]!}, which this repository's modules import, is from {o}, " ++
             "not from this repository, its pinned dependencies or the toolchain")

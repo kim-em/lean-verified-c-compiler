@@ -352,7 +352,7 @@ shutil.rmtree(_t)
 check("checker: a Lean I/O error, at a source position too, is a host error",
       xc.HOST_ERRORS.search("error: Proof.lean:3:2: permission denied (error code: 13)\n  file: c.txt\n")
       is not None
-      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: input/output error (error code: 5, x)\n") is not None
+      and xc.HOST_ERRORS.search("error: Proof.lean:3:2: other error (error code: 5, x)\n") is not None
       and xc.HOST_ERRORS.search("error: Proof.lean:3:2: no such file or directory (error code: 2)\n  file: z3\n")
       is not None
       and xc.HOST_ERRORS.search("error: Proof.lean:2:31: type mismatch\n  \"Permission denied\"\n") is None)
@@ -528,7 +528,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
               "Data.lean", ".gitattributes"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
-    for d in ("Stmt", "src"):
+    for d in ("Stmt", "src", "local"):
         if os.path.isdir(os.path.join(P, d)):
             shutil.rmtree(os.path.join(P, d))
     write(os.path.join(P, "lean-toolchain"), (toolchain or TOOLCHAIN) + "\n")
@@ -745,6 +745,31 @@ if ready:
         sha = variant(GOOD, pkgs=[("compat", CMP, CMP_REV)])
         run_check("a dependency supplying a module lvcc imports from the toolchain is refused", sha, 1,
                   "Std.Do, which this repository's modules import, is from")
+        # The same, with lvcc itself pinning the package (an lvcc commit
+        # whose manifest has it): the listing would read the toolchain's.
+        write(os.path.join(S, "lakefile.toml"), f'name = "{PKG}"\ndefaultTargets = ["Stmt"]\n\n[[require]]\n'
+              f'name = "compat"\ngit = "{CMP}"\nrev = "{CMP_REV}"\n\n[[lean_lib]]\nname = "Stmt"\n')
+        write(os.path.join(S, "lake-manifest.json"), json.dumps(
+            {"version": "1.3.0", "packagesDir": ".lake/packages", "name": PKG, "lakeDir": ".lake",
+             "fixedToolchain": False,
+             "packages": [{"url": CMP, "type": "git", "subDir": None, "scope": "", "rev": CMP_REV,
+                           "name": "compat", "manifestFile": "lake-manifest.json", "inputRev": CMP_REV,
+                           "inherited": False, "configFile": "lakefile.toml"}]}, indent=1) + "\n")
+        y_cmp = commit(S, "lvcc pins compat")
+        sh("git", "rm", "-q", "lake-manifest.json", cwd=S)
+        sh("git", "checkout", "-q", Y, "--", "lakefile.toml", cwd=S)
+        commit(S, "lvcc drops compat")
+        sha = variant(GOOD, rev=y_cmp, pkgs=[("compat", CMP, CMP_REV)])
+        run_check("a module of a toolchain root from lvcc's own pinned dependency is refused", sha, 1,
+                  "Std.Do, which this repository's modules import, is from")
+        sha = variant(GOOD, extra={"lakefile+": '\n[[require]]\nname = "local"\npath = "local"\n',
+                                   "local/lakefile.toml": 'name = "local"\n'})
+        man = json.loads(open(os.path.join(P, "lake-manifest.json")).read())
+        man["packages"].append({"type": "path", "scope": "", "name": "local", "manifestFile": "lake-manifest.json",
+                                "inherited": False, "dir": "./local", "configFile": "lakefile.toml"})
+        write(os.path.join(P, "lake-manifest.json"), json.dumps(man, indent=1) + "\n")
+        sha = commit(P, "a path package")
+        run_check("a manifest with a path package is refused", sha, 1, "of type 'path'; only Git packages")
         sha = variant(GOOD, extra={"lakefile-top": "restoreAllArtifacts = false\n"})
         run_check("a lakefile that keeps its artifacts out of .lake/build is refused", sha, 1,
                   "restoreAllArtifacts = false")

@@ -63,9 +63,11 @@ scratch directory and only its last 4 MiB kept. In order:
      parsed, sets no `srcDir`, `buildDir`, `packagesDir` or `leanLibDir`
      at any level, no `enableArtifactCache` and not `restoreAllArtifacts =
      false`; the commit has no git submodules;
-   - `lake-manifest.json` keeps its packages in `.lake/packages` and has
-     exactly one package at this repository's URL, a git package at
-     commit Y;
+   - `lake-manifest.json` keeps its packages in `.lake/packages`, has
+     only git packages (a path package, in place or copied under
+     `.lake/packages`, has a configuration of its own and is out of the
+     reset between the builds) and has exactly one package at this
+     repository's URL, at commit Y;
    - Y is an ancestor of the canonical repository's `main`, read with `git
      ls-remote` from its URL (not a fork's, and not a stale remote-tracking
      ref), which this clone must have. This clone may be behind, so
@@ -142,7 +144,10 @@ scratch directory and only its last 4 MiB kept. In order:
      lvcc's checkout or a checkout of one of lvcc's pinned dependencies,
      not from another package that supplies a module of the same name (a
      package may supply a module of the toolchain's, `Std.X`, which Lake
-     then resolves lvcc's import to);
+     then resolves lvcc's import to); and every module under a root the
+     toolchain has (`Init`, `Std`, `Lean`, `Lake`) comes from the
+     toolchain, even from a dependency lvcc pins, as step 6 reads those
+     modules from the toolchain;
    - the theorem's axioms are within `propext`, `Classical.choice` and
      `Quot.sound`.
 6. It runs this checkout's `scripts/StatementDeps.lean` (with no elision:
@@ -273,7 +278,9 @@ of its modules:
   - a definition, not a theorem, and a theorem with universe parameters;
   - a layout key, plain or quoted;
   - a build that edits the repository's tracked files, or commits;
-  - a package supplying a module of the toolchain's that lvcc imports;
+  - a package supplying a module of the toolchain's that lvcc imports,
+    unpinned by lvcc and pinned by lvcc;
+  - a manifest with a path package;
   - `restoreAllArtifacts = false`, `enableArtifactCache`, and git
     submodules;
   - a source error, even one quoting a host error's words, a malformed
