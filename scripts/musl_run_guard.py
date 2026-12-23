@@ -25,7 +25,9 @@ under that premise the file it runs is the checked image; its reading of
 the ELF file below is a consistency check of that image, not a check of
 an arbitrary file.
 
-The guard refuses on a host whose machine (`uname -m`) is not `x86_64`.
+The guard refuses on a host whose machine (`uname -m`) is not `x86_64`,
+a record or scratch directory inside the host's `/lib`, and a `TMPDIR`
+that is not a directory as the kernel resolves it.
 
 The launch contract. The guard's record is evidence only under six
 premises, which it does not establish (docs/TRUST.md, *musl's dynamic
@@ -40,7 +42,8 @@ What the guard does when one of the first three fails is described below
 tree it found another process, as no evidence), but that handling is not
 part of the contract.
 
-The ordinary launch (the default, `--mode=interp`), before the run:
+The ordinary launch (the default, `--mode=interp`), before the run (the
+libc, item 2, is read and hashed before the executable):
 1. EXE is opened by its pathname as given (the kernel's resolution: a
    trailing `/` or a missing directory fails as `execve` would), must be
    a regular file the caller may execute, and is read once through that
@@ -566,9 +569,11 @@ def finish(p, cancelled, old, rec):
 
 
 def check_host(machine=None):
-    """The host runs x86-64 ELF natively: its machine is `x86_64`. On
-    another (an emulator under binfmt_misc, QEMU's user mode, may run the
-    image, and resolve its interpreter elsewhere) the guard refuses."""
+    """The machine the host reports (`uname`) is `x86_64`, as the guard
+    requires: on another an emulator (binfmt_misc, QEMU's user mode) may
+    run the image and resolve its interpreter elsewhere. The report is
+    not proof of native execution (a `linux32` personality reports
+    `i686` on an x86-64 host, and is refused too)."""
     machine = os.uname().machine if machine is None else machine
     if machine != "x86_64":
         raise GuardError(f"the host's machine (uname) is {machine}: the guard requires x86_64")

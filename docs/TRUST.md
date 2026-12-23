@@ -4342,7 +4342,9 @@ they extend this section when they do. Theorem 2D keeps its two images.
       signal may have come before the `execve`.
     - The guard refuses on a host whose machine is not `x86_64`
       (`os.uname`), where an emulator could run the image and resolve
-      its interpreter elsewhere.
+      its interpreter elsewhere. It writes nothing in the host's `/lib`:
+      the overlay is private to the namespace, and it refuses a record
+      or scratch directory inside `/lib`.
     - The launch contract is six premises, which the guard does not
       establish: procfs is mounted at `/proc`; the run is not cancelled;
       the program leaves no descendant running when its own process
