@@ -18,8 +18,11 @@ out (`vaArgBad_harmless`).
 
 An ordinary list (`OrdList`) has integer bytes for `gp_offset` and
 `fp_offset`, a whole block pointer for `overflow_arg_area` and a whole
-pointer for `reg_save_area`, as `va_start`, `va_copy` and `va_arg` write
-them and a byte copy keeps them. The argument slot read must hold no
+pointer for `reg_save_area`. A compiled unit's `va_start` writes them so;
+its `va_arg` keeps them so while the overflow cursor stays within its
+block or one past its end (`VaOvfNext.inBlock`; beyond, the cursor is an
+address only, `VaOvfNext.past`); and `va_copy` and a byte copy keep
+whatever they copy, an ordinary list or not. The argument slot read must hold no
 fragment of a pointer to a block without an address in `m` when the
 slot's record (`Mem.vaSlots`) has an integer type (`SlotOK`): that is the
 only case where the checks depend on the value read (`VaArgOK`'s
@@ -39,7 +42,10 @@ Only lists with whole-pointer members (case (i)) are covered. A list whose
 pointer members are integer bytes, as the environment writes them, is
 decoded through `Mem.IntToPtr`, and `IntToPtr.two` may pick different
 pairs of candidates (a zero-size candidate at the address, or blocks that
-overlap). Its case is left out pending a ruling.
+overlap). That case (ii) is a known imprecision (ledger 214 C;
+docs/C-SEMANTICS.md, *Known imprecisions*, `ki-va-env-list`), kept out of
+the compiled programs by `slice.va-arg-list`, `slice.abi` and
+`CallInTarget`.
 -/
 
 namespace VerifiedCC.C.VaArgBadHarmless
@@ -379,9 +385,10 @@ theorem vaPtrField_whole {a a' : Mem} {bs : List AByte} {q r : Ptr} (hw : Mem.wh
 /-- The bytes of an ordinary `va_list` structure at offset `off` of
 `blk`: `gp_offset` and `fp_offset` are integer bytes, `overflow_arg_area`
 a whole pointer into a block and `reg_save_area` a whole pointer, as
-`va_start` (`vaListBytes`), `va_copy` (a copy of the bytes) and
-`va_arg` (`ptrFrags`, `bytesOfInt`) write them, and as any byte copy
-keeps them. -/
+`va_start` (`vaListBytes`) writes them, as `va_arg` (`ptrFrags`,
+`bytesOfInt`) keeps them while its overflow cursor is a block pointer
+(`VaOvfNext.inBlock`), and as `va_copy` and a byte copy keep them when
+they copy an ordinary list. -/
 def OrdList (blk : Block) (off : Nat) : Prop :=
   (∀ x ∈ Mem.getBytes blk off 8, ∃ y, x = AByte.int y) ∧
     (∃ b o s, Mem.wholePtr (Mem.getBytes blk (off + 8) 8) = some (.blk b o s)) ∧
@@ -721,8 +728,9 @@ def SlotOK (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop :=
     ∀ r i, AByte.frag r i ∈ Mem.getBytes blk oq c.size → FragAddressed m r
 
 /-- **A `va_arg` step at `m` makes the checks hold at every placement**:
-for an ordinary list (`OrdList`, case (i): the structure written by
-`va_start`, `va_copy` or `va_arg`, or a byte copy of one) and a slot as
+for an ordinary list (`OrdList`, case (i): its representation
+conditions, as `va_start` writes it, `va_arg` keeps it within its
+overflow block, and a copy of an ordinary list keeps it) and a slot as
 `SlotOK` has it, the checks `Ck` of the reads `VaArgRead` at any
 `Mem.RevealMore` placement of `m` hold. -/
 theorem vaArgBad_ck {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m' M} {Ck : Prop}
@@ -828,8 +836,9 @@ theorem vaArgBad_ck {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r 
   | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
 
 /-- **`RedUB.vaArgBad` adds no undefined behaviour for an ordinary
-list** (case (i): `OrdList`, a list `va_start`, `va_copy` or `va_arg`
-wrote, or a byte copy of one; the slot as `SlotOK` has it): when its
+list** (case (i): a list of `OrdList`'s representation, as `va_start`
+writes it, `va_arg` keeps it within its overflow block, and a copy of an
+ordinary list keeps it; the slot as `SlotOK` has it): when its
 premises hold at `m` (some placement whose reads fail their checks), the
 redex has no `Red` step at `m`. -/
 theorem vaArgBad_harmless {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m m₁} {Ck : Prop}

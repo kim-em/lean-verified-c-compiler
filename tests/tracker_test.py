@@ -6971,6 +6971,31 @@ else:
                        if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
             check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
                   "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
+            # vsum (va_arg, varargs-defs PR 2) at every level the tracker
+            # runs, not only -O1: each compiles and runs as gcc's.
+            vout_ = os.path.join(ldir_, "vsum.json")
+            try:
+                vr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                           "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none",
+                                           "--levels=-O0,-O1,-O2,-O3,-Os", "--run-reps", "1", "--only", "vsum",
+                                           "--out", vout_],
+                                          3600, input=None, text=True, tmpdir=ltmp_,
+                                          taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
+                                          env=dict(os.environ, TMPDIR=ltmp_))
+                vres_ = None
+                if vr_.returncode == 0:
+                    with open(vout_, encoding="utf-8") as f:
+                        vres_ = json.load(f)
+            except subprocess.TimeoutExpired:
+                vres_ = None
+            vlv_ = {}
+            for p_ in (vres_ or {}).get("programs", []):
+                if p_["name"] == "vsum":
+                    vlv_ = {lv_: (r_.get("status"), r_.get("run"))
+                            for lv_, r_ in p_.get("results", {}).get("lean-cc", {}).items()}
+            check("demos through lean-cc: vsum compiles and runs as gcc's at -O0, -O1, -O2, -O3 and -Os"
+                  + ("" if vlv_ == {lv_: ("ok", "same") for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")} else f": {vlv_}"),
+                  vlv_ == {lv_: ("ok", "same") for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")})
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"

@@ -4424,8 +4424,10 @@ for f in "$root"/tests/intake/accept/*.c; do
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
   # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
-  # whose indirect calls are variadic (fn-ptr F3d).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env)
+  # whose indirect calls are variadic (fn-ptr F3d), and va-arg-sum.c,
+  # whose va_arg reads INTEGER, SSE and function-pointer arguments
+  # (varargs-defs PR 2).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5975,6 +5977,21 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused at line $ln ($id), with its case's message"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# The other refusals of two of those fixtures, each pinned at its own
+# site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
+# parameter's type (slice.va-list-ptr, Slice.typeReject), and
+# va-arg-operand.c's pointer to a volatile list (slice.va-list-ptr at the
+# declaration, slice.volatile at the operand). From the loop's run.
+for t in "va-arg-list-addr:11:slice.va-list-ptr:'&' has type 'pointer to array of a structure or union type'" \
+         "va-arg-list-addr:7:slice.va-list-ptr:a parameter of 'vfoo' has type" \
+         "va-arg-operand:10:slice.va-list-ptr:'q' in 'first' has type" \
+         "va-arg-operand:11:slice.volatile:an operand with a volatile part, or a pointer to an object with one, is outside the slice here"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is also refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # Fixtures with two refusals of one ID, each its own witness (#908's

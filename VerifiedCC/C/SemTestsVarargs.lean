@@ -1508,6 +1508,23 @@ theorem va_arg_int_as_long_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR long
     exact not_ok_int_long v hok
   · cases hw; exact absurd hl.1 (by decide)
 
+/-- **And it is undefined, by `RedUB.vaArgBad`** (C17 7.16.1.1p2): on the
+same ordinary list, at the reflexive placement, the register read of
+`va_arg(ap, long)` meets the slot of the `int` 5, whose record fails the
+type check, and the list is no environment's area. -/
+theorem va_arg_int_as_long_ub : RedUB X (argR longTy ap) (apAt 8 0) := by
+  refine .vaArgBad .refl (.reg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+    (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (.mk (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+      (.indet (by decide) (by decide) (noFrags _ _ (by decide)) (by decide)))) ?_ ?_
+  · rintro ⟨⟨_, _, _, _, _, ⟨-, hs, hok⟩ | he⟩, -⟩
+    · rw [commit_slots, commitAdd_slots] at hs
+      cases hs
+      exact not_ok_int_long _ hok
+    · exact (show ¬ VaEnvArea (apAt 8 0) 1 ∧ ¬ VaEnvArea (apAt 8 0) 2 from not_env).1 he
+  · simp only [RedInSlice, NodeInSlice]
+    exact ⟨by simp [RExpr.done], rfl, rfl, rfl⟩
+
 /-- **Nor is the exception for a value one of the types cannot
 represent:** `va_arg(ap, unsigned)` of the `int` -1 reads 4294967295, and
 has no step. -/

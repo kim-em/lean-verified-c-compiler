@@ -1,6 +1,6 @@
 /* Outside the slice (original work, Apache-2.0): va_arg at a structure
-   type, a completeness limit (varargs-defs PR 2; the semantics reads
-   one of the INTEGER class, Red.vaArgReg and Red.vaArgOvf).
+   type, a completeness limit (varargs-defs PR 2; the C varargs semantics
+   has no rule that fetches an aggregate: vaWords gives it no words).
    expect: slice.expr */
 #include <stdarg.h>
 struct P { int a; int b; };

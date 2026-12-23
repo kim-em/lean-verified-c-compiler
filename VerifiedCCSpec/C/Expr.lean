@@ -4026,16 +4026,22 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the addresses they reveal (`Mem.RevealMore`, as `placed`: the placement
   is the implementation's choice), give values that fail the matching
   rule's checks: no next argument of `T` there (C17 7.16.1.1p2). The
-  reads are the same at every placement for a list whose offsets are
-  integer bytes and whose pointer members are whole pointers (as
-  `va_start` and `va_copy` write them, and a byte copy keeps them),
-  reading a slot a call laid out. They can differ only for pieces of a
-  pointer to an object without an address in the list or in the
-  argument's slot, which only a program's writes produce (7.16p3 gives
-  that storage no meaning): such a `va_arg` is so judged at each
-  placement. A list the environment wrote, whose integer-byte addresses
-  may decode ambiguously (`Mem.IntToPtr`'s `.two`), may be judged
-  undefined where `Red` steps: less defined than C17, kept out by
+  reads are the same at every placement under the hypotheses of
+  `VaArgBadHarmless.vaArgBad_harmless`: the list has integer bytes as
+  its offsets, a whole pointer into a block as `overflow_arg_area` and a
+  whole pointer as `reg_save_area` (`OrdList`; as a compiled unit's
+  `va_start` writes it, its `va_arg` keeps it while the overflow cursor
+  stays within its block or one past its end, and `va_copy` and a byte
+  copy keep it), and a slot recorded at an integer type holds no piece
+  of a pointer to an object without an address (`SlotOK`; as a call lays
+  the slots out). Apart from the environment's lists below, they can
+  differ only for pieces of a pointer to an object without an address in
+  the list or in the argument's slot, which only a program's writes
+  produce (7.16p3 gives that storage no meaning): such a `va_arg` is so
+  judged at each placement. A list the environment wrote as integer
+  bytes, whose addresses may decode ambiguously (`Mem.IntToPtr`'s
+  `.two`), may be judged undefined where `Red` steps: less defined than
+  C17 (docs/C-SEMANTICS.md, *Known imprecisions*), kept out by
   `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
   function that does not escape; another function's `va_start` and
   `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),

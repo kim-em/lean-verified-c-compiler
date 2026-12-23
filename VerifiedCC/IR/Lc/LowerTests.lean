@@ -3047,4 +3047,17 @@ theorem va_arg_typed :
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) (.mk (.float .float) {} none) .rvalue pos0) true = false := by
   decide
 
+open VerifiedCC.Frontend.Slice (checkExpr) in
+/-- A `va_arg` of a pointer to volatile (`volatile int *`): the intake
+refuses it today (`slice.type`, the node's type), while `Typed`'s arm
+types it only at `vol := true` (where #1190 (a)'s `sliceV?` admits the
+type, the `ScalV` case of `res_vaArg`), and `int *` at both flags. -/
+theorem va_arg_volptr :
+    ((checkExpr (.mk (.vaArg (apQ {})) vintPtrTy .rvalue pos0)).rejections.map (·.id)).toList = ["slice.type"] ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false false = false ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false true = true ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false false = true ∧
+    Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false true = true := by
+  decide +kernel
+
 end VerifiedCC.IR.Lc.LowerTests

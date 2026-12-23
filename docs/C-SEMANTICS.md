@@ -342,8 +342,10 @@ array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRU
 definitions are in the slice since varargs-defs PR 1a, `va_arg` since PR 2
 through a pointer to a `va_list` structure neither const nor volatile, at
 `int`, `long`, `long long`, their unsigned types, a pointer and `double`,
-naming no structure or union (`Slice.checkVaUses`, `slice.expr`,
-`slice.va-arg-comp`), `va_start` and
+naming no structure or union, on the decay of an automatic `va_list`
+object of the function, named directly and used only as the operand of
+`va_start`, `va_end` and `va_arg` (`Slice.checkVaUses`, `slice.expr`,
+`slice.va-arg-comp`, `slice.va-arg-list`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -7500,16 +7502,22 @@ is undefined, too, when at some placement of the addresses its reads
 reveal (`Mem.RevealMore`, as `RedUB.placed`) the values read fail the
 checks of the rule they select: no next argument of `T` there
 (7.16.1.1p2). The reads, and so the checks, are the same at every
-placement for every list `va_start` or `va_copy` writes and every byte
-copy of one, reading an area a call laid out (`vaArgBad_harmless`:
-integer offsets, whole pointers as pointer members, `overflow_arg_area`
-one to a block, and an integer argument's slot holding no piece of a
-pointer to an object without an address; then `vaArgBad` holds only
-where the redex has no `Red` step). They can differ only
-where the program wrote pieces of a pointer to an object that has no
-address yet into the list's offsets, into its pointer members other than
-as a whole pointer, or into an argument's slot in the register save or
-overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)` then
+placement for a list of `OrdList`'s shape whose argument slot meets
+`SlotOK` (`vaArgBad_harmless`, C/VaArgBadHarmless.lean; then `vaArgBad`
+holds only where the redex has no `Red` step). `OrdList` asks for
+integer bytes in `gp_offset` and `fp_offset`, a whole pointer into a
+block in `overflow_arg_area` and a whole pointer in `reg_save_area`.
+`SlotOK` asks that a slot whose record has an integer type hold no piece
+of a pointer to an object without an address. A list a compiled unit's
+`va_start` wrote, read by its `va_arg` while the overflow cursor stays
+within its block or one past its end (`VaOvfNext.inBlock`), copied by
+`va_copy`, or copied as bytes, reading an area a call laid out, is of
+that shape. A cursor moved beyond the block holds an address only
+(`VaOvfNext.past`), and no later `va_arg` or access steps through it.
+The reads can differ otherwise only where the program wrote pieces of a
+pointer to an object that has no address yet into the list's offsets,
+into its pointer members other than as a whole pointer, or into an
+argument's slot in the register save or overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)` then
 `va_arg(ap, unsigned)` reads the low bytes of `px`'s address, which the
 placement chooses, and is undefined if one placement makes the value
 unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
@@ -7528,10 +7536,12 @@ refused, tests/intake/reject/valist-param.c) and `CallInTarget` (no call
 in to a variadic definition,
 `SemTestsCallSpec.callInTarget_not_variadic`). Another function's
 `va_start` or `va_copy` is matched by a `va_end` in that function
-(7.16.1.2p2, 7.16.1.3p2), so no list it initialised outlives its call,
-and the compiled function's own list is written only by its own
-`va_start` and `va_arg`: no compiled unit's `va_arg` reads an
-environment list. Without the first, a foreign `forward(va_list)` could
+(7.16.1.2p2, 7.16.1.3p2), so the initialisation it gave a list ends in
+that call (the object's storage may outlive it, 6.2.4). The compiled
+function's own list is written only by that function: its declaration's
+initialiser, if any, its `va_start` and its `va_arg`. No admitted use
+lets the list's storage reach another function, so no compiled unit's
+`va_arg` reads an environment list. Without the first, a foreign `forward(va_list)` could
 `va_copy` its argument into a shared `va_list` and call a compiled
 function that reads that with `va_arg` before its `va_end`, or a
 function given `&ap` could `va_arg` through it (7.16p3 and its footnote
@@ -7784,13 +7794,15 @@ initialiser, GNU `return va_end(ap);` in a `void` function and a
 `_Generic` selection's chosen association, C17 6.5.1.1p3, are
 admitted); the object is otherwise used as any
 object is, so a definition can start its list, pass it on to a function
-such as `vsprintf`, end it, and read its bytes (c17-1378-1). Since PR 2 it admits `va_arg`,
-anywhere in an expression, when its operand is a pointer to the `va_list`
+such as `vsprintf`, end it, and read its bytes (c17-1378-1). Since PR 2 it admits `va_arg`
+anywhere in an otherwise admitted expression (the enclosing expression's
+own checks still apply: a value-giving GNU statement expression around
+it, say, is refused), when its operand is a pointer to the `va_list`
 structure (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
 object of the function, named directly, used only as the operand of
-`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, the keep-out of
-*Volatility and placement checks*), and its type is `int`, `unsigned int`, `long`,
+`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a keep-out of
+[Known imprecisions](#ki-va-env-list)), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types
@@ -7801,9 +7813,14 @@ imprecisions*); every other operand and type is refused, a completeness
 limit, with a message of its own (`float`, which arrives as `double`;
 `_Bool`, the character types and `short`, which arrive as `int`;
 `__int128`, `long double` and the complex types; structures and unions;
-any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg` is
-GCC's expansion (psABI §3.5.7), without the semantics' order and type
-checks, which are undefined where they fail. `va_copy` stays refused
+any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg`
+is the psABI's algorithm (§3.5.7), as a branch-free sequence that
+stores both cursor fields (the unchanged one rewritten with its own
+bytes) and compares a `double`'s `fp_offset` with 160, where GCC
+compares it with 175. The two agree on every offset a list's layout
+produces (160 and 176 among them). The compiled code does not make the
+semantics' order and type checks, which are undefined where they
+fail. `va_copy` stays refused
 (`Slice.checkExpr`, `slice.expr`). A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
@@ -18858,17 +18875,24 @@ refusal.
   `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some
   placement of the addresses its reads reveal (`Mem.RevealMore`), *some*
   reading of the list fails its rule's checks (`VaArgRead`, `¬ Ck`). A
-  list another function wrote holds `overflow_arg_area` and
-  `reg_save_area` as integer bytes, which can decode two ways
-  (`Mem.IntToPtr`'s `.two`, for example next to a zero-size block, or
-  where one exposed object ends at the address another starts). `Red`
-  then steps through one decoding while `vaArgBad` fires through the
-  other, even with no new placement. That is less defined than C17
-  (7.16.1.1p2). `vaArgBad_harmless` (C/VaArgBadHarmless.lean) proves
-  that case (i) is never affected: a list that `va_start` or `va_copy`
-  wrote, or a byte copy of one, reading an area a call laid out. Case
-  (ii) is this one, a list the environment wrote. No compiled `va_arg`
-  reads such a list. It is *kept out by*:
+  list written as integer bytes by the environment holds
+  `overflow_arg_area` and `reg_save_area` as integers, which
+  `Mem.IntToPtr` decodes. Where one exposed object ends at the address
+  another starts, `.two` gives one ambiguous pointer with both
+  candidates, which the register rule's check already considers. The
+  readings diverge only when a further viable pair is there, such as a
+  zero-size block at the address: `Red` then steps through one decoding
+  while `vaArgBad` fires through the other, even with no new placement.
+  That is less defined than C17 (7.16.1.1p2). `vaArgBad_harmless`
+  (C/VaArgBadHarmless.lean) proves that case (i) is never affected: a
+  list of `OrdList`'s shape (integer offsets, a whole pointer into a
+  block as `overflow_arg_area`, a whole pointer as `reg_save_area`) whose
+  slot meets `SlotOK` (no piece of a pointer to an object without an
+  address in a slot recorded at an integer type). A list a compiled
+  unit's `va_start` wrote, and a copy of one by `va_copy` or as bytes,
+  reading an area a call laid out, is such a list. Case (ii) is this one,
+  a list the environment wrote as integer bytes (a copy of such a list
+  keeps them). No compiled `va_arg` reads such a list. It is *kept out by*:
   - `slice.abi`, which refuses `va_list` parameters
     (tests/intake/reject/valist-param.c);
   - `CallInTarget`, which allows no call in to a variadic definition

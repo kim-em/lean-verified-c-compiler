@@ -1503,7 +1503,8 @@ arguments with `va_arg` (*`va_arg`*, below).
 
 ### `va_arg` (varargs-defs PR 2)
 
-`Slice.checkVaUses` admits `va_arg(ap, T)` anywhere in an expression
+`Slice.checkVaUses` admits `va_arg(ap, T)` anywhere in an otherwise
+admitted expression (the enclosing expression's checks still apply)
 when its operand is a pointer to the `va_list` structure
 (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
@@ -1539,10 +1540,12 @@ undefined. The branch depends on `gp_offset` (`fp_offset` for `double`)
 as decoded, and a decode can place a block, so the IR has an undefined
 rule of its own for the case where the reads at some placement have no
 step (`vaArgPlacedUB`, as `C.RedUB.placed`). The flat step
-(`Cfg.fvaArgStep`) and the selected code follow GCC's expansion
-(psABI 3.5.7): read the offset, read at `reg_save_area + offset` and add
+(`Cfg.fvaArgStep`) and the selected code follow the psABI's algorithm
+(3.5.7): read the offset, read at `reg_save_area + offset` and add
 8 (16) while it is at most 40 (160), else read at `overflow_arg_area` and
-add 8 to it.
+add 8 to it. GCC compares a `double`'s `fp_offset` with 175 instead of
+160; the two agree on every offset a list's layout produces. The
+selected code is branch-free and stores both cursor fields.
 
 ## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 
