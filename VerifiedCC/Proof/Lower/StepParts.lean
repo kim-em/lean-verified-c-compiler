@@ -177,7 +177,7 @@ inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
 theorem ptrAdd_idx {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy i vo = true := by
+    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -201,7 +201,7 @@ its slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l) → ValOkAt true i.ty (some vi)
+      SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
   | false, hb, h => (lowR_valOkAt hT i hb (ptrAdd_idx h).1).toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
   | true, hb, h => (lowR_valOkTAt hT i hb (ptrAdd_idx h).1).1.toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
 
@@ -224,27 +224,27 @@ type at the flag `vol` or a floating type. -/
 theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
-    (∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
+    (∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
   cases hfl : Slice.QualType.flt? e.ty with
   | some fk => exact .inr ⟨fk, rfl⟩
   | none =>
     left
     refine Classical.byContradiction fun hn => ?_
-    have hsa : Slice.QualType.sliceAt? vo e.ty = none := by
-      cases h' : Slice.QualType.sliceAt? vo e.ty with
+    have hsa : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := by
+      cases h' : Slice.QualType.sliceAt? Y.P.enums vo e.ty with
       | none => rfl
       | some τ => exact absurd ⟨τ, h'⟩ hn
-    have hsl : Slice.QualType.slice? e.ty = none := by
-      cases h' : Slice.QualType.slice? e.ty with
+    have hsl : Slice.QualType.slice? Y.P.enums e.ty = none := by
+      cases h' : Slice.QualType.slice? Y.P.enums e.ty with
       | none => rfl
       | some τ => rw [sliceAt_of_slice h'] at hsa; cases hsa
-    have hi : Typed.isIntTy e vo = false := by
+    have hi : Typed.isIntTy Y.P.enums e vo = false := by
       cases vo <;> simp only [Typed.isIntTy, Typed.qIsIntTy] <;>
         simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
-    have hid : Typed.isPtr e vo = false := by
+    have hid : Typed.isPtr Y.P.enums e vo = false := by
       cases vo <;> simp only [Typed.isPtr, Typed.tyOf] <;>
         simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
-    have hc : Slice.fltConvOk ck e.ty ty = false := by
+    have hc : Slice.fltConvOk Y.P.enums ck e.ty ty = false := by
       simp [Slice.fltConvOk, hfl, hsl]
     rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
     all_goals first
@@ -260,7 +260,7 @@ true`, its type being of `sliceAt? vol` or floating (`conv_src_tyAt`). -/
 theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
-    ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) :=
+    ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) :=
   let hv := lowR_valOkTAt hT e hb (conv_kid hck h)
   ⟨hv.1.toTrue' ((conv_src_tyAt hck h).imp_right fun ⟨k, hk⟩ => ⟨k, flt?_ty hk⟩), hv.2⟩
 
@@ -270,7 +270,7 @@ operand to `ptrdiff_t` is next) **or at its negation** (`MRAt.ptrAddTail`
 with `PtrTail.neg`). -/
 inductive PtrConvHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁ →
-      MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt true i.ty (some vi) →
+      MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt Y.P.enums true i.ty (some vi) →
       PtrConvHeadAt (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
   | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
       sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
@@ -304,7 +304,7 @@ inductive OvfHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → P
 the operands' code has run (`MRAt.memcpy`, `MRAt.assignAgg`,
 `MRAt.assignAggOp`), and the `copy` is next. -/
 inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
-  | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+  | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? Y.P.enums k = some v →
       MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
       CopyHeadAt (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])]
         (some ⟨.ptr, pd⟩) n₁

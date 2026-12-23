@@ -79,14 +79,14 @@ theorem argFits_of {G : Cfg.Ctx} {ρ : Cfg.Temps} :
       | _ => trivial
 
 /-- A slice type is not a function type. -/
-theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
+theorem slice_not_fun {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? es q = some τ) :
     ∀ f, q.ty ≠ .function f := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [QualType.ty]
 
 /-- `abiTyR_sliceAt` lifted through the floats flag `fl`, the slice
 premise still at the flag `vol`. -/
-theorem abiTyRAt_of_slice {es : Array EnumInfo} {fl vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+theorem abiTyRAt_of_slice {es : Array EnumInfo} {fl vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? es vo q = some τ) :
     AbiTyRAt es fl Target.x86_64_linux q.ty (sty τ) := by
   have h0 := abiTyR_sliceAt h
   cases fl with
@@ -110,16 +110,16 @@ theorem abiTyR_of_flt {es : Array EnumInfo} {q : QualType} {k : FloatKind} {t : 
     obtain ⟨f, hf, -⟩ := ht
     simp [C.noAbiTy, C.abiFmt, hf]
 
-theorem argList_abi_false {es : Array EnumInfo} {Y : Typed.Ctx} {vo : Bool} :
+theorem argList_abi_false {Y : Typed.Ctx} {vo : Bool} :
     ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs false false vo = true →
-      ArgsTy es false es vs →
-      Pw (AbiTyR es Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
+      ArgsTy Y.P.enums false es vs →
+      Pw (AbiTyR Y.P.enums Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
   | [], _, [], _, .nil => .nil
   | e :: es, q :: qs, v :: vs, h, .cons hv hs => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨-, he⟩, hq⟩, h⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
-    have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := by rw [← tyOf_eq]; exact he.trans hτ
+    have hτe : Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ := by rw [← tyOf_eq]; exact he.trans hτ
     obtain ⟨v', hv', hvt⟩ := hv τ (sliceV_of_sliceAt hτe)
     cases hv'
     refine .cons ?_ (argList_abi_false h hs)
@@ -128,9 +128,9 @@ theorem argList_abi_false {es : Array EnumInfo} {Y : Typed.Ctx} {vo : Bool} :
     exact abiTyR_sliceAt hτe
   | _ :: _, [], _, h, _ => by cases vo <;> simp [Typed.argList] at h
 
-theorem argList_abi_true {es : Array EnumInfo} {Y : Typed.Ctx} {vo : Bool} :
+theorem argList_abi_true {Y : Typed.Ctx} {vo : Bool} :
     ∀ {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}, Typed.argList Y es qs true false vo = true →
-      ArgsTy es true es vs → Pw (AbiTyRAt es true Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
+      ArgsTy Y.P.enums true es vs → Pw (AbiTyRAt Y.P.enums true Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1))
   | [], _, [], _, .nil => .nil
   | e :: es, q :: qs, v :: vs, h, .cons ⟨hv, hf⟩ hs => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
@@ -140,10 +140,10 @@ theorem argList_abi_true {es : Array EnumInfo} {Y : Typed.Ctx} {vo : Bool} :
     refine .cons ?_ (argList_abi_true h hs)
     rcases hq with hq | hq
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
-      have hτe : Slice.QualType.sliceAt? vo e.ty = some τ := hsl.trans hτ
+      have hτe : Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ := hsl.trans hτ
       obtain ⟨v', hv', hvt⟩ := hv τ (sliceV_of_sliceAt hτe)
       cases hv'
-      show AbiTyRAt true _ e.ty.ty v.1
+      show AbiTyRAt Y.P.enums true _ e.ty.ty v.1
       rw [hvt]
       exact abiTyRAt_of_slice hτe
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
@@ -159,9 +159,9 @@ theorem argList_abi_true {es : Array EnumInfo} {Y : Typed.Ctx} {vo : Bool} :
 
 /-- **The arguments' lowered types are their types at the ABI boundary**,
 at the flag `fl`. -/
-theorem argList_abi {es : Array EnumInfo} {fl vo : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}
-    (h : Typed.argList Y es qs fl false vo = true) (hv : ArgsTy es fl es vs) :
-    Pw (AbiTyRAt es fl Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1)) := by
+theorem argList_abi {fl vo : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : List QualType} {vs : List AExpr}
+    (h : Typed.argList Y es qs fl false vo = true) (hv : ArgsTy Y.P.enums fl es vs) :
+    Pw (AbiTyRAt Y.P.enums fl Target.x86_64_linux) (es.map (·.ty.ty)) (vs.map (·.1)) := by
   cases fl with
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv

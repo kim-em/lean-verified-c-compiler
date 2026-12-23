@@ -87,20 +87,20 @@ theorem ovf_node {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr
 theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}
     {f₁ f₂ f₃ : C.Footprint} {n n₀ : Nat} {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool}
     {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} {ep : Expr .ptr} {k : IntKind} {pq : QualType}
-    {wk : Bits} {sk : Bool} {al : Nat} {X.P.enums : List AExpr} {i : Nat} {s : St} {rest : List St}
+    {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr} {i : Nat} {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
     (hnis : C.NodeInSlice L.target (L.enums a.unit) (.builtin (.overflow o) args nm fe) ty)
     (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk))
-    (hal : C.alignOf X.T X.P.enums pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk X.P.enums i)
-    (hc : s :: rest = Overflow.setsFrom (n₀ + i) (X.P.enums.drop i) ++
+    (hal : C.alignOf X.T X.P.enums pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
+    (hc : s :: rest = Overflow.setsFrom (n₀ + i) (es.drop i) ++
       [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
       AdvAt X L a G fl ρ' (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃])
-        m m' n (flatS s' ++ rest) (some ⟨.int .b8 false, .temp ⟨n₀ + X.P.enums.length - 1⟩⟩) (n₀ + X.P.enums.length)) ∧
+        m m' n (flatS s' ++ rest) (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)) ∧
     (CodeStuck G ρ m s →
       Wrongs L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m) := by
-  have hl : X.P.enums.length = ovfLen o := ovfSets_length hot.sets
+  have hl : es.length = ovfLen o := ovfSets_length hot.sets
   rcases Nat.lt_or_ge i (ovfLen o) with hi | hi
   · -- A `set`: C does not step.
     obtain ⟨e, hd, he⟩ := ovf_eval hot.sets hot.va hot.vb hi hot.done
@@ -116,7 +116,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
         have hag : AgreeBelow n₀ ρ (ρ.set ⟨ovfTy o wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) := by
           exact agree_set (by omega) _
         have hot' : OvfTail G
-            (ρ.set ⟨ovfTy o wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) o x y q n n₀ ea eb ep wk sk X.P.enums (i + 1) :=
+            (ρ.set ⟨ovfTy o wk sk i, ⟨n₀ + i⟩⟩ (.int (ovfVal o x y wk sk i))) o x y q n n₀ ea eb ep wk sk es (i + 1) :=
           { sets := hot.sets, le := hot.le, i_le := by omega, ra := hot.ra, rb := hot.rb, rp := hot.rp
             va := by rw [← eval_agree hag _ hot.ra]; exact hot.va
             vb := by rw [← eval_agree hag _ hot.rb]; exact hot.vb
@@ -138,7 +138,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
   · -- The store: C's `Red.overflow`.
     have hi11 : i = ovfLen o := Nat.le_antisymm hot.i_le hi
     subst hi11
-    have hdrop : X.P.enums.drop (ovfLen o) = [] := List.drop_eq_nil_of_le (by omega)
+    have hdrop : es.drop (ovfLen o) = [] := List.drop_eq_nil_of_le (by omega)
     rw [hdrop] at hc
     simp only [Overflow.setsFrom, List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
@@ -186,7 +186,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
             have : 0 < ovfLen o := by unfold ovfLen; omega
             refine AdvAt.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
               (rb_temp (by omega)) (by omega)
-            · show some (ρ ⟨.int .b8 false, ⟨n₀ + X.P.enums.length - 1⟩⟩) = _
+            · show some (ρ ⟨.int .b8 false, ⟨n₀ + es.length - 1⟩⟩) = _
               rw [hl, show n₀ + ovfLen o - 1 = n₀ + (Overflow.rkOff o + 3) by unfold ovfLen; omega, h10]
               simp only [inRange_iff_intFits hsk hkb]
             · exact TyOK.int (by split <;> simp [Sty.IntFits, Bits.n])
@@ -219,7 +219,7 @@ theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args
 operands, then the tail with no `set` run. -/
 theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
     {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
-    {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {X.P.enums : List AExpr}
+    {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m)
     (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
@@ -227,11 +227,11 @@ theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : Overflo
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
-    (hes : Overflow.sets o ea eb wk sk n₁ = some X.P.enums)
-    (hc : s :: rest = Overflow.code n₁ X.P.enums wk sk (Overflow.rkOff o) ep al) :
+    (hes : Overflow.sets o ea eb wk sk n₁ = some es)
+    (hc : s :: rest = Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
       AdvAt X L a G fl ρ' (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m m' n (flatS s' ++ rest)
-        (some ⟨.int .b8 false, .temp ⟨n₁ + X.P.enums.length - 1⟩⟩) (n₁ + X.P.enums.length)) ∧
+        (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) ∧
     (CodeStuck G ρ m s → Wrongs L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m) := by
   have hA := henv.atom
   obtain ⟨hn₁, -, hrv⟩ := MArgsAt.bounds hargs
@@ -250,7 +250,7 @@ theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : Overflo
     have hnis := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     by_cases hint : ∃ x y q, w₁ = .int x ∧ w₂ = .int y ∧ w₃ = .ptr q
     · obtain ⟨x, y, q, rfl, rfl, rfl⟩ := hint
-      have hot : OvfTail G ρ o x y q n n₁ ea eb ep wk sk X.P.enums 0 :=
+      have hot : OvfTail G ρ o x y q n n₁ ea eb ep wk sk es 0 :=
         { sets := hes, le := hn₁, i_le := by omega
           ra := hrv ⟨_, ea⟩ (by simp), rb := hrv ⟨_, eb⟩ (by simp), rp := hrv ⟨_, ep⟩ (by simp)
           va := h₁.1, vb := h₂.1, vp := h₃.1
