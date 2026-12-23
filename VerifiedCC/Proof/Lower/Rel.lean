@@ -31,7 +31,9 @@ operands that have no lowered code by silent steps (`CatchUp.lean`).
 
 `MS i t s` relates states of the same shape, the index `i` bounding the
 `Lc` code still to run in the current activation (`meas`, which the
-target's stuttering steps decrease):
+target's stuttering steps decrease), but for a refusal of the target:
+`Lc`'s `.refused` matches every C state (`MSAt.refused`), as
+`Beh.Improves` permits a target fault after any trace of the source:
 
 * statements (`StR`): the C statement is lowered (`LowS`) to code that
   the `Lc` state runs (`cfg`), then the lowered C continuation (`LowK`);
@@ -412,6 +414,7 @@ theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Ev
   · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
   · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv.1, trivial⟩⟩, .inr ⟨.refl _, hi⟩⟩
 
+omit [Profiles ps] in
 /-- The index of a matched statement state is positive: it bounds the
 statement's measure (`meas`), which is. -/
 theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
@@ -423,9 +426,13 @@ theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
   | entry _ _ _ _ _ _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
 
 /-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
-is matched as `Sem.BSim.step` asks, by no C step at the index `0`: C has
-gone wrong, or the index, which bounds the statement's measure, is
-positive (`MSAt.stmt_pos`). -/
+is matched as `Sem.BSim.step` asks, in one of two ways. Either C has
+already gone wrong (`SilentBad`: a silent run of C reaches undefined
+behaviour or a contract violation of the environment; no index is
+given), or C takes no step (`Star.refl`) to a state that the refused
+target matches (`MSAt.refused`) at the index `0`, below the current
+index, which bounds the statement's measure and so is positive
+(`MSAt.stmt_pos`). -/
 theorem RelAt.refused_stmt {fl : Bool} {i : Nat} {S K a' stk' m'} {log : List C.Event} {s : C.State × List C.Event}
     (h : RelAt EM ps us fl vo E i (.stmt S K a' stk' m', log) s) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
