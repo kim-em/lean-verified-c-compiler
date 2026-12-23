@@ -47,7 +47,7 @@ theorem objDefs_hex : (linked o).objDefs ⟨some 0, "hex"⟩ = [(0, staticDef "h
 
 theorem funDecls_hex : (linked o).funDecls ⟨some 0, "hex"⟩ = [] := by rfl
 
-theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) (staticDef "hex").type.ty = some 17 := by rfl
+theorem objSize_hex : objSize (linked o).target ((linked o).comps 0) ((linked o).enums 0) (staticDef "hex").type.ty = some 17 := by rfl
 
 theorem initBytes_hex : initBytes (linked o) 0 (staticDef "hex") 17 = some hxBytes := by rfl
 

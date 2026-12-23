@@ -52,7 +52,7 @@ def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind 
 
 /-- The definition's result is returned in memory (`C.retInMem`). -/
 def inMem (src : String) (f : String) : Option Bool :=
-  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites d.type.ret.ty
+  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites p.enums d.type.ret.ty
 
 /-- The lowering failed with an internal error (`CompileError.internal`). -/
 def internalErr : Option (Except CompileError Lc.Func) → Bool

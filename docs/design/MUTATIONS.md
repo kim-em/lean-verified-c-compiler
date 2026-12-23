@@ -3430,8 +3430,6 @@ After PR #441 (issue #418) removed `arrayBase`, the hunk follows
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
 | `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
-| `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
-| `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
 | `cx-callub-atomic-param` | C/Step | CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined | C/SemTestsComplex `atomic_cplx_call_not_ub` | not measured |
 | `cx-through-assign` | C/Expr | lvThrough: a pointer assignment's value is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-lift-part` | C/EvalOrder | liftThrough: a pending store is not lifted past `__real__`/`__imag__` | C/SemTestsComplex `pend_lift_part` | not measured |
@@ -4724,7 +4722,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
 | `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so where a decay of a type with a run-time length falls back on it (`int[n][0]` with no saved bound) a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
 | `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
-| `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
+| `vla-rowsize-enum` | C/Expr | rowSize: without the unit's enumeration table (in objSize and in the frontend's layout) | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
 | `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-rowalign-layout` | C/Value | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
@@ -5466,7 +5464,7 @@ an aligned typedef's alignment (`Quals.cvr`, in `qtCompatIn` and
 |---|---|---|---|---|
 | `tc-enum-int-left` | C/Value | tyCompatIn: an enumerated type not compatible with its compatible integer type (on the left) | C/SemTestsCompatGaps `compat_enum_int` | not measured |
 | `tc-enum-int-right` | C/Value | tyCompatIn: the same, the enumerated type on the right | C/SemTestsCompatGaps `compat_enum_int` | not measured |
-| `tc-enum-int-incomplete` | C/Program | Linked.enumInt: an incomplete enumerated type has its recorded compatible type | C/SemTestsCompatGaps `compat_enum_int` | not measured |
+| `tc-enum-int-incomplete` | C/Layout | enumKind (Linked.enumInt): an incomplete enumerated type has its recorded compatible type | C/SemTestsCompatGaps `compat_enum_int` | not measured |
 | `tc-enum-int-table` | C/Program | Linked.enumRel: the right type's enumerated types read in the left unit's table | C/SemTestsCompatGaps `compat_enum_int` | not measured |
 | `tc-enum-promo` | C/Value | promoChangesIn: an enumerated type always changed by the promotions | C/SemTestsCompatGaps `compat_enum_promo` | not measured |
 | `tc-enum-promo-incomplete` | C/Value | promoChangesIn: an incomplete enumerated type never changed | C/SemTestsCompatGaps `compat_enum_promo` | not measured |
@@ -5518,7 +5516,7 @@ still refuses them. The named tests are in
 | `m4sv-layoutsize` | C/Layout | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
 | `m4sv-layoutsize-float` | C/Layout | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
 | `m4sv-toabi-padstore` | C/Value | ToAbi.agg: outgoing padding as stored | C/SemTestsStructAbi `toAbi_agg_pad_any` | not measured |
-| `m4sv-laidout-size` | C/Layout | LaidOut: a member of unknown size counts | C/SemTestsStructAbi `pad_store_enum_out` | not measured |
+| `m4sv-laidout-size` | C/Layout | LaidOut: a member of unknown size counts | C/SemTestsStructAbi `pad_store_enum_incomplete_out` | not measured |
 | `m4sv-toabi-size` | C/Value | ToAbi.agg: any number of bytes | C/SemTestsStructAbi `toAbi_agg_size` | not measured |
 | `m4sv-expraggub` | C/Step | exprAggUB: no step is stuck | C/SemTestsStructAbi `load_agg_oob_wrong` | not measured |
 | `m4sv-aggnode-laidout` | C/Expr | AggNodeIn: unknown layout is a node | C/SemTestsStructAbi `enum_struct_out` | not measured |
@@ -5734,12 +5732,26 @@ merge policy runs mutations weekly on the hosted runner, never on the
 merge path), so for them each "Killed by" entry is the test the mutant
 is meant to fail, not a verified kill.
 
+#1404 added the `indirect-rigid-*` and `twin-untagged-offsets` rows and
+rebased `unproto-callee-unwalked`'s hunk onto the new `compNode` call
+case; the five `indirect-rigid-*` mutants and the rebased
+`unproto-callee-unwalked` were run on that PR (`-j 4`, without the
+artifact cache) and killed by their named tests, as were
+`twin-untagged-offsets` and the rebased `indirect-rigid-args`,
+`-params` and `-ret` after round 2.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
 | `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `indirect-rigid-args` | Frontend/Slice | checkIndirectRigid: a call through a pointer to a type without a prototype may pass arguments | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-fn` | Frontend/Slice | rigidTy: a function or array type below a call's parameter or result types is rigid | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-params` | Frontend/Slice | checkIndirectRigid: a call's parameter types are not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-ret` | Frontend/Slice | checkIndirectRigid: a call's result type is not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-unwired` | Frontend/Slice | compNode: a call through a pointer is not checked for a rigid type | tests/lean/IntakeTests `indirect_rigid_wired` | not measured |
+| `twin-untagged-offsets` | Frontend/Slice | compKeys: untagged twin candidates are compared by member offsets, so an `__attribute__((packed))` copy is no twin (#1404) | tests/lean/IntakeTests `fnptr_twin_offsets` | not measured |
 | `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
 | `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
@@ -6001,29 +6013,54 @@ killed by the named test.
 | `bfp-aggbitwrites-read` | C/Expr | aggBitWrites: a whole write's bits are reads, so it does not conflict with a read of a bit-field member | VerifiedCC/C/SemTestsBitFoot `agg_bf_conflict` | not measured |
 | `bfp-assignagg-nobits` | C/Expr | Red.assignAgg: the footprint has no bit writes, so a whole store does not conflict with a bit-field read | VerifiedCC/C/SemTestsStructAbi `assign_agg_stores` | not measured |
 
-## Enumerated types and the floating types (semantics first)
+## Enumerated types: conversions (semantics first)
 
-One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
-types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
-`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
-of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+Mutations of the readings of an enumerated type's integer kind in the
+conversions of docs/C-SEMANTICS.md, *Conversions*, *Enumerated types
+(`intKindIn`)* (`Conv`, `ConvInSlice`, `IsScalar`, `IsInt64`,
+`Conv.toBoolEnum`, `Conv.ptrToBool`, `RedUB.ptrToIntRange`), each killed
+by a definitions-only test of `VerifiedCC/C/SemTestsEnumConv.lean` (two
+of `VerifiedCC/C/SemTestsComplex.lean`). They replace the mutations of
+the retired *Enumerated types and the floating types* rules (`ef-*`,
+`cx-enum-to-cplx`, `cx-cplx-to-enum`), whose `EnumFloat.lean`,
+`Red.convEnumFlt` and `RedUB.enumFlt` are gone. The table lists the
+coverage: `wideToCplx`, `cplxToWide` and `IsWideInt` have no
+enumerated-type mutant yet (#1354). Each was run
 (`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
-killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
-`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
-were not run against the mutants.
+killed in its named test; `en-boolenum-any` first came out ELSEWHERE,
+its named test being the wrong theorem, and was killed after the test
+was corrected to `flt_to_enum_no_step_in`. The earlier mutations whose
+text this stage changed were re-anchored and rerun (`flt-toint-bool`,
+`flt-toint-kind`, `flt-slice-tobool`, `cx-slice-promote`,
+`cx-slice-wide-src`, `cx-slice-wide-dst`, `cx-slice-bool`,
+`sg-flt-towide-range`, `sg-slice-tobool-nullptr`), with
+`tc-enum-int-incomplete` (on `enumKind` in `Layout.lean` since E1b),
+rerun only. The
+compiler's proofs were not run against the mutants.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
-| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
-| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
-| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
-| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
-| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
-| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
-| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
-| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
-| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
+| `en-int-src` | C/Value | Conv.int: an enumerated source has no integer kind (as an integer type only) | C/SemTestsEnumConv `enum_to_int` | not measured |
+| `en-int-dst` | C/Value | Conv.int: an enumerated destination has no integer kind (as an integer type only) | C/SemTestsEnumConv `penum_from_int` | not measured |
+| `en-ptrtoint-dst` | C/Value | Conv.ptrToInt: no pointer converts to an enumerated type | C/SemTestsEnumConv `addr_to_penum` | not measured |
+| `en-ptrtoint-range` | C/Expr | RedUB.ptrToIntRange: no range check to an enumerated type | C/SemTestsEnumConv `addr_to_penum_ub` | not measured |
+| `en-ptrtobool-truth` | C/Value | Conv.ptrToBool: the negated truth value | C/SemTestsEnumConv `addr_to_benum` | not measured |
+| `en-ptrrange-bool` | C/Expr | RedUB.ptrToIntRange: a pointer converted to a bool-backed enumerated type is range checked | C/SemTestsEnumConv `addr_to_benum_not_ub` | not measured |
+| `en-inttoflt-src` | C/Value | Conv.intToFlt: an enumerated value has no conversion to a floating type | C/SemTestsEnumConv `enum_to_double` | not measured |
+| `en-flttoint-dst` | C/Value | Conv.fltToInt: a floating value has no conversion to an enumerated type | C/SemTestsEnumConv `double_to_enum` | not measured |
+| `en-widetoflt-src` | C/Value | Conv.wideToFlt: an enumerated value with a 128-bit compatible type has no floating conversion | C/SemTestsEnumConv `wenum_to_double` | not measured |
+| `en-flttowide-dst` | C/Value | Conv.fltToWide: a floating value has no conversion to an enumerated type with a 128-bit compatible type | C/SemTestsEnumConv `double_to_wenum` | not measured |
+| `en-inttocplx-src` | C/Value | Conv.intToCplx: an enumerated value has no conversion to a complex type | C/SemTestsComplex `enum_to_cplx` | not measured |
+| `en-cplxtoint-dst` | C/Value | Conv.cplxToInt: a complex value has no conversion to an enumerated type | C/SemTestsComplex `cplx_to_enum` | not measured |
+| `en-boolenum-truth` | C/Value | Conv.toBoolEnum: the negated truth value | C/SemTestsEnumConv `benum_from_double` | not measured |
+| `en-boolenum-any` | C/Value | Conv.toBoolEnum: the truth value to any enumerated type, not only a bool-backed one | C/SemTestsEnumConv `flt_to_enum_no_step_in` | not measured |
+| `en-slice-int` | C/Value | ConvInSlice: an integer conversion to or from an enumerated type is outside the slice | C/SemTestsEnumConv `int_enum_inSlice` | not measured |
+| `en-slice-boolenum` | C/Value | ConvInSlice: a floating value to a bool-backed enumerated type is outside the slice | C/SemTestsEnumConv `benum_from_double_inSlice` | not measured |
+| `en-scalar-enum` | C/Value | IsScalar: an enumerated type is not scalar, so its toBool is outside the slice | C/SemTestsEnumConv `enum_toBool_inSlice` | not measured |
+| `en-scalar-incomplete` | C/Value | IsScalar: an incomplete enumerated type is scalar | C/SemTestsEnumConv `incomplete_toBool_not_inSlice` | not measured |
+| `en-slice-ptrtoint` | C/Value | ConvInSlice: a pointer to an enumerated type's conversion is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
+| `en-slice-inttoptr` | C/Value | ConvInSlice: an enumerated value's conversion to a pointer is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
+| `en-int64-enum` | C/Value | IsInt64: an enumerated type is no integer type of at most 64 bits | C/SemTestsEnumConv `uenum_inSlice` | not measured |
 
 ## Enumerated types at the boundary
 
@@ -7132,7 +7169,8 @@ was run once and killed by its named test.
 | `m4vc1-ptrobj-void-void` | C/Expr | ptrObj: a conversion between void and character pointers ends a pending round trip, so *(int *)(void *)(unsigned char *)&u.i is judged by its bytes | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
 | `m4vc1-addrobj-void-void` | C/Expr | addrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
 | `m4vc1-convacc-void` | C/Expr | convAcc: a conversion to `void *` is no designation | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
-| `m4vc1-namesize-enum` | C/Expr | nameSize: an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
+| `m4vc1-namesize-enum` | C/Layout | scalarSize: a complete enumerated type has no size | C/SemTestsEnumSize `enum_objSize_uint` | not measured |
+| `e1b-enum-align` | C/Layout | scalarAlign: a complete enumerated type has no alignment | C/SemTestsEnumSize `enum_objSize_uint` | not measured |
 | `m4vc1-asm-vol` | C/Step | Step.asmVolUB: asks a volatile lvalue instead of a non-volatile one | C/SemTestsVolCases `asm_vol_rw_ub` | not measured |
 | `m4vc1-volbitfield` | C/Expr | RedUB.volBitField: asks a volatile bit-field lvalue instead of a non-volatile one | C/SemTestsVolCases `bf_vol_read_ub` | not measured |
 | `m4vc1-bfaccessed-load` | C/Expr | bfAccessed: a bit-field read makes no access | C/SemTestsVolCases `bf_vol_read_ub` | not measured |
@@ -7150,7 +7188,6 @@ was run once and killed by its named test.
 | `m4vc1-addrobj-comma` | C/Expr | addrObjP: `(0, &u.i)` names no object | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-ptrobj-char-trip` | C/Expr | ptrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-trip` | C/Expr | addrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
-| `m4vc1-elemloc-enum` | C/Expr | elemLoc: an enumerated element has no size, so a later element is judged by the bytes | C/SemTestsVolCases `enum_member_designation` | not measured |
 | `m4vc1-volva-end` | C/Expr | vaAccessed: va_end accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-volva-copy-dst` | C/Expr | vaAccessed: va_copy accesses only its source | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-asm-vol-disjoint` | C/Step | Step.asmVolUB: overlapping register outputs are undefined, not a refusal | C/SemTestsVolCases `asm_vol_overlap_not_ub` | not measured |
@@ -7171,7 +7208,6 @@ was run once and killed by its named test.
 | `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
 | `m4vc1-volagg-laidout` | C/Expr | RedUB.volAgg: an assignment of a structure without a known layout is undefined, not a refusal | C/SemTestsVolCases `agg_vol_unlaid_not_ub` | not measured |
 | `m4vc1-sameobj-qual` | C/Expr | sameObjTy: the qualifiers of an array's elements count, so `(const int (*)[2])&u.a` loses `u.a` | C/SemTestsVolCases `array_qual_designation` | not measured |
-| `m4vc1-namesize-array` | C/Expr | nameSize: an array of an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
 | `m4vc1-addrobj-char-addr` | C/Expr | addrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-add` | C/Expr | addrObj: a pending conversion stops at `+ k` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-ptrobj-deref-comp` | C/Expr | ptrObj: `*(int *)&*&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_deref_back` | not measured |
@@ -7496,7 +7532,7 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ca-rowalign-comp` | C/Value | rowAlign: a structure or union asks no alignment, so a misaligned char * converts to a structure pointer | C/SemTestsConvAlign `struct_conv_ub` | not measured |
-| `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
+| `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table (in objAlign and in the frontend's layout), so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
 | `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
 | `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
 | `ca-slice-compcast-restored` | Frontend/Slice | Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

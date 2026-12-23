@@ -123,8 +123,8 @@ def mX (t : QualType) : Mem :=
 
 def aX (t : QualType) : Act := (Act.startIn 0 (fOf t 4) (bodyOf t 4) (some (.blk 1 0 .whole))).bind "x" 2
 
-theorem bind_x (t : QualType) (hs : sizeOf Target.x86_64_linux t.ty = some 4)
-    (hacc : accessOf Target.x86_64_linux t = some (.int 4 true, 4)) (he : entryVal Target.x86_64_linux t.ty t.ty (.int 7) = .int 7) :
+theorem bind_x (t : QualType) (hs : sizeOf Target.x86_64_linux ((LOf t 4).enums 0) t.ty = some 4)
+    (hacc : accessOf Target.x86_64_linux ((LOf t 4).enums 0) t = some (.int 4 true, 4)) (he : entryVal Target.x86_64_linux t.ty t.ty (.int 7) = .int 7) :
     BindParams (LOf t 4) (Act.startIn 0 (fOf t 4) (bodyOf t 4) (some (.blk 1 0 .whole))) (mC []).bumpAmb
       (bodyOf t 4).params.toList [.int 7] (aX t) (mX t) [2] := by
   refine .cons (n := 4) (c := .int 4 true) (al := 4) hs hacc ⟨_, alloc_consistent (show 128 % 4 = 0 by decide) (show 4 ≤ 16 by decide)⟩ ?_ .nil

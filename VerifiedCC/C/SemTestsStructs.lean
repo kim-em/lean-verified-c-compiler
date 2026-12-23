@@ -82,28 +82,28 @@ def bfTy : QualType := .mk (.composite 2) {} none
 
 /-- `struct pt` has 16 bytes, alignment 8; `struct pt[3]` has 48; its
 member `y` is at offset 8. -/
-theorem struct_layout : objSize T cs ptTy.ty = some 16 ∧ objAlign T cs ptTy.ty = some 8 ∧
-    objSize T cs ptArrTy.ty = some 48 ∧ objAlign T cs ptArrTy.ty = some 8 ∧
+theorem struct_layout : objSize T cs #[] ptTy.ty = some 16 ∧ objAlign T cs #[] ptTy.ty = some 8 ∧
+    objSize T cs #[] ptArrTy.ty = some 48 ∧ objAlign T cs #[] ptArrTy.ty = some 8 ∧
     (memberOf cs 0 2).map (·.offset) = some 8 ∧ memberOf cs 0 3 = none :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- An incomplete structure has no size, so no object of it. -/
-theorem incomplete_no_size : compSize cs 1 = none ∧ objSize T cs (.composite 1) = none := ⟨rfl, rfl⟩
+theorem incomplete_no_size : compSize cs 1 = none ∧ objSize T cs #[] (.composite 1) = none := ⟨rfl, rfl⟩
 
 /-! ### Subobjects of initialisers -/
 
 /-- `ptArr[2].x` is at `2 * 16 + 4`; `ptArr[1].y` at `16 + 8`; there is
 no `ptArr[3].x`, and no member 3. -/
-theorem struct_subobject : subobject T cs ptArrTy [.element 2, .member 0 1] = some (36, intTy) ∧
-    subobject T cs ptArrTy [.element 1, .member 0 2] = some (24, longTy) ∧
-    subobject T cs ptArrTy [.element 3, .member 0 1] = none ∧
-    subobject T cs ptTy [.member 0 3] = none :=
+theorem struct_subobject : subobject T cs #[] ptArrTy [.element 2, .member 0 1] = some (36, intTy) ∧
+    subobject T cs #[] ptArrTy [.element 1, .member 0 2] = some (24, longTy) ∧
+    subobject T cs #[] ptArrTy [.element 3, .member 0 1] = none ∧
+    subobject T cs #[] ptTy [.member 0 3] = none :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 /-- A bit-field is not a subobject that an initialiser step stores into;
 the next member is. -/
-theorem bitfield_no_subobject : subobject T cs bfTy [.member 2 0] = none ∧
-    subobject T cs bfTy [.member 2 1] = some (4, intTy) := ⟨rfl, rfl⟩
+theorem bitfield_no_subobject : subobject T cs #[] bfTy [.member 2 0] = none ∧
+    subobject T cs #[] bfTy [.member 2 1] = some (4, intTy) := ⟨rfl, rfl⟩
 
 /-! ### Member access -/
 
@@ -307,7 +307,7 @@ theorem member_fam_at_size :
 frontend gives for a call returning a structure) is not a node of the
 slice: `Red.member` needs the object's designator. -/
 theorem member_needs_lvalue :
-    ¬ NodeInSlice T (.member (.mk (.var (.local "s")) ptTy .rvalue default) 0 1) intTy := by
+    ¬ NodeInSlice T #[] (.member (.mk (.var (.local "s")) ptTy .rvalue default) 0 1) intTy := by
   simp [NodeInSlice, Expr.cat]
 
 /-! ### Bytes: padding and type punning -/
@@ -348,9 +348,9 @@ theorem union_pun_low_byte :
 ABI §3.1.2, as a global one is), a smaller one to its own alignment
 (`localAlign`). -/
 theorem local_array_align :
-    localAlign T cs { name := "a", type := .mk (.array intTy (.fixed 5)) {} none, align := 4, loc := default } = 16 ∧
-      localAlign T cs { name := "a", type := .mk (.array intTy (.fixed 3)) {} none, align := 4, loc := default } = 4 ∧
-      localAlign T cs { name := "a", type := ptTy, align := 8, loc := default } = 8 := by
+    localAlign T cs #[] { name := "a", type := .mk (.array intTy (.fixed 5)) {} none, align := 4, loc := default } = 16 ∧
+      localAlign T cs #[] { name := "a", type := .mk (.array intTy (.fixed 3)) {} none, align := 4, loc := default } = 4 ∧
+      localAlign T cs #[] { name := "a", type := ptTy, align := 8, loc := default } = 8 := by
   decide
 
 def uTy : QualType := .mk (.composite 3) {} none
@@ -382,7 +382,7 @@ theorem union_init_zeroes (E : EnvSpec) (log : List Event) (steps : Array InitSt
   | initIndet => exact absurd rfl hs
   | initAgg hb hl _ _ hn hblk _ _ =>
     rw [hlv] at hl; cases hl
-    have e : objSize X.L.target (X.L.comps uAct.unit) uLv.type.ty = some 4 := rfl
+    have e : objSize X.L.target (X.L.comps uAct.unit) (X.L.enums uAct.unit) uLv.type.ty = some 4 := rfl
     rw [e] at hn; cases hn
     simp only [uAct, ↓reduceIte, Option.some.injEq] at hb; subst hb
     simp only [uMem, mem1, ↓reduceIte, Option.some.injEq] at hblk; subst hblk

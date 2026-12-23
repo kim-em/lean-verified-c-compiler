@@ -1221,7 +1221,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   simp only [Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IOkAt true fn.slots.length) (COk fn.slots.length) (ROk fn.slots.length) := by
     obtain ⟨n₀, n, hl⟩ : ∃ n₀ n, LowSAt true (funcCtx Target.x86_64_linux p b) b.body n₀ fn.body n := by
-      cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+      cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
       · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
         exact ⟨0, n, hl⟩
       · obtain ⟨n, hl⟩ := funcMem_body hfn hm
@@ -1242,8 +1242,8 @@ theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) 
 
 /-- A slot declaration of a lowered function is that of one of its objects. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
-      d.align = C.localAlign Target.x86_64_linux p.composites v := by
+    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some d.size ∧
+      d.align = C.localAlign Target.x86_64_linux p.composites p.enums v := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
   obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
   obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
@@ -1267,7 +1267,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
 theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b) {v : LocalVar}
-    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites v.type.ty = some n → 0 < n) ∧
+    (hv : v ∈ funcVars b) : (∀ n, C.objSize Target.x86_64_linux p.composites p.enums v.type.ty = some n → 0 < n) ∧
       0 < v.align ∧ 16 % v.align = 0 := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at htf
@@ -1277,8 +1277,8 @@ theorem var_facts (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = 
   rw [hn] at hpos; simpa using hpos
 
 /-- A slice type's size, at either flag `vo` (`sliceAt?`). -/
-theorem sliceAt_size {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
-    C.sizeOf Target.x86_64_linux q.ty = some τ.size := by
+theorem sliceAt_size {vo : Bool} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    C.sizeOf Target.x86_64_linux es q.ty = some τ.size := by
   obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
 
 theorem width_styAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
@@ -1325,9 +1325,9 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
     rw [flt?_ty hk] at hsz
     refine ⟨d, List.mem_of_getElem? hd, hid, ?_⟩
     rcases flt?_kind hk with rfl | rfl <;> simp only [C.objSize] at hsz
-    · have h4 : C.scalarSize Target.x86_64_linux (.float .float) = some 4 := rfl
+    · have h4 : C.scalarSize Target.x86_64_linux p.enums (.float .float) = some 4 := rfl
       rw [h4] at hsz; rw [← Option.some.inj hsz]; decide
-    · have h8 : C.scalarSize Target.x86_64_linux (.float .double) = some 8 := rfl
+    · have h8 : C.scalarSize Target.x86_64_linux p.enums (.float .double) = some 8 := rfl
       rw [h8] at hsz; rw [← Option.some.inj hsz]; decide
 
 end funcs
@@ -1469,7 +1469,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
     · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
       obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
-      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) (es := p.enums) ha1 ha2
       exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with

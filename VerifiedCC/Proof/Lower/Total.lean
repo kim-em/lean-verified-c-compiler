@@ -238,15 +238,15 @@ lowers** (`Lower.funcScalar`), given that its parameters' received types
 erase to their declared ones (`Slice.checkFunction`). -/
 theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
-    (hns : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = false)
+    (hns : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = false)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag: with the flag, a parameter may be
   -- floating, of the function type's floating type.
   obtain ⟨hsz, hps, hpty, hpflt, hft, hbnd, hst, hj, hlabs⟩ :
       (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).all (fun v =>
-        (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome && 0 < v.align &&
-        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites v.type.ty).all (0 < ·))) = true ∧
+        (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·))) = true ∧
       (∀ p ∈ b.params.toList, (Slice.QualType.sliceAt? vo p.var.type).isSome = true ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
       b.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
@@ -275,10 +275,10 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
   dsimp only
   simp only [Program.view_composites, Program.view_enums]
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
-    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
+    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites P.enums x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
-          (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, regLike := C.regLikeIn b x.fst,
+          (VerifiedCC.C.objSize Target.x86_64_linux P.composites P.enums x.fst.type.ty)
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites P.enums x.fst, regLike := C.regLikeIn b x.fst,
                type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
@@ -396,8 +396,8 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
 
 /-- A result returned in memory is a complete structure, so it has a
 size (`C.retInMem`). -/
-theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h : C.retInMem T cs t = true) :
-    (C.objSize T cs t).isSome := by
+theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} (h : C.retInMem T cs es t = true) :
+    (C.objSize T cs es t).isSome := by
   cases t with
   | composite c =>
     simp only [C.retInMem, Bool.and_eq_true] at h
@@ -417,14 +417,14 @@ theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h :
 temporary 1, its `return x;`s by `Lower.retMem` (`RetMemOk`). -/
 theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
-    (hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty = true) :
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) :
     ∃ fn, Lower.funcMem Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag, with `Typed.defRetMemOk`'s arm (the
   -- other needs a result type of the slices).
   obtain ⟨hsz, hps, hpty, hpflt, hdm, hbnd, hst, hj, hlabs⟩ :
       (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).all (fun v =>
-        (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome && 0 < v.align &&
-        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites v.type.ty).all (0 < ·))) = true ∧
+        (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·))) = true ∧
       (∀ p ∈ b.params.toList, (Slice.QualType.sliceAt? vo p.var.type).isSome = true ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
       b.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
@@ -471,10 +471,10 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
   dsimp only
   simp only [Program.view_composites, Program.view_enums]
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
-    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
+    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites P.enums x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
-          (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, regLike := C.regLikeIn b x.fst,
+          (VerifiedCC.C.objSize Target.x86_64_linux P.composites P.enums x.fst.type.ty)
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites P.enums x.fst, regLike := C.regLikeIn b x.fst,
                type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
@@ -498,7 +498,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
   -- the first parameter (`Lower.entryType`).
   obtain ⟨sig, hsig⟩ : ∃ sig, sigOf? Target.x86_64_linux (entryType Target.x86_64_linux P.view f b) fl = some sig := by
     have hp := hdm'.2
-    unfold entryType; rw [Program.view_composites, if_pos hm]
+    unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]
     rcases hd : Slice.defType f b with ⟨r, ps, v, pr⟩
     rw [hd] at hp
     have hptr : styOf? Target.x86_64_linux (CType.pointer f.type.ret) fl = some .ptr := by cases fl <;> rfl
@@ -507,8 +507,8 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     · exact ⟨_, hptr⟩
     · exact hp q hq
   have hsr : sig.ret = some .ptr := by
-    rw [sigOf?_ret_of hsig (by unfold entryType; rw [Program.view_composites, if_pos hm]; split; nofun)]
-    unfold entryType; rw [Program.view_composites, if_pos hm]; split; cases fl <;> rfl
+    rw [sigOf?_ret_of hsig (by unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; nofun)]
+    unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; cases fl <;> rfl
   rw [hsig]
   have hc : SCompat
       { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
@@ -598,7 +598,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     have hp := sigOf?_params hsig
     have hE : (entryType Target.x86_64_linux P.view f b).params =
         (.mk (.pointer f.type.ret) {} none : QualType) :: (Slice.defType f b).params := by
-      unfold entryType; rw [Program.view_composites, if_pos hm]; split; rename_i hd; rw [hd]; rfl
+      unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; rename_i hd; rw [hd]; rfl
     rw [hE, List.mapM_cons, params_mapM (b.params.toList.map (·.var.type)) (Slice.defType f b).params
       (by simpa using hps) (by rw [List.map_map]; exact hpty) (fun h1 => by rw [List.map_map]; exact hpflt h1)] at hp
     have hptr : styOf? Target.x86_64_linux (QualType.mk (.pointer f.type.ret) {} none).ty fl = some .ptr := by
@@ -616,7 +616,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Boo
     (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
     (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
     ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
-  cases hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty
+  cases hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty
   · exact funcScalar_ok h hm herase
   · rw [func_eq_mem hm]; exact funcMem_ok h hm
 
@@ -702,7 +702,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   unfold Lower.unit
   dsimp only
   simp only [List.contains_nil, Bool.or_false]
-  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites)
+  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites p.enums)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2

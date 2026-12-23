@@ -533,11 +533,11 @@ lvalue, or a simple assignment to one, at a type with an access
 step is undefined (`Step.volUB`). A volatile access of a complex object
 is not one: it has no event yet, so it is outside the domain (stuck), not
 undefined (docs/C-SEMANTICS.md, *Complex types*). -/
-def VolRedex (T : Target) : RExpr → Prop
+def VolRedex (T : Target) (es : Array EnumInfo) : RExpr → Prop
   | .op (.conv .lvalue e _ _ _) _ [.loc _ _] =>
-      e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+      e.ty.quals.volatile = true ∧ (accessOf T es e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .op (.assign l _) _ [.loc _ _, .val _ _] =>
-      l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+      l.ty.quals.volatile = true ∧ (accessOf T es l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _ => False
 
 /-- A function some parameter of which is a structure or union with a
@@ -576,8 +576,8 @@ or for an array of at least 16 bytes at least 16 (System V AMD64 ABI
 §3.1.2: "a local or global array variable of length at least 16 bytes
 ... always has alignment of at least 16 bytes"; the frontend raises a
 global array's itself, and the lowering's slots take this one). -/
-def localAlign (T : Target) (cs : Array Composite) (lv : LocalVar) : Nat :=
-  match lv.type.ty, objSize T cs lv.type.ty with
+def localAlign (T : Target) (cs : Array Composite) (es : Array EnumInfo) (lv : LocalVar) : Nat :=
+  match lv.type.ty, objSize T cs es lv.type.ty with
   | .array _ _, some n => if 16 ≤ n then max lv.align 16 else lv.align
   | _, _ => lv.align
 
@@ -605,11 +605,11 @@ C17 6.3.2.1p2's case is `register`-like, `regLikeIn`, which gives the
 condition, `Block.regLike`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
-  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2)
-        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2 :: bs)
+  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n →
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -633,7 +633,7 @@ activation with a size: a jump that cannot enter them is undefined, as
 `Step.blockUB` is, not stuck. -/
 def PathSized (L : Linked) (a : Act) (fs : List PathFrame) : Prop :=
   ∀ xs, PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv ∧
-    (objSize L.target (L.comps a.unit) lv.type.ty).isSome
+    (objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty).isSome
 
 /-- The value a parameter holds on entry (C11 6.9.1p10): the argument,
 of the type the caller passes (`Param.incoming`), converted as if by
@@ -668,8 +668,8 @@ initialises it on entry, even where the argument's representation
 carries indeterminate bytes). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
-  | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
-      accessOf L.target p.var.type = some (c, al) →
+  | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target (L.enums a.unit) p.var.type.ty = some n →
+      accessOf L.target (L.enums a.unit) p.var.type = some (c, al) →
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 pl) →
       (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1.Initialise c al
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole)
@@ -690,8 +690,8 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   for every floating operation: a conversion in the scope of `#pragma
   STDC FENV_ACCESS ON` is refused by the intake (`slice.fenv`), and the
   dialect has the default environment (docs/PROFILE.md). -/
-  | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
-      accessOf L.target p.var.type = some (c, al) →
+  | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target (L.enums a.unit) p.var.type.ty = some n →
+      accessOf L.target (L.enums a.unit) p.var.type = some (c, al) →
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 pl) →
       p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ ≠ fk₂ →
       fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
@@ -710,9 +710,9 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   one undefined) is left out. -/
   | consAgg {a m p ps c bs ws vs n m₂ a' m' bs'} : p.var.type.ty = .composite c →
       ¬ VolIn (L.comps a.unit) p.var.type →
-      objSize L.target (L.comps a.unit) p.var.type.ty = some n → 0 < n →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) p.var.type.ty = some n → 0 < n →
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 pl) →
-      PadStore L.target (L.comps a.unit) p.var.type.ty bs ws →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) p.var.type.ty bs ws →
       (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1.InitAgg n p.var.align
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole) ws (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2) m₂ ps vs a' m' bs' →
@@ -724,8 +724,8 @@ type without one is stored whole by no rule (`PadStore`): the undefined
 behaviour rules whose failure such a store could cause (`Step.callUB`,
 `Step.callInUB`, `Step.initAggUB`, `Step.retOutUB`, `AggNodeIn`) leave
 those types out, which are outside the domain instead. -/
-def AggsLaidOut (T : Target) (cs : Array Composite) (ts : List CType) : Prop :=
-  ∀ t ∈ ts, ∀ c, t = .composite c → LaidOut T cs t
+def AggsLaidOut (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ts : List CType) : Prop :=
+  ∀ t ∈ ts, ∀ c, t = .composite c → LaidOut T cs es t
 
 /-- The activation of a definition, before its parameters are bound. -/
 def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
@@ -752,12 +752,12 @@ semantics does not check. `mem`'s `Block.VolBits` premise is a restriction of
 the model on the foreign caller. -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
-  | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
+  | scalar {args m₂ vs} : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false →
       OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       InArgs m u d body args m₂ vs none
-  | mem {a args m₀ p n al b off blk m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = true →
+  | mem {a args m₀ p n al b off blk m₂ vs} : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →
       OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) →
-      objSize L.target (L.comps u) d.type.ret.ty = some n → objAlign L.target (L.comps u) d.type.ret.ty = some al →
+      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →
       Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.WritableBytes off n → ¬ blk.VolBits off n (fun _ => 255) →
       OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       InArgs m u d body (a :: args) m₂ vs (some p)
@@ -766,7 +766,7 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
 without the lookup of the result object, which the call in's own
 operations may announce. It is what `EnvRespOK` asks of a call in. -/
 def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (args : List AbiVal) : Prop :=
-  if retInMem L.target (L.comps u) d.type.ret.ty then
+  if retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty then
     ∃ a args' m₀ p m₂ vs, args = a :: args' ∧ OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) ∧
       OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args' m₂ vs
   else ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs
@@ -776,7 +776,7 @@ def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a
 in memory (`retInMem`, `InArgs.mem`), then one per parameter its body
 binds (`tyShape` of `Param.incoming`'s type, made non-atomic). -/
 def inShapes (u : Nat) (d : FunctionDecl) (body : FunctionBody) : List (Option AbiShape) :=
-  (if retInMem L.target (L.comps u) d.type.ret.ty then [some (.int 64)] else []) ++
+  (if retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty then [some (.int 64)] else []) ++
     body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic)
 
 /-- A value returned to the environment, as an ABI value (`none` for a
@@ -796,7 +796,7 @@ inductive ToAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
   /-- The missing value of a structure or union function (milestone 4,
   the ABI step): any bytes, as many as its size in the unit's table
   `cs`. -/
-  | missingAgg {m c} {bs : List (BitVec 8)} : objSize L.target cs (.composite c) = some bs.length →
+  | missingAgg {m c} {bs : List (BitVec 8)} : objSize L.target cs es (.composite c) = some bs.length →
       ToAbiRet cs es m (.composite c) .void m (some (.agg bs))
   -- Enumerated types at the boundary (enum-abi).
   /-- As `missing`, for a function of the enumerated type of entry `e` of
@@ -819,10 +819,10 @@ call passed (`a.outDest`, `CallStep.externalMem`), which is then freed;
 the result `r` must be INTEGER bits of 64, whose value is not read. Any
 other is `OfAbiRet`'s. -/
 def ExtRetVal (m : Mem) (a : Act) (rt : QualType) (r : Option AbiVal) (m₂ : Mem) (v : Val) : Prop :=
-  if retInMem L.target (L.comps a.unit) rt.ty then
+  if retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty then
     (∃ w, r = some (.mk 64 w)) ∧
-    ∃ p n al b off m' bs blk, a.outDest = some p ∧ objSize L.target (L.comps a.unit) rt.ty = some n ∧
-      objAlign L.target (L.comps a.unit) rt.ty = some al ∧ Mem.LoadAgg m n al p b off m' bs ∧
+    ∃ p n al b off m' bs blk, a.outDest = some p ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some n ∧
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some al ∧ Mem.LoadAgg m n al p b off m' bs ∧
       m'.blocks b = some blk ∧ m₂ = m'.free b blk ∧ v = .agg bs
   else OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
 
@@ -948,12 +948,12 @@ the sharing then succeed is `ExposeFrags`' and `ExposeClosure`'s; such a
 call is outside the domain, `CallUBGuard`, where `CallReady` holds,
 among its premises a compatible callee and `ExtPreOK`; otherwise
 `Step.callUB` may apply). -/
-noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) :
+noncomputable def argFragsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) :
     List CType → List Val → List AByte
   | t :: ts, .agg bs :: vs =>
-      bs.zipIdx.filterMap (fun xi => if LaidOut T cs t ∧ PadAt T cs t xi.2 then none else some xi.1) ++
-        argFragsAt T cs ts vs
-  | _ :: ts, _ :: vs => argFragsAt T cs ts vs
+      bs.zipIdx.filterMap (fun xi => if LaidOut T cs es t ∧ PadAt T cs es t xi.2 then none else some xi.1) ++
+        argFragsAt T cs es ts vs
+  | _ :: ts, _ :: vs => argFragsAt T cs es ts vs
   | _, _ => []
 
 /-- The precondition of the contract of the environment's function
@@ -979,14 +979,14 @@ outcome, and fails, undefined, only if it fails at every one. -/
 def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
   (∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView) ∧
-  ((∃ f m₁ m₂, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
+      (m₃.argViewsAt L.target (L.comps u₀) (L.enums u₀) ts vs) m₃.sharedView) ∧
+  ((∃ f m₁ m₂, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) (L.enums u₀) ts vs) m₁ ∧
       m₁.ExposeClosure vs m₂) →
     (¬ ∃ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
-    ∃ f m₁ m₂ c d, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) ts vs) m₁ ∧
+    ∃ f m₁ m₂ c d, m.ShapeAddrs f ∧ (m.withAddrs f).ExposeFrags (argFragsAt L.target (L.comps u₀) (L.enums u₀) ts vs) m₁ ∧
       m₁.ExposeClosure vs m₂ ∧
       (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
-        (m₂.argViewsFill L.target (L.comps u₀) d ts vs) (m₂.viewCompletion c))
+        (m₂.argViewsFill L.target (L.comps u₀) (L.enums u₀) d ts vs) (m₂.viewCompletion c))
 
 /-- **The preparation of a call out** (`CallStep.external`) from unit
 `u₀` in `m`, with the arguments `vs` of the types `ts`: they become ABI
@@ -1028,7 +1028,7 @@ def ExtPreSome (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : Li
   ∃ f m₁ abis m₂ c d, m.ShapeAddrs f ∧ ToAbiList L.target (L.comps u₀) (L.enums u₀) (m.withAddrs f) (ts.zip vs) m₁ abis ∧
     abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧
     (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log))
-      (m₂.argViewsFill L.target (L.comps u₀) d ts vs) (m₂.viewCompletion c)
+      (m₂.argViewsFill L.target (L.comps u₀) (L.enums u₀) d ts vs) (m₂.viewCompletion c)
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
@@ -1090,7 +1090,7 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ c, d.type.ret.ty.nonAtomic = .composite c) ∨
       vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = none ∨
-      (∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target t = none) ∨
+      (∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target #[] t = none) ∨
       L.target.vaList ≠ .sysvX86_64)
 /-- Some argument type past the first `n` (the parameters of a
 prototype; the rest are its variadic arguments, C11 6.5.2.2p7) is a
@@ -1213,7 +1213,7 @@ wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
 to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
-  ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
+  ((AggsLaidOut L.target (L.comps u₀) (L.enums u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
       ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨
     ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumCall L u₀ m args fty kids
 
@@ -1330,9 +1330,9 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) fty.ret.ty = false →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false →
       CallStep log e c k a stk m (some (.extCall sym abis sp))
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView)
   /-- The placement refusal of `CallStep.external` (issue #309;
@@ -1378,10 +1378,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
-      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
       m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
@@ -1403,10 +1403,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) fty.ret.ty = true →
-      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
       (¬ ∃ m₄ r₀ m₅, ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ ∧
         m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) →
@@ -1463,7 +1463,7 @@ def RetShape : List Frame → Option AbiVal → Prop
     match rt.ty.nonAtomic, r with
     | .void, none => True
     | t, some v =>
-      (if retInMem L.target (L.comps a.unit) rt.ty then some (.int 64)
+      (if retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty then some (.int 64)
         else tyShape L.target (L.comps a.unit) (L.enums a.unit) t) = some v.shape
     | _, _ => False
   | _, _ => True
@@ -1619,18 +1619,18 @@ trace; the object is not exposed by it), and the value as an ABI value.
 
 Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
-inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
+inductive VolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av rp} : e.ty.quals.volatile = true →
-      accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
+      accessOf L.target (L.enums a.unit) e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
       ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
-      VolStep (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
+      VolStep a (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
-      accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
+      accessOf L.target (L.enums a.unit) l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ l.ty.ty v m₃ av →
-      VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
+      VolStep a (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
 
 /-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
@@ -1702,7 +1702,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.block xs body) k a stk m) none (.stmt .null (.seq body.toList (.endBlock bs k)) a' stk m')
   /-- A block whose objects cannot be placed (explicit restriction). -/
   | blockUB {xs body k a stk m} :
-      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
+      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.stmt (.block xs body) k a stk m) none .wrong
   /-- The initialisation of an automatic object at its declaration (C11
   6.8p3, 6.7.9): its steps, which initialise disjoint subobjects, taken
@@ -1750,7 +1750,7 @@ inductive Step : State → Option Event → State → Prop
   member of a union is no use of an indeterminate value (and so not
   undefined, `Step.condUB`), as C17 has it. -/
   | initAgg {x steps k a stk m b lv n blk} : a.locals x = some b → a.localVar x = some lv →
-      holdsComp lv.type.ty = true → wholeInit steps = false → objSize L.target (L.comps a.unit) lv.type.ty = some n →
+      holdsComp lv.type.ty = true → wholeInit steps = false → objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n →
       m.blocks b = some blk → blk.alive → n ≤ blk.size →
       Step (.stmt (.init x steps) k a stk m) none
         (.stmt .null (.initRest b lv.type steps.toList k) a stk
@@ -1773,7 +1773,7 @@ inductive Step : State → Option Event → State → Prop
   which the rules for structure values leave out (`VolIn`,
   `Step.initAggV`). -/
   | initStore {b ty path e rest k a stk m off sty} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) →
       (∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false) →
       Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
         (.expr (.src e) (.init b off sty) (.initRest b ty rest k) a stk m)
@@ -1781,8 +1781,8 @@ inductive Step : State → Option Event → State → Prop
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
   | initZero {b ty path rest k a stk m off sty n blk} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
-      objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk
           (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
@@ -1794,19 +1794,19 @@ inductive Step : State → Option Event → State → Prop
   subobject has no rule, as its explicit initialisation has none
   (`initNullptr`; *Small constructs*). -/
   | initZeroVol {b ty path rest k a stk m off sty n blk m₁ base w} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       ¬ IsCplx L.target sty.ty →
-      objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
-      (scalarSize L.target sty.ty).map (8 * ·) = some w →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
+      (scalarSize L.target (L.enums a.unit) sty.ty).map (8 * ·) = some w →
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
   /-- The resource fallback of `initZeroVol` (explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
   | initZeroVolUB {b ty path rest k a stk m off sty n blk w} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
-      ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk →
-      blk.alive → off + n ≤ blk.size → (scalarSize L.target sty.ty).map (8 * ·) = some w → sty.ty ≠ .nullptr →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some n → m.blocks b = some blk →
+      blk.alive → off + n ≤ blk.size → (scalarSize L.target (L.enums a.unit) sty.ty).map (8 * ·) = some w → sty.ty ≠ .nullptr →
       (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- Zero initialisation of an array with volatile parts (`volatile int
@@ -1816,7 +1816,7 @@ inductive Step : State → Option Event → State → Prop
   structure or union with volatile parts has no rule (no slice construct
   makes one). -/
   | initZeroSplit {b ty path rest k a stk m off sty q n} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       hasVolatile sty = true →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty ((List.range n).map (fun j => .zero (path.push (.element j))) ++ rest) k) a stk m)
@@ -1840,7 +1840,7 @@ inductive Step : State → Option Event → State → Prop
   literals*). The array's element type is an integer type, whose width
   each unit takes. -/
   | initString {b ty path units count rest k a stk m off sty q n ek blk} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       q.ty = .int ek → hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
@@ -1852,20 +1852,20 @@ inductive Step : State → Option Event → State → Prop
   initialiser, then write it to the field (`initBFV`). The object may be
   `const`: initialisation is no modification (6.7.3p6). -/
   | initStoreBF {b ty path e rest k a stk m off bf} :
-      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, bf) →
       Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
         (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty rest k) a stk m)
   /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
   not explicitly initialised): the field becomes zero. -/
   | initZeroBF {b ty path rest k a stk m off bf m'} :
-      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       m.BFWrite bf b off 0 m' →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
   /-- The resource fallback of `initZeroBF` (explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
   | initZeroBFUB {b ty path rest k a stk m off bf} :
-      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
       (¬ ∃ m', m.BFWrite bf b off 0 m') →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
@@ -1915,7 +1915,7 @@ inductive Step : State → Option Event → State → Prop
   write, and evaluated behind an earlier pending write it could fail
   where no C17 order converts it (issue #812). -/
   | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₀ :: s₁ :: rest = pre ++ .store path e :: post →
-      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
+      InitStoreOK L.target (L.comps a.unit) (L.enums a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
       (convAtWrite e = true → pre = []) →
       Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk m)
@@ -1924,7 +1924,7 @@ inductive Step : State → Option Event → State → Prop
   `initEarly`'s premises (a converted value, `convAtWrite`, only as the
   first remaining slot's). -/
   | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
-      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
+      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) (L.enums a.unit) ty path →
       ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = []) →
       Step (.stmt .null (.initSlots b ty (sl₀ :: sl₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty pre path e post) k a stk m)
@@ -1942,21 +1942,21 @@ inductive Step : State → Option Event → State → Prop
   /-- The first remaining slot, a store whose value is held: the value is
   stored into its subobject, as by `initStore` once evaluated. -/
   | initSlotsHeld {b ty path e v fp rest k a stk m off sty} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) →
       (∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false) →
       Step (.stmt .null (.initSlots b ty (.held path e v fp :: rest) k) a stk m) none
         (.expr (.val v fp) (.init b off sty) (.initSlots b ty rest k) a stk m)
   /-- The first remaining slot, a store to a bit-field whose value is
   held: written as by `initStoreBF` once evaluated. -/
   | initSlotsHeldBF {b ty path e v fp rest k a stk m off bf} :
-      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, bf) →
       Step (.stmt .null (.initSlots b ty (.held path e v fp :: rest) k) a stk m) none
         (.expr (.val v fp) (.initBF b off bf (bfFromFloat e)) (.initSlots b ty rest k) a stk m)
   /-- `initZeroSplit` for the first remaining slot: the zero steps of the
   elements take its place among the slots, so that a value may still be
   evaluated between their writes (6.7.9p23). -/
   | initSlotsSplit {b ty path rest k a stk m off sty q n} :
-      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
+      subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       hasVolatile sty = true →
       Step (.stmt .null (.initSlots b ty (.step (.zero path) :: rest) k) a stk m) none
         (.stmt .null (.initSlots b ty
@@ -2032,7 +2032,7 @@ inductive Step : State → Option Event → State → Prop
   `size_t` (lean-c-frontend `docs/AST.md`: the bound holds the value
   converted). -/
   | vlaBoundV {n fp b ty k a stk m kb c al m'} : 0 < n → ty.ty = .int kb → InRange L.target kb n →
-      accessOf L.target ty = some (c, al) →
+      accessOf L.target (L.enums a.unit) ty = some (c, al) →
       m.Initialise c al (.blk b 0 .whole) (.int (convInt L.target kb n)) b 0 m' →
       Step (.expr (.val (.int n) fp) (.vlaBound b ty) k a stk m) none (.stmt .null k a stk m')
   /-- A size that is not positive is undefined (C11 6.7.6.2p5: "each time
@@ -2122,7 +2122,7 @@ inductive Step : State → Option Event → State → Prop
   | exprStep {e r r' e' c k a stk m m'} : ¬ ExprConflict e → PlugRed e r r' e' → Red ⟨L, a⟩ r m r' m' →
       Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- A redex of the slice with no step is undefined (see each `Red` rule). -/
-  | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target r →
+  | exprUB {e r r' e' c k a stk m} : Plug e r r' e' → RedInSlice L.target (L.enums a.unit) r →
       (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → Step (.expr e c k a stk m) none .wrong
   /-- A redex that may be undefined although it has a step (`RedUB`: a
   placement that puts a converted pointer out of the integer type's
@@ -2157,7 +2157,7 @@ inductive Step : State → Option Event → State → Prop
   recorded for the contract of the innermost pending external call or
   `asm` block, if any (`recordEv`: the access is made during it, in a
   callback). -/
-  | vol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → Plug e r r' e' → VolStep L r m ev r' m' →
+  | vol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → Plug e r r' e' → VolStep L a r m ev r' m' →
       Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (the cases of
   `VolStep`), as is one with no step once more addresses are revealed,
@@ -2166,8 +2166,8 @@ inductive Step : State → Option Event → State → Prop
   `RedUB.picked` have it for the access's ordinary counterpart, so a
   volatile `_Bool` read of a pointer fragment whose address makes the
   byte 2 is undefined). -/
-  | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target r → RevealPick L.target r m m₁ →
-      (¬ ∃ ev r'' m', VolStep L r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
+  | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target (L.enums a.unit) r → RevealPick L.target (L.enums a.unit) r m m₁ →
+      (¬ ∃ ev r'' m', VolStep L a r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
   -- Atomics (docs/C-SEMANTICS.md, *Atomics*; `VerifiedCCSpec/C/Atomic.lean`).
   /-- An atomic operation (`AtomicStep`), at any evaluable position. With
   one thread it is silent: its label (`AtomicAcc`: the access with its
@@ -2197,12 +2197,12 @@ inductive Step : State → Option Event → State → Prop
   is in progress (`RExpr.rmwOpen`): the operation, which does not start
   then (`atomic`), is not judged on the memory between its read and its
   store. -/
-  | atomicUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → ¬ AtomicVolRedex r →
+  | atomicUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target (L.enums a.unit) r → ¬ AtomicVolRedex r →
       Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- The same for a volatile atomic load or store (`AtomicVolStep`, as
   `Step.volUB`), and not while a read-modify-write is in progress. -/
-  | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → AtomicVolRedex r →
+  | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target (L.enums a.unit) r → AtomicVolRedex r →
       Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
@@ -2242,7 +2242,7 @@ inductive Step : State → Option Event → State → Prop
       (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       ¬ (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
@@ -2321,7 +2321,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) .ret k a stk m) none (.ret v k a stk m)
   | retMissingUB {fp k a stk m} : isVoid a.fn.type.ret.ty = false →
       Step (.expr (.val .void fp) .ret k a stk m) none .wrong
-  | initV {v fp b off ty k a stk m c al m'} : accessOf L.target ty = some (c, al) → ty.quals.volatile = false →
+  | initV {v fp b off ty k a stk m c al m'} : accessOf L.target (L.enums a.unit) ty = some (c, al) → ty.quals.volatile = false →
       m.Initialise c al (.blk b off .whole) v b off m' →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
   /-- The initialisation of a volatile scalar (subobject) is a volatile
@@ -2331,14 +2331,14 @@ inductive Step : State → Option Event → State → Prop
   as an `int`; an initialisation is not an atomic operation, a concurrent
   access to the object being a data race, 7.17.2.1p3), at the address of
   the subobject, revealed. -/
-  | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target ty = some (c, al) →
+  | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target (L.enums a.unit) ty = some (c, al) →
       ty.quals.volatile = true → m.Initialise c al (.blk b off .whole) v b off m₁ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) (some (.vol true (base + off) av))
         (.stmt .null k a (recordEv stk (.vol true (base + off) av)) m₃)
   /-- An initialiser whose value cannot be stored is undefined (the
   missing value of a call, 6.9.1p12; the cases of `Mem.Initialise`). -/
-  | initUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
+  | initUB {v fp b off ty k a stk m c al} : accessOf L.target (L.enums a.unit) ty = some (c, al) →
       (¬ ∃ m', m.Initialise c al (.blk b off .whole) v b off m') →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- The initialisation of a volatile object with a value that has no
@@ -2346,7 +2346,7 @@ inductive Step : State → Option Event → State → Prop
   undefined, as storing it by assignment is (`VolStep.store`). A volatile
   complex object has no event yet: its initialisation is outside the
   domain (no rule), as its accesses are (`VolRedex`), ... -/
-  | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
+  | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target (L.enums a.unit) ty = some (c, al) → ty.quals.volatile = true →
       ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
         VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av) →
@@ -2355,7 +2355,7 @@ inductive Step : State → Option Event → State → Prop
   indeterminate value is undefined, as storing one by assignment is
   (`RedUB.volCplxStore`; restriction 2, docs/C-SEMANTICS.md, *Volatile
   accesses*): `double _Complex x; volatile double _Complex y = *&x;`. -/
-  | initVolCplxUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
+  | initVolCplxUB {v fp b off ty k a stk m c al} : accessOf L.target (L.enums a.unit) ty = some (c, al) →
       ty.quals.volatile = true → IsCplx L.target ty.ty → v.Indet →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Structures and unions as values (milestone 4, the ABI step).
@@ -2363,8 +2363,8 @@ inductive Step : State → Option Event → State → Prop
   of its type (C11 6.7.9p13): its bytes are stored, its padding bytes
   taking unspecified values (`PadStore`, 6.2.6.1p6; `Mem.InitAgg`). -/
   | initAggV {bs ws fp b off ty k a stk m c n al m'} : ty.ty = .composite c → ¬ VolIn (L.comps a.unit) ty →
-      objSize L.target (L.comps a.unit) ty.ty = some n → objAlign L.target (L.comps a.unit) ty.ty = some al →
-      PadStore L.target (L.comps a.unit) ty.ty bs ws → m.InitAgg n al (.blk b off .whole) ws b off m' →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) ty.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) ty.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) ty.ty bs ws → m.InitAgg n al (.blk b off .whole) ws b off m' →
       Step (.expr (.val (.agg bs) fp) (.init b off ty) k a stk m) none (.stmt .null k a stk m')
   /-- An initialiser of a structure or union whose value cannot be stored
   is undefined (the missing value of a call, 6.9.1p12). Of a structure
@@ -2372,9 +2372,9 @@ inductive Step : State → Option Event → State → Prop
   the missing value is (used before any store): any other has no store
   rule (`PadStore`, `Step.initAggV`), outside the domain. -/
   | initAggUB {v fp b off ty k a stk m c n al} : ty.ty = .composite c →
-      (v = .void ∨ (¬ VolIn (L.comps a.unit) ty ∧ LaidOut L.target (L.comps a.unit) ty.ty)) →
-      objSize L.target (L.comps a.unit) ty.ty = some n → objAlign L.target (L.comps a.unit) ty.ty = some al →
-      (¬ ∃ bs ws m', v = .agg bs ∧ PadStore L.target (L.comps a.unit) ty.ty bs ws ∧
+      (v = .void ∨ (¬ VolIn (L.comps a.unit) ty ∧ LaidOut L.target (L.comps a.unit) (L.enums a.unit) ty.ty)) →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) ty.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) ty.ty = some al →
+      (¬ ∃ bs ws m', v = .agg bs ∧ PadStore L.target (L.comps a.unit) (L.enums a.unit) ty.ty bs ws ∧
         m.InitAgg n al (.blk b off .whole) ws b off m') →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- A node on structure or union values (`AggNodeIn`) with its operands
@@ -2383,7 +2383,7 @@ inductive Step : State → Option Event → State → Prop
   revealed (`Mem.RevealMore`, as `RedUB.placed`: a member read as a
   `_Bool` from a pointer's bytes). -/
   | exprAggUB {e n ty kids r' e' c k a stk m m₁} : Plug e (.op n ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
-      AggNodeIn L.target (L.comps a.unit) n ty kids → Mem.RevealMore m m₁ →
+      AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids → Mem.RevealMore m m₁ →
       (¬ ∃ r'' m', Red ⟨L, a⟩ (.op n ty kids) m₁ r'' m') → Step (.expr e c k a stk m) none .wrong
   -- Returns.
   /-- Returning into a caller of the units: the value is checked while
@@ -2445,7 +2445,7 @@ inductive Step : State → Option Event → State → Prop
   other `long double` to it, or a structure with no layout here (an
   enumerated member, say), is outside the domain (as for `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') → a.resDest = none →
-      (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
+      (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) (L.enums a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r) →
       Step (.ret v k a stk m) none .wrong
   /-- `retOut`'s sharing closure (`ExposeClosure`) fails at every choice
@@ -2470,8 +2470,8 @@ inductive Step : State → Option Event → State → Prop
   the shared fragments exists, `Step.retOutMemRefused`). -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
-      objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ → m₁.ExposeFrags bs' m₁' →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ → m₁.ExposeFrags bs' m₁' →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r →
       (m₂.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut (some r) s)) (.wait (recordEv stk (.retOut (some r) (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
@@ -2482,8 +2482,8 @@ inductive Step : State → Option Event → State → Prop
   shared bytes' fragments do not at the memory itself. -/
   | retOutMemRefused {v k a stk m p bs bs' n al b off m₁ f m₁' m₂ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
-      objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
       (m₁.withAddrs f).ExposeFrags bs' m₁' →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r →
       (m₂.freeAll k.scopes).ExposeClosure [v] m₃ →
@@ -2523,8 +2523,8 @@ inductive Step : State → Option Event → State → Prop
   shared at any choice (infinitely many reachable blocks). -/
   | retOutMemShareUB {v k a stk m p bs bs' n al b off m₁} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
-      objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
       (¬ ∃ f m₁' m₂ r m₃, (m₁.withAddrs f).ExposeFrags bs' m₁' ∧
         ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
         (m₂.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
@@ -2535,7 +2535,7 @@ inductive Step : State → Option Event → State → Prop
   (`retOutMemMissing`). -/
   | retOutMemGone {v k a stk m p n al} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v ≠ .void →
-      objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
       (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n) →
       Step (.ret v k a stk m) none .envWrong
   -- The environment.
@@ -2658,7 +2658,7 @@ inductive Step : State → Option Event → State → Prop
   read-modify-write in progress (`RExpr.rmwOpen`, `stmtExprS`). -/
   | stmtExprUB {e xs body v ty cat loc e' c k a stk m} : ¬ ExprConflict e →
       Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' →
-      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
+      (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong
   /-- After its statements, the value of a statement expression, its last
   expression statement, is evaluated, a full expression (6.8p4), while
@@ -2737,7 +2737,7 @@ inductive Step : State → Option Event → State → Prop
   for the accesses; for the outputs' old values, see `asmKill`). -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      AsmItemsOK L.target (L.comps a.unit) (L.enums a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
       NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView →
@@ -2763,14 +2763,14 @@ inductive Step : State → Option Event → State → Prop
   `volRMW` does not make it), as `volRMWReadConflictUB` is within one
   expression. -/
   | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} :
-      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' →
+      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r' m' →
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- See the premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB` (C11
   6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
-      AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
+      AsmItemsOK L.target (L.comps a.unit) (L.enums a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      AsmOutsDisjoint L.target (L.enums a.unit) m₀ (asmItems info outs ins rs) →
       (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
         AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
         NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ ∧
@@ -2786,8 +2786,8 @@ inductive Step : State → Option Event → State → Prop
   `Mem.AllPlaced`; explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309). -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
-      res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
-      AsmOutsApart L.target m (asmItems info outs ins rs) →
+      res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (L.enums a.unit) (asmItems info outs ins rs) →
+      AsmOutsApart L.target (L.enums a.unit) m (asmItems info outs ins rs) →
       (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The resource fallback of `asmS0`. -/
@@ -2802,7 +2802,7 @@ inductive Step : State → Option Event → State → Prop
   external call or `asm` block below, if any (`recordEv`). -/
   | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
       (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
-      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target (L.enums a.unit) m₂ ds vs m₃ →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
         (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃.popView)
   /-- A register output cannot be stored after the block (its object
@@ -2811,7 +2811,7 @@ inductive Step : State → Option Event → State → Prop
   end. -/
   | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
       (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
-      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target (L.enums a.unit) m₂ ds vs m₃) →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
   /-- During the block, the environment makes operations within the
   block's permissions and keeps control, as the contract allows. -/
@@ -2849,14 +2849,14 @@ inductive Step : State → Option Event → State → Prop
   alone, at the same position, `Plug2`, has no conflict, nor with an
   `asm` operand evaluated before, `ExprCont.asmConflict`). -/
   | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
-      VolRMW L.target (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
+      VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
       Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
   /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
   `(v = 4) + v++`, once the assignment is made) is undefined once the
   read is made, as an access is once it conflicts (`exprConflictUB`):
   after the read's event, without the write. -/
   | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e →
-      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' → ExprConflict eR →
+      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r' m' → ExprConflict eR →
       Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
   /-- One with no step, also once more addresses are revealed or the
   byte it reads as a character is picked (`RevealPick`, as
@@ -2864,8 +2864,8 @@ inductive Step : State → Option Event → State → Prop
   event if the read can be made (`VolRMWReadEvs`: the undefined part
   comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
   other redexes, not once a conflict is there (`exprConflictUB`). -/
-  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → RevealPick L.target r m m₁ →
-      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →
+  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target (L.enums a.unit) r → RevealPick L.target (L.enums a.unit) r m m₁ →
+      VolRMWReadEvs L.target (L.enums a.unit) r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m₁ evs' r'' m') →
       Step (.expr e c k a stk m) none (.emit evs .wrong)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*).
   /-- A declaration without an initialiser (`init x #[]`, lean-c-frontend
@@ -2888,7 +2888,7 @@ inductive Step : State → Option Event → State → Prop
   1 : 10 };` reached again reads 0 (docs/C-SEMANTICS.md, *Known
   imprecisions*). -/
   | initIndet {x k a stk m b lv n blk} : a.locals x = some b → a.localVar x = some lv →
-      objSize L.target (L.comps a.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive → n ≤ blk.size →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive → n ≤ blk.size →
       Step (.stmt (.init x #[]) k a stk m) none
         (.stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate n .undef))))
   /-- The initialisation of a non-volatile `nullptr_t` (subobject of an)
@@ -2948,10 +2948,10 @@ inductive Step : State → Option Event → State → Prop
   `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
-      it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
-      accessOf L.target it.ty = some (c, al) → m₀.Resolve (m₀.norm p) c.size al b off → m₀.blocks b = some blk →
-      VolTouch ⟨L, a⟩ (some e) blk off c.size (fun _ => 255) → AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      it.regOut L.target (L.enums a.unit) = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
+      accessOf L.target (L.enums a.unit) it.ty = some (c, al) → m₀.Resolve (m₀.norm p) c.size al b off → m₀.blocks b = some blk →
+      VolTouch ⟨L, a⟩ (some e) blk off c.size (fun _ => 255) → AsmOutsDisjoint L.target (L.enums a.unit) m₀ (asmItems info outs ins rs) →
+      AsmItemsOK L.target (L.comps a.unit) (L.enums a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The block ends as `asmRet` would end it, and a register output's
   store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
@@ -2964,7 +2964,7 @@ inductive Step : State → Option Event → State → Prop
   `i` covers each byte of `v` too. -/
   | asmRetVolUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs p ty c al b off blk} :
       (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) (.asmRet outs ops none) → m.AsmOps (E.area log) (asmMemory info) rs ops m₁ →
-      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (p, ty) ∈ ds → accessOf L.target ty = some (c, al) →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (p, ty) ∈ ds → accessOf L.target (L.enums a.unit) ty = some (c, al) →
       m₂.Resolve (m₂.norm p) c.size al b off → m₂.blocks b = some blk → VolTouch ⟨L, a⟩ none blk off c.size (fun _ => 255) →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
 

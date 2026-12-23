@@ -427,7 +427,7 @@ theorem srcOf_x_zero {m : C.Mem} (h : C.InitMem (srcOf Target.x86_64_linux uR) m
     rw [hd] at this; cases this
   | objUnit hd hsz hbs _ _ _ ho hc =>
     have hf : ((srcOf Target.x86_64_linux uR).objDefs ⟨none, "x"⟩).map (fun d =>
-        (C.objSize (srcOf Target.x86_64_linux uR).target ((srcOf Target.x86_64_linux uR).comps d.1) d.2.type.ty,
+        (C.objSize (srcOf Target.x86_64_linux uR).target ((srcOf Target.x86_64_linux uR).comps d.1) ((srcOf Target.x86_64_linux uR).enums d.1) d.2.type.ty,
           C.initBytes (srcOf Target.x86_64_linux uR) d.1 d.2 4)) =
         [(some 4, some (List.replicate 4 (.int 0)))] := by decide +kernel
     rw [hd] at hf

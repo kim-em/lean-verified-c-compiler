@@ -42,6 +42,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import childenv  # noqa: E402
 import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
 
@@ -1466,13 +1467,18 @@ def _collect(argv):
     # The configuration and the protocol's runner, checked before they are
     # read (clean_at); a path that fails here is not linked even if it is
     # clean by the end. An empty BENCH_MANIFEST is the default, as
-    # bench/fetch.sh takes it. Any other is resolved once (symlinks before
-    # "..", as the filesystem does), so the manifest that is parsed and
-    # hashed is the one bench/fetch.sh verifies against.
+    # bench/fetch.sh takes it. Any other is resolved once, from this
+    # process's working directory (symlinks before "..", as the filesystem
+    # does), so the manifest that is parsed and hashed is the one
+    # bench/fetch.sh verifies against (run from the repository's root): an
+    # existing one by its realpath, an absent one made absolute as spelled
+    # (a path the kernel refuses stays refused, and absent).
     if os.environ.get("BENCH_MANIFEST") == "":
         del os.environ["BENCH_MANIFEST"]
-    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):  # (a path the kernel refuses stays refused)
+    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):
         os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
+    elif "BENCH_MANIFEST" in os.environ and not os.path.isabs(os.environ["BENCH_MANIFEST"]):
+        os.environ["BENCH_MANIFEST"] = os.getcwd() + os.sep + os.environ["BENCH_MANIFEST"]
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     commit = git.stdout.strip() if git.returncode == 0 else None
     # The configuration's path in this repository, or None (a --programs
@@ -1491,12 +1497,27 @@ def _collect(argv):
     # An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.
     cache = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))
     os.environ["BENCH_CACHE"] = cache
+    # A cache that is the checkout itself: no file is told apart as the
+    # repository's or a record's (theorem-ast.py refuses it too).
+    if cache == os.path.realpath(REPO):
+        ap.error(f"the bench cache ({cache}) is this checkout itself; set BENCH_CACHE to another directory")
+    # The verifier's scratch directory, resolved here, before any build
+    # changes directory (realpath: links before ".."); one that cannot be
+    # traversed is refused.
+    verify_tmp = None
+    if os.environ.get("TMPDIR"):
+        verify_tmp = os.path.realpath(os.environ["TMPDIR"])
+        if not (os.path.isdir(verify_tmp) and os.access(verify_tmp, os.X_OK)):
+            ap.error(f"TMPDIR ({os.environ['TMPDIR']}) is not a directory that can be traversed")
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
     # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
     # its CL mode) reaches the
-    # compilers, so each level is the level its results are shown under.
-    for v in br.UNSET_ENV:
+    # compilers, so each level is the level its results are shown under;
+    # and none of GCC's that add to its search paths or make it write
+    # dependency files (SEARCH_UNSET_ENV: CPATH, ...), so a compile reads
+    # only the include directories its row names.
+    for v in br.UNSET_ENV + br.SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     # The file checked and published (its real path), not a symlink to it.
     specs = tomlsubset.load(pf)["program"]
@@ -1528,9 +1549,17 @@ def _collect(argv):
         manifest = {}
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
+    # bench/fetch.sh --verify-only as theorem-ast.py runs it
+    # (childenv.verify_records): in an environment built from nothing but
+    # the cache, the manifest and TMPDIR, accepted only with its success
+    # output for these records (an exit status 0 alone is not enough).
+    def verify_inputs():
+        return childenv.verify_records(records, cache=cache, manifest=br.manifest_path(), tmpdir=verify_tmp)
     if verifying:
-        v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
-        if v.returncode != 0:
+        v_ok, v_out = verify_inputs()
+        sys.stdout.write(v_out)
+        sys.stdout.flush()
+        if not v_ok:
             print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
                   file=sys.stderr)
             return 1
@@ -1703,9 +1732,10 @@ def _collect(argv):
     # refreshed by another checkout meanwhile): checked only if they still
     # verify against the same manifest.
     if verifying:
-        again = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records,
-                               stdout=subprocess.DEVNULL)
-        if again.returncode != 0 or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
+        again_ok, again_out = verify_inputs()
+        if not again_ok:
+            sys.stderr.write(again_out)
+        if not again_ok or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
             print("collect: the cached inputs no longer verify after the builds; published as not checked",
                   file=sys.stderr)
             out["inputs_checked"] = False

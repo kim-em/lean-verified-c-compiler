@@ -354,7 +354,7 @@ theorem toAbiRet7 {m m₁ r} :
     | val h =>
       cases h with
       | int hn =>
-        have : scalarSize LH.target (.int .int) = some 4 := rfl
+        have : ∀ es, scalarSize LH.target es (.int .int) = some 4 := fun _ => rfl
         rw [this] at hn; cases hn
         exact ⟨rfl, rfl⟩
   · rintro ⟨rfl, rfl⟩; exact .val (.int rfl)

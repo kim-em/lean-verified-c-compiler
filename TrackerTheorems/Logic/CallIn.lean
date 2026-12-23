@@ -286,7 +286,7 @@ theorem callerStack_recordEv {stk : List Frame} (hs : CallerStack stk) (ev : Eve
   | .pending .. :: _, _ => trivial
   | .asm .. :: _, _ => trivial
 
-theorem toAbiRet_int {cs es m m₁ r} {rk : IntKind} {n : Nat} {x : Int} (hsz : scalarSize L.target (.int rk) = some n)
+theorem toAbiRet_int {cs es m m₁ r} {rk : IntKind} {n : Nat} {x : Int} (hsz : scalarSize L.target es (.int rk) = some n)
     (h : ToAbiRet L cs es m (.int rk) (.int x) m₁ r) : m₁ = m ∧ r = some (abiInt n x) := by
   cases h with
   | val h =>
@@ -323,7 +323,7 @@ theorem retOK_of_envClosed {a₀ a : Act} {stk : List Frame} {n : Nat} {P : AbiV
 environment a `retOut` and nothing else (with no result object:
 `Act.resDest`). -/
 def RetFacts (L : Linked) (a : Act) (n : Nat) : Prop :=
-  a.resDest = none ∧ ¬ L.NoreturnFn a.fn ∧ ∃ rk, a.fn.type.ret.ty.nonAtomic = .int rk ∧ scalarSize L.target (.int rk) = some n
+  a.resDest = none ∧ ¬ L.NoreturnFn a.fn ∧ ∃ rk, a.fn.type.ret.ty.nonAtomic = .int rk ∧ scalarSize L.target (L.enums a.unit) (.int rk) = some n
 
 theorem RetFacts.of_fn {a₀ a : Act} {n : Nat} (hfn : a.fn = a₀.fn ∧ a.resDest = a₀.resDest) (h : RetFacts L a₀ n) :
     RetFacts L a n := by
@@ -331,7 +331,7 @@ theorem RetFacts.of_fn {a₀ a : Act} {n : Nat} (hfn : a.fn = a₀.fn ∧ a.resD
 
 /-- An integer result is not returned in memory. -/
 theorem RetFacts.retInMem {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
-    (h : RetFacts L (Act.start u d body) n) : retInMem L.target (L.comps u) d.type.ret.ty = false := by
+    (h : RetFacts L (Act.start u d body) n) : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false := by
   obtain ⟨-, -, rk, hret, -⟩ := h
   refine retInMem_of_notComp fun c hc => ?_
   simp only [Act.start] at hret
@@ -398,7 +398,7 @@ parameters. -/
 theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     {lo top : Nat} {s' : State} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
     (hdefs : L.funDefs sym = [(u, d, body)]) (hsa : SymAddr L E m ops sym fa) (hvol : hasVolParam body = false)
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false)
     (had : CallAdmits L E m fa args ops) (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
     s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) ∨
       ∃ m₁ m₂ vs a' m₃ bs, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top) ∧

@@ -1515,7 +1515,18 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   closure. That each document is the one `lean-cc` records for its source
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
-  --check` (the `theorems` area).
+  --check` (the `theorems` area). The files a unit may depend on are
+  taken from lean-cc's AST record, whose `source.reads` lists the files
+  its preprocessing read, not existence-only lookups (`__has_include`):
+  a header whose existence alone changes the AST is not checked
+  (#1482). The compilers, probes and verifiers the script runs are the
+  ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
+  and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
+  environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,
+  `LC_ALL=C` and the few variables that program needs), and
+  `fetch.sh` is accepted only with its success output for the record,
+  but which programs `PATH` names is a premise about the host, not
+  checked.
 
 ## 2. Semantics
 
@@ -2369,6 +2380,15 @@ assumes of the other code in the process:
   that the listed I/O is what the C library really did: that the
   environment's listed operations are its real ones is assumed, as for
   its memory operations.
+- **The library contracts** the tracker's sample theorems install
+  (docs/design/TRACKER-THEOREMS.md, section 4): each contract's premises
+  on the library and the process are stated in its own docstring, in
+  `VerifiedCCSpec/C/Libc.lean` (`putchar`, `getcharFrom`, and the
+  top-level callers `hostedTop`, `hostedTopAt` and `noEntryAlloc`),
+  `VerifiedCCSpec/C/Libc/Stdio.lean` (`printf`, `puts`, `fputs`,
+  `putcharS` and the caller `hostedTopS`) and
+  `VerifiedCCSpec/C/Libc/Alloc.lean` (`malloc` and `free`), and are not
+  repeated here.
 - **Termination, operations during a call, and divergence**: `exit` and
   `abort` at any time it has control, after operations (`EnvMem`); during
   an external call, operations with the call still pending (`envStep`)

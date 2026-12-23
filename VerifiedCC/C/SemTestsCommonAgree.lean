@@ -27,11 +27,11 @@ theorem common_choice_irrelevant :
     (0, gc).2.align = (1, gc).2.align ∧ ∃ n, n = 4 ∧
       initBytes LC2 0 gc n = some (List.replicate n (.int 0)) ∧
       initBytes LC2 1 gc n = some (List.replicate n (.int 0)) ∧
-      volRanges LC2.target (LC2.comps 0) n gc.type = volRanges LC2.target (LC2.comps 1) n gc.type := by
+      volRanges LC2.target (LC2.comps 0) (LC2.enums 0) n gc.type = volRanges LC2.target (LC2.comps 1) (LC2.enums 1) n gc.type := by
   obtain ⟨-, -, hal, n, hn, -, hb, hb', hv⟩ := Linked.commonDefs_agree common_wf
     (by rw [common_syms]; exact List.mem_singleton_self _)
     (d := (0, gc)) (d' := (1, gc)) (by rw [common_decls]; simp) (by rw [common_decls]; simp) rfl rfl
-  have h4 : objSize LC2.target (LC2.comps 0) gc.type.ty = some 4 := by decide
+  have h4 : objSize LC2.target (LC2.comps 0) (LC2.enums 0) gc.type.ty = some 4 := by decide
   rw [h4] at hn; cases hn
   exact ⟨hal, 4, rfl, hb, hb', hv⟩
 

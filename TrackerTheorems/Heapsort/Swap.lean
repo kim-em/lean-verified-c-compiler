@@ -137,18 +137,18 @@ theorem noVolIn_rec (hX : HeapCtx ⟨L, A⟩ bh) : ¬ VolIn (L.comps A.unit) tRe
   rw [show L.comps A.unit = program.composites from hX.comps]
   exact noVolIn_ints (c := 10) rfl (by decide) rfl rfl
 
-theorem objSize_rec (hX : HeapCtx ⟨L, A⟩ bh) : objSize L.target (L.comps A.unit) tRec.ty = some 8 := by
+theorem objSize_rec (hX : HeapCtx ⟨L, A⟩ bh) : objSize L.target (L.comps A.unit) (L.enums A.unit) tRec.ty = some 8 := by
   rw [show L.comps A.unit = program.composites from hX.comps, show L.target = _ from hX.target]; rfl
 
-theorem objAlign_rec (hX : HeapCtx ⟨L, A⟩ bh) : objAlign L.target (L.comps A.unit) tRec.ty = some 4 := by
+theorem objAlign_rec (hX : HeapCtx ⟨L, A⟩ bh) : objAlign L.target (L.comps A.unit) (L.enums A.unit) tRec.ty = some 4 := by
   rw [show L.comps A.unit = program.composites from hX.comps, show L.target = _ from hX.target]; rfl
 
-theorem laidOut_rec (hX : HeapCtx ⟨L, A⟩ bh) : LaidOut L.target (L.comps A.unit) tRec.ty := by
+theorem laidOut_rec (hX : HeapCtx ⟨L, A⟩ bh) : LaidOut L.target (L.comps A.unit) (L.enums A.unit) tRec.ty := by
   rw [show L.comps A.unit = program.composites from hX.comps]
   exact laidOut_ints (c := 10) rfl (by decide)
 
-theorem noPad_rec (hX : HeapCtx ⟨L, A⟩ bh) (o : Nat) : ¬ PadAt L.target (L.comps A.unit) tRec.ty o := by
-  rw [show L.comps A.unit = program.composites from hX.comps, show L.target = _ from hX.target]
+theorem noPad_rec (hX : HeapCtx ⟨L, A⟩ bh) (o : Nat) : ¬ PadAt L.target (L.comps A.unit) (L.enums A.unit) tRec.ty o := by
+  rw [show L.comps A.unit = program.composites from hX.comps, show L.enums A.unit = program.enums from hX.enums, show L.target = _ from hX.target]
   exact noPad_ints (c := 10) rfl (by decide) o
 
 variable (hX : HeapCtx ⟨L, A⟩ bh) (hH : HeapHolds bh M a)

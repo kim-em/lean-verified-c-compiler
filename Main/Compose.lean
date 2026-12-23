@@ -375,7 +375,7 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
     ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro v hv
   -- `funcMem` records no variadic entry.
-  cases hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty
+  cases hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty
   rotate_left
   · rw [Proof.Lower.func_eq_mem hm] at hf
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hva, -⟩ := Proof.Lower.funcMem_inv hf
@@ -826,7 +826,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
     ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : Ast.GlobalVar) (y : Lc.Global),
       (units.map (·.2))[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ Proof.Iface.kept P g = true ∧
-      Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
+      Lower.global Target.x86_64_linux P.composites P.enums g = .ok y ∧ y ∈ U.globals ∧
       l = (if g.linkage == .external then g.symbol else Open.localLabel tag g.symbol) ∧ x = y.size := by
   have hS := Proof.Iface.linkRw_srcAt units foreign
   simp only [Open.ifaceOf, Open.volsOf, List.mem_flatMap, List.mem_filterMap] at h
@@ -849,7 +849,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
     obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := Proof.Iface.global_ok hgy
     have hcomp : (srcAt .x86_64_linux units foreign).target = Target.x86_64_linux := hS.target
-    have hs : C.objSize Target.x86_64_linux (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P).composites g.type.ty =
+    have hs : C.objSize Target.x86_64_linux (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P).composites (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P).enums g.type.ty =
         some y.size := hsz
     rw [hcomp, hS.rw.type, hs, hS.rw.linkage, hS.rw.symbol] at he
     cases he
@@ -877,7 +877,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
     ∃ (u : Nat) (P : Ast.Program) (U : Lc.Unit) (g : Ast.GlobalVar) (y : Lc.Global) (a : Nat),
       (units.map (·.2))[u]? = some P ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ Proof.Iface.kept P g = true ∧
-      Lower.global Target.x86_64_linux P.composites g = .ok y ∧ y ∈ U.globals ∧
+      Lower.global Target.x86_64_linux P.composites P.enums g = .ok y ∧ y ∈ U.globals ∧
       (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
       (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).symAddr (C.symOf u g.symbol g.linkage) = some a ∧
       a ≤ x ∧ x < a + y.size := by

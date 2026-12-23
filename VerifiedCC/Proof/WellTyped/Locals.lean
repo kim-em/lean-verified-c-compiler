@@ -157,7 +157,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
 /-- A statement the slice admits declares no variable length array or
 variably modified object: it leaves `vmLive` as it is. -/
-theorem after_slice {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt loc s true).rejections.isEmpty = true)
+theorem after_slice {es : Array LeanCFrontend.Ast.EnumInfo} {loc : SrcPos} {s : Stmt} (h : (Slice.checkStmt es loc s true).rejections.isEmpty = true)
     (l : Live) : l.after s = l := by
   cases s <;> first | rfl | simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at h | (rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at h; cases h)
 
@@ -173,8 +173,8 @@ theorem NoVLA.enterSwitch {Γ : Env} (h : NoVLA Γ) (k : IntKind) : NoVLA (Γ.en
 mutual
 /-- **Every automatic object a well-typed statement of the slice names is
 in scope** (`Typed.stmtScoped`), for a scope that holds the judgement's. -/
-theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtWT Γ s → NoVLA Γ →
-    (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmt loc s true).rejections.isEmpty = true →
+theorem scoped_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtWT Γ s → NoVLA Γ →
+    (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmt es loc s true).rejections.isEmpty = true →
     Typed.stmtScoped inScope s = true
   | .expr e, Γ, _, _, hw, hvm, hsc, hc => by
     rw [Slice.checkStmt] at hc
@@ -286,8 +286,8 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
          simp only [Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec] at this ⊢
          omega)
 
-theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
-    NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true →
+theorem scopedList_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
+    NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList es loc ss true).rejections.isEmpty = true →
     Typed.stmtListScoped inScope ss = true
   | [], _, _, _, _, _, _, _ => by rw [Typed.stmtListScoped]
   | s :: ss, Γ, _, _, hw, hvm, hsc, hc => by

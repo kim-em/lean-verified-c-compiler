@@ -1193,16 +1193,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -1210,7 +1210,7 @@ theorem string_init_rows :
 /-- A static array's typed string initialiser node (`StaticInit.string`)
 is accepted. -/
 theorem static_string_init_accepted :
-    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+    idsOf (checkStaticInit #[] (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
@@ -1447,8 +1447,8 @@ private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p]
   (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
 
 theorem range_replicated_rejected :
-    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
-      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
+    (idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
     (["slice.range"], []) := by
   have hr : replicatedAt? twoReads = some (at_ "t.c") := by
     unfold replicatedAt?
@@ -2490,7 +2490,7 @@ name it is not forbidden. -/
 theorem asm_shared_rejected :
     ((ExprNode.forbidden? (.var (.global "s" (some "y")))).map (·.1),
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
-      idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
+      idsOf (checkNode #[] (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
         (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
@@ -2618,9 +2618,9 @@ access wider than a byte only, not of a byte or a structure. -/
 theorem pun_p1_forms :
     punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
       punBase (ex (.addrOf (ex (.deref ucN false) ucQ)) ucpQ) = true ∧
-      varView (ucView uQ) = true ∧ varView (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
-      varView (ucView sQ) = false ∧ varView (ucView ucpQ) = false ∧
-      wideChunk uQ = true ∧ wideChunk ucQ = false ∧ wideChunk sQ = false := by
+      varView #[] (ucView uQ) = true ∧ varView #[] (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
+      varView #[] (ucView sQ) = false ∧ varView #[] (ucView ucpQ) = false ∧
+      wideChunk #[] uQ = true ∧ wideChunk #[] ucQ = false ∧ wideChunk #[] sQ = false := by
   decide
 
 private def longQ : QualType := .mk (.int .long) {} none
@@ -2684,7 +2684,7 @@ checked. -/
 theorem const_common_bit_only :
     (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
         with align := 4, common := true }] #[])),
-      idsOf (VerifiedCC.Frontend.Slice.checkGlobal { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
+      idsOf (VerifiedCC.Frontend.Slice.checkGlobal #[] { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
       ([], [], []) := by
   decide +kernel
@@ -3266,8 +3266,8 @@ private def flexG (n : Nat) : GlobalVar :=
 /-- GCC's static initialiser of a flexible array member is refused
 (`slice.init`) from one element on, and not with none. -/
 theorem flex_init_rejected :
-    (idsOf (checkGlobal (flexG 1)).rejections, idsOf (checkGlobal (flexG 2)).rejections,
-      idsOf (checkGlobal (flexG 0)).rejections) =
+    (idsOf (checkGlobal #[] (flexG 1)).rejections, idsOf (checkGlobal #[] (flexG 2)).rejections,
+      idsOf (checkGlobal #[] (flexG 0)).rejections) =
     (["slice.init"], ["slice.init"], []) := by
   decide +kernel
 
@@ -3308,7 +3308,7 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
 #guard (elab? "int f(void) { static _Bool b = &&L; L: return b; }").map (fun p =>
   p.globals.toList.map fun g =>
     (g.labelOwner, g.init.map (fun i => i.flat.any fun | .labelAddr .. => true | _ => false),
-      (checkGlobal g).rejections.toList.map (·.message))) ==
+      (checkGlobal #[] g).rejections.toList.map (·.message))) ==
   some [(some "f", some false,
     ["the initialiser of the global 'b' takes the address of a label ('&&label', a GNU extension), outside the slice",
      labelMsg])]
@@ -3344,9 +3344,9 @@ item (with the generic `slice.init`, as `DataItem.inSlice` is false for
 it). -/
 theorem label_values_rejected :
     ((ExprNode.forbidden? (.labelAddr "f" "L")).map (·.1),
-      idsOf (checkStmt (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
-      idsOf (checkGlobal labelOwnerG).rejections, idsOf (checkGlobal labelDataG).rejections,
-      idsOf (checkGlobal { labelOwnerG with labelOwner := none }).rejections) =
+      idsOf (checkStmt #[] (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
+      idsOf (checkGlobal #[] labelOwnerG).rejections, idsOf (checkGlobal #[] labelDataG).rejections,
+      idsOf (checkGlobal #[] { labelOwnerG with labelOwner := none }).rejections) =
     (some "slice.label-address", ["slice.computed-goto"], ["slice.label-address"],
       ["slice.label-address", "slice.init"], []) := by
   decide +kernel
@@ -4001,9 +4001,9 @@ type (C17 6.5.3.2p3): at another slice type, it is refused
 qualifiers, so a C type differing only in them passes this check; the
 frontend's typing (`WellTyped`) checks the elaborated C type. -/
 theorem fnptr_addr_type :
-    (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
+    (idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy [intQ]))
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
-      idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy []))
+      idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy []))
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections) =
     ([], ["slice.expr"]) := by
   decide +kernel
@@ -4157,10 +4157,18 @@ private def tCompBits : Composite :=
   let m : Member := { name := some "a", type := intQ, offset := 0, bitField := some bf }
   { tComp none [("a", 0)] 4 with members := #[m] }
 
+/-- An untagged entry of one bit-field `a` of width `w`, its storage unit
+at `uo` of size `us`, at bit `bp`, and an entry of size `sz`. -/
+private def tCompBitsAt (w uo us bp sz : Nat) : Composite :=
+  let bf : BitFieldLayout := { unitOffset := uo, unitSize := us, bitPos := bp, width := w, signed := true }
+  let m : Member := { name := some "a", type := intQ, offset := uo, bitField := some bf }
+  { tComp none [("a", 0)] sz with members := #[m] }
+
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
-of the same member names, offsets and bit-field layouts, member types aside (an `ldiv_t`- and
-`lldiv_t`-shaped pair) and sizes aside (a flexible array member against
-`char d[8]`), not of other names or offsets. -/
+of the same member names and bit-field widths, member types aside (an `ldiv_t`- and
+`lldiv_t`-shaped pair), sizes aside (a flexible array member against
+`char d[8]`) and offsets aside (a packed layout, #1404), not of other
+names; structures in declaration order, unions as a multiset. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
@@ -4170,6 +4178,15 @@ theorem fnptr_twin_comp :
       compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true),
       compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)) =
       (true, false, true, false, false, true, true) := by
+  decide +kernel
+
+/-- Untagged twins without offsets (#1404): `{ char c; int i; }` and its
+`__attribute__((packed))` copy, `i` at offsets 4 and 1, are twins; other
+names still are not. -/
+theorem fnptr_twin_offsets :
+    (compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5),
+      compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("j", 1)] 5)) =
+      (true, false) := by
   decide +kernel
 
 private def twinUnit (cs : Array Composite) : Program :=
@@ -4216,10 +4233,13 @@ theorem fnptr_twin_vla :
 #guard compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "T") [("a", 0)] 4)
--- Untagged: the same member names, offsets and bit-field layouts; the member types are not
--- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; other
--- names or offsets are not; a union's members in any order.
+-- Untagged: the same member names and bit-field widths; the member types are not
+-- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; nor are
+-- offsets (since #1404: GNU layout attributes change them between
+-- compatible types), so a packed layout is a twin; other names or
+-- another order are not; a union's members in any order.
 #guard compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4)
+#guard compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("b", 0)] 4)
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
@@ -4227,12 +4247,18 @@ theorem fnptr_twin_vla :
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
 -- Unions of as many members, of other names: not twins.
 #guard !compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("a", 0), ("c", 0)] 4 true)
--- Each checked key alone: one name and order, another offset; one
--- member, one with a bit-field layout; and what is not compared: the size
--- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
--- though `C.CompMatch` asks for one size) and the alignment.
-#guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
+-- Each checked key alone: one name and order; one member, one a
+-- bit-field (of width 3); and what is not compared: the offset (since
+-- #1404), the size (`struct { int n; char d[]; }` against `char d[8]`,
+-- compatible in C17 though `C.CompMatch` asks for one size) and the
+-- alignment.
+#guard compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
 #guard !compTwin (tComp none [("a", 0)] 4) tCompBits
+-- Two bit-fields: of widths 3 and 4 at one place, no twins; of one
+-- width in other storage units (a packed or aligned layout), twins.
+#guard !compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 4 0 4 0 4)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 0 1 0 1)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 8 8 5 16)
 #guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
 #guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }
 #guard ids? "typedef struct { long quot; long rem; } L; typedef struct { long long quot; long long rem; } LL; int (*p)(L *); int h(void) { return 0; }" == some ["slice.fnptr-twin"]
@@ -4252,11 +4278,13 @@ theorem fnptr_twin_vla :
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) (void)t.b; }); }" == some []
 -- A call through a pointer to a function type without a prototype
 -- (fn-ptr F3e, `callTwin?`) passing a block-scope twin: its type names
--- no entry, the arguments' types do; with no twin, admitted.
-#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.fnptr-twin"]
+-- no entry, the arguments' types do; with no twin, refused only as a
+-- call with arguments through such a pointer (`Slice.checkIndirectRigid`,
+-- #1404).
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.call", "slice.fnptr-twin"]
 #guard anyMsg? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }"
   "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types" == some true
-#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some []
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.call"]
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { int (*g)(B *) = 0; (void)g; return 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin", "slice.fnptr-twin"]
@@ -4386,7 +4414,10 @@ declaration), says so. -/
   (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "long double") == some true
 #guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
   (fun ms => ms.any fun m => holds m "a call without a prototype through a pointer" && holds m "an integer or floating argument") == some true
-#guard ids? "int (*p)(); int main(void) { void *v = 0; return p() + p(v, &v); }" == some []
+-- With pointer arguments, refused since #1404 (`Slice.checkIndirectRigid`);
+-- with none, admitted.
+#guard ids? "int (*p)(); int main(void) { void *v = 0; return p() + p(v, &v); }" == some ["slice.call"]
+#guard ids? "int (*p)(); int main(void) { return p(); }" == some []
 -- (Since fn-ptr F3b-i, `CType.fnTyOut`: the volatile declaration's
 -- message is the generic one, naming the qualifier, not the function
 -- type.)
@@ -4503,11 +4534,11 @@ unit that calls the static one without defining it still gets
 `slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
 The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
-    (idsOf (checkFunction (knrFn [intQ])).rejections,
-      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
-      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    (idsOf (checkFunction #[] (knrFn [intQ])).rejections,
+      idsOf (checkFunction #[] (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
     ([], [], [], [], ["slice.function"]) := by
   decide +kernel
 
@@ -4517,9 +4548,9 @@ refusals, of a result outside the slice); an external K&R definition of
 an `int *` result is admitted (`unprotoDeclOk` is for declarations, a
 definition needs none of it). -/
 theorem unproto_decl_result_checked :
-    ((idsOf (checkFunction (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
-      (idsOf (checkFunction (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
+    ((idsOf (checkFunction #[] (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with
         type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
     (true, true, []) := by
   decide +kernel
@@ -4578,6 +4609,38 @@ theorem unproto_indirect_checked :
     [true, true, true, true, false, false, false, false, true] := by
   decide +kernel
 
+/-- **A call through a pointer, its type rigid** (`Slice.checkIndirectRigid`,
+#1404): with a prototype and flat or structure pointer types, or without
+one and with no argument, it passes; without a prototype and with a
+pointer argument that `unprotoIndirectOk` takes, with a pointer to a
+function or to an array as a parameter, or with a pointer to a function
+as the result (also under a pointer, or atomic), it is refused. A call
+`unprotoIndirectOk` refuses (an `int` argument) is left to it. -/
+theorem indirect_rigid_checked :
+    [(checkIndirectRigid (at_ "t.c") (.mk intQ [vpQ, sPtrQ] false true) #[argOf vpQ, argOf sPtrQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[argOf vpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[i0]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [fpQ] false true) #[argOf fpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [fppQ] false true) #[argOf fppQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none] false true)
+        #[argOf vpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk fpQ [] false true) #[]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk (.mk (.atomic (.pointer (.mk (.function unprotoTy) {} none)) 8 8) {} none) [] false true)
+        #[]).rejections.isEmpty] =
+    [true, true, false, true, false, false, false, false, false] := by
+  decide +kernel
+
+/-- `compNode` asks `checkIndirectRigid` of a call through a pointer
+(#1404): `p(&a)` through `int (*)()` with a `void *` argument, which
+`unprotoCallOk` takes, is refused (`slice.call`); with no argument it is
+not. -/
+theorem indirect_rigid_wired :
+    (idsOf (compExpr #[] #[] #[] (.mk (.call pE #[argOf vpQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
+      idsOf (compExpr #[] #[] #[] (.mk (.call pE #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
+    (["slice.call"], []) := by
+  decide +kernel
+
 /-- **The twin walk of a call through `int (*)()`** (`Slice.callTwin?`):
 with a `struct S *` argument (entry 0), the call's type at its
 arguments (`callType`) names entry 0, which the callee's type does not;
@@ -4607,10 +4670,10 @@ not defined, takes the address `unprotoDeclAddr` refuses, though the
 call itself, through `int (*)()` with no argument, is in the slice; the
 direct call `g()` is not walked and passes. -/
 theorem unproto_callee_walked :
-    (idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+    (idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call (.mk (.addrOf (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c"))) fpQ .rvalue (at_ "t.c"))
           #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
-      idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+      idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call vaFn #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
     (["slice.function"], []) := by
   decide +kernel
@@ -4624,7 +4687,7 @@ theorem unproto_callee_walked :
 -- of a declaration whose merged type has a prototype.
 #guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some ["slice.function"]
 #guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some ["slice.function"]
-#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function", "slice.call"]
 #guard ids? "void ping(); static void (*gp)() = ping; int main(void) { return gp != 0; }" == some ["slice.function"]
 -- Callee wrappers are not direct calls: `(&ping)()`, `(*ping)()`,
 -- `(&*ping)()`, and comma and conditional callees take the address;
@@ -4738,13 +4801,34 @@ theorem redecl_shape_checked :
     (["slice.function"], [], ["slice.function"], []) := by
   decide +kernel
 
+/-! `Slice.checkIndirectRigid` (#1404, docs/C-SEMANTICS.md c17-1356-1):
+a call through a pointer is refused unless its type has a prototype or
+it passes no argument, and no function or array type is inside its
+parameter or result types; structures and unions are rigid (twins are
+refused by `slice.fnptr-twin`). The issue's witness; arrays; results;
+controls: flat types, struct pointers, `void *`, zero-argument
+calls without a prototype, direct calls of such types. -/
+#guard ids? "void f(void (*)(void)); void (*getf(void))(void); static void g(void) { } static void h(int x) { (void)x; } int main(void) { f(g); ((void (*)(void (*)(int)))getf())(h); return 0; }" == some ["slice.call"]
+#guard ids? "int (*mp)(int (*)[3]); int main(void) { int m[2][3]; return mp(m); }" == some ["slice.call"]
+#guard ids? "int (*(*pk)(void))(int); int main(void) { return pk()(1); }" == some ["slice.call"]
+#guard ids? "struct S { int a; }; int (*p)(struct S *, void *, const char **, long); int main(void) { struct S s = {0}; return p(&s, 0, 0, 1); }" == some []
+#guard ids? "int (*(*p)())(); int main(void) { return p() != 0; }" == some ["slice.call"]
+#guard ids? "void f(void (*)(void)); static void g(void) { } int main(void) { f(g); return 0; }" == some []
+#guard ids? "int (*p)(int, ...); int main(void) { return p(1, 2.0, &p); }" == some []
+-- A direct call is through a declaration (`C.ExtDefOK` makes each unit's
+-- merged declaration compatible with the bound type), also before a
+-- redeclaration that adds a nested prototype: admitted.
+#guard ids? "void f(void (*)()); static void g(void) { } int main(void) { f(g); return 0; } void f(void (*)(void));" == some []
+
 -- The two shapes Codex round 3 on #1356 found, refused; without the later
--- declaration, admitted; a prototype before the definition with the same
--- nested prototypes, admitted.
-#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; } static void f(void (**p)(void));" == some ["slice.function"]
-#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; }" == some []
-#guard ids? "typedef int (*U)(); typedef int (*Z)(void); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; } static Z f(void);" == some ["slice.function"]
-#guard ids? "typedef int (*U)(); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; }" == some []
+-- declaration, refused only for the call through a pointer to a function
+-- type with a function type inside (`Slice.checkIndirectRigid`, #1404);
+-- a prototype before the definition with the same nested prototypes,
+-- admitted.
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; } static void f(void (**p)(void));" == some ["slice.call", "slice.function"]
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; }" == some ["slice.call"]
+#guard ids? "typedef int (*U)(); typedef int (*Z)(void); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; } static Z f(void);" == some ["slice.call", "slice.function"]
+#guard ids? "typedef int (*U)(); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; }" == some ["slice.call"]
 #guard ids? "static void f(void (*cb)(int)); static void f(void (*cb)(int)) { (void)cb; } int main(void) { f(0); return 0; }" == some []
 
 -- A parameter declared with a type outside the slice for another reason
@@ -4777,9 +4861,9 @@ refused as passed with another type (`slice.function`, besides the
 types' `slice.type`); a `double` one passed as itself is refused for its
 type alone. -/
 theorem unproto_param_passed :
-    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
+    ((idsOf (checkFunction #[] knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
 
 /-! ### The VLA statements' and nodes' operands (pre-7b-4a)
@@ -5012,7 +5096,7 @@ theorem vla_operands_float_pairs :
 `checkAt` checks: a callee named only in a declarator's bound or a type
 name's bound is among them. -/
 private def fRefs? (src : String) : Option (List String) :=
-  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction f true).refs.toList
+  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction #[] f true).refs.toList
 #guard (fRefs? "int g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { int a[2]; return sizeof a; }").any (!·.contains "g")
@@ -5122,7 +5206,7 @@ branches set: the root's read and write, the read-modify-writes, the
 writes through a union member and through what may overlap another
 object, the writes counted, and the accesses. -/
 private def summ (n : ExprNode) (root : Bool := false) :=
-  let f := ExprNode.facts uCs [] true n root
+  let f := ExprNode.facts uCs #[] [] true n root
   (f.rootRead, f.rootWrite, f.rmw, f.unionWrite, f.riskyWrite, f.nWrites, f.accs)
 
 private def pAcc : Access := (some (true, "p"), none)
@@ -5157,7 +5241,7 @@ private def retWrites? (src : String) : Option (List (Option (Bool × String) ×
     match b.body with
     | .block _ ss => ss.findSome? fun
       | .ret (some e) | .vlaExit _ (.ret (some e)) =>
-        some ((Expr.facts p.composites (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
+        some ((Expr.facts p.composites p.enums (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
           fun w => (w.access.1, w.reach))
       | _ => none
     | _ => none
@@ -5183,10 +5267,10 @@ private def vmPre : String := "int one(void); int f(int n) { int a[2][n]; int (*
 #guard retWrites? (vmPre ++ "((*&p) += 1) != a; }") == some [(some (false, "p"), false)]
 -- A call-free nested update's access is among those no call may run with
 -- (`FullFacts.accsN`); at the root, it is not counted.
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
 
 /-! ### `prune` keeps the backing global of a retained `vmStatic` marker
 
@@ -6028,8 +6112,11 @@ by the call's own check as by `Bounds`. -/
 #guard (idsAt? false "typedef int (*F)(double); int h(F f) { return f(0); }").map (·.contains "slice.type") == some true
 -- Without the flag a floating type deeper than the immediate pointee is
 -- admitted where no call passes it: a pointer to a function taking such
--- a pointer, called with one.
-#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g(f); }" == some []
+-- a pointer, called with one, is refused since #1404 only as a call
+-- through a pointer to a function type with a function type inside
+-- (`Slice.checkIndirectRigid`); held, admitted.
+#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g(f); }" == some ["slice.call"]
+#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g == 0 && f == 0; }" == some []
 #guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
 #guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
   "with 9 parameters of class SSE; the slice passes at most 8" == some true
