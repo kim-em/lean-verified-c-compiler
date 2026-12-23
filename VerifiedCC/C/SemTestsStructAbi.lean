@@ -155,8 +155,8 @@ def wComp : Composite :=
 def cs2 : Array Composite := cs ++ #[bcComp, ubComp, vsComp, aComp, bComp, mdComp, ldComp, eComp, wComp]
 
 /-- A complete enum table whose entry 0 is `enum E { A }`, compatible with
-`unsigned int`: the enumerated members below are refused although their
-type is complete. -/
+`unsigned int`: since E2a the enumerated members below have that type's
+access (`chunkOf`). -/
 def esE : Array EnumInfo :=
   #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
 
