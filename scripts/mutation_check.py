@@ -5788,14 +5788,14 @@ MUTATIONS += [
     dict(id="agg-b-value-used",
          what="Slice.checkExpr: a structure assignment whose value is used is admitted",
          file=SLICE,
-         hunks=[("          (if discarded then checkNode loc ty node else reject \"slice.expr\" loc aggValueMsg)",
-                 "          (if true then checkNode loc ty node else reject \"slice.expr\" loc aggValueMsg)")],
+         hunks=[("          (if discarded then checkNode loc ty rd node else reject \"slice.expr\" loc aggValueMsg)",
+                 "          (if true then checkNode loc ty rd node else reject \"slice.expr\" loc aggValueMsg)")],
          test=(STRUCTS_TESTS, "agg_assign_source")),
     dict(id="agg-b-value-used-flt",
          what="Slice.checkExpr (floats slice): a structure assignment whose value is used is admitted",
          file=SLICE,
-         hunks=[("          (if discarded then checkNode loc ty node true else reject \"slice.expr\" loc aggValueMsg)",
-                 "          (if true then checkNode loc ty node true else reject \"slice.expr\" loc aggValueMsg)")],
+         hunks=[("          (if discarded then checkNode loc ty rd node true else reject \"slice.expr\" loc aggValueMsg)",
+                 "          (if true then checkNode loc ty rd node true else reject \"slice.expr\" loc aggValueMsg)")],
          test=(STRUCTS_TESTS, "agg_assign_source")),
     dict(id="agg-b-is-agg",
          what="Slice.isAggAssign: no structure assignment is recognised, so each is refused as a value of no slice type",
@@ -6539,8 +6539,8 @@ MUTATIONS += [
     dict(id="m4-mc-slice-used",
          what="Slice.checkExpr: a __builtin_memcpy whose value is used is admitted",
          file=SLICE,
-         hunks=[("        if discarded then checkNode loc ty node true else\n",
-                 "        if true then checkNode loc ty node true else\n")],
+         hunks=[("        if discarded then checkNode loc ty rd node true else\n",
+                 "        if true then checkNode loc ty rd node true else\n")],
          test=(INTAKE_TESTS, "memcpy_value_discarded")),
     dict(id="m4-bi-slice1-args",
          what="Slice.checkNode: a builtin's operands are not checked",
@@ -16384,14 +16384,17 @@ MUTATIONS += [
     dict(id="vp-align-restored",
          what="Slice.checkNode (its .conv arm): the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)""",
+         hunks=[("""  | .conv k e _ _ _, fl =>
+    checkConv loc k e.ty ty fl (nullVoidConst e) ++
+      checkExpr e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))""",
                  """  | .conv k e _ _ _, fl =>
     (match k, QualType.slice? e.ty, QualType.slice? ty with
      | .pointerToPointer, some (.ptr t), some (.ptr d) =>
        if t != .void && t.size < d.size then
          reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
        else ok
-     | _, _, _ => ok) ++ checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)""")],
+     | _, _, _ => ok) ++ checkConv loc k e.ty ty fl (nullVoidConst e) ++
+      checkExpr e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so ((unsigned char *)p)[i] is refused",
