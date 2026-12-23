@@ -76,36 +76,39 @@ open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : InvAt true vo ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt true vo ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hS hms hinv h
+  stmtAt_reach hS hms hinv hlr h
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
 example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : Inv ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : Inv ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hS hms hinv h
+  stmtAt_reach hS hms hinv hlr h
 
 example :
     ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
   ⟨exprFactsAt true, fun _ _ => rfl⟩
 
 /-- **The steps of every matched state at `true`**: from the setting,
-the match, the invariant and the target's step, with no separate `CodeOK`
-premise. -/
+the match, the source invariant, the target's `LcRes` and the target's
+step, with no separate `CodeOK` premise. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i t s₁ l t'}
-    (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true vo ps s₁) (h : Lc.Step us E log t l t') :
+    (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true vo ps s₁) (hlr : LcRes t)
+    (h : Lc.Step us E log t l t') :
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
-  msAt_reach hS hms hinv h
+  msAt_reach hS hms hinv hlr h
 
-/-- The steps of every matched state at `false` too. -/
+/-- The steps of every matched state at `false` too (with `LcRes`). -/
 example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
-    (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (h : Lc.Step us E log t l t') :
+    (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (hlr : LcRes t) (h : Lc.Step us E log t l t') :
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
-  msAt_reach hS hms hinv h
+  msAt_reach hS hms hinv hlr h
 
 /-! ### Calls, returns and the environment at `true` -/
 
@@ -128,9 +131,10 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log 
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
-    (hinv : InvAt true vo ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
+    (hinv : InvAt true vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true vo E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv h
+  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
@@ -138,9 +142,10 @@ setting's flags-off typing. -/
 example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
-    (hinv : InvAt true true ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
+    (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
+    (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
-  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv h
+  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
 return facts, code legality and the units (`UnitsAt`, whose `noSret`
@@ -159,8 +164,9 @@ example {ps us} [Profiles ps] (hR : RetsOKAt true ps) (hU : Progress.UnitsAt tru
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true vo ps (.wait stk m))
+    (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo E log (.wait stk m) l t' :=
-  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
+  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : ZeroHAt true vo ps us E :=
@@ -198,9 +204,9 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt true vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
-    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
-  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv h
+  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
 
 /-! ### A ready call at `true` -/
 

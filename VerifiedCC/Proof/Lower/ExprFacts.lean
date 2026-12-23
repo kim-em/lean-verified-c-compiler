@@ -116,7 +116,8 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
       LowSAt fl X (.for cond (some e) body fi) n₀ (.loop body') n' → LowKAt fl X k (kflat K).1 (kflat K).2 →
       StartAt fl G X e (.forStep cond (some e) body fi) k code (.loop body' K)
   /-- The value of `return` (`C.Step.retSome`). -/
-  | ret {X e k n code r n₁ L B} : LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B → StartAt fl G X e .ret k (code ++ .ret r :: L) B
+  | ret {X e k n code r n₁ L B} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B →
+      StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
@@ -269,7 +270,7 @@ structure ExprFactsAt (fl : Bool) where
   /-- **The expression-step theorem.** -/
   step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
-    NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
+    NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- The first statement of the code an expression match runs, if

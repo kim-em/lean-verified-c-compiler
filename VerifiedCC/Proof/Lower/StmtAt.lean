@@ -42,8 +42,8 @@ open VerifiedCC.Sem
     intro vo ps us _ _ P X e c k code B a a' stk m mL hA hX hinv h hm
     exact .inl ⟨exprMatch_start hA hX hinv.typed h, hm⟩
   step := by
-    intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc h
-    exact exprMatch_step_all hS hms hinv hnc h
+    intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' hms hinv hnc hlr h
+    exact exprMatch_step_all hS hms hinv hnc hlr h
   codeOK := by
     intro vo ps us _ _ P X e c k a m mL code B a' hA hX h
     exact exprMatch_codeOK hA hX h
@@ -57,45 +57,51 @@ A call instruction ready in C steps by `call_reach`. -/
 theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : InvAt fl vo ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hinv : InvAt fl vo ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt_of_call (exprFactsAt fl)
     (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hms hinv hR h)
-    hS hms hinv h
+    hS hms hinv hlr h
 
 /-- **The steps of a matching state at the flag `fl`**: every step of
 the target from a state matched by `MSAt` at `fl` (at a statement, an
-expression, a return or the environment) is matched (`ReachAt fl`). The expression's steps are `exprMatch_step_all` and,
-at a call instruction, `exprMatch_call` then `call_reach`; the returns'
-and the environment's are `ret_step` and `wait_step`. -/
+expression, the entry of a definition whose result is returned in
+memory, a return or the environment), with the source invariant and the
+target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
+`exprMatch_step_all` and, at a call instruction, `exprMatch_call` then
+`call_reach`; the entry's are `entry_reach`; the returns' and the
+environment's are `ret_step` and `wait_step`. -/
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (h : Lc.Step us E log t l t') :
+    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)
+    (h : Lc.Step us E log t l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
-  | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv h
+  | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
+  | entry hp hA hX hV hst hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst hb hS' hex huq hi hstk hd h).2
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
-    · rcases exprMatch_step_all hS hms hinv hn h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
+    · rcases exprMatch_step_all hS hms hinv hn hlr h with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact hr
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
   | ret hA hk hrv hstk hd hm =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv h)
+    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm) hinv hlr h)
   | wait hstk hd hm =>
     exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
-      hinv h)
+      hinv hlr h)
   | halted => cases h
   | trapped => cases h
   | refused => cases h
@@ -120,7 +126,7 @@ def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo p
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS.objs hS.novol hS.units h fun s₁ hms hinv => msAt_reach hS hms hinv hst
+    exact RelAt.reach hS.objs hS.novol hS.units h (fun hlr => lcRes_step hlr hst) fun s₁ hms hinv hlr => msAt_reach hS hms hinv hlr hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
@@ -141,6 +147,7 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
+  refine ⟨?_, trivial⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact hpos), (fun _ h => nomatch h), (fun _ h => nomatch h),
     (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] }),
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),

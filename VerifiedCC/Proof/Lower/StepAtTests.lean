@@ -221,15 +221,15 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.v
     {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
     (hl : LowRAt dblX.E true oneD n code r n₁) {S : St} {K : Lc.Cont}
     (hcfg : cfg S K = (code ++ [.ret r], .stop)) {E : C.EnvSpec} {log : List C.Event} {i : Nat}
-    (hi : meas S K < i) :
+    (hi : meas S K < i) (hr : ActRes fn ρ S K) :
     StepOutAt true [dblUnit] us E i (.src oneD) .ret .stop dblAct [] m log S K
       { unit := 0, fn, slots := σ, temps := ρ } [] m none (.stmt S K { unit := 0, fn, slots := σ, temps := ρ } [] m) := by
   have hA := dbl_actR h us ρ σ
   have hf : FullMAt true us dblX (.src oneD) .ret .stop m (cfg S K).1 (cfg S K).2
       { unit := 0, fn, slots := σ, temps := ρ } := by
-    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret hl (.stop rfl rfl))
+    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl))
   have hE : ExprAtAt true [dblUnit] us (meas S K) S K { unit := 0, fn, slots := σ, temps := ρ } [] m dblAct [] m
-      dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m⟩
+      dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m, hr⟩
   exact .inl (.inr ⟨meas S K, (.expr (.src oneD) .ret .stop dblAct [] m, log), .inr ⟨.refl _, hi⟩, .inl (hE.ms hf)⟩)
 
 /-- Without the flag no function of `dblUnit` lowers, so `MS` relates no

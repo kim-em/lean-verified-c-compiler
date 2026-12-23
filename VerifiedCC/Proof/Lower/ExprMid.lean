@@ -51,7 +51,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
-    (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+    (hrs : ActRes a'.fn a'.temps S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
@@ -67,7 +67,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
   | instr hs =>
     rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
-      refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va, hA.scalar⟩ hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
+      refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
         ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc
       rw [hcfg2]; exact hfull
     · subst hr
@@ -76,7 +76,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
       rcases hs₁.plus (E := E) (c := c) (k := k) (stk := stk) (log := log) with
         hp | hb
       · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-        refine .expr ⟨hA.prog, hA.unit, hA.fn, hA.slots, hA.ok, hA.va, hA.scalar⟩ hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
+        refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inl ⟨.inl ⟨n, [] ++ tail₀, r, n', tail, hmr, by rw [hcfg], ?_⟩, hmC⟩)
           (Nat.le_refl _) hstk hdc
         rw [hcfg2]; exact hfull
       · exact .inl (.inl hb)
