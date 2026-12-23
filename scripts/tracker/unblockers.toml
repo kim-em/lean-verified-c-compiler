@@ -549,7 +549,7 @@ also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
-type = "\\ban enumerated type\\b"
+type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
 unblocker = "enums-abi"
 also = true
 
@@ -758,7 +758,8 @@ code = "slice.type"
 type = "\\bvoid\\b"
 unblocker = "unclassified"
 
-# The intake names an enumerated type 'an enumerated type'.
+# The intake names an enumerated type by its tag ('enum light'), or
+# 'an anonymous enumerated type' (docs/design/ENUMS.md E3-i).
 [[rule]]
 code = "slice.type"
 type = "\\benum\\b|enumerated type"
@@ -812,7 +813,7 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.conv"
-type = "enumerated type"
+type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
 unblocker = "enums-abi"
 
 # A conversion from or to an array of arrays or a pointer to an array
@@ -968,7 +969,7 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.expr"
-type = "enumerated type"
+type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
 unblocker = "enums-abi"
 
 # The four arithmetic refusals of checkNode (unary, arithmetic, compound
@@ -1070,7 +1071,7 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.init"
-type = "\\ban enumerated type\\b"
+type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
 unblocker = "enums-abi"
 
 # A volatile or atomic subobject before the floating rule ('pointer to

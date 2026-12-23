@@ -568,26 +568,33 @@ where
 
 mutual
 /-- A type, spelt for diagnostics (in the order the parts are read, so
-`int *const` is `const pointer to int`). -/
-def CType.show : CType → String
+`int *const` is `const pointer to int`). An enumerated type is spelt by
+its tag in the unit's table `es` (`enum light`; docs/design/ENUMS.md
+E3-i), "an anonymous enumerated type" without one, and "an enumerated
+type" when the table has no such entry. -/
+def CType.show (es : Array EnumInfo) : CType → String
   | .void => "void"
   | .int k => IntKind.show k
-  | .enum _ => "an enumerated type"
+  | .enum e => match es[e]? with
+    | some i => match i.tag with
+      | some t => "enum " ++ t
+      | none => "an anonymous enumerated type"
+    | none => "an enumerated type"
   | .float .float => "float"
   | .float .double => "double"
   | .float _ => "long double"
   | .complex .float => "float _Complex"
   | .complex .double => "double _Complex"
   | .complex _ => "long double _Complex"
-  | .pointer q => "pointer to " ++ QualType.show q
-  | .array q _ => "array of " ++ QualType.show q
+  | .pointer q => "pointer to " ++ QualType.show es q
+  | .array q _ => "array of " ++ QualType.show es q
   | .function _ => "a function type"
   | .composite _ => "a structure or union type"
   | .nullptr => "nullptr_t"
-  | .atomic t _ _ => "_Atomic " ++ CType.show t
+  | .atomic t _ _ => "_Atomic " ++ CType.show es t
 
-def QualType.show : QualType → String
-  | .mk t q _ => Quals.show q ++ CType.show t
+def QualType.show (es : Array EnumInfo) : QualType → String
+  | .mk t q _ => Quals.show q ++ CType.show es t
 end
 
 /-- Entry `e` of the table is an enumeration whose constants have the
@@ -1109,22 +1116,22 @@ def fnSigWhy (es : Array EnumInfo) : Nat → FunType → String
     let why (what : String) (param : Bool) (q : QualType) : Option String :=
       match sigPart? q (QualType.slice? es q) with
       | some _ => if param && !plainQuals q.quals then
-          some s!"its {what} has type '{QualType.show q}', which is qualified: a parameter of a function type of the slice is unqualified"
+          some s!"its {what} has type '{QualType.show es q}', which is qualified: a parameter of a function type of the slice is unqualified"
         else none
       | none =>
         if q.ty matches .void then
-          if param then some s!"its {what} has type '{QualType.show q}', outside the slice"
+          if param then some s!"its {what} has type '{QualType.show es q}', outside the slice"
           else if plainQuals q.quals then none
-          else some s!"its {what} has type '{QualType.show q}', a qualified 'void', outside the slice"
+          else some s!"its {what} has type '{QualType.show es q}', a qualified 'void', outside the slice"
         else match CType.fnTyOut es q.ty, CType.heldFun? q.ty with
           | true, some g =>
-            some s!"its {what} has type '{QualType.show q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy es n g)}"
+            some s!"its {what} has type '{QualType.show es q}', which holds a pointer to a function type outside the slice, where {fnQualWhy "it" q.ty (fnSigWhy es n g)}"
           | _, _ =>
             if CType.arrShapeOut q.ty then
-              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)"
+              some s!"its {what} has type '{QualType.show es q}', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)"
             else if sliceQuals q.quals && CType.arrHeld q.ty then
-              some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, whose element type is outside the slice"
-            else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
+              some s!"its {what} has type '{QualType.show es q}', an array, or a pointer to one, whose element type is outside the slice"
+            else some s!"its {what} has type '{QualType.show es q}', and the function's signature holds a type outside the slice"
     let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)
     let rest := if ws.isEmpty then "" else "; and " ++ String.intercalate "; and " ws
     -- A type without a prototype lists no parameter types (6.7.6.3p14;
@@ -1155,7 +1162,7 @@ def fnPtrTyMsg (es : Array EnumInfo) (what : String) (q : QualType) : String :=
   let direct := CType.isFnPtr q.ty
   let kind := if direct then "a pointer to a function type" else "which holds a pointer to a function type"
   let it := if direct then "it" else "the pointer it holds"
-  s!"{what} has type '{QualType.show q}', {kind}: {fnHeldWhy es it q.ty}"
+  s!"{what} has type '{QualType.show es q}', {kind}: {fnHeldWhy es it q.ty}"
 
 /-- For the messages of a type outside the slice that holds a pointer to
 a function, but none outside the slice (`CType.fnTyOut`): that the
@@ -1208,12 +1215,12 @@ until the VLA lift (`QualType.vmHeld`; docs/design/VLA.md, section 3.1). -/
 abbrev typeReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (scope : String) : Result :=
   if CType.vaRowPtr q.ty && !QualType.vmHeld es q then
     reject "slice.va-list-ptr" loc
-      s!"{what} has type '{QualType.show q}', a pointer to a 'va_list' object (an array of the built-in 'struct __va_list_tag'), or holds one: outside the slice until the semantics gives access to a 'va_list' through a pointer (a later varargs item)"
+      s!"{what} has type '{QualType.show es q}', a pointer to a 'va_list' object (an array of the built-in 'struct __va_list_tag'), or holds one: outside the slice until the semantics gives access to a 'va_list' through a pointer (a later varargs item)"
   else
   reject (if QualType.vmHeld es q then "slice.vla" else "slice.type") loc
     (if QualType.vmHeld es q then
-      s!"{what} has the variably modified type '{QualType.show q}', outside the slice (variable length arrays and variably modified types)"
-    else s!"{what} has type '{QualType.show q}', outside the slice {scope}{fnOkNote q}")
+      s!"{what} has the variably modified type '{QualType.show es q}', outside the slice (variable length arrays and variably modified types)"
+    else s!"{what} has type '{QualType.show es q}', outside the slice {scope}{fnOkNote q}")
 
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
@@ -1287,7 +1294,7 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
   if VerifiedCC.C.hasVolatile q then
     if volObjTy q then ok else
       reject "slice.volatile" loc
-        s!"{what} has type '{QualType.show q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
+        s!"{what} has type '{QualType.show es q}', outside the slice's volatile objects (only volatile integer types other than _Bool, __int128 and the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, positive lengths of them)"
       ++ volRestTy es loc what q floats
   else checkObjTy es loc what q floats
 
@@ -1295,10 +1302,10 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
 (docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
 passing and returning, after E2c's entry values), at the top level of the
 type: a pointer to an enumerated type is a pointer of the slice. -/
-def enumSigReject (loc : SrcPos) (what : String) (q : QualType) : Result :=
+def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
   if q.ty matches .enum _ then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice: parameters, results and arguments of an enumerated type are a later item (docs/design/ENUMS.md, E3-ii)"
+      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type are a later item (docs/design/ENUMS.md, E3-ii)"
   else ok
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -1307,10 +1314,10 @@ type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
 function's parameters and results may hold one (`checkFunType`), but
 without a prototype they stay refused. -/
 def checkSigTy (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  if q.ty matches .enum _ then enumSigReject loc what q
+  if q.ty matches .enum _ then enumSigReject es loc what q
   else if CType.fnPtrHeld q.ty then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
+      s!"{what} has type '{QualType.show es q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
   else checkTy es loc what q floats
 
 /-- Check a function type: slice parameters and a slice or `void` result.
@@ -1323,10 +1330,10 @@ and a call through such a type to the definition's parameters
 def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
   (if isVoidTy f.ret then ok else
     let what := s!"the result of '{name}'"
-    if f.ret.ty matches .enum _ then enumSigReject loc what f.ret else checkTy es loc what f.ret floats) ++
+    if f.ret.ty matches .enum _ then enumSigReject es loc what f.ret else checkTy es loc what f.ret floats) ++
   f.params.foldl (fun acc q => acc ++
     let what := s!"a parameter of '{name}'"
-    if q.ty matches .enum _ then enumSigReject loc what q else checkTy es loc what q floats) ok
+    if q.ty matches .enum _ then enumSigReject es loc what q else checkTy es loc what q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
 slice): for a variadic function type `fty`, the prototype extended by the
@@ -1531,14 +1538,14 @@ frontend's `ct` of a compound assignment is what the left operand is
 converted to, `double` for `x += z` with an `int x` and a `double
 _Complex z`, while the operation is complex, C17 6.3.1.8p1); an integer kind by `ty`, the type
 it is computed in (#1034). -/
-def ArithKind.showIn (k : ArithKind) (ty : QualType) : String :=
+def ArithKind.showIn (es : Array EnumInfo) (k : ArithKind) (ty : QualType) : String :=
   match k with
   | .float => "float"
   | .double => "double"
   | .longDouble => "long double"
   | .complexFloat => "float _Complex"
   | .complexDouble => "double _Complex"
-  | _ => QualType.show ty
+  | _ => QualType.show es ty
 
 /-- A floating comparison in `float` or `double` (`C.cmpFltOf`). -/
 def fltCmpKind : CmpKind → Bool
@@ -1662,10 +1669,10 @@ lifting the other conversions between function pointer types, does. A
 cast between pointers to functions differing only in their results'
 qualifiers is one: C17 6.7.6.3p5 gives a function type the unqualified
 version of its declared result. -/
-def identityMsg (src : QualType) : String :=
+def identityMsg (es : Array EnumInfo) (src : QualType) : String :=
   if CType.isFnPtr src.ty then
-    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)"
-  else s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
+    s!"a cast of '{QualType.show es src}' to its own type (an identity cast of a pointer to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)"
+  else s!"a cast of '{QualType.show es src}' to its own type (an identity pointer cast) is outside the slice"
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
@@ -1693,7 +1700,7 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
     if k == .defaultArgPromotion && src.ty matches .enum _ then
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (an argument of enumerated type to a variadic function or a function without a prototype)"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (an argument of enumerated type to a variadic function or a function without a prototype)"
     else if intToIntConv es src dst || identityPtrCast es k src dst then ok
     else match floats with
     | false =>
@@ -1701,17 +1708,17 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       -- `cast` (lean-c-frontend `docs/AST.md`, *Conversions*), which the
       -- semantics' `Conv.int` does not cover.
       if identityConv es src dst then
-        reject "slice.conv" loc (identityMsg src)
+        reject "slice.conv" loc (identityMsg es src)
       else
         reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
+          s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only conversions between integer types, not to _Bool)"
     | true =>
       if fltConvOk es k src dst then ok
       else if identityConv es src dst then
-        reject "slice.conv" loc (identityMsg src)
+        reject "slice.conv" loc (identityMsg es src)
       else
         reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
+          s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
   | .pointerToPointer =>
     if ptrToPtrConv es src dst then ok else
     match CType.isFnPtr src.ty, CType.isFnPtr dst.ty with
@@ -1725,7 +1732,7 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       let ws := (side "source" src).toList ++ (side "target" dst).toList
       let why := if ws.isEmpty then "" else " (" ++ String.intercalate "; and " ws ++ ")"
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, one of them a function type outside the slice{why}, is outside the slice"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}', between two pointers to function types, one of them a function type outside the slice{why}, is outside the slice"
     | true, _ | _, true =>
       -- The pinned frontend (since #887) converts a null pointer constant
       -- `(void *)0` compared with a function pointer, or cast to one, by
@@ -1736,10 +1743,10 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       -- pointer converts to a null pointer, p4) but a common extension
       -- (J.5.7); the slice refuses it whatever the value.
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}', between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, 6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice"
     | _, _ =>
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
   -- pointer to its element, `volatile` kept (`volPtrTy`, C17 6.3.2.1p3).
   | .arrayDecay =>
@@ -1747,8 +1754,8 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       match src with
       | .mk (.array e (.fixed _)) _ _ =>
         if volObjTy src && (QualType.elemV? es e).isSome && QualType.sliceV? es dst == (QualType.elemV? es e).map .ptr then ok
-        else reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
-      | _ => reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+        else reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
+      | _ => reject "slice.conv" loc s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
     else
     -- The operand is a designator of array type (`checkExpr` checks it),
     -- and the result a pointer to its element: a slice type, or since
@@ -1759,7 +1766,7 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       | .mk (.array e (.fixed _)) _ _ => if QualType.elem? es e == some e' then ok else
           reject "slice.conv" loc "an array-to-pointer decay to another type"
       | _ => reject "slice.conv" loc
-          s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+          s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
     -- An array of structures or unions decays to a pointer to its
     -- element: a structure or union, or since the arrays-of-structures
     -- unblocker's PR 2 an array of them (`struct S a[2][3]` to
@@ -1770,36 +1777,36 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
       | some (c, _), _ => if c == c' then ok else
           reject "slice.conv" loc "an array-to-pointer decay to another type"
       | none, _ => reject "slice.conv" loc
-          s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+          s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
     | _, some (.ptr e') => match QualType.compObject? src, src with
       | some _, .mk (.array e (.fixed _)) _ _ => if QualType.elem? es e == some e' then ok else
           reject "slice.conv" loc "an array-to-pointer decay to another type"
       | _, _ => reject "slice.conv" loc
-          s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+          s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
     | _, _ => reject "slice.conv" loc
-        s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+        s!"an array-to-pointer decay of '{QualType.show es src}' is outside the slice"
   | .toBool =>
     if toBoolConv es src dst then ok else
     match floats with
     | false =>
       reject "slice.conv" loc
-        s!"a conversion to _Bool from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer or pointer type of the slice to _Bool)"
+        s!"a conversion to _Bool from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only from an integer or pointer type of the slice to _Bool)"
     | true =>
       if (QualType.flt? src).isSome && QualType.slice? es dst == some (.int .bool) then ok else
       reject "slice.conv" loc
-        s!"a conversion to _Bool from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer, floating or pointer type of the slice to _Bool)"
+        s!"a conversion to _Bool from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only from an integer, floating or pointer type of the slice to _Bool)"
   | .pointerToInt =>
     if ptrToIntConv es src dst then ok else
       reject "slice.conv" loc (if CType.isFnPtr src.ty then
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside the slice until fn-ptr F5"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}', from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside the slice until fn-ptr F5"
       else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice other than _Bool)")
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice other than _Bool)")
   | .intToPointer =>
     if intToPtrConv es src dst then ok else
       reject "slice.conv" loc (if CType.isFnPtr dst.ty then
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', from an integer type to a pointer to a function (implementation-defined, C17 6.3.2.3p5), is outside the slice until fn-ptr F5"
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}', from an integer type to a pointer to a function (implementation-defined, C17 6.3.2.3p5), is outside the slice until fn-ptr F5"
       else
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer type of the slice to a pointer to an object type of the slice)")
+        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (only from an integer type of the slice to a pointer to an object type of the slice)")
   -- The operand is a function designator (`checkFnDesignator` checks it),
   -- and the result a pointer to its type (C17 6.3.2.1p4).
   | .functionDecay =>
@@ -2568,7 +2575,7 @@ def refusedOpWhy (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode
   | .conv .cast e _ _ _ =>
     -- Identity up to typedef spelling (`CType.same`), as the frontend
     -- classifies the cast (C17 6.7.8p3).
-    if CType.isFnPtr e.ty.ty && CType.same e.ty.ty ty.ty then reject "slice.conv" loc (identityMsg e.ty) else ok
+    if CType.isFnPtr e.ty.ty && CType.same e.ty.ty ty.ty then reject "slice.conv" loc (identityMsg es e.ty) else ok
   | .conv k e _ _ _ =>
     if (k == .pointerToPointer || k == .pointerToInt || k == .intToPointer || k == .nullToPointer) &&
         (CType.isFnPtr e.ty.ty || CType.isFnPtr ty.ty) then
@@ -2693,7 +2700,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
   | .unary op k e, true =>
     (if intKind k || (op == .neg && fltKind k) then ok else
       reject "slice.expr" loc
-        s!"a unary operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating negation") ++
+        s!"a unary operator computed in type '{ArithKind.showIn es k ty}', outside integer arithmetic and floating negation") ++
       checkExpr es e (floats := true)
   | .logNot e, fl => checkExpr es e (floats := fl)
   | .arith _ k a b _, false =>
@@ -2703,7 +2710,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
   | .arith op k a b _, true =>
     (if intKind k || (fltKind k && fltOp op) then ok else
       reject "slice.expr" loc
-        s!"an arithmetic operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating + - * /") ++
+        s!"an arithmetic operator computed in type '{ArithKind.showIn es k ty}', outside integer arithmetic and floating + - * /") ++
       checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
   | .cmp op k a b _, false =>
     -- The operands' type is named. After `checkExpr`'s early checks (a
@@ -2717,13 +2724,13 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
     -- inserted the usual arithmetic conversions (C17 6.5.8p3, 6.5.9p4).
     (if cmpKind k then ok else
       reject "slice.expr" loc
-        s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
+        s!"a comparison of '{QualType.show es a.ty}' values outside the supported integer and pointer comparisons") ++
       checkFnCmp es loc op a ++ checkExpr es a ++ checkExpr es b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp op k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc
-        s!"a comparison of '{QualType.show a.ty}' values outside the supported integer, floating and pointer comparisons") ++
+        s!"a comparison of '{QualType.show es a.ty}' values outside the supported integer, floating and pointer comparisons") ++
       checkFnCmp es loc op a ++ checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith es loc p ++ checkExpr es p (floats := fl) ++ checkExpr es i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
@@ -2795,7 +2802,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
     (if intKind k && isIntTy es ct && compoundConvOk c₁ c₂ ||
         fltKind k && (QualType.flt? ct).isSome && fltOp op && c₁ == .usualArith && c₂ == .assign then ok else
       reject "slice.expr" loc
-        s!"a compound assignment computed in type '{ArithKind.showIn k ct}', outside integer arithmetic and floating + - * /") ++
+        s!"a compound assignment computed in type '{ArithKind.showIn es k ct}', outside integer arithmetic and floating + - * /") ++
     (if notBoolTy es a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
       checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
@@ -2809,7 +2816,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
   | .incDec _ _ a k ct _, true =>
     (if intKind k && isIntTy es ct || fltKind k && (QualType.flt? ct).isSome then ok else
       reject "slice.expr" loc
-        s!"'++' or '--' computed in type '{ArithKind.showIn k ct}', outside integer and floating arithmetic") ++
+        s!"'++' or '--' computed in type '{ArithKind.showIn es k ct}', outside integer and floating arithmetic") ++
     (if notBoolTy es a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr es a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith es loc a ++ checkExpr es a (floats := fl)
@@ -2867,7 +2874,7 @@ object's bytes passes `&fp`, which designates that object. -/
 def checkMemcpyPtr (es : Array EnumInfo) (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
     if (QualType.slice? es e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
-      reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+      reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show es ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
     -- `Typed.node'`'s `pointerToPointer` arm).
     else if volPointee e.ty || volPtrTy e.ty || volPointee ty then
@@ -2950,7 +2957,7 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
       reject "slice.call" loc
         s!"a call of {callee} passes {sseCount (callType fty args).params} arguments counted as of class SSE (its float and double ones); the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ if a.ty.ty matches .enum _ then enumSigReject loc s!"a variadic argument of '{name}'" a.ty
+      (fun acc a => acc ++ if a.ty.ty matches .enum _ then enumSigReject es loc s!"a variadic argument of '{name}'" a.ty
         else if CType.fnPtrHeld a.ty.ty then checkTy es loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy es loc name a.ty floats) ok
   else ok
@@ -4168,7 +4175,7 @@ def checkLocal (es : Array EnumInfo) (fn : String) (v : LocalVar) (floats : Bool
   -- limit of c-2c's first flip (volatile part (c); a static local is a
   -- global, `checkGlobal`).
   (if VerifiedCC.C.hasVolatile v.type then
-    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show es v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
     ++ volRestTy es v.loc what v.type floats
    else checkObjTy es v.loc what v.type floats) ++ checkAlign es v.loc what v.type v.align floats
 
@@ -4307,7 +4314,7 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
       -- so the refusal names the type, not the passing.
       (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
        let why : String × String := if sameTy then
-           ("slice.type", s!"a parameter of {what} has type '{QualType.show p.var.type}', outside the slice")
+           ("slice.type", s!"a parameter of {what} has type '{QualType.show es p.var.type}', outside the slice")
          else ("slice.function", s!"a parameter of {what} is passed with another type")
        match floats with
         | false => if QualType.slice? es p.incoming == QualType.slice? es p.var.type && sameTy then ok else
@@ -4455,10 +4462,10 @@ integer element type, so the slice refuses it for static objects, as
 c17-139). Conservatively, the object's whole initialiser is asked: a
 string initialising another member of a structure that also holds an
 enumerated array is refused too. -/
-def checkGlobalEnumStr (cs : Array Composite) (g : GlobalVar) : Result :=
+def checkGlobalEnumStr (cs : Array Composite) (es : Array EnumInfo) (g : GlobalVar) : Result :=
   match g.init with
   | some i => if enumArrHeld cs g.type && StaticInit.hasString i.typed then
-      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show g.type}', which holds an array of an enumerated type, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show es g.type}', which holds an array of an enumerated type, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
     else ok
   | none => ok
 
@@ -4690,7 +4697,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -4730,7 +4737,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit or incomplete, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit or incomplete, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -5039,7 +5046,7 @@ the array (for an enumerated element type see `C.objSize`), the element kind (`i
 the volatility, then the counts. -/
 def strWhy (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=
-  let what := s!"a string initialiser of a destination of type '{QualType.show sty}'"
+  let what := s!"a string initialiser of a destination of type '{QualType.show es sty}'"
   match sty.ty with
   | .array (.mk (.int k) _ _) (.fixed n) =>
     if !intKindOk k then s!"{what} is outside the slice (its element type)"
@@ -5063,7 +5070,7 @@ def compInitStepNV (cs : Array Composite) (es : Array EnumInfo) (fs : Array Func
      | some (off, sty) =>
        if ((QualType.sliceP? es sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs es ty off sty ||
          (QualType.object? es ty).isNone && (QualType.compObject? ty).isNone then ok else
-         reject "slice.init" v.loc s!"an initialiser of a subobject of type '{QualType.show sty}' is outside the slice"
+         reject "slice.init" v.loc s!"an initialiser of a subobject of type '{QualType.show es sty}' is outside the slice"
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
     compExpr cs es fs v
   | .zero path, _ =>
@@ -5100,7 +5107,7 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
   | st, fl =>
     if VerifiedCC.C.hasVolatile ty then
       reject "slice.volatile" (match st with | .store _ v => v.loc | _ => loc)
-        s!"an initialiser of an automatic object of type '{QualType.show ty}' (with a volatile part) is outside the slice"
+        s!"an initialiser of an automatic object of type '{QualType.show es ty}' (with a volatile part) is outside the slice"
       -- The step's diagnostics for the type without its volatile
       -- qualifiers, as `volRestTy`'s: only added to the refusal.
       ++ (let r := QualType.unVol ty
@@ -6695,12 +6702,12 @@ def twinHits (bad : Nat → Bool) (p : Program) (used : String → Bool) : Array
 
 /-- The refusal of a hit (`twinHits`) of a unit whose table `cs` has
 the entry's twin. -/
-def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
+def twinReject (cs : Array Composite) (es : Array EnumInfo) (h : TwinHit) : Result :=
   let other := match (cs.toList.zipIdx.find? fun (b, j) => j != h.comp && (cs[h.comp]?.map (compTwin · b)).getD false) with
     | some (_, j) => compDesc cs j
     | none => "another entry"
   reject "slice.fnptr-twin" h.loc
-    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+    s!"{h.what} has type '{QualType.show es h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
 
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
 each site naming a twinned entry (`twinHits`, `twinned`), refused.
@@ -6709,7 +6716,7 @@ def checkTwins (p : Program) (used : String → Bool) : Result :=
   let cs := p.composites
   let tw := twinned cs
   if !tw.any id then ok else
-  (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs h) ok
+  (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs p.enums h) ok
 
 mutual
 /-- Whether each function type a type holds has a prototype, in order,
@@ -7186,7 +7193,7 @@ to (`checkAt`'s `used`). -/
 def defsCheck (floats : Bool) (p : Program) : Result :=
   let es := p.enums
   let defs₀ : Result :=
-    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites g) ok ++
+    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites p.enums g) ok ++
     p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
@@ -7275,7 +7282,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let used (s : String) : Bool := refs.contains s
   let decls : Result :=
     p.globals.toList.foldl (fun acc g =>
-      if g.status == .declaration && used g.symbol then acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites g else acc) ok ++
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites p.enums g else acc) ok ++
     p.functions.toList.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction es f floats else acc) ok
   -- File-scope `asm` statements put assembler text among the unit's

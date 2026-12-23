@@ -7579,6 +7579,15 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
       and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      # docs/design/ENUMS.md E3-i: the intake spells an enumerated type by
+      # its tag, or as anonymous; tagged, anonymous and nested forms.
+      and ca_("slice.init", SUBINIT_.format("enum light")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("array of an anonymous enumerated type")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'volatile enum light', outside the slice") == ["volatile", "enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'array of array of enum light', outside the slice") == ["enums-abi", "aggregates"]
+      and ca_("slice.type", "'x' in 'main' has type 'pointer to an anonymous enumerated type', outside the slice") == ["enums-abi"]
+      and ca_("slice.conv", "a integer promotion from 'enum light' to 'int' is outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum light' values outside the supported integer and pointer comparisons") == ["enums-abi"]
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
