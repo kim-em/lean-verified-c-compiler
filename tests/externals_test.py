@@ -340,7 +340,7 @@ check("checker: an end of file or a failed helper process, at a source position,
                      xc.Trouble)
       and isinstance(xc.classify_failure("b", "error: Proof.lean:2:0: x\n"
                                               "error: external command 'cc' exited with code 1\n"), xc.Trouble))
-_t = tempfile.mkdtemp(dir="/var/tmp", prefix="xc-env.")
+_t = tempfile.mkdtemp(dir=work, prefix="xc-env.")
 xc.CHILD_HOME = os.path.join(_t, "home")
 os.makedirs(xc.CHILD_HOME)
 os.makedirs(os.path.join(_t, "git-template"))
