@@ -26,7 +26,7 @@ namespace VerifiedCC.IR.Lc.SemTestsHandoff
 open VerifiedCC.IR VerifiedCC.IR.Lc
 open VerifiedCC.C (Event Mem AbiVal EnvOp)
 open VerifiedCC.C.SemTestsEnvMem VerifiedCC.C.SemTestsHandoff
-open VerifiedCC.Proof.CStep (hv_exposeClosure hv_envOps)
+open VerifiedCC.Proof.CStep (hv_exposeClosure hv_envOps hv_revealShared)
 
 variable (log : List Event)
 
@@ -37,7 +37,7 @@ theorem lc_external_pushes {us : List Unit} {a : Act} {k : Cont} {i : Instr} {st
     (h : CallStep us log a k stk m i (some (.extCall sym abis w)) (.wait (fr :: stk') m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews := by
   cases h with
-  | external _ _ _ _ hta _ hcl => simp [hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_toAbiList hta]
+  | external _ _ _ _ hta _ hcl hrs => simp [hv_revealShared hrs, hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/
 theorem lc_extRet_pops {us : List Unit} {E : C.EnvSpec} {f : String} {args : List AbiVal} {hist : List Event}
@@ -55,7 +55,7 @@ theorem lc_retOut_records {us : List Unit} {E : C.EnvSpec} {v : C.Val} {k : Cont
     (h : Step us E log (.ret v k a stk m) (some (.retOut x s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ hta hcl _ => (simp [Mem.recordRet, hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_toAbiRet hta]) <;> rfl
+  | retOut _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, Cfg.SemTestsHandoff.hv_toAbiRet hta]) <;> rfl
 
 /-- **With the bytes as the return left them, a call in is allowed.** -/
 theorem lc_top_unchanged_ok : ContractOK keepE log memR [] (.callIn 64 [] [] 0 0) :=

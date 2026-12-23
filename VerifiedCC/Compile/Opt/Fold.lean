@@ -82,7 +82,7 @@ def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
-  | .dynAlloc s n => .dynAlloc s (k _ n)
+  | .dynAlloc s n dims => .dynAlloc s (k _ n) (dims.map (k _))
   | .alloca x n => .alloca x (k _ n)
 
 def mapEdge (e : Edge) : Edge := { e with args := mapArgs k e.args }
@@ -201,7 +201,8 @@ def instrSize : Instr → Nat
 def instSize : Inst → Nat
   | .op i => instrSize i
   | .alloc _ | .free _ => 0
-  | .dynAlloc _ n | .alloca _ n => exprSize n
+  | .dynAlloc _ n dims => exprSize n + (dims.map exprSize).sum
+  | .alloca _ n => exprSize n
 
 def termSize : Term → Nat
   | .jump e => argsSize e.args

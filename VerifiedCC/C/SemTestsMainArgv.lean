@@ -291,7 +291,7 @@ theorem LAV_wf : (LAV).WF := by
   have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
   have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   case refine_13 =>
     intro u P hP g hg
     rcases u with _ | u <;> simp [LAV] at hP
@@ -321,7 +321,9 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     fun b blk hb => by
     revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact trivial) | simp at hb⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b

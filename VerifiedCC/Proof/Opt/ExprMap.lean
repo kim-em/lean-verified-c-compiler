@@ -70,6 +70,7 @@ def rwState : State → State
   | .envWrong => .envWrong
   | .halted => .halted
   | .trapped => .trapped
+  | .refused => .refused
 
 end
 
@@ -331,7 +332,7 @@ theorem instRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs
     | _ => simp [mapInst, mapInstr, instRefs, instrRefs, hk]
   | alloc => rfl
   | free => rfl
-  | dynAlloc | alloca => simp [mapInst, instRefs, hk]
+  | dynAlloc | alloca => simp [mapInst, instRefs, hk, List.flatMap_map]
 
 theorem termRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs fn e) (fn : SymRef) (t : Term) :
     termRefs fn (mapTerm k t) = termRefs fn t := by
@@ -481,6 +482,11 @@ theorem RwOk.evalE (a : Act) {t : Sty} (e : Expr t) :
     instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps (K a.unit a.fn t e) = instrSem.eval (a.ctx gs) a.temps e := by
   rw [hK.ctx]; exact hK.eval _ _ _ _ _ _
 
+theorem RwOk.evalDims (a : Act) (dims : List (Expr .size)) :
+    evalDims (instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps) (dims.map (K a.unit a.fn _)) =
+      evalDims (instrSem.eval (a.ctx gs) a.temps) dims :=
+  evalDims_map fun e _ => hK.evalE a e
+
 theorem RwOk.evalArgs (a : Act) (args : List AExpr) :
     evalList instrSem ((rwAct K a).ctx gs') (rwAct K a).temps (mapArgs (K a.unit a.fn) args) =
       evalList instrSem (a.ctx gs) a.temps args := by
@@ -536,9 +542,12 @@ theorem RwOk.callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body te
     refine CallStep.internal (u := u) (fn := mapFunc (K u fn) fn) (eb := mapBlock (K u fn) eb)
       (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
       (by rw [hK.funcIn, hf]; rfl) hs hi ((bindParams_map _).mpr hbp) hva (by rw [mapFunc_entry, block_map, he]; rfl)
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     refine CallStep.external (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
-      (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx
+      (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx hrs
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact CallStep.placeRefused (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) hsa (by rw [mapArgs_fst]; exact habi) hl hx (by rw [mapArgs_fst]; exact hno)
 
 theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body term stk m l s'}
     (h : CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
@@ -552,10 +561,14 @@ theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body t
     rw [mapFunc_entry, block_map] at he
     obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
     exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi ((bindParams_map _).mp hbp) hva he', rfl⟩
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.decls] at hsig; rw [mapArgs_fst] at habi
-    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx, rfl⟩
+    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs, rfl⟩
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [hK.callee] at hp; rw [hK.evalArgs] at hv
+    rw [hK.decls] at hsig; rw [mapArgs_fst] at habi hno
+    exact ⟨_, .placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno, rfl⟩
 
 theorem RwOk.callStep_iff {log : List C.Event} {a : Act} {dst f sig args body term stk m} :
     (∃ l s', CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
@@ -613,8 +626,8 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
   | allocUB hs hn => exact .allocUB hs fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, (allocSlots_map _).mp hA⟩
   | free => exact .free
-  | dynAlloc h1 h2 h3 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 h3
-  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE]; exact h2)
+  | dynAlloc h1 h2 h3 h4 h5 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 (by rw [hK.evalDims]; exact h3) h4 h5
+  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE, hK.evalDims]; exact h2)
   | alloca h1 h2 => exact .alloca (by rw [hK.evalE]; exact h1) h2
   | allocaUB h1 => exact .allocaUB (by rw [hK.evalE]; exact h1)
   | jump ht =>
@@ -633,10 +646,12 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | @retInternal r first a dst body term a' stk m v hv hi =>
     cases dst <;> exact .retInternal (by rw [hK.retVal]; exact hv) hi
   | retIndetUB hv hi => exact .retIndetUB (by rw [hK.retVal]; exact hv) hi
-  | retOut hn hv ha hx hs =>
+  | retOut hn hv ha hx hrs hs =>
     show Step _ _ _ _ _ _ (.wait (List.map _ _) _)
     rw [← rwFrame_recordEv]
-    exact .retOut ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hs
+    exact .retOut ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hrs hs
+  | retOutRefused hn hv ha hx hno =>
+    exact .retOutRefused ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hno
   | retOutUB hn hv ha => exact .retOutUB ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha
   | retUB hv => exact .retUB (by rw [hK.retVal]; exact hv)
   | trap => exact .trap
@@ -707,11 +722,15 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           obtain ⟨body₀, term₀, a₀, rfl, rfl, rfl, rfl⟩ := rwFrame_eq_internal K hfr
           rw [hK.retVal] at hv
           exact ⟨_, .retIndetUB hv hi, rfl⟩
-        | retOut hn hv ha hx hs =>
+        | retOut hn hv ha hx hrs hs =>
           subst hS
           rw [hK.retVal] at hv
-          refine ⟨_, .retOut ((rw_notInternal K _).mp hn) hv ha hx hs, ?_⟩
+          refine ⟨_, .retOut ((rw_notInternal K _).mp hn) hv ha hx hrs hs, ?_⟩
           simp only [rwState, rwFrame_recordEv]
+        | retOutRefused hn hv ha hx hno =>
+          subst hS
+          rw [hK.retVal] at hv
+          exact ⟨_, .retOutRefused ((rw_notInternal K _).mp hn) hv ha hx hno, rfl⟩
         | retOutUB hn hv ha =>
           subst hS
           rw [hK.retVal] at hv
@@ -767,11 +786,12 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
         | free => exact ⟨_, .free, rfl⟩
-      | dynAlloc s n =>
+      | dynAlloc s n dims =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
-        | dynAlloc h1 h2 h3 => rw [hK.evalE] at h1; exact ⟨_, .dynAlloc h1 h2 h3, rfl⟩
-        | dynAllocUB h1 h2 => rw [hK.evalE] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
+        | dynAlloc h1 h2 h3 h4 h5 =>
+          rw [hK.evalE] at h1; rw [hK.evalDims] at h3; exact ⟨_, .dynAlloc h1 h2 h3 h4 h5, rfl⟩
+        | dynAllocUB h1 h2 => rw [hK.evalE, hK.evalDims] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
       | alloca x n =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
@@ -816,6 +836,7 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
   | envWrong => cases h
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
 
 end
 
@@ -838,6 +859,11 @@ theorem rw_ub (c : State × List C.Event) :
 
 theorem rw_envBad (c : State × List C.Event) :
     (Cfg.lts gs' E).envBad (rwState K c.1, c.2) ↔ (Cfg.lts gs E).envBad c := by
+  obtain ⟨s, l⟩ := c
+  cases s <;> simp [Cfg.lts, ltsWith, rwState]
+
+theorem rw_fault (c : State × List C.Event) :
+    (Cfg.lts gs' E).fault (rwState K c.1, c.2) ↔ (Cfg.lts gs E).fault c := by
   obtain ⟨s, l⟩ := c
   cases s <;> simp [Cfg.lts, ltsWith, rwState]
 
@@ -867,8 +893,11 @@ def RwOk.sim : MxBSim (Cfg.lts gs' E) (Cfg.lts gs E) where
     · exact .inr (.inr (.inr hs))
     by_cases htr : (Cfg.lts gs' E).trap (rwState K s.1, s.2)
     · exact .inr (.inr (.inl htr))
+    by_cases hfa : (Cfg.lts gs' E).fault (rwState K s.1, s.2)
+    · exact .inr (.inl hfa)
     refine .inl ⟨s, .refl _, (fun h => hf ((rw_final K _).mpr h)), (fun h => hu ((rw_ub K _).mpr h)),
-      (fun h => h), (fun h => he ((rw_envBad K _).mpr h)), (fun h => htr ((rw_trap K _).mpr h)), ?_⟩
+      (fun h => hfa ((rw_fault K _).mpr h)), (fun h => he ((rw_envBad K _).mpr h)),
+      (fun h => htr ((rw_trap K _).mpr h)), ?_⟩
     rintro l s' ⟨hst, hl⟩
     exact hs ⟨l, (rwState K s'.1, s'.2), hK.step_fwd hst, hl⟩
   step := by

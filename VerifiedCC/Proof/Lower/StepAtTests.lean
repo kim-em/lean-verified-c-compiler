@@ -41,8 +41,8 @@ namespace VerifiedCC.Proof.Lower.StepAtTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
-example : sourceCheckAt true = sourceCheck := sourceCheckAt_true
-example : lowerAt true = lower := lowerAt_true
+example : (sourceCheckAt true · true) = sourceCheck := sourceCheckAt_true
+example : (lowerAt true · true) = lower := lowerAt_true
 
 /-- Whether a source lowers at the flag (`lowerAt true`, which is `lower`),
 and without it (`lowerAt false`). -/
@@ -134,9 +134,10 @@ def many22Src : String :=
   | .ok p => some (let ids := (sourceRejectionsAt false p).map (·.id); !ids.isEmpty && ids.all (· == "slice.type"))
   | .error _ => none) = some true
 
-/-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
-`lowerAt true`). -/
-example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
+/-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
+`lowerAt true · vo`). -/
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo ps us) :
+    ps.mapM (lowerAt true · vo) = .ok us :=
   h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,

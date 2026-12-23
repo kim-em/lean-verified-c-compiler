@@ -126,8 +126,10 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 It runs in the compiles' code model (`harness.CODE_MODEL_CC`, `-fno-pie`,
 given after the file), whatever the checker's default: the verdict
-depends on it, since a non-PIE compile refuses an imported function's
-address (`[driver.fn-addr-nopie]`) and `__PIE__` selects source.
+depends on it, since the model's flags select the preprocessor's
+`__PIE__` and `__PIC__`, and so the source (and a caller that chooses a
+PIC model gets the PIC compile's refusal of an external function's
+address, `[driver.fn-addr-pic]`).
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
@@ -168,10 +170,8 @@ The others are refusals of units that lean-c-frontend accepted
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
   to `_Bool`, an identifier it does not admit, or any identifier or
   `__builtin_offsetof` in a unit with a scope hazard), or the address of
-  a function with external linkage in a PIC compile, or of one the unit
-  only declares in a non-PIE compile (`Driver.FnAddr`,
-  `[driver.fn-addr-pic]`, `[driver.fn-addr-nopie]`), located
-  at `FILE:L` or `FILE:L:C`.
+  a function with external linkage in a PIC compile (`Driver.FnAddr`,
+  `[driver.fn-addr-pic]`), located at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed
@@ -504,7 +504,17 @@ them, `sizeof`, integer suffixes).
    `--no-deliver` is given, whether or not that link succeeded, has
    the compiler under test deliver the program itself (`CC prog.c rt.o
    -o prog`, *The compiler under test*) and runs that. A failed link or
-   delivery is recorded, and classified at step 9. Runs have the
+   delivery is recorded, and classified at step 9, except a delivery
+   the non-PIE link guard refuses (exit 1, no crash, its last diagnostic
+   record the `[driver.fn-addr-nopie]` refusal of the address of a
+   function no lean-cc unit of the link defines with external linkage,
+   by `difftest.deliver_refusal`, and no file at its output path, by
+   `classify`): a
+   refusal on purpose, which leaves no delivered program and is no
+   failure. It is kept in the seed's result as `cut_deliver_refused`
+   (with its status and code; a corpus result's export, *Corpora*, keeps
+   both: the status under `statuses`, the code as `deliver_refused`, in
+   the summary's `selected` entry and a failing case's `meta.json`). Runs have the
    timeout `--timeout`, 10 s by default. A
    program that cannot be started at all (a launch failure, for
    instance an executable on a `noexec` file system) is
@@ -709,7 +719,8 @@ object linked by gcc; and under `cut_delivered` the run of the program the
 compiler under test linked itself. Under `cut_compile` is the compiler under
 test's compile (`-c`), when it exits nonzero or no file exists at its
 output path; under `cut_link` gcc's link of that object, when it fails; and
-under `cut_deliver` the status of the compiler under test's invocation that
+under `cut_deliver_refused` that of a delivery the non-PIE link guard
+refused (with the guard's code also under `deliver_refused`); under `cut_deliver` the status of the compiler under test's invocation that
 builds the program from the source itself (its compile, its link and, for
 lean-cc, its linked-image check when it gets that far), when it exits
 nonzero or no file exists at its output path (only when it exits 0 and

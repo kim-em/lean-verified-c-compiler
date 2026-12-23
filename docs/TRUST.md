@@ -15,8 +15,9 @@ in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). The image
 guarantee of a function specification (#240, *The image guarantee of a
 function specification* below) is stated in
 `VerifiedCCSpec/ImageGuarantee.lean` (`ToImageStatement`,
-`ToImageFromStatement`), not yet proved, and listed in
-`scripts/main-unproved.txt` until it is. `TotalStatement` is the
+`ToImageFromStatement`), and proved for `Compile.compileObj` in
+`Main/ToImage.lean` (`compile_toImage`) and `Main/ToImageFrom.lean`
+(`compile_toImageFrom`; `scripts/main-proved.txt`). `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -39,7 +40,17 @@ statement mentions lives in the library `VerifiedCCSpec`
 (`VerifiedCCSpec/`, PLAN.md, *Components*): the behaviours
 (`Sem/Behaviour.lean`), the C semantics (`C/`, with its pointer values,
 abstract bytes and placement constraints in `C/Ptr.lean`, data only,
-copied from the spike), the milestone-2 spike's memory and language
+copied from the spike, with a pointer's bound, designation and identity
+evidence, `Bound`, `Des` and `Ev`; and the shared constructors of that
+metadata in `C/PtrSub.lean`, which no main statement mentions yet: `PCtx`, `Des.resolve`, `Des.boundOf`,
+`Des.extentOf`, `Des.flexEnd`, `Ev.agrees`, `PtrSub.root`,
+`PtrSub.member`, `PtrSub.bfDes`, `PtrSub.decay`, `PtrSub.complexPart`,
+`PtrSub.conv` and `PtrSub.reload`, docs/design/SUBOBJECT-PTR.md,
+sections 2.1 and 3; every block and ambiguous pointer the semantics
+makes has `PtrSub.whole` (an address has no sub) because no rule calls them yet and the startup and ABI
+inputs, `EnvBytes`, `InitMem.fragsWhole` (the startup slots an `asm`
+contract sees), `Mem.IntToPtr` and `Mem.IntToFunPtr`, supply only
+whole pointers), the milestone-2 spike's memory and language
 (`Spike/Mem.lean` and `Spike/Lang.lean`, whose `Event` and `Access` are
 the events of the milestone-2 machine, `Machine.lean`'s `lts`, and of
 `Link.lean`), the x86-64 target model
@@ -177,35 +188,54 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
-  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
-  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
-  the preprocessed tokens, since the folded constant names nothing in the
-  elaborated program; `--compile-frozen` has no tokens to scan, and a
-  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
-  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
-  the pointee of a pointer assignment's result, to the outer type's
-  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
-  A third, a statement expression whose body ends in a declaration that
-  defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
-  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
-  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
-  refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
+  GNU extensions, refused by the driver on the source path, #980
+  (`Driver/GnuFold.lean`, a scan of the preprocessed tokens, since the
+  folded constant names nothing in the elaborated program;
+  `--compile-frozen` has no tokens to scan, and a frozen unit's theorem
+  is about the AST as given), each at the current pin `d4fe3bf7`. GNU
+  `__alignof__` of a function declared `aligned(N)`, which `9d5795b4`
+  and `a467f1b8` folded to 1 (`__alignof__(g)`, GCC gives N), is N for
+  the usual placement, but the pin also applies an `aligned` attribute
+  inside a parenthesised declarator, which GCC ignores (`void
+  (__attribute__((aligned(32))) g)(void);` then `__alignof__(g)` is
+  32, GCC 14 and 11 give 1; #1417, lean-c-frontend#543): refused
+  (`driver.alignof-function`). GNU `__alignof__` of the pointee of a
+  pointer assignment's result, which those pins folded to the outer
+  type's alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q`
+  was 1, GCC gives 8), is GCC's value there, but a compound assignment
+  whose offset has a side effect folds to the assigned pointer's
+  target's alignment (`__alignof__(*(char *)(p += (i = 0)))` with `long
+  *p` is 8, GCC 14 gives 1; also for `-=`; #1417,
+  lean-c-frontend#541): refused, with the other indirections through
+  what may be a cast of an assignment's result that the scan finds
+  (`driver.alignof-assign`). A third, a statement
+  expression whose body ends in a declaration GCC skips
+  (`sizeof (({ 1L; typedef int T; }))`, which the frontend typed `void`
+  at `a467f1b8`), is folded as GCC does at the current pin `d4fe3bf7`
+  (probed against gcc 14 and 11, #1135), and its refusal
+  (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
   elaboration stands as before (and the driver's trusted data flow,
   below, is unchanged); the module's docstring gives the shapes they
   refuse. Reported to lean-c-frontend (PR #978's review,
   round 1); each refusal is lifted, with its bullet here, when the
-  frontend's fix is pinned. A fourth, new at `a467f1b8`,
-  GNU `__alignof__` of a comma expression folded from its right operand
-  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). A fifth, at both
-  pins, issue #997: a statement expression that ends in a GNU attribute
-  statement after an expression statement has the expression's type,
-  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
-  }))` is 8, GCC gives 1), refused on the source path
-  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
+  frontend's fix is pinned. A fourth, new at `a467f1b8` (PR #978): GNU
+  `__alignof__` of a comma expression, which that pin folded from its
+  right operand only (`__alignof__(*(char *)(tick(), p))` was 8, GCC
+  gives 1). The current pin gives 1 there, but still 8 where GCC 14
+  gives 1 with a compound literal on the left (`__alignof__(*(char
+  *)((int){0}, p))`, lean-c-frontend#542) and for a comma in a compound
+  assignment's offset, whose effects that fold skips (`p += (i++, 0)`,
+  lean-c-frontend#541; #1417). It is refused on the source path
+  (`driver.alignof-comma`, `Driver/AlignofComma.lean`). A fifth, issue
+  #997, a statement expression that ends in a `fallthrough` attribute statement
+  after an expression statement, which `a467f1b8` typed as the
+  expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
+  GCC 14 gives 1), is typed `void` as GCC 14 does at the current pin
+  `d4fe3bf7` (probed against gcc 14 and 11, #1135; for `assume(1)` gcc 11,
+  which ignores the attribute, gives 8), and its refusal
+  (`driver.stmt-expr-attr`) is lifted. And on
   `--compile-frozen` only, from a producer that runs the pinned frontend
   without its VLA refusal: a statement expression the frontend folds
   away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
@@ -274,8 +304,9 @@ C source, one trusts:
 (above). Its known miscompiles of defined programs at the pinned
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
-refuses on the source path for agreement with GCC (#980 and #997,
-above); there are no others. The theorems would still hold of the
+refuses on the source path for agreement with GCC (#980 and PR #978's
+`driver.alignof-comma`, above; the current ones are #1417's,
+lean-c-frontend#541 to lean-c-frontend#543); there are no others. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
@@ -1537,8 +1568,9 @@ are written to be read.
     have no outcome), explicit restriction 1 (b), caused by the
     environment and excused as `envWrong` is; `.wrong` has no step, so
     nothing after it is excused. The units' own fallbacks
-    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
-    behaviour the function must rule out;
+    (`Step.asmPlaceUB`, `Step.asmS0PlaceUB`) stay undefined behaviour the
+    function must rule out; a return the units cannot share for want of a placement is
+    refused (`Step.retOutRefused`, #1132), a fault `safe` admits;
   - the safety fields need no progress premise; `total` assumes it: an
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each
@@ -1792,6 +1824,29 @@ assumes of the other code in the process:
   constrains no execution of the current units. On AArch64, AAPCS64
   passes the address of an indirect result in `x8`, no argument
   register: a later branch (docs/design/AARCH64.md).
+- **A call out whose result is returned in memory (psABI §3.2.3; Quake
+  Q5 PR C1a-ii).** Sketch; the definitions are normative:
+  `C.CallStep.externalMem`, `C.ExtRetVal`, `C.RetShape` and
+  `C.Step.extRet` in `VerifiedCCSpec/C/Step.lean`; `C.SigCovered` in
+  `VerifiedCCSpec/C/AbiDomain.lean`. A call to the environment whose
+  result `C.retInMem` puts in memory allocates a temporary of the
+  caller's after the arguments are shared, storage with no declared type
+  that the callee may write in full, a `const` or `volatile` member's
+  bytes too, shares it, and passes its
+  address as the first, INTEGER, argument; the pending activation keeps
+  it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
+  reads the result from the temporary, frees it, and resumes with none.
+  The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
+  the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
+  also has what the semantics does not check: the callee returns the
+  temporary's address (psABI §3.2.3), and the semantics reads the
+  temporary whatever bits it returns, so a caller may use either.
+  Where the temporary cannot be placed, the call is refused
+  (`C.CallStep.placeMemRefused`, to `State.refused`, a fault, as PR C2b's
+  `C.CallStep.placeRefused`), after its precondition is judged. The
+  slice admits no call
+  with such a result yet, so the premise constrains no execution of the
+  current units.
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's incoming list (its
@@ -1959,11 +2014,17 @@ assumes of the other code in the process:
   call's or block's own history (the frame's `hist`) is given as
   `Event.eraseLog hist`: its returns were restricted when recorded. The
   checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
-  `C.ExtPreOK`) and `allowed` (`C.ContractOK`), the `asm` contracts'
+  `C.ExtPreOK`, which reads the view at each resolution and, under its
+  own guards, at the completions of the view and of the arguments
+  (`C.Mem.viewCompletion`, `C.Mem.argViewsFill`), and at those
+  completions alone, `C.ExtPreSome`, for `C.CallStep.placeRefused` and
+  `C.Step.callPreCompUB`) and `allowed` (`C.ContractOK`), the `asm` contracts'
   `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
   rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),
   `EnvSpec.topLevel` (`C.ContractOK`'s empty stack), the `exit`
-  precondition of `C.CStep.mainRet` and `mainRetUB`, and the function
+  precondition, at the view of `C.CStep.mainRet` and `mainRetUB` and at
+  the completions of `C.ExitPreSome` for `mainRetCompUB` and for
+  `C.CStep.step`'s guard on a refused return, and the function
   specifications (`CallEntry.log`, `C.invView`). `Lc` and `Cfg` record
   and project the same way; the backend has no masks. What a reader
   must check:
@@ -1980,7 +2041,18 @@ assumes of the other code in the process:
     (its `handoffViews` updated as *The view at the last handoff* says),
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
-    to `.wrong`.
+    to `.wrong`. Where the return is refused for want of a placement
+    (`Step.retOutRefused`, and its `retOutMem` forms in the closing
+    relation as such: `MainDef` boots an `int` result, so no initial
+    `main` returns in memory) and the return has
+    a placement-free shape (`C.ExitShape`, at addresses that could be a
+    placement but for the bound, `C.Mem.ShapeAddrs`), `mainRetCompUB` steps
+    silently to `.wrong` if the precondition fails at every completion
+    of the view (`C.ExitPreSome` fails, #1132), and `C.CStep.step`
+    forwards the refusal only where it holds; a refused return without
+    a shape is forwarded as it is (`SemTestsCompletion.main_noshape_refused`,
+    a direct test of the closing relation at a return state whose
+    `long double` result has no shape).
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
     from startup that has a memory, its `retMasks` has as many entries
@@ -3313,7 +3385,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-8`) and the AST record carry the visibility, and the
+  (`vcc-unit-9`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 **A foreign component's external names** (`Component.extSyms`). A
@@ -4126,6 +4198,508 @@ recorded here.
   (with a `-z lazy` control that loads). This tests these facts on this
   host and proves nothing.
 
+### musl's dynamic loader (milestone 12, shared `libc.so`; MUSL-SH-3)
+
+**Status: facts about the real loader that an application of Theorem 2D
+to a real process relies on.** Theorem 2D (`VerifiedCC.Main.RefinesDynStatement`,
+`VerifiedCCSpec/Correctness.lean`, *Theorem 2D*; PR #1447) is stated and
+not proved. Its Lean statement quantifies over a loaded state
+(`Open.LinkLoaded`, the footprint in the environment's image area) and has
+no hypothesis about `execve`, the interpreter's file or musl's startup.
+The facts below are what the bridge from an ordinary launch of the real
+executable to that statement's hypotheses needs, along with the premise
+on the loader's writes in *The dynamic loader* above (*A premise of the
+future musl joint theorem*). They also cover the musl profile's dynamic
+runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
+already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
+(*The dynamic loader* above) and the musl inventory's pre-handoff binding
+check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
+interpreter path and four refusals, below) and the run
+harness's identity guard (`scripts/musl_run_guard.py`). Each other check
+named below is named with the later step that owns it. Until those land,
+no image's full musl profile is checked.
+
+The driver chooses the reader's loader by its mode (`lean-cc
+--check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. The
+lane belongs to the invocation, not to the file: the same unversioned
+shared object can be checked under either loader, and each dynamic
+verdict relies on the facts of the loader it was checked for, this
+section's or the glibc lane's above (*The dynamic loader*,
+*Position-independent executables*, *Shared objects*), never on both. A
+static executable relies on neither. What the mode selects, as of
+MUSL-SH-3:
+- the interpreter a dynamically linked executable must name
+  (`Elf.Loader.interp`), in both of the reader's comparisons of
+  `PT_INTERP`;
+- under musl's loader, four refusals in `Elf.File.dynamicErrors`:
+  - version tables and counts (musl reads only the hidden bit);
+  - `R_X86_64_COPY` (the profile has no copy relocations, *Lookup*;
+    musl copies from a provider the reader does not check, I14);
+  - a file with neither `DT_GNU_HASH` nor `DT_HASH` (musl's lookup reads
+    the SysV table unconditionally when there is no GNU one, `:255`,
+    `:320–325`, and looks names up before the handoff);
+  - any file in which musl's lookup and the reader's walk differ, or in
+    which a name's first entry is undefined with a nonzero value
+    (`Elf.File.muslLookupDiffers`).
+
+A static file has no interpreter, and the mode changes nothing for it.
+
+The reader's candidate walk of a file's own lookup table (`lookupWalk`)
+follows glibc's `do_lookup_x` in that file as far as its type-and-value
+filter (`lookupCandidate`) goes; binding, visibility and versions are
+left to the reader's other checks and to premises. It classifies a PIE's self-relocations
+(`selfObjects`) and a shared object's exports
+(`ImageCheck.sharedExportProblems`). glibc passes over an entry its
+`check_match` skips and goes on in the same chain. musl's `gnu_lookup`
+and `sysv_lookup` stop at the name's first entry (`:255`, `:270`), and
+`find_sym2` moves to the next object when that entry is ineligible
+(`:312`, `:326–335`). Under musl's loader the reader refuses every file
+in which, for some dynamic symbol's name, the two walks find different
+entries of the file. Examples, each the name's first entry in its chain:
+an ineligible entry with an eligible one after it, and an entry the
+reader's filter takes and musl does not (an absolute entry of value 0, a
+nonzero indirect function, a nonzero local entry). musl can return an
+undefined first entry of nonzero value, when it is otherwise eligible,
+only where `need_def` is 0 (non-PLT relocations, `dlsym`); the reader refuses every undefined first entry of nonzero
+value, a broader refusal. So in every file with a lookup table that is
+accepted under musl's loader, `find_sym2`'s result in that file is the
+one the reader's verdict uses. Modelling musl's lookup instead, and
+lifting the refusal, is I3 and MUSL-SH-5.
+
+Every other check is the same under both loaders, and each one either
+refuses or agrees with musl:
+- `-z now` (`DT_BIND_NOW`, `DF_BIND_NOW` or `DF_1_NOW`) is required.
+  musl binds eagerly regardless (*Success*), so this is a refusal of
+  links the profile does not make.
+- The relocation-range layout rule is a refusal. musl applies `DT_RELA`
+  and `DT_JMPREL` as two separate ranges (`:1410`), and the layouts the
+  reader accepts are disjoint.
+- An absolute global export of a shared object is refused by the full
+  check for both loaders (`ImageCheck.sharedExportProblems`), whose
+  diagnostic gives glibc's reason; musl adds the object's base to it
+  (`laddr`). `--loader-only` makes no export-address check and so gives
+  no export verdict.
+- A writable dynamic section is required in every `ET_DYN` file (a PIE
+  or a shared object: a writable loadable segment and `PF_W` on
+  `PT_DYNAMIC`) and, with `DT_DEBUG`, in an `ET_EXEC` (a writable
+  loadable segment). musl writes only `DT_DEBUG` there (*Writes*).
+- Foreign TLS is passive: dynamic TLS symbols and the TLS relocation
+  types are refused, and no checked piece relies on the TLS template's
+  contents. The template (`.tdata`) is read into the raw image as
+  foreign data, and an ordinary `R_X86_64_RELATIVE` can relocate a
+  pointer in it before musl copies it.
+- RELRO's range agrees. Both loaders round both ends of the range down
+  to a page and use the last `PT_GNU_RELRO`, and the reader admits at
+  most one. That the `mprotect` succeeds is a premise: musl goes on when
+  it fails with `ENOSYS` (*Protection*).
+- The `DT_HASH` and `DT_GNU_HASH` reading agrees. Both prefer the GNU
+  table. In it both compare the hash's top 31 bits and read the Bloom
+  word `(h / 64) mod n` for a power-of-two `n`, which the reader
+  requires. In the SysV table both follow the chain from the name's
+  bucket, comparing names: musl returns at the first entry of that name,
+  and index 0 ends a miss (the reader walks each chain once for all its
+  names, which gives the same first entries).
+
+The reader does not model which object an import binds to in either
+loader. Its verdict treats an imported function or object as the
+environment's, and the startup bindings to `libc.so` are a premise:
+I12, checked by MUSL-SH-7, together with the musl inventory's
+pre-handoff binding check (MUSL-SH-2). The image check's verdict
+theorems (`ImageCheck.checkFile_nil`, `ImageCommons.checkFileCommons_nil`)
+hold for either loader: they are facts about the checker and its model
+under the selected loader, not about musl's process.
+
+The loader is musl 1.2.5's (`ldso/dlstart.c` and `ldso/dynlink.c` of the
+pinned sources; a line number `:N` below is `dynlink.c`'s). In musl the
+loader and the C library are one file: `libc.so` is the program
+interpreter. Under the design's option (A) (ledger 195, SQ1 a), gcc
+compiles the loader's two units, so everything below is a fact about that
+compilation, which is foreign code outside the guarantee. Under option
+(B), not ruled, it would be about `lean-cc`'s compilation.
+
+The facts are stated only for the admitted runs:
+- an executable and `libc.so`, launched in the ordinary way (*The
+  kernel*);
+- the executable's `DT_NEEDED` list names `libc.so` and nothing that
+  musl does not resolve to itself (*Identity*), and its startup bindings
+  go to `libc.so` (I12, MUSL-SH-7);
+- no further image is loaded after the entry. Theorem 2D's environment
+  never satisfies `dlopen` (its settled rulings), and no foreign code
+  loads an image on its own; four of the five reference tests do load
+  one, so they are outside this scope.
+
+The test DSOs of MUSL-SH-7/8 widen the profile's test scope later, and
+they extend this section when they do. Theorem 2D keeps its two images.
+
+- **The kernel** maps the executable's loadable segments, then the
+  interpreter that `PT_INTERP` names, and starts the interpreter at its
+  `e_entry` (`_dlstart`) with the auxiliary vector (`AT_PHDR`,
+  `AT_ENTRY`, `AT_BASE` and the rest). In an ordinary launch `AT_PHDR`
+  is the executable's table (`:1833`). musl takes the executable's bias
+  from `AT_PHDR` less `PT_PHDR`'s `p_vaddr` (`:1842–1843`), and its own
+  name from the `PT_INTERP` string at that bias plus its `p_vaddr`, when
+  that `p_vaddr` is nonzero (`:1844–1845`, `:1855`). With no such header
+  its name stays `"libc.so"`. The reader already checks what this needs
+  (*The dynamic loader* above): one `PT_INTERP`, holding a NUL-terminated
+  name, with the same bytes mapped, readable, at its `p_vaddr`; and
+  `PT_PHDR` being the program-header table at the address `AT_PHDR`
+  gives.
+  - The name must be the musl profile's fixed path
+    `/lib/ld-musl-x86_64.so.1` (`Elf.Loader.interp`), which the reader
+    requires under `--loader=musl`. That is musl's `LDSO_PATHNAME` (`Makefile`,
+    `syslibdir = /lib`), the name `musl-gcc.specs` writes, and the one
+    the profile passes to the linker (`-Wl,-dynamic-linker`).
+  - It is not the psABI's interpreter: the x86-64 psABI, section 5.2.1,
+    names `/lib64/ld-linux-x86-64.so.2`. The musl profile relies on musl's
+    own convention.
+  - The gABI says that `PT_INTERP`, when present, precedes every loadable
+    segment entry. The reader does not check that, for either loader,
+    and it is not a premise here: Linux's `execve` reads the
+    interpreter's name from the header wherever it is in the table, and
+    both loaders find it by walking the table.
+- **Identity.** The file the kernel maps at the `PT_INTERP` path is the
+  checked `libc.so`, and its bytes do not change while the run uses them.
+  - The run harness's guard (`scripts/musl_run_guard.py`, I11)
+    establishes the path's contents. It runs the executable in an
+    unprivileged user and mount namespace of its own, in which an overlay
+    places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
+    `libc.so`, its private copy and the file visible at that path inside
+    the namespace before the launch, and never modifies the host's `/lib`
+    (`tests/musl_run_guard_test.py`), given that no other mount exposes
+    that tree under the record or scratch paths (a premise below).
+    - It admits only the checked executable: the bytes it reads must have
+      the SHA-256 the caller gives for the image `lean-cc
+      --check-image=FILE --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
+      (`--sha256`). It opens the executable by the pathname given, as
+      `execve` resolves it, reads it once through that open file, and
+      runs a private snapshot of those bytes. It reads `PT_INTERP`'s name
+      at its file offset, as the kernel does, and compares it with the
+      string at its `p_vaddr` when that is nonzero, as musl reads it; it
+      reads `PT_DYNAMIC` and the `DT_NEEDED` names as musl reads the
+      loaded image, at their virtual addresses through the loadable
+      segments' file contents.
+    - A run counts as launched when the helper in the namespace reports
+      that its checks passed and its `execve` did not return. A run whose
+      process ends by a signal is recorded as unconfirmed, because the
+      signal may have come before the `execve`.
+    - The guard refuses on a host whose machine is not `x86_64`
+      (`os.uname`), where an emulator could run the image and resolve
+      its interpreter elsewhere. It writes nothing in the host's `/lib`:
+      the overlay is private to the namespace, and it refuses a record
+      or scratch directory whose resolved path is inside the directory
+      `/lib` resolves to (`--record=/lib` included); a bind alias of that
+      tree it cannot see, which a premise below excludes.
+    - The launch contract is six premises, which the guard does not
+      establish: a procfs of the guard's own PID namespace is mounted
+      at `/proc`; the run is not cancelled;
+      the program leaves no descendant running when its own process
+      ends; the host's resolution of `/lib` does not change during the
+      run (the overlay is mounted on the directory `/lib` resolved to
+      when the helper hashed the interpreter, and the kernel resolves
+      the path again at the `execve`), and no other mount (a bind
+      mount, say) exposes the `/lib` tree under the record or scratch
+      paths; the caller makes one attempt at
+      a time per record destination, whose directory's resolution does
+      not change during the run; and no `binfmt_misc` handler intercepts
+      x86-64 ELF files on the x86-64 host (the kernel then runs the
+      image itself). A run that breaks one is outside
+      this section. The guard refuses to run without procfs. It is the
+      subreaper of the run's process tree: when the program's process
+      ends, it kills each process left running and reaps each left
+      exited, and it passes `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`
+      to the program. It records a run in whose tree it found any such
+      process (an exited one included, conservatively), and a cancelled
+      one, as no evidence.
+  - What is trusted is that no process writes the overlay's backing file
+    between the hash and the end of the run, an in-place rewrite
+    included. The guard gives the run a backing file of its own, outside
+    any shared build tree.
+  - The environment pins:
+    - `LD_PRELOAD` is unset. musl reads it unless the process is secure
+      (`:1823–1826`), and a successfully loaded preload enters the lookup
+      order beside `libc.so`, before or after it (`load_preload`,
+      `:1962`). Either way it can change which definition a lookup finds.
+    - `LD_LIBRARY_PATH` is unset or set only to the profile's directories.
+  - In the admitted scope no other file is opened as a library. musl
+    resolves to itself, without opening a file (`load_library`,
+    `:1072–1105`), a `DT_NEEDED` name that is either:
+    - `lib` followed by one of `c.`, `pthread.`, `rt.`, `m.`, `dl.`,
+      `util.` or `xnet.` and any suffix (a prefix match: `libc.so` and
+      `libm.so.6` both match);
+    - exactly its own name, which in an ordinary launch is the full
+      `PT_INTERP` string read at its `p_vaddr` (`libc.so` when that is 0).
+
+    So the search paths select nothing. These are `DT_RPATH`,
+    `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
+    `<prefix>/etc/ld-musl-x86_64.path`, which musl locates relative to
+    its own name (`:1127–1156`). The guard requires the `DT_NEEDED` list to
+    name `libc.so`, and each other name to match a reserved prefix or be
+    musl's exact own name, as above.
+  - A run that starts the loader as a command (`ld-musl-x86_64.so.1
+    ./t.exe`, the reference runs of MUSL-SHARED.md section 2) is outside
+    this section. In that branch (`:1862–1912`):
+    - the loader, not the kernel, maps the executable;
+    - the loader's name comes from the original `argv[0]`, or, in `ldd`
+      or `--list` mode, from the executable's `PT_INTERP`;
+    - the loader accepts `--preload` and `--library-path` whatever the
+      environment says.
+
+    Such a run is recorded with its mode, its loader arguments and the
+    hash of the file it invoked. It is not evidence for Theorem 2D.
+- **Mapping.** The kernel maps the executable and `libc.so` at disjoint
+  addresses, and in the admitted scope the loader maps no other object
+  (`load_deps` opens nothing, *Identity*). When `AT_SYSINFO_EHDR` gives a
+  nonzero address, musl attaches the kernel's vDSO to its object list
+  after the global symbol order is built (`:1966–1988`). So the vDSO is
+  in neither the startup relocations' lookup nor `dlsym(RTLD_DEFAULT,
+  …)`'s. `RTLD_NEXT`, which can reach it through an object's `next`
+  pointer (`:2275–2278`), is outside Theorem 2D's `dlsym` contract. The
+  vDSO's pages are outside the executable's and `libc.so`'s pieces, and
+  no checked declaration binds to a vDSO definition in the admitted runs.
+- **Success.** In a run that reaches the executable's entry, every
+  dynamic relocation of the executable and of `libc.so` has been applied
+  before the transfer (`CRTJMP`, `:2075`). musl applies them in three
+  stages:
+  1. `_dlstart_c` applies `libc.so`'s relative relocations
+     (`dlstart.c`);
+  2. `__dls2` applies its symbolic relocations against `libc.so` alone
+     (`:1757–1758`);
+  3. `__dls3` applies them again in the final scope, the relative ones
+     skipped (`:399–404`), and then the executable's (`reloc_all`,
+     `:2028–2029`).
+
+  Startup relocation is always eager. Lazy relocation exists only for a
+  run-time `dlopen` with `RTLD_LAZY` (`prepare_lazy`, `:2079–2095`, used
+  at `:2182`), and Theorem 2D's environment never satisfies `dlopen`.
+  The profile still links with `-z now` (MUSL-SHARED.md, section 3), but
+  musl's startup does not depend on it: under `--loader=musl` the reader's
+  refusal of a link without it gives the profile as the reason.
+
+  Failures before the transfer:
+  - Until stage 3 installs `error_impl` (`:1828`), `error` is
+    `error_noop` (`:40`).
+  - After that, a reported startup error sets `ldso_fail` and execution
+    goes on (`error_impl`, `:2424–2433`). This covers a missing symbol
+    (`:445–447`) and a failed RELRO `mprotect` (`:1428–1432`). The loader
+    then calls `_exit(127)` before the transfer (`:2048`).
+  - A failure to allocate the initial TLS exits at once with 127
+    (`:2017–2021`), and a failed thread-pointer setup can crash.
+
+  In each of these runs the executable's entry is never reached, so the
+  run is not a successful startup and is not evidence for the theorem.
+  The guard's record does not show whether the executable's entry was
+  reached: its `evidence` says that the checked executable was launched
+  by the checked interpreter, not that startup succeeded, and a run
+  that exits with 127 can have `evidence` true. Its `status` alone does
+  not tell an exit from a signal (an exit with 143 and `SIGTERM` both
+  give 143): a run that ends by a signal is recorded with `launched:
+  null` and `evidence` false. Theorem 2D's other premises need their own evidence.
+  It can still have run checked `libc.so` code before failing: the
+  bootstrap calls, and the diagnostic's own `vdprintf`.
+- **Lookup.** This covers the relocations of the final pass (stage 3)
+  that name a symbol through a global or weak symbol table entry, and
+  `dlsym` with `RTLD_DEFAULT`. A relocation with symbol index 0 makes no
+  lookup. A reference GNU ld already bound within its image has no
+  dynamic relocation. Stage 2's bootstrap lookups search `libc.so` alone.
+  - The global symbol order is the executable, then the preloads (none,
+    *Identity*), then the `DT_NEEDED` closure in breadth-first order
+    (`load_deps`, `add_syms`, `:1960–1966`). A relocation through a local
+    symbol binds to its own object without a search (`:432–434`).
+  - A copy relocation's search starts after the executable
+    (`head->syms_next`, `:431`). This is background only: the profile
+    refuses `R_X86_64_COPY`, in a PIE too (MUSL-SHARED.md, the PIE
+    ruling).
+  - The search visits each object in order. In each one it uses the GNU
+    hash table if there is one, else the SysV table, with no retry in the
+    other table on a miss (`:320–325`). The hash walk returns the first
+    entry of the name whose version index is not hidden: there is no
+    `DT_VERSYM`, or the entry's sign bit is clear (`:262`, `:281`).
+  - `find_sym2` then tests that one candidate. If it fails, the search
+    moves on to the next object. The candidate passes when all of these
+    hold (`:326–338`):
+    - It is defined, with two exceptions. An undefined entry is accepted
+      when the caller does not need a definition (`need_def`, which the
+      relocation pass sets for `JUMP_SLOT`, `:434`), unless it is
+      `STT_TLS`. On x86-64 such an entry passes the remaining tests when
+      its value is nonzero, as a canonical PLT address is.
+    - Its value is nonzero, unless it is `STT_TLS`: a thread-local
+      definition at offset 0 is accepted. The reader refuses dynamic TLS
+      symbols today, so no admitted image has one.
+    - Its type is one of `NOTYPE`, `OBJECT`, `FUNC`, `COMMON` or `TLS`
+      (`OK_TYPES`, `:302`).
+    - Its binding is `GLOBAL`, `WEAK` or `GNU_UNIQUE` (`OK_BINDS`,
+      `:303`). A weak definition is as eligible as a strong one.
+
+    So the first image in order whose candidate passes wins. Under
+    `C.Linked.ImagesOK` this is the rule the source resolution follows
+    (`C.Linked.demoteLosers`, *Theorem 2D*). That the machine's dynamic
+    bindings agree with it is a separate obligation of the joint image
+    check: no losing image binds its own references to the name inside
+    itself.
+  - Version names play no part. musl reads the version table only for
+    the hidden bit, so the reader refuses version tables in an image it
+    checks for musl rather than model that lookup (`Elf.File.dynamicErrors`).
+    That is a completeness restriction, recorded in `docs/COMPLETENESS.md`,
+    *Current behaviour*. The admitted images are
+    therefore unversioned, and every entry passes the version test.
+  - A lookup that finds nothing tries musl's fixed large-file alias list
+    next (`get_lfs64`, `:348–380`, tried at `:435`), which maps a `…64` spelling
+    such as `readdir64_r` to its unsuffixed definition in `libc.so`. If
+    that misses as well:
+    - an undefined weak reference contributes `S = 0`, so the relocation
+      still writes `S + A` (`:456`);
+    - any other reference is reported as an error (`:436–447`; *Success*).
+  - The image checks (MUSL-SH-5, MUSL-SH-7) are to refuse these shapes,
+    so that an admitted image has none of them:
+    - an unresolved weak reference;
+    - a canonical undefined entry used as a definition;
+    - a reference that only the large-file fallback resolves.
+
+    The same checks are to establish that each admitted export is the
+    definition this real lookup finds: a matching `.dynsym` entry alone
+    does not show that.
+  - `dlsym` with `RTLD_DEFAULT` searches the same global order
+    (`do_dlsym`, `:2269–2279`, with `use_deps` 0). It applies no
+    local-symbol binding, no `JUMP_SLOT` requirement and no fallback.
+    Theorem 2D promises nothing about a `dlsym` result.
+- **Writes.** Before the transfer, the loader writes these bytes of the
+  executable and of `libc.so`, and no others:
+  - the relocated fields. Copy targets would be too, but the profile
+    refuses copy relocations (*Lookup*).
+  - the `DT_DEBUG` entry of the executable's `.dynamic` (`:1991–2000`).
+    The reader requires `.dynamic` to be writable when it has `DT_DEBUG`
+    (*The dynamic loader* above).
+  - its stores to libc's own objects. The stages are those of
+    MUSL-SHARED.md section 2; the conditions are listed with each store.
+    - Stage 2: `__default_stacksize`, raised to `libc.so`'s
+      `PT_GNU_STACK` `p_memsz` when that is larger, capped at
+      `DEFAULT_STACK_MAX` (`kernel_mapped_dso`, `:1449–1452`, called at
+      `:1736`). The stock `libc.so` has 0 there, so it makes no store.
+    - Stage 2b: `__hwcap`, `libc.auxv`, `libc.tls_size` and
+      `libc.tls_align`.
+    - Stage 3, unconditionally: `__environ`, the current thread
+      descriptor's `sysinfo` (`:1817`), `libc.page_size` and `libc.secure`.
+    - Stage 3, conditionally:
+      - `__sysinfo`, when `AT_SYSINFO` is present (`:1816`);
+      - `__default_stacksize`, from the executable's `PT_GNU_STACK` as
+        above (`:1861`);
+      - `libc.tls_head`, when the executable has a nonempty TLS
+        template (`:1926`);
+      - `libc.tls_cnt`, `libc.tls_align` and `libc.tls_size`, through
+        `update_tls_size` (`:1637–1646`), with `tls_size` set
+        temporarily again when the builtin block is reused
+        (`:2040–2045`);
+      - `__malloc_replaced` and `__aligned_alloc_replaced`, when lookup
+        finds a replacement outside `libc.so` (`:2054–2057`).
+    - Stage 3, last: `errno` set to 0 (`:2073`). `errno` is a field of
+      the initial thread's descriptor. That descriptor is in the
+      loader's `builtin_tls` unless the TLS layout needed a larger or
+      more aligned block, which `calloc` then allocates (`:2014–2023`),
+      and it is part of the live TLS block that T-S3 (ii) models. The
+      store gives the zero `errno` C17 7.5p3 asks for at program startup.
+
+    Which of these are `C.EnvOp.loaderWrite` operations depends on the
+    theorem's filter (`Main.dynLoaderObjs`). An object is listed only if
+    a checked `libc.so` unit defines it and `libc.so` does not export it,
+    so a hidden candidate defined only by a foreign object is not
+    listed, even when the loader writes it. For a listed object, each
+    byte the loader stores is a pre-handoff, in-bounds integer-byte store
+    to a writable byte, which is that premise's operation. The `libc.*`
+    fields are members of the listed `__libc`. `__environ` is exported,
+    and the loader's store to it is an ordinary environment write of a
+    shared object. `PreHandoffFree` (the executable defines no name the
+    loader reaches before the handoff) is what makes its pre-handoff
+    slot and its final binding the same `libc.so` object.
+  - the loader's own state in `libc.so`'s data. Examples are the `error`
+    handler pointer, the `debug` record, the module list, `gencnt` and
+    the saved addends. No checked unit declares these objects, so
+    checked code reaches none of them except through a pointer the
+    environment gives it.
+  - the bytes written by libc code that the loader calls. The calls
+    named in MUSL-SHARED.md section 2 are examples: `__copy_tls`,
+    `__init_tp`, the bootstrap `calloc`, and `__malloc_donate` over the
+    donated gaps (`reclaim_gaps`, `:614`, `:1958–1959`). A failing run
+    adds the diagnostic's `vdprintf`. Each callee is the implementation
+    the link selects, checked or foreign:
+    - A checked callee's steps are checked steps. The premise's agreement
+      clause asks the real process to match the modelled state, the
+      stage-wise stores so far included, at each such call (the first
+      `__copy_tls` reads `libc.tls_size` after stage 2b's store).
+    - A foreign callee's effects are environment steps, made while the
+      environment has control.
+
+    After donation, the gaps belong to the allocator and are outside the
+    footprint (T-S3 (iv), I8).
+
+  A change to loader state while checked code runs, inside a call the
+  loader made, is not an environment step: checked code does not yield
+  to the environment there. Loader effects appear only at the open
+  boundaries, when the environment has control.
+- **Protection.** After the final pass relocates an object, the loader
+  makes its `PT_GNU_RELRO` range read-only (`:1425–1432`). Stage 2 skips
+  this, while the object list holds `libc.so` alone. The range is the
+  half-open interval from the start's page to the end's page, both
+  rounded down (`kernel_mapped_dso`, `:1446–1448`, the path of both
+  admitted images). When the range is empty no `mprotect` is made. When
+  it fails, except with `ENOSYS`, the loader reports a startup error
+  (*Success*). Only the last such header counts.
+
+  Theorem 2D does not use the modelled RELRO (round 3 of its review,
+  P2.1 (a)). The image check (MUSL-SH-5) is to refuse a checked object's
+  writable extent that overlaps the range at its provider's address,
+  including one that only straddles the range's first page. So
+  protection never meets a byte a checked store may modify. A checked
+  `const` object can lie in the range: the const rule (C17 6.7.3p6)
+  already forbids a store to it.
+- **Construction and finalization.** The loader runs no constructor
+  before the transfer. It only builds the startup constructor queue
+  (`queue_ctors(&app)`, `:2010`, `:1510–1578`), depth-first with
+  dependencies first, using marks so that a dependency cycle is broken
+  when the queue is built.
+  - After the entry, the executable's startup calls `__libc_start_main`
+    (`src/env/__libc_start_main.c`). That calls `__init_libc`, then the
+    second stage, which calls `__libc_start_init` (the loader's,
+    `:1619–1625`) and then `main`.
+  - `__libc_start_init` runs the queue (`do_init_fini`, `:1579–1618`):
+    each object's `DT_INIT` before its `DT_INIT_ARRAY`. It skips an
+    object already constructed, or one this thread is constructing (a
+    reentry), and waits while another thread constructs one.
+  - At `exit` (`src/exit/exit.c`), `__funcs_on_exit` runs first. Then
+    `__libc_exit_fini` (`:1469–1497`) runs the finalizers of the objects
+    that finished construction, in the reverse order: `DT_FINI_ARRAY`,
+    last entry first, before `DT_FINI`. Then `__stdio_exit` runs.
+
+  The chronology is T-S3 (iii)'s. I6 checks the `DT_INIT` and `DT_FINI`
+  targets and their calling convention, not this order. These loader
+  functions are gcc-built (`dynlink.lo`), and they call each tag or
+  array entry directly. Such a call is a call in to the program only
+  when its target is an admitted checked entry. An approved foreign CRT
+  target, such as the executable's `DT_INIT`, is foreign code run by
+  foreign code. Unlike the glibc lane's *Initializers and finalizers*, in
+  the startup scope no constructor runs before the program's entry.
+- **Unloading.** The startup images stay loaded for the whole run.
+  `dlclose` only validates the handle (`src/ldso/dlclose.c`), and the
+  rollback of a failed run-time load, which can unmap that load's
+  partial objects (`:2134–2160`), is outside the admitted runs. So the
+  static storage of both images exists for the whole execution, which
+  C17 6.2.4p3 requires of objects with static storage duration.
+
+What C17 asks of these paths includes, among others:
+- objects with static storage duration are initialized before program
+  startup (5.1.2p1, 6.7.9p10). The mapped file data and the zero-filled
+  storage supply the values, and the completed relocation (*Success*)
+  supplies the address-valued representations;
+- `main` is called at program startup (5.1.2.2.1p1), and `errno` is 0
+  there (7.5p3);
+- static storage lives for the whole execution (6.2.4p3);
+- returning from `main` and calling `exit` behave as 5.1.2.2.3p1 and
+  7.22.4.4 say: functions registered with `atexit` run in the reverse
+  order of their registration, and the streams are flushed.
+
+The interpreter mechanics, the ELF constructor and finalizer tags and
+the lookup order are implementation details, fixed by the gABI, the
+x86-64 psABI and the pinned musl source.
+
 ### Foreign thread-local storage (issue #290, item 2)
 
 Our units have no thread-local storage: see `slice.global` and
@@ -4268,8 +4842,10 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. One such is known, and is refused at compile time instead
-(issue #984). It is a definition, not local, of a name GNU ld may assign or
+unreported there. Two cases need refusals of their own: the first only
+the image comparison would find, and the second it accepts, so a
+separate guard of the link refuses it. The first is refused at compile
+time instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
 make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
 `_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
 `_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
@@ -4288,6 +4864,45 @@ check. So no object or assembly that lean-cc makes now has such a
 definition. An object made before the refusal, or by another compiler,
 is not covered. The fix in the source semantics is #984's (`Linked.WF`
 refusing the definition for every link).
+
+The second is the address of a function a lean-cc unit only declares,
+taken in a dynamically linked non-PIE executable (`-no-pie`) where a
+shared library defines the function (#859). Our reference in a body
+resolves to a PLT entry of the executable's, which is the function's
+address only if the link makes it canonical, so the library's own GOT
+can give the same function another address, and the two compare unequal
+(C17 6.5.9p6); an address word in our data the link can instead leave
+to the loader, which resolves it to the library's own address, where the
+model, whose block for the function is at the PLT entry, has none. A
+compile cannot know what its link defines, and a `-fno-pie` compile
+emits, for the same elaborated unit, the code a `-fPIE` one does, so
+neither refuses it (a PIC compile
+refuses every such address, `[driver.fn-addr-pic]`).
+The link refuses it, for the address of a function no kept lean-cc unit
+of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
+the checked link, `--check-image`, and the driver's own `-z lazy` link,
+which skips the linked-image comparison, though the common-symbol gate
+still runs. In a checked link the comparison establishes that the
+reference reaches the lean-cc body. In the `-z lazy` link, the address
+sites are those of the units compiled in the invocation and of every
+recorded unit replayed: the occurrences the link included, by its map,
+or, where no map the driver can read settles an occurrence, every one it
+may have included. Its definitions are only those of units known to be
+in the image: the units compiled in the invocation, an object named on
+the command line, and a unit whose note the output holds. A definition
+counts only if the image binds the name in the executable: its dynamic
+symbol table does not hold the name, or the name `--wrap` sends the
+reference to, undefined (a source or a note alone does not show this: a
+partial link can keep a unit's note and drop its code). So the guard is
+conservative: where no readable map settles an occurrence (or a linker
+script dropped a note), where the only unit defining the function is a
+recorded one whose replay fails, or where the image's dynamic symbol
+table cannot be read, it may refuse a link that would otherwise pass;
+its refusal says so. An image with neither a program interpreter nor a
+dynamic segment (a static link) is not judged. Not covered: a lean-cc object, compiled `-fPIE` or
+`-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
+of the result; and, in the driver's `-z lazy` link, a recorded unit
+whose replay fails, which is not scanned.
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
@@ -4355,7 +4970,13 @@ as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
-`ld` links, is refused. `C.Linked.WF` compares structures member by
+`ld` links, is refused. Each unit is checked at the profile it was
+compiled or replayed under (the invocation's options for a unit compiled
+in the link, its unit record's or AST record's for a replayed one; in
+the explicit-source image check, `--c-unit=`, the command line's one
+level for every unit, docs/DRIVER.md), so a checked link or image whose
+kept C units the check uses at different trailing-array levels
+(`-fstrict-flex-arrays`, `Linked.WF.flexLevel`) is refused too. `C.Linked.WF` compares structures member by
 member but not by a member's alignment specifier, which C17 6.2.7p1
 also compares: the frontend records it (`Member.alignas`, apart from
 the effective `Member.align`), but `C.memberMatch` reads neither. The
@@ -4985,7 +5606,7 @@ for the symbols `C.SymAddr` names there.
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

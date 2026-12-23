@@ -65,10 +65,10 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, hta, htb, hk, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hta, htb, hx, hy, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases locVal_cases hq with ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, h, hp⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h <;>
@@ -80,7 +80,7 @@ theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
            | (simp_all [esz, ew]; done))
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, _, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
          ⟨_, _, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ | ⟨_, _, _, _, _, _, _, h, hq, -⟩ <;>
          cases h <;>
          first

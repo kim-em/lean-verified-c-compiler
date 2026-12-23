@@ -681,10 +681,23 @@ theorem foldl_append_size {α β : Type} (r : α → Array β) :
     · omega
     · exact h2 y hy
 
-/-- **`Bounds` keeps no object with a volatile part** (milestone 4,
-volatile part (b): `Bounds.checkGlobal`). -/
-theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) : C.hasVolatile g.type = false := by
+/-- **The intake's shapes of volatile objects are the lowering's**
+(`Bounds.volShape`, `Compile.volScopeB`: the same recursion), at the same
+fuel. -/
+theorem volShape_eq_volScopeB : ∀ (f : Nat) (q : QualType), Frontend.Bounds.volShape f q = Compile.volScopeB f q
+  | 0, _ => rfl
+  | f + 1, .mk t _ _ => by
+    cases t with
+    | array e len => cases len <;> simp [Frontend.Bounds.volShape, Compile.volScopeB, volShape_eq_volScopeB f e]
+    | _ => simp [Frontend.Bounds.volShape, Compile.volScopeB]
+
+theorem volShapeFuel_eq : Frontend.Bounds.volShapeFuel = Compile.constCoverFuel := rfl
+
+/-- **`Bounds` keeps an object with a volatile part only of the
+lowering's shapes** (`Bounds.checkGlobal`, `Bounds.volShape`; c-2c). -/
+theorem bounds_volScope {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
+    C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true := by
   unfold Frontend.Bounds Frontend.Bounds.check at h
   rw [Array.isEmpty_iff_size_eq_zero, Array.size_append, Array.size_append] at h
   have hsz : (p.globals.toList.foldl (fun acc g => acc ++ Frontend.Bounds.checkGlobal p g) #[]).size = 0 := by
@@ -692,15 +705,18 @@ theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg :
   have h2 := (foldl_append_size (Frontend.Bounds.checkGlobal p) _ _ hsz).2 g hg
   unfold Frontend.Bounds.checkGlobal at h2
   rw [if_pos hk, Array.size_append, Array.size_append] at h2
-  cases hv : C.hasVolatile g.type
+  intro hv
+  rw [← volShapeFuel_eq, ← volShape_eq_volScopeB]
+  cases hs : Frontend.Bounds.volShape Frontend.Bounds.volShapeFuel g.type
+  · rw [hv, hs] at h2; simp at h2
   · rfl
-  · rw [hv] at h2; simp at h2
 
-/-- **`Lower.total` on units**: lowering a `Typed` unit with no kept
-object of a volatile part succeeds, with a well-formed result. -/
+/-- **`Lower.total` on units**: lowering a unit with the typing facts at
+the flags whose kept objects with a volatile part are of the lowering's
+shapes (`Compile.volScopeB`) succeeds, with a well-formed result. -/
 theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = true)
     (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      C.hasVolatile g.type = false)
+      C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true)
     (herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       q.incoming.ty.erase = q.var.type.ty.erase) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
@@ -713,7 +729,9 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
-    exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
+    cases hc : C.hasVolatile g.type
+    · exact ⟨_, by unfold Lower.global; rw [hc, hsz]; rfl⟩
+    · exact ⟨_, by unfold Lower.global; rw [hc, hvg hc, hsz]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)
     (k := fun f => if f.body.isSome then some f.symbol else none) (R := fun fn => fn.check = true)
@@ -734,9 +752,9 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
-theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q := by
+theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
   have hc : (Slice.checkAt fl p).isEmpty = true := by
     simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
   have herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
@@ -748,12 +766,12 @@ theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fronte
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 (fun g hg hk => bounds_noVol h2 hg hk) herase
+  exact unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase
 
 /-- The success half of `Lower.total`. -/
-theorem lower_succeeds {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q :=
+theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q :=
   (total h1 h2 hn h3 h4).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower
