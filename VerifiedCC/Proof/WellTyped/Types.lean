@@ -212,7 +212,8 @@ theorem fn_ptr_slice_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
   | .mk r ps v p, q, w => by
     have h1 := qual_slice_erase r
     have h2 := params_slice_erase ps
-    simp only [FunType.erase, Slice.CType.slice?, h1, h2, fnRet_erase, sigPart_erase]
+    have h3 : (QualType.eraseList ps).isEmpty = ps.isEmpty := by cases ps <;> simp [QualType.eraseList]
+    simp only [FunType.erase, Slice.CType.slice?, h1, h2, h3, fnRet_erase, sigPart_erase]
 
 theorem params_slice_erase : ∀ ps : List QualType,
     Slice.QualType.sliceParams? (QualType.eraseList ps) = Slice.QualType.sliceParams? ps

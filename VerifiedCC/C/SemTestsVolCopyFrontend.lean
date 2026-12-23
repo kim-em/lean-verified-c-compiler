@@ -41,8 +41,9 @@ assignments through the loads (`p = (int
 operand designates nothing, so the volatile bits of the block, from its
 declared type, judge the copy, which goes wrong to `v` and touches
 nothing of `d`.
-The intake refuses the first call (`tests/intake/reject/memcpy-volatile-dst.c`:
-the slice keeps volatile objects out). The checks run in the
+The intake refuses such a call (`tests/intake/reject/memcpy-volatile-dst.c`:
+a `__builtin_memcpy` operand converted from a pointer to a volatile
+object, `Slice.checkMemcpyPtr`). The checks run in the
 interpreter when the file is elaborated (`run_tac`).
 -/
 

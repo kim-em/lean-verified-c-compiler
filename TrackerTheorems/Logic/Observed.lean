@@ -65,6 +65,9 @@ theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m
   words b blk i p hb hs hi hp b₀ hpb := by
     obtain ⟨blk₀, hb₀, hs₀⟩ := h.words b blk i p (ho.blocks ▸ hb) hs hi hp b₀ hpb
     exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀⟩
+  frags b blk i p k hb hobj hs hi hc b₀ hpb := by
+    obtain ⟨blk₀, hb₀, hs₀, ha₀⟩ := h.frags b blk i p k (ho.blocks ▸ hb) hobj hs hi hc b₀ hpb
+    exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀, ha₀⟩
 
 /-- **An observation after a `Keeps` transition moves back to its
 origin**: a transition from `m₀` that keeps it (`Keeps`), then an

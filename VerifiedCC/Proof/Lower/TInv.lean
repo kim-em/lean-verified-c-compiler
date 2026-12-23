@@ -170,7 +170,7 @@ def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
       ∀ f ∈ stk, TypedFAt ps fl vo f
   | .expr e c k a stk _ => (ExprTAt ps fl vo e c k a ∨ SETAt ps fl vo e c k a) ∧ ∀ f ∈ stk, TypedFAt ps fl vo f
   | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl vo f
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvAt ps fl vo s
 
 /-- The operand of a typed `return e;` is of a slice or
@@ -261,7 +261,7 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P 
 reliance at `vol := false` (`Typed.func_noVolParamAt`). At `vol := true`
 a call to a function with a volatile parameter enters it by `volEntry`
 (`tinv_volEntry`). -/
-theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false false = true) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd

@@ -156,8 +156,10 @@ def retInMem (T : Target) (cs : Array Composite) : CType → Bool
   | _ => false
 
 /-- **The calls `AbiMatch` covers through the type `ft`** in direction
-`d`. The result is covered (`RetCovered`), and every parameter is a
-scalar of the slice (`abiScalar`). The type has a prototype: without one,
+`d`. The result is covered (`RetCovered`), or, for a call out, returned
+in memory (`retInMem`: the call passes a temporary's address first,
+`CallStep.externalMem`), and every parameter is a scalar of the slice
+(`abiScalar`). The type has a prototype: without one,
 `params` does not list what a call out passes (it may pass a structure
 through `int f()`, C17 6.5.2.2p6). A call in is not variadic and takes no
 `va_list`, atomic or not.
@@ -169,7 +171,7 @@ the domain itself, a `long double` (`noAbiTy`) or a structure or union
 definition's parameters. -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
-    RetCovered T es r && p &&
+    (RetCovered T es r || (d == .outbound && retInMem T cs r.ty)) && p &&
     ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
     (d == .outbound || !v)
 
