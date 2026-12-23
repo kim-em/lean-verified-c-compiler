@@ -77,8 +77,8 @@ theorem stepListRefs_mem : ∀ {l : List InitStep} {st : InitStep}, st ∈ l →
       cases a <;> simp [C.stepListRefs, this]
 
 /-- `Typed`'s facts of a condition. -/
-theorem cond_of {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c) (hw : ExprWT Γ c)
-    (hs : SOk X c) : (Typed.expr X c true false true && (Typed.isScalar c true || Typed.isFlt c)) = true := by
+theorem cond_of {es : Array EnumInfo} {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c) (hw : ExprWT Γ c)
+    (hs : SOk X c) : (Typed.expr X c true false true && (Typed.isScalar es c true || Typed.isFlt c)) = true := by
   obtain ⟨he, hv | ⟨-, hv⟩⟩ := (res_expr hS c hw hs).1 hcd.1
   · vo_simp [Bool.and_eq_true, Typed.isScalar, Typed.tyOf, Typed.isFlt, Typed.fltOf]
     exact ⟨he, isScalarF_of hv hcd.2⟩
@@ -158,7 +158,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         · rw [List.mem_singleton] at h; subst h; exact init_zero hO hv
         · cases h
       · refine initStep_of hS hO.target (hO.good v hv) (by
-          by_cases hsc : ScalV v.type
+          by_cases hsc : ScalV #[] v.type
           · exact .inr hsc
           · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) ?_
         intro s hs
@@ -244,7 +244,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         · cases hk; rfl
         · cases hk
       replace hvv := hvv.strict fun h => by obtain ⟨p, hp⟩ := h.ptr; rw [hp] at hty; cases hty
-      have hsl : Slice.QualType.slice? e.ty = some (.int k) := slice_int_of (P := X.P) hvv (by rw [hty]; rfl)
+      have hsl : Slice.QualType.slice? #[] e.ty = some (.int k) := slice_int_of (P := X.P) hvv (by rw [hty]; rfl)
       have hcs := cases_of b hb rfl
       vo_simp [Typed.stmt, Bool.and_eq_true, List.all_eq_true]
       refine ⟨⟨⟨hex, isIntTy_of_slice hsl⟩,
@@ -287,7 +287,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       rcases hO.ret with h | h
       · rw [nonAtomic_sig (sigTy_of_par h.parTy).2] at hte
         have hsm := hvv.same h.valTyV hte
-        have hrs : ((Slice.QualType.sliceV? ret).isSome || (Slice.QualType.flt? ret).isSome) = true := by
+        have hrs : ((Slice.QualType.sliceV? #[] ret).isSome || (Slice.QualType.flt? ret).isSome) = true := by
           rcases h with h | h
           · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
             simp [Lower.sliceV_of_slicePG hτ]

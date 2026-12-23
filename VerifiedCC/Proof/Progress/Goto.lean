@@ -96,9 +96,9 @@ end
 /-- **The function body** of an activation of the units is `GoodS` with
 the parameters in scope, its jumps inside loops, its labels distinct
 and its names distinct. -/
-theorem body_good (hU : UnitsAt fl vo L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
-    GoodSAt fl vo P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
-      (pnames a.body ++ Typed.blockVars a.body.body).Nodup := by
+theorem body_good {es : Array EnumInfo} (hU : UnitsAt fl vo L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
+    GoodSAt fl vo P a (pnames es a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
+      (pnames es a.body ++ Typed.blockVars a.body.body).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -114,9 +114,9 @@ function body: each of its blocks is a parameter's, a variadic area
 (`vaBlocks`), or a `SlotBlock` (a block bound by no name in an
 activation with a result object; the slot `BindRes` allocates is one,
 `enter_funMem`). -/
-theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k →
-    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl vo P a (pnames a.body) (.endBlock bs .stop) ∧
-      ∀ b ∈ bs, (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b
+theorem GoodKAt.base {es : Array EnumInfo} : ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k →
+    ∃ bs, k.base = .endBlock bs .stop ∧ GoodKAt fl vo P a (pnames es a.body) (.endBlock bs .stop) ∧
+      ∀ b ∈ bs, (∃ x ∈ pnames es a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodKAt.base (k := k) h.2
   | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodKAt.base (k := k) h.2
@@ -125,7 +125,7 @@ theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl vo P a B k �
   | _, .stmtExpr _ _ _ _ _ k, h => GoodKAt.base (k := k) h.2.2.2.2.2
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
     rcases hk with ⟨rfl, rfl, rfl, hon⟩ | hk
-    · exact ⟨bs, rfl, ⟨pnames a.body, [], by simp [pnames], hxs, .inl ⟨rfl, rfl, rfl, hon⟩⟩, hon⟩
+    · exact ⟨bs, rfl, ⟨pnames es a.body, [], by simp [pnames], hxs, .inl ⟨rfl, rfl, rfl, hon⟩⟩, hon⟩
     · cases k with
       | stop => exact hk.elim
       | _ => have h := GoodKAt.base hk; exact h
@@ -309,7 +309,7 @@ theorem goto_kept (hU : UnitsAt fl vo L) {m : Mem} {k : Cont} {stk : List Frame}
   have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
   rw [hbase] at hndb
   have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes,
-      (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
+      (∃ x ∈ pnames #[] a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
   obtain ⟨B₁, h1, h2, h3, h4⟩ := keptPart_good hact (keep := k.scopes) hpg hgb hndb honb
   rw [← hbase, hkp] at h1 h2 h3 h4
@@ -344,7 +344,7 @@ theorem goto_sized {vo' : Bool} (hU : UnitsAt fl vo' L) {m : Mem} {k : Cont} {st
   have hndb : k.base.scopes.Nodup := by rw [hpre] at hnd; exact (List.nodup_append.1 hnd).2.1
   rw [hbase] at hndb
   have honb : ∀ b ∈ (Cont.endBlock bs .stop).scopes,
-      (∃ x ∈ pnames a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
+      (∃ x ∈ pnames #[] a.body, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b := by
     intro b hb; simp only [Cont.scopes, List.append_nil] at hb; exact hon b hb
   obtain ⟨B₁, -, h2, -, -⟩ := keptPart_good hact (keep := k.scopes) hpg (GoodKAt.endStop_vo (vo' := vo') hgb) hndb honb
   rw [← hbase, hkp] at h2
