@@ -338,7 +338,7 @@ def decode (s : String) : Except String Record := do
     if v != version then
       -- The earlier formats (`vcc-unit-1` to `vcc-unit-8`; `-7` added the
       -- debug field, `-8` the compilation directory and the debug prefix
-      -- maps, `-9` the trailing-array level) are an older
+      -- maps; this one, `-9`, adds the trailing-array level) are an older
       -- lean-cc's; any other word is another lean-cc's, older or not.
       let who := if ["vcc-unit-1", "vcc-unit-2", "vcc-unit-3", "vcc-unit-4", "vcc-unit-5", "vcc-unit-6", "vcc-unit-7", "vcc-unit-8"].contains v then "an older" else "another"
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives {who} lean-cc compiled)"
