@@ -624,7 +624,7 @@ theorem dec_cmpInt {fe : Bool} {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} 
 
 theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha : MRAt X G ρ m fl kp n cp (some ⟨.ptr, vp⟩) n₁)
     (hb : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hs : Seq2 cp ki) (hx : PtrAddR vp sz vi sub n₂ cx x n₃)
-    (hvi : ValOkAt Y.P.enums true i.ty (some vi)) (da : DRAt L a X G Y ρ m fl vo kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
+    (hvi : ValOkAt X.P.enums true i.ty (some vi)) (da : DRAt L a X G Y ρ m fl vo kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx hvi)
@@ -709,16 +709,16 @@ theorem ptrCompound_sz {vo : Bool} {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty 
 /-- The lowered index of a typed `p += i` has the lowered type of its
 slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrCompound`. -/
-theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {lv i : Ast.Expr}
+theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {lv i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
       SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
-  | false, hb, h => (lowR_valOkAt hT i hb (ptrCompound_idx h).1).toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
-  | true, hb, h => (lowR_valOkTAt hT i hb (ptrCompound_idx h).1).1.toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
+  | false, hb, h => (lowR_valOkAt hT hE i hb (ptrCompound_idx h).1).toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
+  | true, hb, h => (lowR_valOkTAt hT hE i hb (ptrCompound_idx h).1).1.toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
 
 theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n₃}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hr : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hq : Seq2 cl ki)
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
-    (hvi : ValOkAt Y.P.enums true i.ty (some vi)) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
+    (hvi : ValOkAt X.P.enums true i.ty (some vi)) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
     (ht : TRAt Y fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
@@ -804,7 +804,7 @@ theorem dec_condVal {cnd x y ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n�
 theorem dec_fltConv {cf fe : Bool} {rp} {ck e ty k n c v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : MRAt X G ρ m true k n c (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hb : ty.ty ≠ .int .bool)
-    (hst : FltConvR v t n₁ st) (hv : ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) (d : DRAt L a X G Y ρ m true vo k n c (some v) n₁)
+    (hst : FltConvR v t n₁ st) (hv : ValOkAt X.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) (d : DRAt L a X G Y ρ m true vo k n c (some v) n₁)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m true vo (.op (.conv ck e cf fe rp) ty [k]) n (c ++ [st])
       (MRPAt X G true n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
@@ -959,7 +959,7 @@ theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea 
     simpa using this
 
 /-- `__builtin_memcpy`: the operands' code, then the `copy`. -/
-theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? Y.P.enums k = some v)
+theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? X.P.enums k = some v)
     (hargs : MArgsAt X G ρ m fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁)
     (dargs : ca ≠ [] →
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
@@ -1074,13 +1074,13 @@ theorem argList_typed {Y : Typed.Ctx} :
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1
+    · exact h.1.1.1.2
     · exact argList_typed h.2 x hx
   | true, e :: es, q :: qs, h => by
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1
+    · exact h.1.1.1.2
     · exact argList_typed h.2 x hx
   | false, _ :: _, [], h | true, _ :: _, [], h => by simp [Typed.argList] at h
 
@@ -1121,29 +1121,29 @@ theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y f
   · simp [AggSrcT] at h
 
 /-- **The lowered arguments of a typed call are of their types.** -/
-theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
+theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) :
     ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed.expr Y e false false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt Y.P.enums true e.ty (some v)) es vs
   | _, _, _, _, _, .nil, _ => .nil
   | _, _, _, _, _, .cons (e := e) h hs, ht =>
-    .cons ((lowR_valOkAt hT e h (ht e (by simp)).1).toTrue' (ht e (by simp)).2)
-      (lowArgs_valOk hT hs fun x hx => ht x (by simp [hx]))
+    .cons ((lowR_valOkAt hT hE e h (ht e (by simp)).1).toTrue' (ht e (by simp)).2)
+      (lowArgs_valOk hT hE hs fun x hx => ht x (by simp [hx]))
 
 /-- **The lowered arguments of a typed call are of their types**, with
 the flag: of their slice types or their floating types. -/
-theorem lowArgs_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
+theorem lowArgs_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) :
     ∀ {es n c vs n'}, LowArgsAt X true es n c vs n' → (∀ e ∈ es, Typed.expr Y e true false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
-      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) es vs
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk Y.P.enums e.ty (some v)) es vs
   | _, _, _, _, _, .nil, _ => .nil
   | _, _, _, _, _, .cons (e := e) h hs, ht =>
-    .cons (let hv := lowR_valOkTAt hT e h (ht e (by simp)).1; ⟨hv.1.toTrue' (ht e (by simp)).2, hv.2⟩) (lowArgs_valOkT hT hs fun x hx => ht x (by simp [hx]))
+    .cons (let hv := lowR_valOkTAt hT hE e h (ht e (by simp)).1; ⟨hv.1.toTrue' (ht e (by simp)).2, hv.2⟩) (lowArgs_valOkT hT hE hs fun x hx => ht x (by simp [hx]))
 
 /-- **The lowered arguments of a typed call are of their types** at the
 flag (`ArgsTy`). -/
-theorem lowArgs_argsTy {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {es n c vs n'} :
+theorem lowArgs_argsTy {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {es n c vs n'} :
     ∀ {fl : Bool}, LowArgsAt X fl es n c vs n' → (∀ e ∈ es, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) → ArgsTy X.P.enums fl es vs
-  | false, h, ht => lowArgs_valOk hT h ht
-  | true, h, ht => lowArgs_valOkT hT h ht
+  | false, h, ht => by rw [hE]; exact lowArgs_valOk hT hE h ht
+  | true, h, ht => by rw [hE]; exact lowArgs_valOkT hT hE h ht
 
 theorem LowArgs.toM {fl : Bool} {ρ' : Cfg.Temps} {m' : C.Mem} :
     ∀ {es n c vs n'}, LowArgsAt X fl es n c vs n' → MArgsAt X G ρ' m' fl (es.map .src) n c vs n'
@@ -1157,8 +1157,8 @@ theorem all_src (es : List Ast.Expr) : ∀ k ∈ es.map C.RExpr.src, IsSrc k := 
 /-! ### Source operands -/
 
 section
-variable (hA : AtomR X G L a)
-include hA
+variable (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
+include hA hE
 
 -- The match on `LowRAt` at either flag (its floating constructors at `true`)
 -- takes several times the default heartbeats.
@@ -1224,7 +1224,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     dec_cmpInt hk (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .ptrAdd ha hb hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (ptrAdd_idx_valOk hA.T hb ht) (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
+    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (hE ▸ ptrAdd_idx_valOk hA.T hE hb ht) (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .ptrDiff ha hb hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ptrDiff (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hs (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
@@ -1238,7 +1238,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .condVal hv hk hc' hs hx hy, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_condVal hv (.src hk) hc' hs hx hy (fun h1 h2 h3 => LowRAt.decomp hk h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .comma ha hb, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_comma hA (.src ha) hb hc (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
+    dec_comma hA hE (.src ha) hb hc (fun h1 h2 h3 => LowRAt.decomp ha h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .assign hl hs hr hal hv, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_assign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal hv (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
@@ -1248,7 +1248,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
       (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .ptrCompound hl hr hal hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrCompound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) hal hx (ptrCompound_idx_valOk hA.T hr ht)
+    dec_ptrCompound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) hal hx (hE ▸ ptrCompound_idx_valOk hA.T hE hr ht)
       (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3))
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .incDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1270,7 +1270,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .fconst32 _, hc, _, _ | _, _, _, _, _, _, .fconst64 _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .fltConv hk h hs hb hst, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_fltConv hk (.src h) hs hb hst (fltConv_valOk hA.T hk h ht) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+    dec_fltConv hk (.src h) hs hb hst (let hv := fltConv_valOk hA.T hE hk h ht; ⟨hE ▸ hv.1, hv.2⟩) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .fneg h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fneg (.src h) hk (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .farith ha hb hk ho, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1287,7 +1287,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hco := calleeOf_of hcal
-    have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
+    have hvo := lowArgs_argsTy hA.T hE hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
       (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo hco)
@@ -1297,7 +1297,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hco := calleeOf_of hcal
-    have hvo := lowArgs_argsTy hA.T hargs (call_args_typed ht)
+    have hvo := lowArgs_argsTy hA.T hE hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
       (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo hco)
@@ -1372,13 +1372,13 @@ theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} (hv :
   | neg hsub ho hf => exact DecompAt.own (.ptrConv (.neg hv h₀ hr hsub ho hf hn hw hrb)) hg ht
 
 section
-variable (hA : AtomR X G L a)
-include hA
+variable (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
+include hA hE
 
 mutual
 theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MRPAt X G fl n r n')
-  | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .valSet hv hty hx hx', _, hg, ht => DecompAt.own (.valSet hv hty hx hx') hg ht
   | _, _, _, _, _, _, .load hl hs hal hv, _, hg, ht =>
@@ -1447,8 +1447,8 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
     dec_seqd (by omega) (fun h1 h2 h3 => MRAt.decomp hb h1 h2 h3) (fun _ _ _ _ h => .condValRight hv hn hn5 hn3 h)
       (fun h0 => by subst h0; exact .condValRight hv hn hn5 hn3 hb) hc hg ht
   | _, _, _, _, _, _, .comma ha hy, hc, hg, ht =>
-    dec_comma hA ha hy hc (fun h1 h2 h3 => MRAt.decomp ha h1 h2 h3)
-      (fun h1 h2 h3 => LowRAt.decomp hA hy h1 (gr_src h2) (tr_src h3)) hg ht
+    dec_comma hA hE ha hy hc (fun h1 h2 h3 => MRAt.decomp ha h1 h2 h3)
+      (fun h1 h2 h3 => LowRAt.decomp hA hE hy h1 (gr_src h2) (tr_src h3)) hg ht
   | _, _, _, _, _, _, .commaRight hn hb, hc, hg, ht =>
     (dec_seqd (own := []) hn (fun h1 h2 h3 => MRAt.decomp hb h1 h2 h3)
       (fun _ _ _ _ h => by simpa using MRAt.commaRight hn h)
@@ -1473,7 +1473,7 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, _, .ovfTail hk hs hal hot, _, hg, ht => DecompAt.own (.ovf (.tail hk hs hal hot)) hg ht
   | _, _, _, _, _, _, .assignAgg hk hl he hz, _, hg, ht =>
-    dec_assignAgg hk hl he hz (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => LowLAt.decomp hA he h1 h2 h3) hg ht
+    dec_assignAgg hk hl he hz (fun h1 h2 h3 => MLAt.decomp hl h1 h2 h3) (fun h1 h2 h3 => LowLAt.decomp hA hE he h1 h2 h3) hg ht
   | _, _, _, _, _, _, .assignAggOp hk hl he hz, _, hg, ht =>
     dec_assignAggOp hk hl he hz (fun h1 h2 h3 => MLAt.decomp he h1 h2 h3) hg ht
   | _, _, _, _, _, _, .memcpy hv hargs, _, hg, ht =>
@@ -1507,7 +1507,7 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
 
 theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MLPAt X G fl n p n')
-  | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .deref h, hc, hg, ht =>
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
@@ -1520,7 +1520,7 @@ theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' →
 
 theorem MCalleeAt.decomp : ∀ {fl k n code f n'}, MCalleeAt X G ρ m fl k n code f n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MCPAt X G fl n f n')
-  | _, _, _, _, _, _, .src h, hc, hg, ht => CalleeRAt.decomp hA h hc (gr_src hg) (tr_src ht)
+  | _, _, _, _, _, _, .src h, hc, hg, ht => CalleeRAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .indirect h, hc, hg, ht => (MRAt.decomp h hc hg ht).map fun _ _ _ _ h _ => .indirect h
 
