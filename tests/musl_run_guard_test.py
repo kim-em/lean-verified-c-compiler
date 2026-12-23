@@ -321,6 +321,7 @@ try:
         refused = False
     except g.GuardError as e:
         refused = "empty name" in str(e)
+    check("an environment entry with an empty name is refused by the guard before the launch (Python's mapping cannot hold it)", refused)
     try:
         g.check_host("aarch64")
         refused = False
@@ -333,7 +334,6 @@ try:
     except g.GuardError:
         host_ok = False
     check("an x86_64 host is admitted", host_ok)
-    check("an environment entry with an empty name is refused by the guard before the launch (Python's mapping cannot hold it)", refused)
     base = {"PATH": "/usr/bin", "LD_PRELOAD": "/x.so", "LD_LIBRARY_PATH": "/y"}
     env = g.pinned_env(None, base)
     check("the pins: LD_PRELOAD and LD_LIBRARY_PATH removed", env == {"PATH": "/usr/bin"}, env)
