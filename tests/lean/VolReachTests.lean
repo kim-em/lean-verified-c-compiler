@@ -362,7 +362,7 @@ open VerifiedCC.Compile.Lower in
 /-- The lowering's invariant at the initial state, as `refinesAt` builds it. -/
 theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [rUnit] (.wait [] m₀) := by
   have hS := rUnit_setting
-  have hl := rUnit_lowers
+  have hl := lowersAt_iff_mapM.2 rUnit_lowers
   have hm := Progress.InitMemUpTo.of_initMem hm₀
   have hpos : CStep.ObjPos m₀ :=
     (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)

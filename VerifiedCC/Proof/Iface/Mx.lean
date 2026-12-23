@@ -85,7 +85,7 @@ theorem mem_syms {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym} 
     s ∈ (srcL ps).syms := by
   unfold C.Linked.syms
   rw [Proof.Progress.mem_dedup]
-  exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, hs⟩
+  exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, Proof.Lower.unitSyms_mono hs⟩
 
 theorem global_unitSyms {u : Nat} {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toList)
     (hk : kept P g = true) : C.symOf u g.symbol g.linkage ∈ C.unitSyms u P := by
@@ -550,12 +550,14 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   · rw [h] at h2; cases h2
 
 /-- **An object the lowered units' interface lists as volatile**
-(`Open.volsOf`) is a kept global `g` of a unit `u` with a volatile part,
+(`Open.volsOf`), for units that retain nothing (as the compiler lowers
+them), is a kept global `g` of a unit `u` with a volatile part,
 lowered to a global `y` of the unit's lowering, at its label (its symbol
 for external linkage, `localLabel` of the unit's tag otherwise), with
 size `y.size`: `Lower.global` gives a lowered global its type's size
 (`global_ok`), the size the interface lists. -/
-theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : String} {x : Nat}
+theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) {tags : List String}
+    {l : String} {x : Nat}
     (h : (l, x) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols) :
     ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : GlobalVar) (y : Lc.Global), ps[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
       C.hasVolatile g.type = true ∧ kept P g = true ∧
@@ -571,7 +573,7 @@ theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) {tags : List String} {l : Stri
   split at he
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    have hk : kept P g = true := by simpa [Thunk.get, kept] using hc.2
+    have hk : kept P g = true := by simpa [Thunk.get, kept, hr] using hc.2
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
     obtain ⟨-, hsz, -, -⟩ := global_ok hgy
     have hs : C.objSize (srcL ps).target P.composites g.type.ty = some y.size := hsz

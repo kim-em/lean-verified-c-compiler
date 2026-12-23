@@ -820,7 +820,7 @@ well formed: every field is about its symbols, and it has none), the
 memory `memN` (block 0 plain `int`s, so D1, `VolSyms` and the locals'
 fact hold), and a statement expression's `void` result (`SEForm`). -/
 
-instance : Profiles ([] : List Program) := ⟨fun _ => Profile.base⟩
+instance : Profiles ([] : List Program) := { profile := fun _ => Profile.base }
 
 theorem memN_noVol : ∀ b blk, memN.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k := by
   intro b blk h

@@ -493,7 +493,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `false`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
@@ -509,7 +509,7 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
-  unfold lowerAt
+  unfold lowerAt lowerKAt
   rw [sourceCheckAt_of he h3 h4]
   exact unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase (SliceCheck.noSret_of_check hc)
 

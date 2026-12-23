@@ -45,19 +45,19 @@ theorem cUnit_src (vo : Bool) : sourceCheckAt true cUnit vo = .ok () := by
 /-- The unit lowers at `vol := true` to the units it lowers to at `vol := false`. -/
 theorem cUnit_lowersV : [cUnit].mapM (lowerAt true · true) = .ok cLcs := by
   have h : lowerAt true cUnit true = lowerAt true cUnit false := by
-    simp only [lowerAt, cUnit_src]
+    simp only [lowerAt, lowerKAt, cUnit_src]
   have h0 := cUnit_lowers
   simp only [List.mapM_cons, List.mapM_nil] at h0 ⊢
   rw [h]; exact h0
 
 /-- **The setting at `true` and `vol := true`, closed** (`settingAt` at
 `vo := true`). -/
-theorem cUnit_settingV : SettingAt true true [cUnit] cLcs := settingAt cUnit_lowersV cUnit_wf
+theorem cUnit_settingV : SettingAt true true [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowersV) cUnit_wf
 
 /-- **The closed refinement at `vol := true`** (`correctAt` at `vo := true`). -/
 theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt cUnit_lowersV cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowersV) rfl cUnit_wf (.of_initMem hm)
 
 /-- The unit is typed at `vol := true`. -/
 theorem cUnit_typedV : Frontend.Typed.checkAt true cUnit false true = true := by decide +kernel
@@ -115,7 +115,7 @@ theorem rUnit_lowers : [rUnit].mapM (lowerAt true · true) = .ok rLcs := by
   [("f", ["scope []", "vstore i32 @&v 3:i32 al4", "t0 := vload i32 @&v al4 char", "ret t0", "end"])]
 #guard (rLcs.flatMap (·.globals)).map (fun g => (g.name.name, g.size)) = [("v", 4)]
 
-instance : Profiles [rUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [rUnit] := ⟨fun _ => C.Profile.base, fun _ => []⟩
 
 /-- **The unit links** (`C.Linked.WF`). -/
 theorem rUnit_wf : (srcL [rUnit]).WF := by
@@ -151,14 +151,14 @@ theorem rUnit_wf : (srcL [rUnit]).WF := by
     (intro i hi; cases hi)
 
 /-- **The setting at `vol := true`, closed**, for the unit. -/
-theorem rUnit_setting : SettingAt true true [rUnit] rLcs := settingAt rUnit_lowers rUnit_wf
+theorem rUnit_setting : SettingAt true true [rUnit] rLcs := settingAt (lowersAt_iff_mapM.2 rUnit_lowers) rUnit_wf
 
 /-- **The whole simulation at `vol := true`** (`correctAt`): from any
 startup memory of the C unit, in any environment, the lowered unit, with
 its `vstore` and `vload` of `v`, refines it. -/
 theorem rUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [rUnit]) m₀) :
     Refines (Lc.lts rLcs E) (.wait [] m₀, []) (C.openLTS (srcL [rUnit]) E) (.wait [] m₀, []) :=
-  correctAt rUnit_lowers rUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 rUnit_lowers) rfl rUnit_wf (.of_initMem hm)
 
 /-- **The read's block is `v`'s object**, through the lowering's
 invariant: at any state of the simulation (`InvAt` at `vol := true`)

@@ -214,7 +214,7 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     have hs : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hsy
     obtain ⟨blk', hb', hib, -⟩ := hm.blocks bk s hsy
     rw [hbk] at hb'; cases hb'
-    have hsize := startSize_of (os := units.map (·.1)) hl hwf s hs blk hib
+    have hsize := startSize_of (os := units.map (·.1)) hl rfl hwf s hs blk hib
     have he' := hsame _ hsize hi
     subst he'
     exact volHit_initBlock hwf hs hib (Proof.Iface.mem_objDecls hP hg) (hcov u P g y hP hg hk hgy hv hs) hi
