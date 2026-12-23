@@ -56,11 +56,11 @@ theorem vArr_computed : volRanges T #[] 12 vArr = [(0, 12)] ∧ volRanges T #[] 
 def objOf (t : QualType) : ObjType := ⟨T, 0, #[], #[], t⟩
 
 /-- The last byte of each is volatile, every bit of it (`C.VolatileAt`). -/
-theorem vInt_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vInt) 4 3 k :=
+theorem vInt_last {k : Nat} (hk : k < 8) : VolatileAt .empty (objOf vInt) 4 3 k :=
   volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
-theorem vArr_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vArr) 12 11 k :=
+theorem vArr_last {k : Nat} (hk : k < 8) : VolatileAt .empty (objOf vArr) 12 11 k :=
   volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
-theorem vArr2_last {k : Nat} (hk : k < 8) : VolatileAt (objOf vArr2) 24 23 k :=
+theorem vArr2_last {k : Nat} (hk : k < 8) : VolatileAt .empty (objOf vArr2) 24 23 k :=
   volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
 
 /-- The control has no volatile part and no volatile bytes. -/

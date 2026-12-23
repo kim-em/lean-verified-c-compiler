@@ -24,7 +24,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
@@ -2367,7 +2367,7 @@ fi # driver
 if area separate-link; then
 # --- A foreign `ping` declared `void ping();` and reached through a
 #     pointer foreign code returns, with arguments (issue #1437,
-#     tests/fixtures/foreign-unproto): the units' call through a pointer
+#     tests/separate-link/foreign-unproto): the units' call through a pointer
 #     that passes an argument means `ping:0` is no contract for it, so the
 #     build refuses the reference, and the image check, of the unit
 #     compiled by lean-cc and linked by gcc, takes the truthful
@@ -2375,7 +2375,7 @@ if area separate-link; then
 #     six-INTEGER gate. goto.c is seven.c with the direct call jumped
 #     over, so the code does not mention ping: refused all the same.
 #     three.c is one.c through a pointer to a type without a prototype.
-fu="$root/tests/fixtures/foreign-unproto"; mkdir -p "$out/fu"
+fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
 for n in one seven goto three; do
   e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
   if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
@@ -8169,8 +8169,8 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the eight sub-harnesses' runs is checked by sub_harness with its
-# trailer name, on the next line, and its log is not read otherwise.
+# Each sub-harness run in the table below is checked by sub_harness with
+# its trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
@@ -8178,12 +8178,13 @@ want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
         "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
         "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
-        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log")}
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log"),
+        "musl_run_guard_test.py": ("musl-run-guard-test", "musl-run-guard-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest, ABI, intake-lean-h and musl-shared-inventory unit-test runs are each checked by it"
+then pass "sub_harness: each sub-harness run of the self-test's table is checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -8340,6 +8341,11 @@ sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-te
 # on stand-in objects the host gcc compiles.
 python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inventory-test.log" 2>&1; msrc=$?
 sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
+# The musl run guard (scripts/musl_run_guard.py, docs/TRUST.md, *musl's
+# dynamic loader*, *Identity*; MUSL-SH-3), on a stand-in interpreter and
+# libc.so the host's gcc, as and ld build.
+python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.log" 2>&1; mrgrc=$?
+sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
 if area tracker; then
