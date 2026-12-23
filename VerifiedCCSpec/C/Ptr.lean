@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Pointer values and abstract bytes of the C semantics
@@ -17,13 +18,27 @@ module holds data only.
 
 A pointer value is a location (`Loc`, which has the constructors of the
 spike's pointer type `Spike.Ptr`) and, when it has provenance, the
-subobject part of its provenance (`PtrSub`). For now `PtrSub` has no
-fields, so every `Loc` is the location (`Ptr.loc`) of exactly one `Ptr`
-(SUBOBJECT-PTR section 8, *The subsingleton stage*, slice S1). Recorded
-comparisons are over locations.
+subobject part of its provenance (`PtrSub`): the bytes it may range
+over (`Bound`), how an lvalue chain designated its object (`Des`) and
+its identity evidence (`Ev`) (SUBOBJECT-PTR section 2.2, slice S2a).
+The types they mention are the frontend's (`QualType`, with its
+`DecidableEq` from `Check/WellTyped.lean`, and `SubobjectStep`). The
+constructors that compute them are in `C/PtrSub.lean`. Every `.blk`
+and `.amb` pointer the semantics makes has `PtrSub.whole` (an `.addr`
+has no sub), for two reasons: no rule calls those constructors yet,
+and every pointer that enters from outside is whole (a foreign startup
+fragment, `EnvBytes`, and any other startup slot a contract sees,
+`InitMem.fragsWhole`; an initialiser's relocation; `argv`; a pointer
+from integer bytes or an ABI value, `Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The sub is still part of a pointer's structural
+equality, so `Mem.wholePtr`, `Mem.WordReach` and `heldBytes`
+would tell apart fragments of pointers with different subs if any were
+present. Recorded comparisons are over locations.
 -/
 
 namespace VerifiedCC.C
+
+open LeanCFrontend.Ast
 
 /-- Block identifiers. Fresh identifiers are never reused. -/
 abbrev BlockId := Nat
@@ -52,16 +67,90 @@ inductive Loc where
   | amb (b₁ b₂ : BlockId) (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- The subobject part of a pointer's provenance. It has no fields yet
-(SUBOBJECT-PTR section 8, *The subsingleton stage*); slice S2a adds the
-pointer's bound, designation and identity evidence (section 2.2). -/
+/-- The bytes `[lo, hi)` of its block that a pointer may range over.
+Arithmetic stays within `[lo, hi]` (one past included, C17 6.5.6p8),
+and an access within `[lo, hi)` (SUBOBJECT-PTR section 2.2). -/
+structure Bound where
+  lo : Nat
+  hi : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- How an lvalue chain designated an object (SUBOBJECT-PTR section
+2.2): a root view (an object of type `ty`, in unit `unit`'s tables, at
+byte `at` of the block, whose storage ends at byte `lim`), and the path
+from it (`SubobjectStep`s, outermost first, in `unit`'s indices).
+* `elems`: the pointer ranges over the elements of the array at `path`
+  (after a decay), rather than designating the object at `path`.
+* `chr`: the pointer took a character view since a constructor last
+  reset it: a conversion to a character type (section 3.5, case 1) or a
+  character reload (section 3.6). Member selection and a decay that
+  builds a new designation clear it.
+* `top`: the bound of the root view itself: the object's range for a
+  root of section 3.1, the base's bound for a fresh root; `none` is the
+  whole block.
+* `part`: the pointer was formed by `__real__` or `__imag__` (section
+  3.2, *Complex parts*).
+* `fresh`: the root is a view that member selection, decay or a complex
+  part's formation made through a base whose designation did not
+  resolve (or whose member step did not translate into the
+  designation's unit), not an object, so no bound is computed from it:
+  every bound derived from it is `top` (section 3, *Positive
+  witnesses*).
+Whether an array on `path` is flexible-like is not recorded: it is a
+function of `ty`, `path` and the program's one trailing-array level
+(section 3.8, *One declared view*). -/
+structure Des where
+  «at» : Nat
+  lim : Nat
+  unit : Nat
+  ty : QualType
+  path : List SubobjectStep
+  elems : Bool
+  chr : Bool
+  top : Option Bound
+  part : Bool
+  fresh : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Identity evidence (SUBOBJECT-PTR section 3.5, *Identity evidence*):
+what a pointer was just before a conversion to a `void` pointer type
+widened it: its pointee type `ty` (in the tables of the unit the full
+expression acts in, with its evaluated dimension vector `dims`), its
+bound and its designation. It lives only on a value of `void` pointer
+type within one full expression (and on the transient `void`
+designator of `&*` on it, 6.5.3.2p3): a conversion from that `void`
+pointer type back to a type that matches `ty` restores `bound` and
+`des` together, `des` with `part := false` (C17 6.3.2.3p1, p7; section
+3.5, case 4's first branch);
+conversions between `void` pointer types and the value moves of section
+3.5 keep it; every other step clears it. -/
+structure Ev where
+  ty : QualType
+  dims : List (Option Nat)
+  bound : Bound
+  des : Option Des
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The subobject part of a pointer's provenance (SUBOBJECT-PTR section
+2.2). `bound = none`: the bound is the whole block. `des = none`: no
+designation is known. `ev`: identity evidence, set only on a widened
+pointer. -/
 structure PtrSub where
+  bound : Option Bound
+  des : Option Des
+  ev : Option Ev
   deriving DecidableEq, Repr, Inhabited
 
 /-- The subobject part of a pointer that records no subobject narrower
-than its block: its range is the whole block. Whether a use of the
-pointer is allowed is up to that use's own rule. -/
-def PtrSub.whole : PtrSub := ⟨⟩
+than its block: its range is the whole block, with no designation and
+no evidence. Whether a use of the pointer is allowed is up to that
+use's own rule. -/
+def PtrSub.whole : PtrSub := ⟨none, none, none⟩
+
+/-- The same subobject part without identity evidence: what a store, a
+load and every step but the evidence-keeping ones of SUBOBJECT-PTR
+section 3.5 leave of it. -/
+def PtrSub.clearEv (s : PtrSub) : PtrSub := { s with ev := none }
 
 /-- Pointer values: a location (`Ptr.loc`, see `Loc`) and, for a pointer
 with provenance, the subobject part of its provenance. -/

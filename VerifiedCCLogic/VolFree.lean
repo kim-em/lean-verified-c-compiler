@@ -127,25 +127,26 @@ private theorem member_of_compNoVol {cs : Array Composite} {f c : Nat} {d : Comp
 /-- Along a subobject of a `volFree` type: its type is not `volatile` at
 any array depth, its inherited qualifiers not `volatile`, and the
 composites it contains pass `compNoVol`. -/
-theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub O n p o t q) :
+theorem sub_volFree (hO : objVolFree O = true) {n p o t q} (h : Sub .empty O n p o t q) :
     qtNoVol t = true ∧ q.volatile = false ∧ ∃ f, compNoVol O.comps f (qtComp t) = true := by
   simp only [objVolFree, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨ht, qtNoVol_quals ht, _, hc⟩
   | member _ hd hm _ ih =>
     obtain ⟨-, hq, f, hf⟩ := ih
     obtain ⟨hmb, hr⟩ := member_of_compNoVol hf hd hm (.inr ‹_›)
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, qtNoVol_quals hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [qtNoVol, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩
     simp only [Quals.union, qtNoVol_quals he.2, hq, Bool.or_self]
 
 /-- No bit of an object of a `volFree` type is volatile. -/
-theorem not_volatileAt_of_volFree (hO : objVolFree O = true) (n j k : Nat) : ¬ C.VolatileAt O n j k := by
+theorem not_volatileAt_of_volFree (hO : objVolFree O = true) (n j k : Nat) : ¬ C.VolatileAt .empty O n j k := by
   rintro ⟨⟨p, o, t, q, hl⟩, hall⟩
   have hq := hall p o t q hl
   have hq' : q.volatile = false := by
