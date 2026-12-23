@@ -1545,8 +1545,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
 `const` object that is not a definition (nor a tentative one) is read-only, whatever the
-frontend's placement flag (`GlobalVar.readOnly` is only for initialised
-definitions): its definition may be in a foreign read-only section, and
+frontend's placement flag (`GlobalVar.readOnly`, which the frontend sets
+by its `isReadOnlyObject` for `const` objects with no volatile part,
+tentative definitions included): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block is read-only storage,
 `object false`, when every declaration is `const`: `C.InitBlock.objEnv`).
 A definition is placed read-only only when the frontend places it so
@@ -1555,8 +1556,17 @@ and every bit of it is `const` (`constCovered`, sound by
 true`, and C lets the program modify every bit its type does not make
 `const` (`C.Block.WritableAt`), so placing a definition with such a bit
 in `.rodata` would make the machine fault where C is defined. A `const`
-definition whose type the check does not accept (one with an enumerated
-type, or nested deeper than `constCoverFuel`) is placed in `.data`. -/
+stored definition whose type the check does not accept (one with an
+enumerated type, or nested deeper than `constCoverFuel`) is placed
+writable (its section is `globalKind`'s: `.data`, or `.bss` when it is
+all zeros).
+A common definition (`GlobalVar.isCommonDef`) is marked `common`, and
+emission requests it as `.comm` (docs/design/COMMONS.md, section 2). It
+has no storage of its own, so its read-only flag is a declaration's
+(`C.constObj` of its type): the object is a strong provider's when one
+exists, ours or foreign, and the linked source then reads the common as
+a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
+link allocates it writable whatever the flag says. -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
   -- An object with a volatile part only of the shapes `volScopeB` admits
   -- (volatile part (c), c-2c: integer and pointer scalars and fixed
@@ -1567,8 +1577,9 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  let readOnly := C.constObj g.type && ((g.readOnly && constCovered T cs g.type) || g.status == .declaration)
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+  let readOnly := C.constObj g.type &&
+    ((g.readOnly && constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init, common := g.isCommonDef }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of
 static storage duration; p7: modifying it is undefined): of the literal's

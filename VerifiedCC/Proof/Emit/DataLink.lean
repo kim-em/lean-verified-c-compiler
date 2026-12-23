@@ -13,8 +13,8 @@ import VerifiedCC.Proof.Emit.LinkHulls
 # Emission: the data of a linked image (`Emit.data`)
 
 `Emit.data` (COMPILER-ARCH.md, section 3.5; lane C's `Bridge.init` uses
-it): in a loaded linked program, the initial bytes of each defined global
-of an emitted unit, at the global's address in the flat layout
+it): in a loaded linked program, the initial bytes of each stored global
+(`stored`) of an emitted unit, at the global's address in the flat layout
 (`Emit.layout`), are the encodings of its `DataItem`s, zero-padded to its
 size; a `.bss` global is zero.
 
@@ -423,20 +423,20 @@ theorem globalKind_ne_text (g : Lc.Global) (items : Array LeanCFrontend.Ast.Data
   · simp
   · split <;> simp
 
-/-- A defined global is placed as `blank pad`, its label, then
+/-- A stored global (`stored`: one with storage in its unit's object) is placed as `blank pad`, its label, then
 `globalSds`, inside the model section of its kind. -/
 theorem section_of_global (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : stored g = some items) :
     ∃ s ∈ (emitUnit o u alloc).sections, s.kind = globalKind g items ∧ s.align = secAlign u (globalKind g items) ∧
       ∃ pre post pad, s.dirs = pre ++ Link.blank pad :: ⟨.label (symLabel o g.name), 0⟩ ::
         (globalSds o u g items (globalKind g items == .bss) ++ post) ∧
         (sizeOf pre + pad) % 2 ^ Nat.log2 g.align = 0 := by
   -- the global in the list of its kind
   have hdef : (g, items, globalKind g items) ∈
-      u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) :=
+      u.globals.filterMap (fun g => (stored g).map fun items => (g, items, globalKind g items)) :=
     List.mem_filterMap.mpr ⟨g, hg, by simp [hi]⟩
   generalize hk : globalKind g items = k at hdef ⊢
-  generalize hD : u.globals.filterMap (fun g => g.init.map fun items => (g, items, globalKind g items)) = D at hdef
+  generalize hD : u.globals.filterMap (fun g => (stored g).map fun items => (g, items, globalKind g items)) = D at hdef
   have hmem : (g, items, k) ∈ D.filter (·.2.2 == k) := List.mem_filter.mpr ⟨hdef, by simp⟩
   obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
   let es := (D.filter (·.2.2 == k)).flatMap fun (x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind) =>
@@ -515,14 +515,14 @@ theorem globalSds_noLabel (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Gl
     · simp only [List.mem_singleton] at hd; subst hd; simp [Link.blank]
     · cases hd
 
-/-- **A defined global in the linked program**: one of our units' pieces
+/-- **A stored global (`stored`) in the linked program**: one of our units' pieces
 holds, after the global's label at offset `sizeOf pre`, its directives
 `globalSds`. -/
 theorem linked_global {cs : List Link.Component} {L : Link.Linked}
     (hl : LinkOut cs L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : stored g = some items) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧
       (∃ (j : Nat) (s : ObjSection), obj.sections[j]? = some s ∧ bases[j]? = some p.base ∧ s.align = secAlign u (globalKind g items)) ∧
       ∃ pre post, p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
@@ -617,7 +617,7 @@ theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Glo
 whose initial data memory is `mem` (`Link.InitMem`, part of
 `Link.LinkLoaded`), for a component `cs[i]` that is an emitted unit
 (`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
-defined global `g` of the unit with initialiser `items`: `g`'s symbol is
+stored global `g` of the unit with initialiser `items` (`stored`): `g`'s symbol is
 at some address `A` of the flat layout (`symNat L`, which is
 `(Emit.layout L objs st F).symAddr`), and
 
@@ -635,7 +635,7 @@ theorem Emit.data_of {cs : List Link.Component} {L : Link.Linked}
     (hplace : LabelPlacement L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : stored g = some items) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), mem (A + j) = some bs[j].toBitVec) ∧
@@ -809,18 +809,18 @@ theorem labelPlacement {L : Link.Linked} (h : L.wfErrors = []) : LabelPlacement 
 
 theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (hobj : emit o u alloc = .ok obj) {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem}
-    (hg : g ∈ u.globals) (hi : g.init = some items) (hext : g.name.internal = false) :
+    (hg : g ∈ u.globals) (hi : stored g = some items) (hext : g.name.internal = false) :
     ∃ d ∈ obj.defs, d.weak = false ∧ d.name = symLabel o g.name := by
   rw [(emit_ok_eq hobj).2.2.1]
   refine ⟨{ name := g.name.name, func := false, size := g.size }, ?_, rfl, by simp [symLabel, hext]⟩
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter, List.mem_filterMap]
-  refine Or.inr ⟨(g, items, globalKind g items), ⟨⟨g, hg, by simp [hi]⟩, by simp [hext]⟩, rfl⟩
+  refine Or.inl (Or.inr ⟨(g, items, globalKind g items), ⟨⟨g, hg, by simp [hi]⟩, by simp [hext]⟩, rfl⟩)
 
 /-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
 `Bridge.init`): under the loader assumption of a linked program
 (`Link.LinkLoaded L st s₀ prof`), for a component `cs[i]` that is an emitted
 unit (`emit o u alloc = .ok obj`, its sections all placed, at `bases`)
-and a defined global `g` of the unit with initialiser `items`, `g`'s
+and a stored global `g` of the unit with initialiser `items` (`stored`), `g`'s
 symbol has an address `A` in the flat layout (`symNat L`, which is
 `(Emit.layout L objs st F).symAddr`: `layout_symAddr`), and the initial
 machine memory from `A` is
@@ -845,7 +845,7 @@ theorem Emit.data {cs : List Link.Component} {L : Link.Linked}
     (hld : Link.LinkLoaded L st s₀ prof) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : stored g = some items) :
     ∃ A, symNat L (symLabel o g.name) = some A ∧
       (globalKind g items ≠ .bss → ∀ bs, globalBytes (symNat L) o u g items = some bs →
         ∀ j (h : j < bs.length), X64.byte s₀.data.dmem (A + j) = some bs[j].toBitVec) ∧

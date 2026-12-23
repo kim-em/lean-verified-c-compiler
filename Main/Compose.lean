@@ -473,7 +473,8 @@ theorem linkOut_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.
     {envRet : _root_.Label} {L : Link.Linked} (hp : Pipeline units lcs objs) (hf : ∀ c ∈ foreign, c.foreign = true)
     (hl : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L) :
     Proof.Emit.LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L :=
-  Proof.Emit.linkOut_of_linkWith hl (Proof.Emit.oursStrong_compsOf (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hf)
+  Proof.Emit.linkOut_of_linkWith hl (Proof.Emit.oursStrong_compsOf (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hf
+    (Proof.Iface.ms_noComm (by rw [List.mapM_map]; exact hp.1)))
 
 /-- **The functions' symbols of the units after the passes are distinct**
 (`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:

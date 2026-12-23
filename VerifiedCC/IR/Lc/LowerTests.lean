@@ -1216,7 +1216,8 @@ theorem lower_unused_decl :
 A declaration of a `const` object is read-only in the lowered unit (so
 that a foreign definition in `.rodata` satisfies it), as a `const`
 definition the frontend places read-only is; a declaration that is not
-`const`, and a tentative `const` definition the frontend does not flag,
+`const`, and an ordinary (not common) tentative `const` definition the
+frontend does not flag,
 keep the frontend's flag. -/
 
 def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
@@ -1267,6 +1268,24 @@ theorem lower_readonly_covered :
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
+  decide +kernel
+
+/-- A common definition (`GlobalVar.isCommonDef`) has no storage of its
+own, so its read-only flag is a declaration's, the `const` of its type,
+whatever `Compile.constCovered` and the frontend's flag say: `const
+struct { enum E e; }` (which `constCovered` refuses) and a `const int`
+the frontend does not flag are read-only, so that a strong provider in
+`.rodata` satisfies them (`Link.LinkError.readOnlyObject` otherwise); an
+`int` stays writable. Each is marked `common`. -/
+theorem lower_const_common :
+    ((Lower.global Target.x86_64_linux #[enumStruct]
+        { constDecl .tentative (.mk (.composite 0) { const := true } none) with readOnly := true, common := true }).toOption.map
+        (fun g => (g.readOnly, g.common)),
+      (Lower.global Target.x86_64_linux #[] { constDecl .tentative cintTy with common := true }).toOption.map
+        (fun g => (g.readOnly, g.common)),
+      (Lower.global Target.x86_64_linux #[] { constDecl .tentative intTy with common := true }).toOption.map
+        (fun g => (g.readOnly, g.common))) =
+      (some (true, true), some (true, true), some (false, true)) := by
   decide +kernel
 
 /-! ### Globals of positive size

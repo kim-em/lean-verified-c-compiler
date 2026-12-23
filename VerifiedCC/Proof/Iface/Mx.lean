@@ -175,6 +175,32 @@ theorem noCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) 
   rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hs
   exact Proof.Lower.SliceRefs.slice_noCommon hs.1.1 hg hd
 
+/-- A lowered unit has no common global (`Lc.Global.common`): the intake
+refuses a common object (`noCommon_of_lower`), and a literal's global is
+not common. -/
+theorem lcNoCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) :
+    ∀ y ∈ q.globals, y.common = false := by
+  intro y hy
+  obtain ⟨gs, hpw, hgs⟩ := unit_globals (lower_ok h).2.2
+  rw [hgs, List.mem_append] at hy
+  rcases hy with hy | hy
+  · obtain ⟨g, hg, hgy⟩ := pw_mem_right hpw y hy
+    rw [global_common hgy]
+    have hg' := (List.mem_filter.mp hg).1
+    unfold GlobalVar.isCommonDef
+    by_cases hd : g.status = .declaration
+    · rw [hd, show (Ast.DefStatus.declaration == Ast.DefStatus.tentative) = false from rfl]
+      simp only [Bool.and_false, Bool.false_and]
+    · rw [noCommon_of_lower h hg' hd]; simp
+  · obtain ⟨d, -, rfl⟩ := List.mem_map.mp hy; rfl
+
+/-- A lowered unit's global has `stored y = y.init`, declarations
+included (whose both are `none`): it is not common
+(`lcNoCommon_of_lower`). -/
+theorem stored_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {y : Lc.Global}
+    (hy : y ∈ q.globals) : stored y = y.init :=
+  stored_of_not_comm (by simp [isComm, lcNoCommon_of_lower h y hy])
+
 /-- A definition that is not common (`GlobalVar.common`; a lowered unit has
 none, `noCommon_of_lower`) is one `objDefs` keeps. -/
 theorem objDefs_of {x : Nat × GlobalVar} {s : C.Sym} (hd : x ∈ (srcL ps).objDecls s)
@@ -195,6 +221,17 @@ theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
   obtain ⟨U, hU, rfl⟩ := ms_get hu
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
+
+omit [Profiles ps] in
+/-- No allocated selected unit has a common global (`isComm`), while the
+intake refuses common objects (`lcNoCommon_of_lower`). -/
+theorem ms_noComm (hl : ps.mapM lower = .ok lcs) :
+    ∀ m ∈ (Select.selUnits O (middles os lcs)).map prepare, ∀ g ∈ m.globals, isComm g = false := by
+  intro m hm g hg
+  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.mp hm
+  obtain ⟨P, U, -, -, hlow, rfl⟩ := unit_of hl hu
+  have := lcNoCommon_of_lower hlow g (mem_globals_ms hg)
+  simp [isComm, this]
 
 /-- A string literal's global is the unit's own symbol of the literal. -/
 theorem lit_symOfRef (u : Nat) (T : Target) (d : StringData) :
@@ -558,5 +595,6 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
+  noComm := fun _ _ y hu hy => ms_noComm hl _ (List.mem_of_getElem? hu) y hy
 
 end VerifiedCC.Proof.Iface
