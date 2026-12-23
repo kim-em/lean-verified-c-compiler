@@ -25308,6 +25308,147 @@ MUTATIONS += [
 ]
 
 
+# --- ENUMS.md E3-i: intake of enumerated objects ---
+EI_T = "tests/lean/IntakeTests.lean"
+EI_D = "tests/lean/DriverTests.lean"
+MUTATIONS += [
+    dict(id="ei-kind-size",
+         what="enumSliceKind?: a one-byte (packed) enumerated type has a slice kind",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
+                 "  | some k => if intKindOk k && !gnuWideEnum es e then some k else none")],
+         test=(EI_T, "ei_onebyte_refused")),
+    dict(id="ei-kind-gnuwide",
+         what="enumSliceKind?: a GNU enumeration outside int (constants of the enumerated type, no fixed "
+              "underlying type) has a slice kind before E3b",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
+                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none")],
+         test=(EI_T, "ei_gnuwide_refused")),
+    dict(id="ei-slice-arm",
+         what="CType.slice?: an enumerated type has no slice type (the E3-i admission undone)",
+         file=SLICE,
+         hunks=[("def CType.slice? (es : Array EnumInfo) : CType → Option Ty\n"
+                 "  | .int k => if intKindOk k then some (.int k) else none\n"
+                 "  | .enum e => (enumSliceKind? es e).map .int",
+                 "def CType.slice? (es : Array EnumInfo) : CType → Option Ty\n"
+                 "  | .int k => if intKindOk k then some (.int k) else none\n"
+                 "  | .enum _ => none")],
+         test=(EI_T, "ei_enum_object_admitted")),
+    dict(id="ei-sliceV-arm",
+         what="CType.sliceV?: an enumerated type has no slice type at the volatile views",
+         file=SLICE,
+         hunks=[("def CType.sliceV? (es : Array EnumInfo) : CType → Option Ty\n"
+                 "  | .int k => if intKindOk k then some (.int k) else none\n"
+                 "  | .enum e => (enumSliceKind? es e).map .int",
+                 "def CType.sliceV? (es : Array EnumInfo) : CType → Option Ty\n"
+                 "  | .int k => if intKindOk k then some (.int k) else none\n"
+                 "  | .enum _ => none")],
+         test=(EI_T, "ei_typed_enum_object_admitted")),
+    dict(id="ei-held-ptr",
+         what="CType.enumHeld: a pointer to an enumerated type holds none (enum * parameters admitted before E3-ii)",
+         file=SLICE,
+         hunks=[("  | .pointer (.mk t _ _) => CType.enumHeld t", "  | .pointer _ => false")],
+         test=(EI_T, "ei_enum_ptr_param_refused")),
+    dict(id="ei-held-arr",
+         what="CType.enumHeld: an array of an enumerated type holds none (enum (*)[n] parameters admitted)",
+         file=SLICE,
+         hunks=[("  | .array (.mk t _ _) _ => CType.enumHeld t", "  | .array _ _ => false")],
+         test=(EI_T, "ei_enum_arr_ptr_param_refused")),
+    dict(id="ei-sigpart",
+         what="sigPart?: a function type's enumerated parameter is a part of the slice (int (*)(enum e) admitted)",
+         file=SLICE,
+         hunks=[("  if CType.enumHeld q.ty then none\n  else match t? with", "  match t? with")],
+         test=(EI_T, "ei_fnptr_enum_refused")),
+    dict(id="ei-typed-sigty",
+         what="Typed.sigTyOk: an enumerated parameter or result type is typed",
+         file=TYPED,
+         hunks=[("  !Slice.CType.enumHeld q.ty &&\n    ((match vol with", "  true &&\n    ((match vol with")],
+         test=(EI_T, "ei_typed_enum_param_refused")),
+    dict(id="ei-typed-arg",
+         what="Typed.argList: an argument of enumerated type is typed (first arm)",
+         file=TYPED,
+         hunks=[("  | e :: es, q :: qs, false, false, vo => !(e.ty.ty matches .enum _) && expr X e false false vo",
+                 "  | e :: es, q :: qs, false, false, vo => expr X e false false vo")],
+         test=(EI_T, "ei_typed_enum_arg_refused")),
+    dict(id="ei-typed-compound",
+         what="Typed: a compound assignment computed in an enumerated type is typed",
+         file=TYPED,
+         hunks=[("      -- (it is a promoted type, C17 6.3.1.8; `C.NodeInSlice`, `Red.incDec`).\n"
+                 "      !(ct.ty matches .enum _) &&",
+                 "      -- (it is a promoted type, C17 6.3.1.8; `C.NodeInSlice`, `Red.incDec`).\n"
+                 "      true &&")],
+         test=(EI_T, "ei_typed_enum_compute_refused")),
+    dict(id="ei-typed-incdec",
+         what="Typed: ++/-- computed in an enumerated type is typed",
+         file=TYPED,
+         hunks=[("qIsIntTy X.P.enums ct vo &&\n      !(ct.ty matches .enum _) &&\n      ((match vo with",
+                 "qIsIntTy X.P.enums ct vo &&\n      true &&\n      ((match vo with")],
+         test=(EI_T, "ei_typed_enum_compute_refused")),
+    dict(id="ei-conv-vararg",
+         what="checkConv: the default argument promotion of an enumerated value (a variadic argument) is in",
+         file=SLICE,
+         hunks=[("    if k == .defaultArgPromotion && src.ty matches .enum _ then",
+                 "    if false then")],
+         test=(EI_T, "ei_enum_vararg_refused")),
+    dict(id="ei-sig-reject",
+         what="enumSigReject: never refuses (enumerated parameters, results and arguments admitted before E3-ii)",
+         file=SLICE,
+         hunks=[("def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=\n"
+                 "  if CType.enumHeld q.ty then",
+                 "def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=\n"
+                 "  if false then")],
+         test=(EI_T, "ei_enum_param_refused")),
+    dict(id="ei-param-object",
+         what="checkFunction: a prototyped definition's enumerated parameter object is not refused",
+         file=SLICE,
+         hunks=[("      (if f.type.prototyped then enumSigReject es p.var.loc",
+                 "      (if false then enumSigReject es p.var.loc")],
+         test=(EI_T, "ei_enum_param_refused")),
+    dict(id="ei-member",
+         what="memberEnumOk: every enumerated member is of the slice (a one-byte one included)",
+         file=SLICE,
+         hunks=[("  if m.bitField.isSome then !QualType.hasEnum m.type else CType.memberEnumOk es m.type.ty",
+                 "  true")],
+         test=(EI_T, "ei_member_onebyte_refused")),
+    dict(id="ei-global-wstr",
+         what="checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139)",
+         file=SLICE,
+         hunks=[("  | some i => if enumArrHeld cs g.type && StaticInit.hasString i.typed then",
+                 "  | some i => if false then")],
+         test=(EI_T, "ei_static_enum_wstr_refused")),
+    dict(id="ei-unproto-ptr",
+         what="unprotoPtrArg: a pointer to an enumerated type is passed by a call without a prototype through a pointer",
+         file=SLICE,
+         hunks=[("def unprotoPtrArg (q : QualType) : Bool :=\n  !CType.enumHeld q.ty &&",
+                 "def unprotoPtrArg (q : QualType) : Bool :=\n  true &&")],
+         test=(EI_T, "ei_unproto_enum_ptr_arg_refused")),
+    dict(id="ei-ptrdiff-slice",
+         what="Slice.checkExpr: a pointer subtraction of an enumerated type is in",
+         file=SLICE,
+         hunks=[("    (if ty.ty matches .int _ then ok else\n"
+                 "      reject \"slice.type\" loc s!\"a pointer subtraction of type",
+                 "    (if true then ok else\n"
+                 "      reject \"slice.type\" loc s!\"a pointer subtraction of type")],
+         test=(EI_T, "ei_ptr_diff_enum_refused")),
+    dict(id="ei-ptrdiff-typed",
+         what="Typed: a pointer subtraction of an enumerated type is typed",
+         file=TYPED,
+         hunks=[("  | .ptrDiff a b sz, fl, vl, vo => (ty.ty matches .int _) && expr X a fl vl vo",
+                 "  | .ptrDiff a b sz, fl, vl, vo => expr X a fl vl vo")],
+         test=(EI_T, "ei_ptr_diff_enum_refused")),
+    dict(id="ei-link-enumok",
+         what="CLinkCheck.enumWalk (enumUnitsOK, enumOK's one-walk form): no declaration of a linked symbol "
+              "is refused for an enumerated member outside the slice",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("def enumWalk (cs : Array Composite) (es : Array EnumInfo) (roots : List Nat) : Bool :=\n"
+                 "  VerifiedCC.Frontend.Slice.reachAll cs (VerifiedCC.Frontend.Slice.linkFree es) roots",
+                 "def enumWalk (cs : Array Composite) (es : Array EnumInfo) (roots : List Nat) : Bool :=\n"
+                 "  true")],
+         test=(EI_D, "link_enum_unused")),
+]
+
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))

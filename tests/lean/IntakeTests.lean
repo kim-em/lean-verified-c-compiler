@@ -6154,8 +6154,7 @@ theorem ei_enum_object_admitted : True := by
   run_tac expectEqI (ids? "enum e { A, B }; enum e g = B; int f(void) { enum e a[2] = { A, B }; g = a[1]; return g; }") (some [])
   trivial
 
-/-- An enumerated object beside a volatile access, typed at the volatile
-views (`CType.sliceV?`'s enumerated arm), is in the slice. -/
+/-- An enumerated object beside a volatile access is in the slice. -/
 theorem ei_enum_beside_volatile_admitted : True := by
   run_tac expectEqI (ids? "enum e { A }; volatile int v; int f(void) { enum e x = A; v = 1; return x; }") (some [])
   trivial
@@ -6221,15 +6220,25 @@ theorem ei_typed_enum_param_refused : True := by
   trivial
 
 /-- `Typed` refuses an argument of enumerated type passed to an `int`
-parameter without its conversion (`argList`). -/
-private def callArgE : Program :=
+parameter without its conversion (`argList`), and takes one of type
+`int`, without the floats slice (`argList`'s first arm). -/
+private def callArg (aq : QualType) : Program :=
   { unit #[{ fnSym "g" with type := .mk intQ [intQ] false true, body := none, definition := .none },
       mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
         (.mk (.var (.global "g")) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c"))
-        #[ex (.intConst 0) eQ] (.mk intQ [intQ] false true) false) intQ .rvalue (at_ "t.c")))])] with
+        #[ex (.intConst 0) aq] (.mk intQ [intQ] false true) false) intQ .rvalue (at_ "t.c")))])] with
     enums := esK .int }
-theorem ei_typed_enum_arg_refused : VerifiedCC.Frontend.Typed.check callArgE = false := by
+theorem ei_typed_enum_arg_refused :
+    (VerifiedCC.Frontend.Typed.checkAt false (callArg eQ), VerifiedCC.Frontend.Typed.checkAt false (callArg intQ)) =
+      (false, true) := by
   decide +kernel
+
+/-- `Typed.check` (at the volatile views, `sliceV?`) takes enumerated
+objects. -/
+theorem ei_typed_enum_object_admitted : True := by
+  run_tac expectEqI ((elab? "enum e { A, B }; enum e g = B; int f(void) { enum e a[2] = { A, B }; g = a[1]; return g; }").map
+    VerifiedCC.Frontend.Typed.check) (some true)
+  trivial
 
 /-- `Typed` refuses a compound assignment and an increment computed in
 an enumerated type (`node'`; the frontend computes in a promoted type,
