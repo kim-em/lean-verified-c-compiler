@@ -3218,7 +3218,10 @@ twin-plain-a.c, whose `struct S` no function type names; so are the untagged
 structures of sizes 4 and 12 of twin-flex-get.c and twin-flex-call.c.
 Twins no function type names link (twin-plain-a.c, twin-plain-b.c, and
 the untagged pair with no function type), and so do twins found
-compatible (one `struct S { int a; }` in both units). -/
+compatible (one `struct S { int a; }` in both units). A site in the
+body of a statement expression that `Stmt.voidStmtExpr?` recognizes at
+statement position (bare, cast to `void`, or in glibc's `assert` shape)
+counts as the same expression statement does (#1383). -/
 theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-get", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-get"]) (some false)
@@ -3230,6 +3233,25 @@ theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
+  -- A site in a GNU statement expression at statement position is walked
+  -- (`Slice.twinStmt`, #1383), as the same expression statement is.
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { (void)((int (*)(struct S *))get_f())(s); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  -- The refusal is the twin check's, at the call; the other unit's
+  -- compatible `struct S` links.
+  run_tac expectEq ((["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"].mapM elabUnit?).bind linkProblem |>.map
+      fun m => (m.splitOn "[slice.fnptr-twin]").length > 1 && (m.splitOn "names 'struct S'").length > 1) (some true)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { int a; }; struct S x = { 1 };"]) (some true)
+  -- The two other forms of the statement-position view: cast to `void`,
+  -- and glibc's `assert` shape, `((void)sizeof(T), ({ ... }))`.
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { (void)({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ((void)sizeof(int), ({ if (1) (void)((int (*)(struct S *))get_f())(s); })); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
   -- A call through a pointer to a function type without a prototype
   -- (fn-ptr F3e), whose arguments' types (`Slice.callType`) name the
   -- unit's twin while the callee's type names none: refused; the same
@@ -4473,7 +4495,7 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 7))).toOption.isNone) true
   run_tac (expectEq (match UnitRecord.decode ({ sampleRecord with flexArrays := 3 }.encode.replace "\x00c99\x003\x00" "\x00c99\x004\x00") with
     | .error e => e | .ok _ => "") "a unit record whose trailing-array level is not 0, 1, 2 or 3")
-  -- The previous format, `vcc-unit-6`, which has no debug field, is
+  -- The format from before the debug field, `vcc-unit-6`, is
   -- refused by name: no unit is replayed at a guessed debug level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-6", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
@@ -4525,7 +4547,7 @@ theorem unit_records : True := by
   run_tac (expectEq ([("/v", []), ("", [("/b", "")]), ("rel", [("/b", "rel")])].map fun (d, m) =>
     (UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d, debugMaps := m }.encode).toOption.isSome)
     [true, true, true])
-  -- The previous format, `vcc-unit-7`, which has no compilation directory
+  -- An older format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
   run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with
     | .error e => e | .ok _ => "")
@@ -4536,7 +4558,7 @@ theorem unit_records : True := by
   -- A current-format note lacking only the debug field (field 13) is
   -- refused, not read as level 0.
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 13))).toOption.isNone) true
-  -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
+  -- An older format, `vcc-unit-5`, which has no stack-clash field, is
   -- refused by name: no unit is replayed without the gate's setting.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",

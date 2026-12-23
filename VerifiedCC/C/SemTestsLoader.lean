@@ -186,7 +186,8 @@ theorem listed_private_at_startup :
     | word _ _ _ _ ih => exact ih
   refine ⟨⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
-    ⟨_, consistent_one mrBlk 4096 (by decide) (by decide) (by decide) (fun x hx => by cases hx)⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, rfl⟩,
+    ⟨_, consistent_one mrBlk 4096 (by decide) (by decide) (by decide) (fun x hx => by cases hx)⟩, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, rfl, rfl,
+    fun b blk hb ho _ => by obtain ⟨-, rfl⟩ := mMR_cases hb; simp [mrBlk, Block.isObject] at ho⟩,
     rfl, rfl, rfl, rfl, rfl⟩
   · intro b s h
     rw [hs] at h

@@ -645,9 +645,15 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {g : α → Except ε β} {
   | error e => rw [hx] at h; cases h
   | ok a => rw [hx] at h; exact ⟨a, rfl, h⟩
 
+/-- A definition lowered without `sret` (every lowering but the tests of
+`LowerTestsRetMem`) is lowered by `Lower.funcScalar`. -/
+theorem func_eq_scalar (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) (fl : Bool) :
+    Lower.func T P f b fl = Lower.funcScalar T P f b fl := by
+  simp [Lower.func]
+
 theorem func_name {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (h : Lower.func T P f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
-  unfold Lower.func at h
+  rw [func_eq_scalar] at h; unfold Lower.funcScalar at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
