@@ -1481,11 +1481,11 @@ theorem res_ptrDiff (hS : Setting Γ X) {a b : Expr} {sz : Nat} {ty : QualType} 
     have hpb := isPointerTy_of_elemSize hsb
     obtain ⟨τa, hτa⟩ := ptrV_of hav hpa
     obtain ⟨τb, hτb⟩ := ptrV_of hbv hpb
-    have hnfa := noVoidArith_nf hn.1.1.1.1
+    have hnfa := noVoidArith_nf hn.1.1.1.1.2
     have hnfb := noVoidArith_nf hn.1.1.1.2
     have hl : Slice.QualType.slice? X.P.enums ty = some (.int .long) :=
       slice_int_of hv (P := X.P) (by simp [hT, Check.intKindOf]; rfl)
-    vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, decide_eq_true_eq, hl, beq_self_eq_true, and_true]
+    vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, decide_eq_true_eq, hl, hT, beq_self_eq_true, and_true, true_and]
     exact ⟨⟨⟨⟨⟨hae, hbe⟩, isPtrV_of hτa fun r ps h => hnfa r ps (h ▸ hτa)⟩,
       isPtrV_of hτb fun r ps h => hnfb r ps (h ▸ hτb)⟩, hsz⟩, hsc⟩
 
