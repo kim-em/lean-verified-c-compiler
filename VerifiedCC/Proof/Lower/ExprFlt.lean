@@ -239,18 +239,18 @@ theorem step_itof_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind
 
 /-- **A floating value to an integer type**: the lowered `ftoi` is C's
 `Conv.fltToInt`, of the type's width and signedness. -/
-theorem step_ftoi {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
+theorem step_ftoi {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? es L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
+    (hs : styOf? (L.enums a.unit) L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
     CUm L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
   have hs' := styOf?_unflag hs (fun _ h => by cases h)
-  obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs'
-  rw [hk₂] at hs' hnb
-  obtain ⟨-, hw, hsg⟩ := styOf_int hs' (fun h => hnb (by rw [h]))
+  obtain ⟨k₂, hk₂, hs₂, hnb₂, -⟩ := styOf_int_inv hs'
+  rw [← prog_enums] at hk₂
+  obtain ⟨-, hw, hsg⟩ := styOf_int hs₂ (hnb₂ hnb)
   cases h with
   | @set _ _ _ val _ hev =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int w s, ⟨n₁⟩⟩ val) := agree_set (Nat.le_refl _) _
@@ -265,18 +265,17 @@ theorem step_ftoi {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e :
       cases hred with
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
-        rw [hk₂] at hc
         cases hc with
         | fltToInt _ _ _ hdst _ _ hres =>
-          cases hdst
+          rw [hk₂] at hdst; cases hdst
           cases fmt_eq hv.2 (fltToInt_src hres)
           rw [fltToInt_S hw hsg, hz] at hres; cases hres
           exact CUm.red hred' (valR_set (TyOK.int (Bridge.fltToIntS_fits hz)))
         | fltToWide _ _ _ hdst hw' =>
-          cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
+          rw [hk₂] at hdst; cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
         | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
       | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-      | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
+      | castAgg _ h₂ => rw [h₂] at hk₂; simp [C.intKindIn] at hk₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
 /-- **A floating value to an integer type with no lowered step**: the
@@ -284,35 +283,34 @@ operand is no value of the format; or it is a NaN or an infinity, which
 has no integer truncation; or it is finite and its truncation is out of
 the type's range (undefined, C17 6.3.1.4p1). C's conversion has no rule
 either. -/
-theorem step_ftoi_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
+theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (hs : styOf? es L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
+    (hs : styOf? (L.enums a.unit) L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
   have hs' := styOf?_unflag hs (fun _ h => by cases h)
-  obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs'
-  rw [hk₂] at hs' hnb
-  obtain ⟨-, hw, hsg⟩ := styOf_int hs' (fun h => hnb (by rw [h]))
+  obtain ⟨k₂, hk₂, hs₂, hnb₂, -⟩ := styOf_int_inv hs'
+  rw [← prog_enums] at hk₂
+  obtain ⟨-, hw, hsg⟩ := styOf_int hs₂ (hnb₂ hnb)
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
-    rw [hk₂] at hc
     cases hc with
     | fltToInt _ _ _ hdst _ _ hres =>
-      cases hdst
+      rw [hk₂] at hdst; cases hdst
       cases fmt_eq hv.2 (fltToInt_src hres)
       rw [fltToInt_S hw hsg] at hres
       exact h ⟨_, _, .set (by simp only [Expr.eval, hv.1, hres]; rfl)⟩
     | fltToWide _ _ _ hdst hw' =>
-      cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
+      rw [hk₂] at hdst; cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
     | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
   | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-  | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
+  | castAgg _ h₂ => rw [h₂] at hk₂; simp [C.intKindIn] at hk₂
 
 /-- **Between floating formats**: the lowered `fconv`'s result is one
 C's `Conv.fltToFlt` permits. -/
@@ -467,8 +465,9 @@ theorem head_fltConv (hE : X.P.enums = Y.P.enums) {vo : Bool} {cf fe : Bool} {rp
     exact HeadOKAt.instr rfl (fun ρ' m' hi => step_itof hck hn hs' he hsg h64 hcu (hb.2.2 _ rfl) hi)
       (rb_temp (by omega)) (by omega) (step_itof_stuck hck hn hs' he hcu)
   | ftoi =>
-    exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ftoi hck hn hs' hnb hcu (hb.2.2 _ rfl) hi)
-      (rb_temp (by omega)) (by omega) (step_ftoi_stuck hck hn hs' hnb hcu)
+    have hsL : styOf? (L.enums a.unit) L.target ty.ty true = some _ := by rw [hA.enums, hA.LT, ← hA.T]; exact hs
+    exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ftoi hck hn hsL hnb hcu (hb.2.2 _ rfl) hi)
+      (rb_temp (by omega)) (by omega) (step_ftoi_stuck hck hn hsL hnb hcu)
   | fconv =>
     exact HeadOKAt.instr rfl (fun ρ' m' hi => step_fconv hck hn hs' hcu (hb.2.2 _ rfl) hi)
       (rb_temp (by omega)) (by omega) (step_fconv_stuck hck hn hs' hcu)
