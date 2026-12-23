@@ -185,6 +185,16 @@ not the address alone (section 4.1, rule 4):
 A call `pre` refuses is the units' undefined behaviour
 (`Step.callPreUB`).
 
+*The two views of one argument.* `pre` and `allowed` see the same
+argument in different forms, as for every contract (`Contract.pre`
+takes `List ArgView`, `Contract.allowed` `List AbiVal`): the call step
+(`CallStep.external`, `VerifiedCCSpec/C/Step.lean`) gives `pre` the C
+values as `Mem.argViewsAt` presents them, so the pointer is `.ptr p`
+with its address and candidates (`Mem.ptrView`), and records in the
+pending frame, for `allowed` (`ContractOK`), the ABI values
+`ToAbiList` makes of them, so the pointer is `.mk 64 a`, its address
+(`ToAbi.ptr`).
+
 `allowed`: for the pointer argument's address `a` (`AbiVal.mk 64 a`),
 the call returns with no value (`void`, `extRet none`), with no
 operation when `a` is 0, and otherwise with exactly `[.free a]`: the end

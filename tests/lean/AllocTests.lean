@@ -37,6 +37,10 @@ import TrackerTheorems.Common
   null (accepted); no operation for non-null, a release for null, a
   release of another address, an extra operation, a release in an
   `envStep`, and a returned value: refused;
+* non-vacuity, one call in both views (`pre`'s `ArgView`s, `allowed`'s
+  `AbiVal`s): `malloc(24)` allowed with `[.alloc 0x1000 24]`, then
+  `free` of that block passing `pre` and allowed with `[.free 0x1000]`,
+  and `free(NULL)` passing `pre` and allowed with no operation;
 * the library: `malloc` and `free` are entries of `Glibc.lib`, whose
   types `Library.check` checks against glibc's header unit (in
   `LibcTests.lean` and `StdioTests.lean`), with the contracts' types;
@@ -238,6 +242,43 @@ example : ¬ Libc.free.allowed .c17 logM [.mk 64 0x1000] [] SharedView.empty Sha
     (.extRet (some (.mk 32 0)) [.free 0x1000]) := by
   simp [Libc.free]
 example : ¬ Libc.free.diverge .c17 logM [.mk 64 0x1000] [] := id
+
+/-! ### Non-vacuity: one call, both views
+
+`free.pre` receives the arguments as `ArgView`s and `free.allowed` as
+`AbiVal`s (`Contract.pre`, `Contract.allowed`; `CallStep.external` gives
+`pre` `Mem.argViewsAt` of the C values and records `ToAbiList`'s ABI
+values in the pending frame that `ContractOK` passes to `allowed`). A
+pointer into a live shared block at address `a` is `.ptr p` with
+`p.addr = some a` in the first and `.mk 64 a` in the second. So each
+fixture below shows, for one call, `pre` in its view and `allowed` in
+its view, with the trace each receives (`allowed`'s ends with the
+call's `extCall`). -/
+
+-- (b) `malloc(24)` is answered with 0x1000 and `[.alloc 0x1000 24]`: the response `logM` records.
+example : Libc.malloc.pre .c17 [.callIn 5 [] [] 0 0] [.int 24] SharedView.empty ∧
+    Libc.malloc.allowed .c17 [.callIn 5 [] [] 0 0, .extCall "malloc" [.mk 64 24] 0] [.mk 64 24] []
+      SharedView.empty SharedView.empty (.extRet (some (.mk 64 0x1000)) [.alloc 0x1000 24]) :=
+  ⟨trivial, (malloc_allowed_iff ..).2 (by decide)⟩
+
+-- (a) After it, `free` of exactly that block: `pre` holds of the pointer at its start, and the
+-- response `[.free 0x1000]` is allowed; then the block is no longer a live `malloc` block.
+example : Libc.free.pre .c17 logM [.ptr ⟨some 0x1000, [blkM]⟩] SharedView.empty ∧
+    Libc.free.allowed .c17 (logM ++ [.extCall "free" [.mk 64 0x1000] 0]) [.mk 64 0x1000] []
+      SharedView.empty SharedView.empty (.extRet none [.free 0x1000]) ∧
+    mallocLive logFreed 0x1000 = false :=
+  ⟨(free_pre_iff ..).2 (by decide), (free_allowed_iff ..).2 (by decide), by decide⟩
+
+-- (c) `free(NULL)`: `pre` holds of the null pointer, and the response with no operation is allowed.
+example : Libc.free.pre .c17 logM [.ptr ⟨some 0, []⟩] SharedView.empty ∧
+    Libc.free.allowed .c17 (logM ++ [.extCall "free" [.mk 64 0] 0]) [.mk 64 0] []
+      SharedView.empty SharedView.empty (.extRet none []) :=
+  ⟨(free_pre_iff ..).2 (by decide), (free_allowed_iff ..).2 (by decide)⟩
+
+-- The views agree on the pointer's address: `pre`'s `ArgView` of a pointer is `Mem.argView`'s
+-- `.ptr (m.ptrView p)` (no structure argument is involved), as `allowed`'s `AbiVal` is its address.
+example (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+    (t : LeanCFrontend.Ast.CType) (p : Ptr) : m.argViewAt T cs t (.ptr p) = .ptr (m.ptrView p) := rfl
 
 /-! ### The library -/
 
