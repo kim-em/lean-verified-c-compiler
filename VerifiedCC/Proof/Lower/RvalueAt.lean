@@ -359,7 +359,7 @@ theorem nodeF_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IHT X Y c vo
       cases t <;> simp [Slice.isVoidTy] at hv
       exact absurd rfl hnv
     · rw [hτ] at hta htb
-      refine Succ.bind (succ_styOfAt hc.T hτ) fun t ht => ?_
+      refine Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
       subst ht
       refine Succ.bind (succ_fresh _) fun _ _ => ?_
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (iha ha) hta fun _ =>

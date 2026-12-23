@@ -257,8 +257,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
     dsimp only
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
         Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
@@ -289,8 +289,8 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       obtain ⟨⟨⟨hs, he⟩, hte⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
-      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
         Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
