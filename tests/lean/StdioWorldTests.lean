@@ -7,12 +7,21 @@ import TrackerTheorems.Statements
 import VerifiedCC.C.VolChecks
 import LeanCFrontend.Check.WellTyped
 import TrackerTheorems.Stdio
+import TrackerTheorems.Top.StartMem
 
 /-!
 # Tests of the stdio world: selection, `LibFits`, the call clauses and `StepClause`
 
 `TrackerTheorems/Common.lean` and `TrackerTheorems/Statements.lean`, on
 concrete links (#1260). Fixtures:
+* `StdinFits` in a world with `getchar`: refused over a link in which
+  a unit uses `stdin` (either unit of two, the second through a helper
+  beside the first's `main`), uses `_IO_2_1_stdin_`, defines it,
+  defines `stdin`, or has its own `static int stdin;` (internal
+  linkage); `WorldFits` refused over the helper's links by `StdinFits`
+  alone, its other conjuncts holding; accepted with no
+  `stdin` symbol, an unused declaration, or (any link) in a world
+  without `getchar`;
 * the selectors (`LibFn.contract?`): `printf` and `puts`, when listed,
   with `stdout` reads in a world with `fputs` and without them in one
   without; `fputs` installed with its type rebased into a unit whose
@@ -118,6 +127,77 @@ def uNone : Ast.Program := prog #[compInt "Q"] #[] #[]
 def uBad : Ast.Program := prog #[compInt "_IO_FILE"] #[stdoutG 0] #[decl "fputs" (fputsAt 0)]
 
 def wF : World := { libc := [.putchar, .fputs] }
+
+/-! ### `stdin` in a world with `getchar` (`StdinFits`) -/
+
+/-- `FILE *stdin;` (or another name of glibc's stdin state), declared, or defined. -/
+def stdinG (name : String) (c : Nat) (defined : Bool := false) : GlobalVar :=
+  { stdoutG c with name := name, symbol := name, status := if defined then .definition else .declaration }
+
+/-- `int main(void) { stdin; }`: a use of `stdin`, so it is a symbol of the link. -/
+def useInBody (c : Nat) : FunctionBody :=
+  { params := #[], locals := #[], body := .expr (.mk (.var (.global "stdin")) (fileP c) .lvalue default) }
+def mainUseIn (c : Nat) : FunctionDecl := { decl "main" mainTy with definition := .external, body := some (useInBody c) }
+
+/-- `stdin` declared and used; declared and not used; defined. -/
+def uIn : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0] #[mainUseIn 0]
+def uInUnused : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0] #[mainNoUse]
+def uInDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0 true] #[]
+def uCtlDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "_IO_2_1_stdin_" 0 true] #[]
+def uMain : Ast.Program := prog #[] #[] #[mainNoUse]
+
+/-- `static int stdin;`, a unit's own object of internal linkage (a unit
+that does not include `<stdio.h>`), defined. -/
+def uInStatic : Ast.Program :=
+  prog #[] #[{ stdinG "stdin" 0 true with type := intT, linkage := .internal }] #[]
+
+/-- `int helper(void) { name; }`: a function other than `main` that uses
+the object `name`, so that a link of `uMain` and its unit has one `main`. -/
+def useNameBody (name : String) (c : Nat) : FunctionBody :=
+  { params := #[], locals := #[], body := .expr (.mk (.var (.global name)) (fileP c) .lvalue default) }
+def helperUse (name : String) (c : Nat) : FunctionDecl :=
+  { decl "helper" mainTy with definition := .external, body := some (useNameBody name c) }
+
+/-- A helper's unit: `stdin`, or glibc's control object `_IO_2_1_stdin_`,
+declared and used by the helper. -/
+def uHelperIn : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0] #[helperUse "stdin" 0]
+def uHelperCtl : Ast.Program :=
+  prog #[compInc "_IO_FILE"] #[stdinG "_IO_2_1_stdin_" 0] #[helperUse "_IO_2_1_stdin_" 0]
+
+def wG : World := { libc := [.getchar, .printf], stdin := some [0x61] }
+
+-- Accepted: a unit with no `stdin`, an empty file, and a declaration of `stdin` no unit uses.
+example : StdinFits (link [uMain]) wG = true := by decide
+example : StdinFits (link [uMain]) { wG with stdin := some [] } = true := by decide
+example : StdinFits (link [uInUnused]) wG = true := by decide
+-- Refused: a unit that uses `stdin`, in either position of a two-unit link, one that defines it,
+-- and one that defines glibc's control object.
+example : StdinFits (link [uIn]) wG = false := by decide
+example : StdinFits (link [uMain, uHelperIn]) wG = false := by decide
+example : StdinFits (link [uMain, uHelperCtl]) wG = false := by decide
+example : StdinFits (link [uIn, uNone]) wG = false := by decide
+example : StdinFits (link [uMain, uInDef]) wG = false := by decide
+example : StdinFits (link [uMain, uCtlDef]) wG = false := by decide
+-- Refused too, by policy: a unit's own `static int stdin;` (internal linkage).
+example : StdinFits (link [uMain, uInStatic]) wG = false := by decide
+-- `WorldFits` refuses the link of `main` and the helper that uses
+-- `stdin`, or the control object, by `StdinFits` alone: its other
+-- conjuncts hold (`LibOK`, `StartupClass`, and `MainFits`, one `main`).
+theorem worldFits_helperIn_others (u : Ast.Program) (hu : u = uHelperIn ∨ u = uHelperCtl) :
+    LibOK (link [uMain, u]) wG ∧ StartupClass (link [uMain, u]) ∧ MainFits (link [uMain, u]) ∧
+      ¬ WorldFits (link [uMain, u]) wG := by
+  have hlib : LibOK (link [uMain, u]) wG :=
+    ⟨by intro fn h; simp [wG] at h; rcases h with rfl | rfl <;> rfl, fun h => by simp [wG] at h, fun h => by simp [wG] at h⟩
+  rcases hu with rfl | rfl
+  · exact ⟨hlib, TrackerTheorems.Top.startupClass_of_check (by decide),
+      ⟨0, mainNoUse, emptyBody, by decide, rfl, rfl, by decide, rfl, by decide, rfl, rfl, by decide⟩,
+      fun h => absurd h.2.1 (by decide)⟩
+  · exact ⟨hlib, TrackerTheorems.Top.startupClass_of_check (by decide),
+      ⟨0, mainNoUse, emptyBody, by decide, rfl, rfl, by decide, rfl, by decide, rfl, rfl, by decide⟩,
+      fun h => absurd h.2.1 (by decide)⟩
+-- The same links in a world without `getchar`: nothing asked of them.
+example : StdinFits (link [uIn]) {} = true := by decide
+example : StdinFits (link [uMain, uInDef]) { libc := [.printf] } = true := by decide
 
 /-! ### The selectors -/
 

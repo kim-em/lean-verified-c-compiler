@@ -67,6 +67,22 @@ import TrackerTheorems.Top.Transfer
   in memory (`CallStep.externalMem`) too: from a state that makes one,
   the call's function must be listed, so with no library function listed
   `CallsOK` fails (`not_callsOK_unlisted`);
+* `getcharFrom` (section 4.6): `doneCalls` counts completed calls of
+  `getchar` only (not another function's, not the pending one, a call
+  completed inside a callback included, of a pending call or of a
+  pending `asm` block, an `envStep` and an `asm` block inside an outer
+  call's callback, and two nested pending calls of one name each
+  counted once it returns); with the input `a`, `0xff`, the
+  first byte, `0xff` as 255, and `EOF` with no operation at the end and
+  after it (accepted), `EOF` at the first call of an empty file
+  (accepted); a wrong byte, `EOF` before the end with or without the
+  byte, `0xff` sign-extended, the byte without its input operation, as
+  output, as input on descriptor 1, the right return with another
+  byte's input, or with an extra read, a byte after the end, an
+  `envStep`, and an argument (refused); the world's selector and
+  `StdinFits` (a `stdin` exactly with `getchar`, not beside `fputs`),
+  and `LibOK` of a world with `getchar` (`StdinFits`'s link clause is
+  tested in StdioWorldTests.lean);
 * (the startup of a link with an object no unit defines, as glibc's
   `stdout`, is `TrackerTheorems/Top/StartupClassTest.lean`'s).
 -/
@@ -1117,5 +1133,167 @@ theorem not_callsOK_unlisted_mem {S : Linked} {W : World} {syms : String → Nat
     (.externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hl hcl hrs hrm hsz hag hal' hto hcl')
 
 end CallsOK
+
+
+/-! ### `getchar` with a fixed stdin (section 4.6) -/
+
+section Getchar
+open TrackerTheorems.Common
+
+/-- The input `a`, `0xff`. -/
+def inp2 : List (BitVec 8) := [0x61, 0xff]
+
+/-- A completed `getchar` call that returned `v` (`EOF` included: an
+`extRet` with no operation). -/
+def gcDone (v : BitVec 32) (ops : List EnvOp) : List Event := [.extCall "getchar" [] 0, .extRet (some (.mk 32 v)) ops]
+
+/-- The pending call's own `extCall`, which ends the trace `allowed` gets. -/
+def gcCall : Event := .extCall "getchar" [] 0
+
+/-- Traces before the `k`-th call: the startup's call in, then `k`
+completed calls, then the pending one. -/
+def log0 : List Event := [.callIn 0 [] [] 0 0, gcCall]
+def log1 : List Event := [.callIn 0 [] [] 0 0] ++ gcDone 0x61 [.input 0 0x61] ++ [gcCall]
+def log2 : List Event := [.callIn 0 [] [] 0 0] ++ gcDone 0x61 [.input 0 0x61] ++ gcDone 0xff [.input 0 0xff] ++ [gcCall]
+def log3 : List Event := log2.dropLast ++ gcDone eof [] ++ [gcCall]
+
+-- The count: completed calls only, of `getchar` only.
+example : doneCalls "getchar" log0 = 0 := by decide
+example : doneCalls "getchar" log1 = 1 := by decide
+example : doneCalls "getchar" log2 = 2 := by decide
+example : doneCalls "getchar" log3 = 3 := by decide
+-- Another function's completed call is not counted.
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .extCall "putchar" [.mk 32 65] 0,
+    .extRet (some (.mk 32 65)) [.output 1 65], gcCall]) = 0 := by decide
+-- A `getchar` call completed inside a callback of a pending call counts;
+-- the pending outer call does not, nor does the callback's own return.
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .callIn 8 [] [] 0 0] ++
+    gcDone 0x61 [.input 0 0x61] ++ [.retOut (some (.mk 32 0)) (fun _ => none), gcCall]) = 1 := by decide
+-- Each `extRet` answers the innermost pending call: after the callback
+-- returns, the outer call's own `extRet` is the outer call's, not counted.
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .callIn 8 [] [] 0 0,
+    gcCall, .extRet (some (.mk 32 0x61)) [.input 0 0x61], .retOut (some (.mk 32 0)) (fun _ => none),
+    .extRet none [], gcCall]) = 1 := by decide
+-- A pending call alone is not completed.
+example : doneCalls "getchar" [gcCall] = 0 := by decide
+
+/-- An `asm` block with a `"memory"` clobber, which may call back into the units. -/
+def asmMem : LeanCFrontend.Ast.AsmInfo := { template := "", volatile := true, clobbers := #["memory"] }
+
+-- A `getchar` call completed inside a callback from a pending `asm` block
+-- counts: the block's own events neither open nor answer a pending call,
+-- while the block is pending and after it ends (`asmRet`).
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [] [] 0 0] ++
+    gcDone 0x61 [.input 0 0x61] ++ [gcCall]) = 1 := by decide
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [] [] 0 0] ++
+    gcDone 0x61 [.input 0 0x61] ++ [.retOut (some (.mk 32 0)) (fun _ => none), .asmRet [] [] none, gcCall]) = 1 := by
+  decide
+-- An outer external call pending, an `envStep` of it, then an `asm` block
+-- inside its callback, and a `getchar` inside the block's callback: the
+-- `envStep` neither opens nor answers a call; the `getchar` counts at its
+-- own return only, and the outer call at its own.
+def deep0 : List Event := [.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .envStep [], .callIn 8 [] [] 0 0,
+  .asm asmMem [], .callIn 16 [] [] 0 0, gcCall]
+def deep1 : List Event := deep0 ++ [.extRet (some (.mk 32 0x61)) [.input 0 0x61],
+  .retOut (some (.mk 32 0)) (fun _ => none), .asmRet [] [] none, .retOut (some (.mk 32 0)) (fun _ => none)]
+example : doneCalls "getchar" deep0 = 0 ∧ doneCalls "qsort" deep0 = 0 := by decide
+example : doneCalls "getchar" deep1 = 1 ∧ doneCalls "qsort" deep1 = 0 := by decide
+example : doneCalls "getchar" (deep1 ++ [.extRet none []]) = 1 ∧ doneCalls "qsort" (deep1 ++ [.extRet none []]) = 1 := by
+  decide
+-- Two pending calls of the same name, the inner made inside a callback of
+-- the outer (the generic count, here of `qsort`): neither counts while both
+-- are pending; the inner counts once it returns, the outer still pending;
+-- and both once the outer returns.
+def nest0 : List Event := [.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .callIn 8 [] [] 0 0, .extCall "qsort" [] 0]
+example : doneCalls "qsort" nest0 = 0 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none []]) = 1 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none [], .retOut (some (.mk 32 0)) (fun _ => none)]) = 1 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none [], .retOut (some (.mk 32 0)) (fun _ => none), .extRet none []]) = 2 := by
+  decide
+
+theorem getcharFrom_allowed {inp : List (BitVec 8)} {std log args hist V₀ V ev} :
+    (getcharFrom inp).allowed std log args hist V₀ V ev ↔ args = [] ∧
+      ev = match inp[doneCalls "getchar" log]? with
+        | some c => .extRet (some (.mk 32 (c.zeroExtend 32))) [.input 0 c]
+        | none => .extRet (some (.mk 32 eof)) [] := Iff.rfl
+
+-- Accepted: the `k`-th byte with its input operation, `0xff` as 255,
+-- and `EOF` with no operation at the end and after it.
+example : (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 0 0x61]) := by
+  rw [getcharFrom_allowed, show doneCalls "getchar" log0 = 0 by decide]; exact ⟨rfl, rfl⟩
+example : (getcharFrom inp2).allowed .c17 log1 [] [] viewAB viewAB (.extRet (some (.mk 32 255)) [.input 0 0xff]) := by
+  rw [getcharFrom_allowed, show doneCalls "getchar" log1 = 1 by decide]; exact ⟨rfl, rfl⟩
+example : (getcharFrom inp2).allowed .c17 log2 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) []) := by
+  rw [getcharFrom_allowed, show doneCalls "getchar" log2 = 2 by decide]; exact ⟨rfl, rfl⟩
+example : (getcharFrom inp2).allowed .c17 log3 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) []) := by
+  rw [getcharFrom_allowed, show doneCalls "getchar" log3 = 3 by decide]; exact ⟨rfl, rfl⟩
+-- An empty file (`some []`): `EOF` at the first call.
+example : (getcharFrom []).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) []) :=
+  ⟨rfl, rfl⟩
+
+/-- The response of a call refused: by the byte, the result or the
+operations differing from the one allowed. -/
+theorem getcharFrom_refuses {inp : List (BitVec 8)} {log ev} (h : ev ≠ match inp[doneCalls "getchar" log]? with
+    | some c => .extRet (some (.mk 32 (c.zeroExtend 32))) [.input 0 c]
+    | none => .extRet (some (.mk 32 eof)) []) :
+    ¬ (getcharFrom inp).allowed .c17 log [] [] viewAB viewAB ev := fun h' => h h'.2
+
+-- Refused: a wrong byte; `EOF` before the end (with or without the byte
+-- read); `0xff` sign-extended (`EOF`'s bits); the byte with no input
+-- operation, written as output instead, input on another descriptor, the
+-- right return with another byte's input, or with an extra operation;
+-- a byte after the end; and a response that is not a return.
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x62)) [.input 0 0x62]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) []) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2, eof])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) [.input 0 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2, eof])
+example : ¬ (getcharFrom inp2).allowed .c17 log1 [] [] viewAB viewAB (.extRet (some (.mk 32 eof)) [.input 0 0xff]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log1 = 1 by decide]; simp [inp2, eof])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) []) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.output 1 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 1 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 0 0x62]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB
+    (.extRet (some (.mk 32 0x61)) [.input 0 0x61, .read 104 0x68]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log2 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 0 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log2 = 2 by decide]; simp [inp2, eof])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.envStep [.input 0 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+-- The call passes no argument; and it returns (`diverge` is `False`).
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [.mk 32 0] [] viewAB viewAB
+    (.extRet (some (.mk 32 0x61)) [.input 0 0x61]) := fun h => by cases h.1
+example : ¬ (getcharFrom inp2).diverge .c17 log0 [] [] := id
+example : (getcharFrom inp2).type = some (0, getcharTy) := rfl
+-- `int getchar(void)`, written out: an `int` result, unqualified, no
+-- parameters, not variadic, prototyped.
+example : getcharTy = .mk (.mk (.int .int) {} none) [] false true := rfl
+
+-- The world: `getchar` gets `getcharFrom` of the world's `stdin`.
+def wIn : World := { libc := [.getchar, .printf], stdin := some inp2 }
+
+example (S : C.Linked) (syms : String → Nat) : LibFn.getchar.contract? wIn S syms = some (getcharFrom inp2) := by
+  simp [LibFn.contract?, wIn]
+example (S : C.Linked) (syms : String → Nat) : LibFn.getchar.contract? {} S syms = none := by
+  simp [LibFn.contract?]
+-- `StdinFits` asks nothing of the link in a world without `getchar`.
+-- With `getchar` it asks the link too (StdioWorldTests.lean's fixtures);
+-- refused over every link: `getchar` with no `stdin`, a `stdin` with no
+-- `getchar`, and `getchar` beside `fputs`.
+example (S : C.Linked) : StdinFits S {} = true := rfl
+example (S : C.Linked) : StdinFits S { libc := [.getchar] } = false := rfl
+example (S : C.Linked) : StdinFits S { libc := [.putchar], stdin := some inp2 } = false := rfl
+example (S : C.Linked) : StdinFits S { libc := [.getchar, .fputs, .putchar], stdin := some inp2 } = false := rfl
+-- `LibOK` admits `getchar` (no `fputs`, so `LibFits` is vacuous).
+example (S : C.Linked) : LibOK S wIn :=
+  ⟨by intro fn h; simp [wIn] at h; rcases h with rfl | rfl <;> rfl, fun h => by simp [wIn] at h, fun h => by simp [wIn] at h⟩
+
+end Getchar
 
 end VerifiedCC.StdioTests

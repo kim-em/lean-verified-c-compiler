@@ -2387,6 +2387,15 @@ assumes of the other code in the process:
   that the listed I/O is what the C library really did: that the
   environment's listed operations are its real ones is assumed, as for
   its memory operations.
+- **The library contracts** the tracker's sample theorems install
+  (docs/design/TRACKER-THEOREMS.md, section 4): each contract's premises
+  on the library and the process are stated in its own docstring, in
+  `VerifiedCCSpec/C/Libc.lean` (`putchar`, `getcharFrom`, and the
+  top-level callers `hostedTop`, `hostedTopAt` and `noEntryAlloc`),
+  `VerifiedCCSpec/C/Libc/Stdio.lean` (`printf`, `puts`, `fputs`,
+  `putcharS` and the caller `hostedTopS`) and
+  `VerifiedCCSpec/C/Libc/Alloc.lean` (`malloc` and `free`), and are not
+  repeated here.
 - **Termination, operations during a call, and divergence**: `exit` and
   `abort` at any time it has control, after operations (`EnvMem`); during
   an external call, operations with the call still pending (`envStep`)
