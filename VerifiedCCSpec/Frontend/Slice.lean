@@ -1612,9 +1612,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
-  -- pointer to its element, `volatile` kept (C17 6.3.2.1p3): only for
-  -- indexing, or as a whole statement-level expression (`volDecay`,
-  -- `ExprNode.volForbidden?`).
+  -- pointer to its element, `volatile` kept (`volPtrTy`, C17 6.3.2.1p3).
   | .arrayDecay =>
     if VerifiedCC.C.hasVolatile src then
       match src with
@@ -1903,19 +1901,6 @@ def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
   | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
   | .assign l r => use ((!volPointee l.ty || volPtrTy l.ty) && volFreeOperand r)
   | _ => use ((ExprNode.volOperands n).all volFreeOperand)
-
-/-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
-on one, of type `ty`: a pointer to a volatile object of the slice
-(`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
-volatile element. It is admitted for indexing (and as an expression
-statement, a `for`'s third expression or a statement's controlling
-expression, where no parent checks it) only: no object, parameter
-or result has its type (`checkObjTy`, `checkTy`), and every other use of
-it as an operand is refused (`ExprNode.volForbidden?`). -/
-def volDecay : ExprNode → QualType → Bool
-  | .conv .arrayDecay .., .mk (.pointer pq) q _ | .ptrAdd .., .mk (.pointer pq) q _ =>
-    sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq
-  | _, _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. -/

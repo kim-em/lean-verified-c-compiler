@@ -8201,7 +8201,7 @@ volatile `_Bool` and volatile pointers, `Bounds.volShape`, the lowering's gate
 and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
 gcc-compiled unit defines, as nauty's `nauty_kill_request`). Their
 reads and simple assignments, and their elements' through the array's
-decay and pointer arithmetic on it (`Slice.volDecay`), are typed at
+decay and pointer arithmetic on it (pointers to volatile), are typed at
 `vol := true` (`Typed.check`). The rest are completeness limits of the
 first flip, each refused (decision 72: a refusal only narrows the
 domain):
@@ -8212,7 +8212,7 @@ domain):
 * <a id="volatile-pointers"></a>**pointers to volatile (#1190 (a)) are
   admitted**: a non-volatile pointer, at any depth, to a volatile object
   type of the slice (`Slice.volObjTy`, `const volatile` included) or to
-  `volatile void` (`Slice.volPtrTy`; `volatile int **`,
+  `volatile void` (`Slice.volPtrTy`; `volatile int *`, `volatile int **`,
   `void volatile **`) types objects, parameters, results and expressions; the address
   of a `volObjTy` object is one; and one is an operand wherever a
   pointer is, converted to and from other pointers, adding or removing
