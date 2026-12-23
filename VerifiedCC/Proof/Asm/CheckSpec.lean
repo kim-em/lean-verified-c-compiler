@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Emit.TotalOk
 
 `checkSpec : CheckSpec` (`Proof/Emit/TotalOk.lean`): every `CheckOk`
 program passes `Program.check`. It is proved against the checker's code
-(`X86Asm/Program/Check.lean`). `TotalOk.lean` proves the section, item,
+(`VerifiedAsm/Program/Check.lean` in the asm library). `TotalOk.lean` proves the section, item,
 label, file and location passes (`check_nil_of`). This file proves the two
 passes that read the label table's entries:
 
@@ -514,7 +514,29 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
       | some df =>
         rw [hd] at hdef
         cases df with
-        | common => exact hdef.elim
+        | common size align =>
+          obtain ⟨hb, ht, hsz, k, rfl, hk⟩ := hdef
+          -- No label has the common's name: a label of a name that is not
+          -- a local label's is a symbol defined at it, and symbols are
+          -- named once.
+          have hnl : (VerifiedAsm.Check.labelDefs p).1.contains s.name = false := by
+            cases hc' : (VerifiedAsm.Check.labelDefs p).1.contains s.name
+            · rfl
+            · exfalso
+              obtain ⟨-, -, -, hsym⟩ := h.labels _ ((h.labelDefs.2 _).mp hc')
+              obtain ⟨sy, hsy, hn, size', k', hd'⟩ := hsym hloc
+              have := eq_of_nodup_map' h.symbolsNodup hsy hs hn
+              subst this
+              rw [hd] at hd'; cases hd'
+          have hal : ¬ ((2 ^ k == 0 || 2 ^ k &&& (2 ^ k - 1) != 0 || decide (2 ^ k > 2 ^ VerifiedAsm.maxLog2Align)) = true) := by
+            have h1 : (2 ^ k == 0) = false := by simp
+            have h2 : 2 ^ k &&& (2 ^ k - 1) = 0 := by rw [Nat.and_two_pow_sub_one_eq_mod, Nat.mod_self]
+            have h3 : ¬ 2 ^ k > 2 ^ VerifiedAsm.maxLog2Align := Nat.not_lt.mpr (Nat.pow_le_pow_right (by decide) hk)
+            simp [h1, h2, h3]
+          have hsz' : ¬ size ≥ 2 ^ 64 := Nat.not_le.mpr hsz
+          simp only [hnl, hb, ht, Bool.false_eq_true, ite_false, bne_self_eq_false, reduceCtorEq, beq_iff_eq,
+            hsz', hal]
+          exact fin
         | atLabel size k =>
           obtain ⟨⟨sec, hsl, hfun⟩, hk, hal, hsz⟩ := hdef
           obtain ⟨d, hdd, hds⟩ := h.get_sec hsl

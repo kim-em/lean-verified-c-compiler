@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
 area_list=(
-  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
+  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
@@ -651,6 +651,132 @@ for dir in "$root"/tests/fixtures/*/; do
   "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
     && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
+# Common definitions (tests/commons, #1077): linked by the driver under
+# -fvcc-require-image-check, and run. One unit's commons; a common beside
+# a strong definition of ours (the strong one wins); three commons of one
+# name; ours beside a larger foreign common request. A foreign strong definition overriding a common of ours is refused
+# by the check (docs/COMPLETENESS.md).
+cm="$root/tests/commons"; o="$out/commons"; mkdir -p "$o"
+cm_run() { # label exe-name sources...
+  local label=$1 exe=$2; shift 2
+  if "$cc" -fvcc-require-image-check "$@" -o "$o/$exe" 2>"$o/$exe.err" && [ ! -s "$o/$exe.err" ]; then
+    if "$o/$exe"; then pass "commons: $label"; else fail "commons: $label: exits $?"; fi
+  else fail "commons: $label: the checked link: $(head -3 "$o/$exe.err")"; fi
+}
+cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
+cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
+cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+# A common the common rule makes a retained declaration (another unit
+# defines x) is still a site of the cross-unit twin guard
+# (slice.fnptr-twin): its function type names struct S, which a third
+# unit completes differently.
+rm -f "$o/twin"
+"$cc" "$cm/twin-common.c" "$cm/twin-strong.c" "$cm/twin-other.c" -o "$o/twin" 2>"$o/twin.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$o/twin" ] && has -F -- "[slice.fnptr-twin]" < "$o/twin.err" && has -F -- "twin-common.c:1:" < "$o/twin.err"; then
+  pass "commons: a shadowed common's function type is a site of the cross-unit twin guard"
+else fail "commons: the twin guard on a shadowed common: exit $st, $(head -3 "$o/twin.err")"; fi
+# A split allocation: our 4-byte common x beside a gcc object's 16-byte
+# common request of x. Our 4 bytes load as zero, and the foreign code's
+# store to byte 4, past our request, leaves them alone (the first and
+# last of our 4 bytes are read before any store, and load as zero).
+# gcc's object has the 16-byte common request.
+if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err" \
+   && [ "$(LC_ALL=C readelf -sW "$o/split-foreign.o" | awk '$8 == "x" { print $3, $7 }')" = "16 COM" ]; then
+  cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
+else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
+if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
+  rm -f "$o/override"
+  "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; st=$?
+  if [ "$st" != 1 ] || [ -e "$o/override" ]; then
+    fail "commons: a foreign strong definition overriding a common of ours must be refused with exit 1 and no output (exit $st)"
+  else has -F "common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses" < "$o/override.err" \
+    && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
+    || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
+else fail "commons: gcc -c foreign-strong.c (test setup): $(head -3 "$o/fs.err")"; fi
+# -fcommon (Q7 PR 5, #1055): two units' tentative definitions of g are
+# common symbols (.comm), which the checked link merges, and which run.
+cm_run "-fcommon: two units' tentative definitions of g, the image checked, run" tent -fcommon "$cm/tent-a.c" "$cm/tent-b.c"
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -o "$o/tent-a.s" 2>"$o/tent-a-s.err" && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-a.s" \
+  && pass "commons: --emit-c-unit -fcommon emits a tentative definition as .comm g, 4, 4" \
+  || fail "commons: --emit-c-unit -fcommon: $(grep -m2 -E 'comm|g:' "$o/tent-a.s" 2>/dev/null; head -2 "$o/tent-a-s.err")"
+"$cc" --emit-c-unit="$cm/tent-a.c" -o "$o/tent-a-nc.s" 2>"$o/tent-a-nc.err" && ! has -E '\.comm' < "$o/tent-a-nc.s" \
+  && has -x 'g:' < "$o/tent-a-nc.s" && has -x -E '[[:space:]]*\.globl[[:space:]]+g' < "$o/tent-a-nc.s" \
+  && pass "commons: --emit-c-unit without -fcommon emits no .comm, and g an ordinary external definition (-fno-common, the default)" \
+  || fail "commons: --emit-c-unit, the default: $(head -2 "$o/tent-a-nc.err")"
+"$cc" --emit-c-unit="$cm/tent-nocommon.c" -fcommon -o "$o/tent-nc.s" 2>"$o/tent-nc.err" \
+  && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-nc.s" && ! has -E '\.comm[[:space:]]+h,' < "$o/tent-nc.s" \
+  && has -x 'h:' < "$o/tent-nc.s" && has -x -E '[[:space:]]*\.globl[[:space:]]+h' < "$o/tent-nc.s" \
+  && pass "commons: under -fcommon a nocommon tentative definition stays an ordinary definition" \
+  || fail "commons: -fcommon with nocommon: $(grep -m2 comm "$o/tent-nc.s" 2>/dev/null; head -2 "$o/tent-nc.err")"
+# The last of -fcommon and -fno-common given wins.
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -fno-common -o "$o/tent-last.s" 2>"$o/tent-last.err" && ! has -E '\.comm' < "$o/tent-last.s" \
+  && has -x 'g:' < "$o/tent-last.s" \
+  && pass "commons: -fcommon -fno-common: the last given wins (no .comm, g an ordinary definition)" || fail "commons: -fcommon -fno-common: $(head -2 "$o/tent-last.err")"
+"$cc" --emit-c-unit="$cm/tent-a.c" -fno-common -fcommon -o "$o/tent-last2.s" 2>"$o/tent-last2.err" \
+  && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-last2.s" && ! has -x 'g:' < "$o/tent-last2.s" \
+  && pass "commons: -fno-common -fcommon: the last given wins (.comm g)" || fail "commons: -fno-common -fcommon: $(head -2 "$o/tent-last2.err")"
+# Without -fcommon the two tentative definitions are two definitions of g
+# (C17 6.9p5), which the link refuses.
+rm -f "$o/tent-nc"
+if "$cc" -c "$cm/tent-a.c" -o "$o/tent-a0.o" 2>"$o/tent-nc-link.err" && "$cc" -c "$cm/tent-b.c" -o "$o/tent-b0.o" 2>>"$o/tent-nc-link.err"; then
+  "$cc" "$o/tent-a0.o" "$o/tent-b0.o" -o "$o/tent-nc" 2>"$o/tent-nc-link.err"; st=$?
+  if [ "$st" != 0 ] && [ ! -e "$o/tent-nc" ] && has -E "multiple definition of .g'" < "$o/tent-nc-link.err"; then
+    pass "commons: without -fcommon the two units compile, and their two definitions of g do not link"
+  else fail "commons: without -fcommon: exit $st, $(head -2 "$o/tent-nc-link.err")"; fi
+else fail "commons: lean-cc -c of the units without -fcommon: $(head -2 "$o/tent-nc-link.err")"; fi
+# Units compiled apart, one with -fcommon and one with -fno-common: each
+# unit's record keeps its own flag, so the driver's checked link, and a
+# standalone check from the records of gcc's link of the same objects
+# (with its link map, which a check of commons needs), replay each unit as
+# compiled; --check-image's --c-unit replays all its units under the flag
+# given, whose effect must reproduce the compiled definitions (the
+# fixtures make the setting observable: each has a tentative definition
+# the setting decides).
+if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fcommon -c "$cm/tent-b.c" -o "$o/tent-b.o" 2>"$o/tb.err" \
+   && "$cc" -fcommon -fno-common -c "$cm/tent-strong.c" -o "$o/tent-s.o" 2>"$o/ts.err"; then
+  # tent-strong.c's tentative definition of t is an ordinary one: its unit
+  # was compiled with -fcommon -fno-common, the last of which wins, so its
+  # replays must give t the same form.
+  LC_ALL=C readelf -sW "$o/tent-s.o" | awk '$8 == "t" { n++; if ($4 == "OBJECT" && $5 == "GLOBAL" && $7 ~ /^[0-9]+$/) ok++ } END { exit !(n == 1 && ok == 1) }' \
+    && pass "commons: the -fcommon -fno-common unit's tentative definition of t is an ordinary definition" \
+    || fail "commons: t in the -fcommon -fno-common unit: $(LC_ALL=C readelf -sW "$o/tent-s.o" | awk '$8 == "t"')"
+  if "$cc" -fvcc-require-image-check "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-mixed" 2>"$o/tent-mixed.err" && [ ! -s "$o/tent-mixed.err" ] \
+     && "$o/tent-mixed"; then
+    pass "commons: a -fcommon unit beside a -fno-common unit with g's strong definition, the image checked, run"
+  else fail "commons: the mixed -fcommon/-fno-common link: $(head -3 "$o/tent-mixed.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-gm" -Wl,-Map="$o/tent-gm.map" 2>"$o/tent-gm.err"; then
+    "$cc" --check-image="$o/tent-gm" --link-map="$o/tent-gm.map" > "$o/tent-gm.chk" 2>&1 && [ ! -s "$o/tent-gm.chk" ] \
+      && pass "commons: gcc's mixed -fcommon/-fno-common link passes --check-image from its unit records" \
+      || fail "commons: --check-image of gcc's mixed link: $(head -3 "$o/tent-gm.chk")"
+  else fail "commons: gcc's mixed link (test setup): $(head -3 "$o/tent-gm.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-b.o" -o "$o/tent-g" -Wl,-Map="$o/tent-g.map" 2>"$o/tent-g.err"; then
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" -fcommon --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu.chk" 2>&1 \
+      && [ ! -s "$o/tent-cu.chk" ] && pass "commons: --check-image --c-unit -fcommon replays the -fcommon units and passes" \
+      || fail "commons: --check-image --c-unit -fcommon: $(head -3 "$o/tent-cu.chk")"
+    # The option set applies to every --c-unit, wherever it is given: a
+    # final -fcommon after both, and then a -fno-common after that.
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" -fcommon > "$o/tent-cu2.chk" 2>&1 \
+      && [ ! -s "$o/tent-cu2.chk" ] && pass "commons: --check-image --c-unit ... -fcommon, the flag after the units, passes" \
+      || fail "commons: --check-image with -fcommon after the units: $(head -3 "$o/tent-cu2.chk")"
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" -fcommon -fno-common > "$o/tent-cu3.chk" 2>&1; st=$?
+    [ "$st" = 1 ] && has -F "the declarations of 'g' do not agree" < "$o/tent-cu3.chk" \
+      && pass "commons: --check-image --c-unit ... -fcommon -fno-common, the last given, refuses the image of -fcommon units" \
+      || fail "commons: --check-image with -fcommon -fno-common after the units: exit $st, $(head -3 "$o/tent-cu3.chk")"
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu0.chk" 2>&1; st=$?
+    [ "$st" = 1 ] && has -F "the declarations of 'g' do not agree" < "$o/tent-cu0.chk" \
+      && pass "commons: --check-image --c-unit without -fcommon refuses the image of -fcommon units" \
+      || fail "commons: --check-image --c-unit without -fcommon: exit $st, $(head -3 "$o/tent-cu0.chk")"
+  else fail "commons: gcc's link of the -fcommon units (test setup): $(head -3 "$o/tent-g.err")"; fi
+else fail "commons: lean-cc -c of the -fcommon fixtures: $(head -3 "$o/ta.err" "$o/tb.err" "$o/ts.err" 2>/dev/null)"; fi
+# Forwarded to the preprocessor, -fcommon and -fno-common are refused (a
+# completeness limit, in the driver's table of rejection reasons): they
+# would not reach lean-cc's frontend. Each refusal names its argument.
+for fw in "-Wp,-fcommon" "-Wp,-fno-common" "-Xpreprocessor -fcommon" "-Xpreprocessor -fno-common"; do
+  # shellcheck disable=SC2086
+  "$cc" $fw -c "$cm/tent-a.c" -o "$o/fw.o" 2>"$o/fw.err"; st=$?
+  [ "$st" = 1 ] && has -F "is not supported: forwarded to the preprocessor" < "$o/fw.err" \
+    && pass "commons: $fw is refused" || fail "commons: $fw: exit $st, $(head -2 "$o/fw.err")"
+done
 fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
@@ -784,7 +910,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-9\x00"):].split(b"\x00")[9].decode())
+print(b[b.index(b"vcc-unit-10\x00"):].split(b"\x00")[9].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1675,6 +1801,24 @@ if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-st
    && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
   pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
 else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A dynamically linked non-PIE link with both a function-address unit
+# and a unit with a common (#1202): the driver reads the staged image
+# once for the commons evidence and the non-PIE check together
+# (Driver/Main.lean). With a shared library's function's address it is
+# refused with fn-addr-nopie; with another unit's function's address it
+# passes the check and runs.
+printf 'int cx __attribute__((common));\nint getcx(void) { return cx; }\n' > "$shd/fa-common.c"
+rm -f "$shd/fa-dso" "$shd/fa-np"
+if scc -fPIE -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
+   && rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && has -F -- "taken by a unit linked into a non-PIE executable" < "$shd/err" \
+   && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" \
+   && LC_ALL=C readelf -lW "$shd/fa-np" 2>&1 | has "INTERP" && "$shd/fa-np"; then
+  pass "shared: a non-PIE link with a common and a function-address unit: refused with fn-addr-nopie for a library's function, checked and run for a unit's"
+else fail "shared: non-PIE links of fa-grab.c or fa-cross.o with fa-common.c: $(head -3 "$shd/err")"; fi
 # A unit the link discards whole (--gc-sections) is no part of the checked
 # program: its address of a shared library's function is not refused.
 printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
@@ -1989,7 +2133,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-9\x00")
+i = b.index(b"vcc-unit-10\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -2696,16 +2840,16 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
   #   written by the link that compiled it, O1 (field 10 of each
-  #   vcc-unit-9 descriptor; -O1 and -O2 select the same rules, so the
+  #   vcc-unit-10 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-9\0")
+i = b.find(b"vcc-unit-10\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
     lv[os.path.basename(fs[1]).decode()] = fs[10].decode()
-    i = b.find(b"vcc-unit-9\0", i + 1)
+    i = b.find(b"vcc-unit-10\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2878,10 +3022,10 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
-#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
-#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
-#     __TIMESTAMP__, which follows the modification time of the file it is
-#     expanded in. Unchanged, the link is checked; after the header is
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): the fixed
+#     SOURCE_DATE_EPOCH is only setup (the unit names neither __DATE__ nor
+#     __TIME__); it does not fix __TIMESTAMP__, which follows the
+#     modification time of the file it is expanded in. Unchanged, the link is checked; after the header is
 #     touched, with its bytes and the epoch the same, the replay is stale
 #     and the link is refused, publishing nothing.
 mkdir -p "$sl/ts/inc"
@@ -2912,6 +3056,116 @@ if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -
    && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
   pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
 else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
+#     __DATE__ and __TIME__ (Q7 PR 6; C17 6.10.8.1p1, the date and time of
+#     translation): a unit that names either keeps the expansions it had in
+#     its record (vcc-unit-10: fields 17 and 18), and its replay expands them
+#     so, under another SOURCE_DATE_EPOCH or none: the link and a
+#     --check-image of it are checked. A -D body that names one is recorded
+#     too. A unit that names neither, and whose output holds no text of
+#     either expansion, records neither, so its object does not depend on
+#     the time it was compiled (the control, p.c, returns 7; an ordinary
+#     literal spelling the compile's expansion would record the pair). A changed recorded date is stale,
+#     and a vcc-unit-9 record (which has no such fields) is refused by name.
+mkdir -p "$sl/when"
+printf 'const char *vcc_when(void) { return __DATE__ " " __TIME__; }\n' > "$sl/when/w.c"
+printf 'const char *vcc_built(void) { return BUILT; }\n' > "$sl/when/d.c"
+printf 'int vcc_plain(void) { return 7; }\n' > "$sl/when/p.c"
+note_tt() {  # OBJ: its unit record's fields 17 and 18, joined by |
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"vcc-unit-10\0") == 1
+fs = b[b.index(b"vcc-unit-10\0"):].split(b"\0")
+print(fs[17].decode() + "|" + fs[18].decode())' "$1"
+}
+rm -f "$sl/when/app" "$sl/when/app-d" "$sl/when/app-bad" "$sl/when/app-v8"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c w.c -o w.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/w.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w.o" -o "$sl/when/app" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err" \
+   && SOURCE_DATE_EPOCH=1700000000 "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err"; then
+  pass "separate link: a unit's __DATE__ and __TIME__ are recorded, and its link and --check-image under another epoch, or none, replay them and are checked"
+else fail "separate link: __DATE__ and __TIME__ recorded and replayed: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c -DBUILT=__DATE__ d.c -o d.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/d.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/d.o" -o "$sl/when/app-d" 2>>"$out/stage.err"; then
+  pass "separate link: a -D body naming __DATE__ has the date and time recorded, and the link under another epoch is checked"
+else fail "separate link: -DBUILT=__DATE__: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c p.c -o p0.o && SOURCE_DATE_EPOCH=1000000000 "$cc" -c p.c -o p1.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/p0.o")" = "|" ] && cmp -s "$sl/when/p0.o" "$sl/when/p1.o"; then
+  pass "separate link: a unit naming neither __DATE__ nor __TIME__ records neither, and its objects compiled at two epochs are the same bytes"
+else fail "separate link: a unit without __DATE__ or __TIME__: $(note_tt "$sl/when/p0.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+#     The recorded date changed in the object (same length, another valid
+#     date): the replay expands it, its assembly differs, and the link is
+#     refused as stale.
+if python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"\0\"Jan  1 1970\"\0") == 1
+open(sys.argv[2], "wb").write(b.replace(b"\0\"Jan  1 1970\"\0", b"\0\"Jan  2 1970\"\0"))' "$sl/when/w.o" "$sl/when/w-bad.o" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w-bad.o" -o "$sl/when/app-bad" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-bad" ]; then
+  pass "separate link: a changed recorded date of translation makes the replay stale, and the link is refused"
+else fail "separate link: a changed recorded date: $(head -3 "$out/stage.err")"; fi
+#     The unit's -S text with its note rewritten as a vcc-unit-9 record (no
+#     date and time fields), then assembled: the link and --check-image
+#     both refuse it by name.
+v8msg="a unit record of format 'vcc-unit-9', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S w.c -o w.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"", fs[:1]
+fs = [b"vcc-unit-9"] + fs[1:17] + fs[19:]
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/w.s" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/w8.o" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "$v8msg" < "$out/stage.err" && [ ! -e "$sl/when/app-v8" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8g" 2>"$out/stage.err" \
+   && { "$cc" --check-image="$sl/when/app-v8g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } && has -F "$v8msg" < "$out/stage.err"; then
+  pass "separate link: a vcc-unit-9 record (no date and time of translation) is refused by name, by the link and by --check-image"
+else fail "separate link: a vcc-unit-9 record: $(head -3 "$out/stage.err")"; fi
+#     A name only token pasting forms (CAT(__DA, TE__)): no file the
+#     preprocessor read spells __DATE__, but the expansion's text is in its
+#     output, so the pair is recorded, and the link and --check-image under
+#     another epoch are checked. The same unit's note with the pair emptied
+#     (as a scan that missed it would leave it): its replay expands its own
+#     date, and the link and --check-image refuse it as stale (fail closed).
+printf '#define CAT(a, b) a##b\nconst char *vcc_cat(void) { return CAT(__DA, TE__); }\n' > "$sl/when/c.c"
+rm -f "$sl/when/app-c" "$sl/when/app-c0" "$sl/when/app-c0g"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c c.c -o c.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/c.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c.o" -o "$sl/when/app-c" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app-c" 2>>"$out/stage.err"; then
+  pass "separate link: a __DATE__ only token pasting forms is recorded (its text is in the output), and its link and --check-image under another epoch are checked"
+else fail "separate link: a pasted __DATE__: $(note_tt "$sl/when/c.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S c.c -o c.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-10" and fs[17] and fs[18], fs[:19]
+fs[17] = fs[18] = b""
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/c.s" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/c0.o" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-c0" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0g" 2>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" --check-image="$sl/when/app-c0g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err"; then
+  pass "separate link: a record missing the pair of a unit that uses __DATE__ fails closed: the link and --check-image refuse it as stale"
+else fail "separate link: a record missing the pair: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -3135,17 +3389,17 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs[:18]
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"" and len(fs) - 1 == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs[:20]
 # vcc-unit-3: the fixed fields to the code model (without the
 # trailing-array level, field 7), then CPATH, C_INCLUDE_PATH, the count
-# and the counted arguments (no maps).
-fs = [b"vcc-unit-3"] + fs[1:7] + fs[8:10] + fs[15:18 + int(fs[17])] + [b""]
+# and the counted arguments (no maps, no date and time of translation).
+fs = [b"vcc-unit-3"] + fs[1:7] + fs[8:10] + fs[15:17] + fs[19:20 + int(fs[19])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-10' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -3347,7 +3601,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-9", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "0", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
+fs = ["vcc-unit-10", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "0", "", "0", "O0", "", "", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -5461,6 +5715,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# const-common.c is refused by the same intake check when compiled (-S),
+# not only under -fsyntax-only: [slice.const-common], not the lowering's
+# [lower.const-common], and no output.
+rm -f "$out/const-common.s"
+"$cc" -S "$root/tests/intake/reject/const-common.c" -o "$out/const-common.s" 2>"$out/const-common-S.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$out/const-common.s" ] && has -F -- "[slice.const-common]" < "$out/const-common-S.err" \
+   && ! has -F -- "[lower.const-common]" < "$out/const-common-S.err"; then
+  pass "intake: const-common.c compiled with -S is refused by slice.const-common, with no output"
+else fail "intake: -S const-common.c: exit $st, $(head -3 "$out/const-common-S.err")"; fi
 # alloca-redeclaration.c is refused by an error at the call (line 9), not
 # the declaration (line 8), and not by the profile class alloca: the
 # frontend's refusal of the use comes first (lean-c-frontend#482).
@@ -7202,13 +7465,14 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-9: the trailing-array level is field 7, the PIE level field
+# (vcc-unit-10: the trailing-array level is field 7, the PIE level field
 # 9, the optimisation level field 10, the visibility field 11, the
 # stack-clash setting field 12, the debug setting field 13, the
-# compilation directory field 14, the count field 17, then the arguments
-# and the count of the debug prefix maps; Codex round 25 on PR #206,
-# #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b, S2a.)
-assert fs[0] == b"vcc-unit-9", fs[:1]
+# compilation directory field 14, the count field 19 (after the date and
+# time of translation, fields 17 and 18), then the arguments and the
+# count of the debug prefix maps; Codex round 25 on PR #206, #424, #245,
+# milestone 9 PR 7a, M11 D1b3a and D1b3b, S2a.)
+assert fs[0] == b"vcc-unit-10", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -7228,11 +7492,12 @@ assert fs[14] == b"", fs[14]  # so with no compilation directory
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[17] == b"0" and fs[18] == b"0" and len(fs) == 19, fs[17:]
+assert fs[17] == b"" and fs[18] == b""  # it names neither __DATE__ nor __TIME__
+assert fs[19] == b"0" and fs[20] == b"0" and len(fs) == 21, fs[19:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 19 and len(fs) == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs
+assert len(fs) >= 21 and len(fs) == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -7810,16 +8075,16 @@ code = blank(body[0] if body else "")
 # column), by full name; a guard not listed here fails, to be added with
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
-          "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+          "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB"}
 # Each guard's callee as emit spells it: `check` as the projection
 # `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
 # emit's namespace); another `X.check` is not the first guard.
 SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
-         "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
+         "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
 # And each guard's whole condition, as emit has it: a conjunct added to a
 # known guard is a branch the census does not describe.
 CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
-         "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
+         "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
 conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
@@ -7938,14 +8203,14 @@ if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "5 error branches, 5 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fifth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,
@@ -9424,9 +9689,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-9: fields 9
+  # records the PIC level and the hidden visibility (vcc-unit-10: fields 9
   # and 11), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-9\x00"):].split(b"\x00"); sys.exit(0 if fs[9] == b"pic2" and fs[11] == b"hidden" else 1)' "$fxo" \
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-10\x00"):].split(b"\x00"); sys.exit(0 if fs[9] == b"pic2" and fs[11] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then
