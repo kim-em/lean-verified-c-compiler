@@ -131,9 +131,9 @@ def imageHex : String :=
   000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
   000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
   000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
-  00000000000000000000000000000000040000005d00000001000000564343007663632d756e69742d39002f68616e64\
-  6f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f00750062383932336131\
-  32613231313435623700000030004f300000000000000000003000300000000000000000000000000000000000000000\
+  00000000000000000000000000000000040000006000000001000000564343007663632d756e69742d3130002f68616e\
+  646f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f007500623839323361\
+  31326132313134356237000030000030004f300000000000000000003000300000000000000000000000000000000000\
   000000000000000000000000030001005801400000000000000000000000000000000000030002008801400000000000\
   00000000000000000000000003000400c801400000000000000000000000000000000000030006000010400000000000\
   000000000000000000000000030007000010400000000000000000000000000000000000030008000000000000000000\
@@ -168,7 +168,7 @@ def imageHex : String :=
 def imageBytes : ByteArray := HandoffImage.ofHex imageHex
 
 /-- The sha256 of `imageBytes`, as `regen.sh` recorded it. -/
-def imageSha256 : String := "45409c129e1d817adc6d3418bc265c2ebb4627ec9fa5a1574dd490febb9c7dd9"
+def imageSha256 : String := "71f81123a79864fafe640909fbf111854d09a1db6015f9ff1fd37368cc2b5b8b"
 
 /-- The file offset of the compiled `f`'s first byte in `imageBytes`. -/
 def fOffset : Nat := 407
@@ -213,9 +213,9 @@ def startObjHex : String :=
 def unitObjHex : String :=
   "7f454c4602010100000000000000000001003e0001000000000000000000000000000000000000008002000000000000\
   0000000040000000000040000d000c004881ec88000000803c24004c8d1d0300000041ffe34c8d1d0300000041ffe331\
-  c0e8000000004881c488000000c30000040000005d00000001000000564343007663632d756e69742d39002f68616e64\
-  6f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f00750062383932336131\
-  32613231313435623700000030004f3000000000000000000030003000000000040000002000000005000000474e5500\
+  c0e8000000004881c488000000c30000040000006000000001000000564343007663632d756e69742d3130002f68616e\
+  646f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f007500623839323361\
+  31326132313134356237000030000030004f3000000000000000000030003000040000002000000005000000474e5500\
   020001c0040000000000000000000000010001c00400000001000000000000001400000000000000017a520001781001\
   1b0c0708900100001c0000001c000000000000002e00000000470e90015f0a470e08410b000000000000000000000000\
   000000000000000000000000000000000000000003000100000000000000000000000000000000000100000000000100\
@@ -244,7 +244,7 @@ def unitObjHex : String :=
   7200000000000000000000000000000001000000000000000000000000000000"
 
 /-- The unit's assembly, as the driver writes it, with its note. -/
-def unitAsm : String := "\t.globl f\n\t.type f, @function\n\t.globl g\n\t.section .text,\"ax\",@progbits\n__vcc_text.Lvu:\nf:\n\t.cfi_startproc\n\tsubq $136, %rsp\n\t.cfi_def_cfa_offset 144\n\tcmpb $0, (%rsp)\n\tlea .Lvu_0_1(%rip), %r11\n\tjmp *%r11\n.Lvu_0_1:\n\tlea .Lvu_0_0(%rip), %r11\n\tjmp *%r11\n.Lvu_0_0:\n\txorl %eax, %eax\n\tcall g\n\t.cfi_remember_state\n\taddq $136, %rsp\n\t.cfi_def_cfa_offset 8\n\tret\n\t.cfi_restore_state\n.Lvu_0_end:\n\t.cfi_endproc\n\t.size f, .Lvu_0_end-f\n\t.size __vcc_text.Lvu, 0\n\t.section .note.GNU-stack,\"\",@progbits\n\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long 93\n\t.long 1\n\t.byte 86, 67, 67, 0\n\t.byte 118, 99, 99, 45, 117, 110, 105, 116, 45, 57, 0, 47, 104, 97, 110, 100\n\t.byte 111, 102, 102, 45, 99, 111, 109, 109, 111, 110, 115, 47, 117, 46, 99, 0\n\t.byte 47, 104, 97, 110, 100, 111, 102, 102, 45, 99, 111, 109, 109, 111, 110, 115\n\t.byte 47, 117, 46, 99, 0, 47, 0, 117, 0, 98, 56, 57, 50, 51, 97, 49\n\t.byte 50, 97, 50, 49, 49, 52, 53, 98, 55, 0, 0, 0, 48, 0, 79, 48\n\t.byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 48, 0\n\t.balign 4\n"
+def unitAsm : String := "\t.globl f\n\t.type f, @function\n\t.globl g\n\t.section .text,\"ax\",@progbits\n__vcc_text.Lvu:\nf:\n\t.cfi_startproc\n\tsubq $136, %rsp\n\t.cfi_def_cfa_offset 144\n\tcmpb $0, (%rsp)\n\tlea .Lvu_0_1(%rip), %r11\n\tjmp *%r11\n.Lvu_0_1:\n\tlea .Lvu_0_0(%rip), %r11\n\tjmp *%r11\n.Lvu_0_0:\n\txorl %eax, %eax\n\tcall g\n\t.cfi_remember_state\n\taddq $136, %rsp\n\t.cfi_def_cfa_offset 8\n\tret\n\t.cfi_restore_state\n.Lvu_0_end:\n\t.cfi_endproc\n\t.size f, .Lvu_0_end-f\n\t.size __vcc_text.Lvu, 0\n\t.section .note.GNU-stack,\"\",@progbits\n\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long 96\n\t.long 1\n\t.byte 86, 67, 67, 0\n\t.byte 118, 99, 99, 45, 117, 110, 105, 116, 45, 49, 48, 0, 47, 104, 97, 110\n\t.byte 100, 111, 102, 102, 45, 99, 111, 109, 109, 111, 110, 115, 47, 117, 46, 99\n\t.byte 0, 47, 104, 97, 110, 100, 111, 102, 102, 45, 99, 111, 109, 109, 111, 110\n\t.byte 115, 47, 117, 46, 99, 0, 47, 0, 117, 0, 98, 56, 57, 50, 51, 97\n\t.byte 49, 50, 97, 50, 49, 49, 52, 53, 98, 55, 0, 0, 48, 0, 0, 48\n\t.byte 0, 79, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 48, 0\n\t.balign 4\n"
 
 /-- The input witness the driver collected (`CheckImage.commonInputs`). -/
 def witness : CommonEvidence.InputWitness :=
@@ -291,7 +291,7 @@ def witness : CommonEvidence.InputWitness :=
                             size := 1 }] },
                { occ := 1,
                  name := "u.o",
-                 notes := ["vcc-unit-9\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00"],
+                 notes := ["vcc-unit-10\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x000\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00"],
                  secs := [{ name := "", type := 0, flags := 0, size := 0, align := 0 },
                           { name := ".text", type := 1, flags := 6, size := 46, align := 1 },
                           { name := ".rela.text", type := 4, flags := 64, size := 24, align := 8 },
@@ -432,7 +432,7 @@ def witness : CommonEvidence.InputWitness :=
 
 /-- The unit's replayed object the driver read back (`CheckImage.commonInputs`). -/
 def unitObjs : List ImageCommons.UnitObj :=
-  [{ note := "vcc-unit-9\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00",
+  [{ note := "vcc-unit-10\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x000\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00",
      secs := [{ name := "", type := 0, flags := 0, size := 0, align := 0 },
               { name := ".text", type := 1, flags := 6, size := 46, align := 1 },
               { name := ".rela.text", type := 4, flags := 64, size := 24, align := 8 },
@@ -557,9 +557,9 @@ def pieImageHex : String :=
   0b000000000000001800000000000000150000000000000000000000000000001e000000000000000800000000000000\
   fbffff6f0000000001000008000000000000000000000000000000000000000000000000000000000000000000000000\
   000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
-  00000000000000000000000000000000040000005d00000001000000564343007663632d756e69742d39002f68616e64\
-  6f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f00750062383932336131\
-  32613231313435623700000030004f300000000000000000003000300000000000000000000000000000000000000000\
+  00000000000000000000000000000000040000006000000001000000564343007663632d756e69742d3130002f68616e\
+  646f66662d636f6d6d6f6e732f752e63002f68616e646f66662d636f6d6d6f6e732f752e63002f007500623839323361\
+  31326132313134356237000030000030004f300000000000000000003000300000000000000000000000000000000000\
   000000000000000000000000030001003802000000000000000000000000000000000000030002005802000000000000\
   00000000000000000000000003000300880200000000000000000000000000000000000003000400a802000000000000\
   00000000000000000000000003000500c00200000000000000000000000000000000000003000600c102000000000000\
@@ -605,7 +605,7 @@ def pieImageHex : String :=
 def pieImageBytes : ByteArray := HandoffImage.ofHex pieImageHex
 
 /-- The sha256 of `pieImageBytes`, as `regen.sh` recorded it. -/
-def pieImageSha256 : String := "c803d3249eea15973fe61c7e4b11baf8ef64b8b9f5d4f187332f1c41d9a53c4c"
+def pieImageSha256 : String := "26d6e8cf85ca1bae0f64b6a3d6e28622f744092bffdb5761a0dea402fbe4f2f9"
 
 /-- The file offset of the compiled `f`'s first byte in `pieImageBytes`. -/
 def pieFOffset : Nat := 720
@@ -664,7 +664,7 @@ def pieWitness : CommonEvidence.InputWitness :=
                             size := 1 }] },
                { occ := 1,
                  name := "u.o",
-                 notes := ["vcc-unit-9\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00"],
+                 notes := ["vcc-unit-10\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x000\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00"],
                  secs := [{ name := "", type := 0, flags := 0, size := 0, align := 0 },
                           { name := ".text", type := 1, flags := 6, size := 46, align := 1 },
                           { name := ".rela.text", type := 4, flags := 64, size := 24, align := 8 },
@@ -902,7 +902,7 @@ def pieWitness : CommonEvidence.InputWitness :=
 
 /-- The unit's replayed object the driver read back for the PIE link. -/
 def pieUnitObjs : List ImageCommons.UnitObj :=
-  [{ note := "vcc-unit-9\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00",
+  [{ note := "vcc-unit-10\x00/handoff-commons/u.c\x00/handoff-commons/u.c\x00/\x00u\x00b8923a12a21145b7\x00\x000\x00\x000\x00O0\x00\x00\x00\x00\x00\x00\x00\x00\x000\x000\x00",
      secs := [{ name := "", type := 0, flags := 0, size := 0, align := 0 },
               { name := ".text", type := 1, flags := 6, size := 46, align := 1 },
               { name := ".rela.text", type := 4, flags := 64, size := 24, align := 8 },

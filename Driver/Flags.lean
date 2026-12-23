@@ -171,7 +171,9 @@ structure Codegen where
   tuning : Array String := #[]
   /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
   `Compile.Opts.profile`): its edition of C, which `-std=` selects
-  (`Options.withStd`, `editionOf`; C17 without one), and the choices
+  (`Options.withStd`, `editionOf`; C17 without one), its trailing-array
+  level, which `-fstrict-flex-arrays` selects (`Driver.parse`,
+  `flexArraysOf?`; 0 without one), and the choices
   that the flags of `profileVerdict` select. Every choice field has one
   value today, so a flag either selects it, or asks for less defined
   semantics that it refines (`-fstrict-aliasing`, `-ffp-contract=fast`,

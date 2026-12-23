@@ -372,6 +372,9 @@ inductive State where
   | halted
   /-- The program has trapped (`Term.trap`). -/
   | trapped
+  /-- The units refused at a handover whose shared dead fragments cannot
+  all be resolved (`C.State.refused`): a fault. -/
+  | refused
 
 /-- Record an event in the history of the innermost pending external
 call, if any, past the frames of internal calls above it (as
@@ -396,28 +399,68 @@ def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Eve
 
 /-- A new block of `vlaBytes n` bytes (`C.vlaBytes`: one byte for a
 request of none) at alignment 16, indeterminate, with no volatile bytes
-and no declared type (`untyped`), of kind `kind`, and its identifier:
-the allocation of `Step.alloca` (`allocaAlign`, a writable object, with
-no declared type) and, but for the declared type, of C's `vlaAllocV`
-(at `vlaAlign`'s 16, `object true` as there; C gives the block the
-array's type with its bounds' values, `vlaTy`, which the dynamic IR
-forms do not carry yet: the VLA lowering adds it, docs/design/VLA.md).
+beyond its declared type's, of kind `kind` and declared type `ty`, and
+its identifier: the allocation of `Step.alloca` (`allocaAlign`, a
+writable object, with no declared type, `ty`'s default `untyped`) and of
+C's `vlaAllocV` (at `vlaAlign`'s 16, `object true` as there, with the
+declared type `vlaTy` instantiates; a dynamic slot's allocation passes
+`DynDecl.type` instantiated by `dynSnap`, ruling Q-D, which is that
+type where the tables and unit are the C unit's and the dimensions the
+saved bound of every traversed hole, `DynDecl`).
 Milestone 9 (docs/design/VLA.md sections 4.1 and 4.2), shared by `Lc`
 and `Cfg`. -/
-def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) : Mem × BlockId :=
-  m.alloc (C.vlaBytes n) DynDecl.align .untyped kind .unit false
+def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) (ty : C.DeclTy := .untyped) : Mem × BlockId :=
+  m.alloc (C.vlaBytes n) DynDecl.align ty kind .unit false
 
 /-- `allocDyn` for `alloca` is exactly C's `Step.alloca` allocation. -/
 theorem _root_.VerifiedCC.IR.allocDyn_alloca (m : Mem) (n : Int) :
     IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign .untyped (.object true) .unit false := rfl
 
 /-- `allocDyn` for a variable length array is C's `vlaAllocV`
-allocation, for its alignment (`vlaAlign`) of 16 and no volatile
-bytes, but with no declared type (C's is `vlaTy`'s instance, which the
-VLA lowering will carry). -/
-theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool) :
-    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) .untyped (.object w) .unit false := by
-  rw [h]; rfl
+allocation, for its alignment (`vlaAlign`) of 16 and no volatile bytes
+beyond its type's, declared type included: a dynamic slot's allocation
+installs the template's instance (`dynSnap`) with its function's tables
+(`ObjTables.declTy`), so where the instance is C's `vlaTy` of the
+declaration (`ht`: the tables and unit the C unit's, the dimensions the
+saved bound of every hole `dynInstLens` traverses, `DynDecl`; C's
+`VlaSizeOk` alone fixes only the size-relevant bounds) and C's
+alignment is V10's 16 (`h`; an `_Alignas(32)` array's is 32), the two
+blocks are equal, `Block.ty` included (ruling Q-D). -/
+theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool)
+    {tb : ObjTables} {u : Nat} {t : LeanCFrontend.Ast.QualType} {ty : C.DeclTy} (ht : tb.declTy u t = ty) :
+    IR.allocDyn m n (.object w) (tb.declTy u t) = m.alloc (C.vlaBytes n) (C.vlaAlign al) ty (.object w) .unit false := by
+  rw [h, ← ht]; rfl
+
+/-- The evaluated dimensions of a dynamic allocation: each operand's
+integer value under `ev`, or none if one is not an integer. -/
+def _root_.VerifiedCC.IR.evalDims {E : Type} (ev : E → Option Val) : List E → Option (List Int)
+  | [] => some []
+  | e :: es =>
+    match ev e, evalDims ev es with
+    | some (.int v), some vs => some (v :: vs)
+    | _, _ => none
+
+/-- `evalDims` of mapped operands, where each mapped operand evaluates
+as the original. -/
+theorem _root_.VerifiedCC.IR.evalDims_map {E E' : Type} {ev : E → Option Val} {ev' : E' → Option Val}
+    {f : E → E'} : ∀ {dims : List E}, (∀ e ∈ dims, ev' (f e) = ev e) → evalDims ev' (dims.map f) = evalDims ev dims
+  | [], _ => rfl
+  | e :: es, h => by
+    simp only [List.map_cons, evalDims, h e (List.mem_cons_self ..),
+      evalDims_map (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+
+/-- `evalDims` under two evaluations that agree on the operands. -/
+theorem _root_.VerifiedCC.IR.evalDims_congr {E : Type} {ev ev' : E → Option Val} {dims : List E}
+    (h : ∀ e ∈ dims, ev' e = ev e) : evalDims ev' dims = evalDims ev dims := by
+  simpa using evalDims_map (f := id) h
+
+/-- `evalDims` fails where an operand evaluates to nothing. -/
+theorem _root_.VerifiedCC.IR.evalDims_none {E : Type} {ev : E → Option Val} :
+    ∀ {dims : List E} {e : E}, e ∈ dims → ev e = none → evalDims ev dims = none
+  | x :: es, e, he, hn => by
+    rcases List.mem_cons.1 he with rfl | he
+    · simp only [evalDims, hn]
+    · simp only [evalDims, evalDims_none he hn]; split <;> simp_all
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
 `C.AllocLocals`, `object true` with the slot's declared type):
@@ -479,14 +522,32 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   nor recorded; the call's signature agrees with every declaration of
   `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
   with the declaration's parameters and has its result). -/
-  | external {p vs b blk sym m₁ abis m₂ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+  | external {p vs b blk sym m₁ abis m₂ m₃ w} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 .whole → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       Lc.ExtSigOK (gs.map (·.decls)) sym sig →
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂.pushView)
+        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₃.pushView)
+  /-- The refusal for want of a placement: the callee is an external
+  function with an agreeing signature, the preparation's placement-free
+  shape (at `m` with some addresses chosen that could be a placement,
+  `Mem.withAddrs`, `Mem.ShapeAddrs`) holds, the preparation at `m` does
+  not; the IR consults no contract. The C call it matches is refused
+  (`C.CallStep.placeRefused`) where the contract's precondition holds at
+  some completion (`C.ExtPreSome`) and undefined
+  (`C.Step.callPreCompUB`) where it holds at none. -/
+  | placeRefused {p vs b blk sym f' m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
+      evalList R (a.ctx gs) a.temps args = some vs →
+      m.norm p = .blk b 0 .whole → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      Lc.ExtSigOK (gs.map (·.decls)) sym sig →
+      m.ShapeAddrs f' →
+      ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      (¬ ∃ m₁ abis m₂ m₃, ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+        m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
+      CallStep log a dst f sig args body term stk m none .refused
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -613,20 +674,29 @@ inductive Step : State → Option Event → State → Prop
   to (`allocDyn`, as C's `vlaAllocV`), the slot's current instance, at
   the front of the live list (milestone 9, docs/design/VLA.md section
   4.2). -/
-  | dynAlloc {s n body term a stk m sz d} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
-      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.run (.dynAlloc s n :: body) term a stk m) none
+  | dynAlloc {s n dims body term a stk m sz d ds t} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      a.fn.dynDecl s = some d → evalDims (R.eval (a.ctx gs) a.temps) dims = some ds →
+      dynSnap a.fn.tables d.type ds sz = some t →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.run (.dynAlloc s n dims :: body) term a stk m) none
         (.run body term
-          { a with slots := setSlot a.slots s (allocDyn m sz (.object true)).2, live := (allocDyn m sz (.object true)).2 :: a.live }
-          stk (allocDyn m sz (.object true)).1)
-  /-- A dynamic allocation of a declared slot whose size is not an
-  integer, or whose block no placement can hold, is undefined (as C's
-  `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
-  this step nor `dynAlloc`: it is stuck, whatever the size. -/
-  | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
-      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
-        ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
-      Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
+          { a with slots := setSlot a.slots s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2,
+                   live := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: a.live }
+          stk (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
+  /-- A dynamic allocation of a declared slot is undefined where its size
+  or a dimension evaluates to no value (`none`) or to one that is not an
+  integer (an indeterminate `.undef`, say), where its dimensions do not
+  instantiate the template to a type of exactly that size (`dynSnap`),
+  or where no placement can hold its block. This is the IR's own check:
+  C's `vlaAllocUB` asks `VlaSizeKnown`, so where C's exact size is
+  unknown its allocation is stuck, not undefined. An undeclared slot
+  (`Func.dynDecl` none) has neither this step nor `dynAlloc`: it is
+  stuck, whatever the size. -/
+  | dynAllocUB {s n dims body term a stk m d} : a.fn.dynDecl s = some d →
+      (¬ ∃ sz ds t, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
+        evalDims (R.eval (a.ctx gs) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.run (.dynAlloc s n dims :: body) term a stk m) none .wrong
   /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
   block of the size `n` evaluates to, its pointer in `x`, appended at the
   end of the live list (as `Cont.addBase` puts it in C): no `free` names
@@ -679,14 +749,23 @@ inductive Step : State → Option Event → State → Prop
   environment can reach is shared; the event carries the memory at the
   return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
   `Act.retFrees`'s order. -/
-  | retOut {r first a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+  | retOut {r first a stk m v m₁ x m₃ m₄ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
-      m₃.SnapOK s →
-      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
-  /-- Returning a value with no ABI value to the environment (an
-  indeterminate one) is undefined (explicit restriction). -/
+      m₃.RevealShared m₄ → m₄.SnapOK s →
+      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
+  /-- `C.Step.retOutRefused`: the shape holds with some addresses chosen
+  (`Mem.withAddrs`), the preparation at `m` does not. -/
+  | retOutRefused {r first a stk m v f m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x →
+      (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ x m₃ m₄, ToAbiRet m a.fn.sig.ret v m₁ x ∧ (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ ∧
+        m₃.RevealShared m₄) → Step (.run [] (.ret r first) a stk m) none .refused
+  /-- Returning a value with no ABI value to the environment at any
+  choice of addresses (`Mem.withAddrs`; an indeterminate one, for
+  instance, or a pointer whose offset its block cannot hold) is
+  undefined (explicit restriction). -/
   | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) →
+      retVal R gs a r = some v → (¬ ∃ f m₁ x, ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x) →
       Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
   | retUB {r first a stk m} : retVal R gs a r = none → Step (.run [] (.ret r first) a stk m) none .wrong
@@ -744,5 +823,6 @@ def ltsWith (R : InstrSem) (gs : List Unit) (E : EnvSpec) : LTS (State × List E
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
   trap := fun c => match c.1 with | .trapped => True | _ => False
+  fault := fun c => match c.1 with | .refused => True | _ => False
 
 end VerifiedCC.IR.Cfg

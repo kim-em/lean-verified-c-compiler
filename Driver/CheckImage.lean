@@ -523,6 +523,41 @@ def dynamicNonPie (b : ByteArray) : Bool :=
       ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => false
 
+/-- Might the image `b` be a dynamically linked non-PIE executable, for
+a link outside the check's scope, where no check refuses what this
+does not see (`Driver/Main.lean`'s `-z lazy` guard)? Conservative: yes
+unless the image parses and is a shared object or PIE (`ET_DYN`), or an
+`ET_EXEC` with neither a program interpreter nor a dynamic segment
+(`PT_INTERP`, `PT_DYNAMIC`: a static link), or one whose dynamic
+section says `DF_1_PIE`. The ELF reader reads the dynamic table through
+its section (`SHT_DYNAMIC`), so for an image without section headers
+(`-z nosectionheader`), whose `PT_DYNAMIC` segment still holds the
+table, it cannot recover `DF_1_PIE`, and such an `ET_EXEC` counts. -/
+def mayBeDynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC &&
+      f.segments.any (fun g => g.type == VerifiedCC.Target.Elf.PT_INTERP || g.type == VerifiedCC.Target.Elf.PT_DYNAMIC) &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => true
+
+/-- Does the image `b` bind the executable's references to the symbol `s`
+to a definition of its own, for a link outside the check's scope
+(`Driver/Main.lean`'s `-z lazy` guard)? Not if its dynamic symbol table
+holds `s` undefined (a shared library may supply it at load time: no input
+the link kept defines it, even one whose unit note the image holds, as a
+partial link that dropped its code leaves), nor the name `--wrap=s`
+redirects an undefined reference to (`__wrap_s`), nor, for `__real_s`,
+`s`. Conservative: not if the image does not parse or has no dynamic
+symbol table the reader finds (`-z nosectionheader`). -/
+def dynBound (b : ByteArray) : String → Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f =>
+    if f.dynsymSection.isNone then fun _ => false else
+    let u : Std.HashSet String := Std.HashSet.ofList
+      ((f.dynsyms.filter fun d => d.index != 0 && !d.defined).map (·.name))
+    fun s => !(u.contains s || u.contains ("__wrap_" ++ s) || (s.startsWith "__real_" && u.contains (s.drop 7).toString))
+  | .error _ => fun _ => false
+
 /-- Is the image `b` a shared object (`Elf.File.isShared`, without
 `DF_1_PIE`)? Its C units' addresses of a function with external linkage
 are refused (`FnAddr.sharedRefusal`). An image that does not parse is
@@ -923,7 +958,9 @@ one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
 and the visibility flags (`visArgs`), which change its symbol table,
-and the stack-clash flags (`stackClashArgs`), the gate's setting, and
+and the stack-clash flags (`stackClashArgs`), the gate's setting,
+the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
+the profile's, which the link check compares across the units, and
 the common-symbol flags (`commonArgs`).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
@@ -931,7 +968,8 @@ with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
     a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
-    stackClashArgs.contains a || commonArgs.contains a
+    stackClashArgs.contains a || commonArgs.contains a || a == "-fstrict-flex-arrays" ||
+    a == "-fno-strict-flex-arrays" || a.startsWith "-fstrict-flex-arrays="
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -1066,6 +1104,9 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
+  -- Their profiles and names, aligned with `srcs`, for the link check
+  -- (`CLinkCheck.problem`; `C.Linked.WF.flexLevel`).
+  let mut srcProfiles : Array (VerifiedCC.C.Profile × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -1122,7 +1163,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection and -f[no-]common) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection, -f[no-]strict-flex-arrays and -f[no-]common) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
@@ -1142,7 +1183,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
       match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); replays := replays.push (.explicit ob.tag ob)
-        srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
+        srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (ov.cProfile, v); used := used ++ [ob.tag]
       | .error e => return ← fail e
   for (u, t) in injected do
     units := units.push u; replays := replays.push (.asm t)
@@ -1221,7 +1262,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); replays := replays.push (.record r s.ob)
-          srcs := srcs.push (s.replay.unit, s.note.tag)
+          srcs := srcs.push (s.replay.unit, s.note.tag); srcProfiles := srcProfiles.push (s.replay.profile, s.replay.name)
           recs := recs.push (discardedFrozenLine path fz, n)
           dbg := dbg.push none
           continue
@@ -1241,7 +1282,8 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
           units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
-          srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
+          srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ((CUnit.replayDriverOptions d).cProfile, d.path)
+          recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
@@ -1282,6 +1324,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         replays := ((replays.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcProfiles := ((srcProfiles.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         kept := ds.map (!·)
       -- The debug-section read-back (D1b3b): the DWARF version is an
       -- assembler option outside the record's hash, so the image's
@@ -1377,7 +1420,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- `C.Linked.WF` allows. So it refuses only a conflict among the
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
-        let wf := ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
+        let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) ((srcProfiles.toList.map (·.2)).zip (srcs.toList.map (·.2)))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
           (snap.map (·, scratch)) commons))

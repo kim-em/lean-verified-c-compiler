@@ -83,7 +83,7 @@ r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
 assert open("fnv1a.rec","rb").read().endswith(b"}\n"), "no final newline"
-assert r["format"] == "vcc-ast-record" and r["version"] == 6
+assert r["format"] == "vcc-ast-record" and r["version"] == 7
 # The FNV fixture includes no file: the preprocessor read none.
 assert r["source"]["reads"] == [], r["source"]["reads"]
 assert (r["config"]["codegen"]["debugLevel"], r["config"]["codegen"]["dwarfVersion"]) == (0, 0)
@@ -95,6 +95,7 @@ assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
 assert r["config"]["profile"]["std"] == "c17"
+assert r["config"]["profile"]["flexArrays"] == 0
 assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
@@ -124,6 +125,15 @@ else fail "record: asmSha256 ($(tail -2 s.log))"; fi
   && "$cc" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has "matches fnv1a99.o" < k99.log \
   && pass "check: a C99 unit's record names the C99 edition and matches its object" \
   || fail "check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))"
+# A unit at trailing-array level 3 (`-fstrict-flex-arrays=3`, S2a): its
+# profile names the level, as a number, and the check accepts it; the
+# default record names level 0.
+"$cc" -fstrict-flex-arrays=3 -c fnv1a.c -o fnv1a3.o -fvcc-ast-record=fnv1a3.rec > fx3.log 2>&1 \
+  && [ "$(py 'import json; print(repr(json.load(open("fnv1a3.rec"))["config"]["profile"]["flexArrays"]))')" = 3 ] \
+  && [ "$(py 'import json; print(repr(json.load(open("fnv1a.rec"))["config"]["profile"]["flexArrays"]))')" = 0 ] \
+  && "$cc" --check-ast-record=fnv1a3.rec fnv1a3.o > kfx3.log 2>&1 && has "matches fnv1a3.o" < kfx3.log \
+  && pass "check: a level-3 unit's record names level 3 and matches its object" \
+  || fail "check: the level-3 unit's record ($(tail -2 fx3.log) $(tail -2 kfx3.log))"
 # With the AST given: the record's elaborated AST.
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
@@ -255,7 +265,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-9\0")
+i = b.index(b"vcc-unit-10\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -489,6 +499,20 @@ refused_by "a profile with no edition" "profile is not one this lean-cc compiles
 refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
 refused_by "a profile of another edition than its dialect's (C99 for GNU17)" "another edition of C than its dialect selects" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c99"'
 refused_by "a profile of another edition than its dialect's (C17 for C99)" "another edition of C than its dialect selects" fnv1a99.rec fnv1a99.o 'r["config"]["profile"]["std"] = "c17"'
+# The trailing-array level (S2a): a record without it or at level 4 is
+# refused, and one at a valid level that is not the object's unit
+# record's is refused by name (the same assembly at both levels).
+refused_by "a profile with no trailing-array level" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["flexArrays"]'
+refused_by "a profile at trailing-array level 4" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 4'
+refused_by "a profile at level 3 for an object at level 0" "the record's profile names trailing-array level 3 (-fstrict-flex-arrays), the object's unit record level 0" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 3'
+refused_by "a profile at level 0 for an object at level 3" "the record's profile names trailing-array level 0 (-fstrict-flex-arrays), the object's unit record level 3" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 0'
+# The level by value, as the other numeric members: 3.0 is level 3, and
+# 4.0 no level.
+if mutate fnv1a3.rec fx30.rec 'r["config"]["profile"]["flexArrays"] = 3.0' && has -F '"flexArrays":3.0}' < fx30.rec \
+   && "$cc" --check-ast-record=fx30.rec fnv1a3.o > fx30.log 2>&1 && has "matches fnv1a3.o" < fx30.log; then
+  pass "check: a level spelled 3.0 is level 3"
+else fail "check: the level spelled 3.0 ($(tail -2 fx30.log))"; fi
+refused_by "a profile at trailing-array level 4.0" "profile is not one this lean-cc compiles under" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 4.0'
 # Each provenance field the note records, changed alone.
 for f in path canonical cwd noWarnings cppArgs cpath cIncludePath compDir transDate transTime; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
@@ -498,21 +522,22 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 6.0-style passes; a
-# fractional PIE level does not.
+# The numeric members by value: each spelled 7.0-style passes (the
+# trailing-array level too, 0.0); a fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":6,", "\"version\":6.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
-             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
+for k, v in [("\"version\":7,", "\"version\":7.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"]),
+             ("\"flexArrays\":0}", "\"flexArrays\":0.0}")]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (6.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (7.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":6," in s
-open("huge.rec","w").write(s.replace("\"version\":6,", "\"version\":6e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":7," in s
+open("huge.rec","w").write(s.replace("\"version\":7,", "\"version\":7e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -794,17 +819,19 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":7,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":8,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the trailing-array level" "another version" \
+  --check-ast-record=<(sed 's/"version":7,/"version":6,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the debug prefix maps" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":5,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":5,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the debug settings" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":4,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":4,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the level in the identity" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":3,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":3,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the visibility" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":2,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the edition" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":1,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.

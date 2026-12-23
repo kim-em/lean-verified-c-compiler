@@ -151,6 +151,12 @@ theorem noVolMem_exposeClosure {roots} {m m' : Mem} (h : ExposeClosure roots m m
     cases h with
     | mk _ _ _ h => exact ih (noVolMem_share h hp)
 
+theorem noVolMem_revealShared {m m' : Mem} (h : RevealShared m m') (hp : NoVolMem m) : NoVolMem m' := by
+  induction h with
+  | done => exact hp
+  | step _ hd _ ih => exact ih (noVolMem_revealDead hd hp)
+  | live _ _ hr _ ih => exact ih (noVolMem_reveal hr hp)
+
 theorem noVolMem_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : NoVolMem m) : NoVolMem m' := by
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact noVolMem_exposeClosure h4 (noVolMem_exposeFrags h2 hp)
@@ -374,7 +380,7 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
   | litBFIndet _ _ _ _ _ _ _ hw => exact noVolMem_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact noVolMem_bfWrite hw hp
   | vaStart => exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit hp _ _) _ _ _)
-  | vaEnd => exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit hp _ _) _ _ _)
+  | vaEnd => exact NoVolMem.of_blocks rfl (noVolMem_commit hp _ _)
   | vaCopy _ hg =>
     exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit (noVolMem_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl =>

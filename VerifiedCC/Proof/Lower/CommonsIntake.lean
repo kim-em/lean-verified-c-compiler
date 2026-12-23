@@ -83,6 +83,9 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
     calleeCompat_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_strings,
     rewriteProg_functions, *])
+  case case73 =>
+    rename_i _ b _ _ _ _ _ _ h1 h2 ih
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih]
 
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
     initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
@@ -494,6 +497,9 @@ theorem checkGlobal_rewriteCommon {N : List String} {g : GlobalVar} {fl : Bool}
 theorem checkCovered_rewriteProg (N : List String) (P : Program) :
     checkCovered (rewriteProg N P) = checkCovered P := rfl
 
+theorem checkVaUses_rewriteProg (N : List String) (P : Program) :
+    checkVaUses (rewriteProg N P) = checkVaUses P := rfl
+
 /-- `checkStaticDecl` refuses no more at fewer used symbols, and refers
 to none. -/
 theorem checkStaticDecl_mono {u u' : List String} (hu : ∀ s ∈ u', s ∈ u) {f : FunctionDecl}
@@ -541,14 +547,14 @@ theorem defsCheck_rewriteProg (N : List String) (fl : Bool) (P : Program)
         else acc ++ checkGlobal (C.rewriteCommon N g) fl) ok := by
     simp only [rewriteProg, Array.toList_map, List.foldl_map]
   unfold defsCheck at h ⊢
-  simp only [rewriteProg_functions, checkCovered_rewriteProg, usedSyms_rewriteProg] at h ⊢
+  simp only [rewriteProg_functions, checkCovered_rewriteProg, checkVaUses_rewriteProg, usedSyms_rewriteProg] at h ⊢
   rw [hg]
   generalize P.globals.toList.foldl (fun acc g => if (C.rewriteCommon N g).status == .declaration then acc
     else acc ++ checkGlobal (C.rewriteCommon N g) fl) ok = A' at hA1 hA2 ⊢
   generalize P.globals.toList.foldl (fun acc g => if g.status == .declaration then acc
     else acc ++ checkGlobal g fl) ok = A at hA1 hA2 h ⊢
   generalize P.functions.toList.foldl (fun acc f => if (f.body.isSome || f.definition != .none) = true then
-    acc ++ checkFunction f fl ++ checkCovered P f else acc) ok = B at h ⊢
+    acc ++ checkFunction f fl ++ checkCovered P f ++ checkVaUses P f else acc) ok = B at h ⊢
   have hsd := appStep_app (checkStaticDecl (C.usedSyms P ++ (A ++ B).refs.toList))
   have hsd' := appStep_app (checkStaticDecl (C.usedSyms P ++ (A' ++ B).refs.toList))
   have hu : ∀ s ∈ C.usedSyms P ++ (A' ++ B).refs.toList, s ∈ C.usedSyms P ++ (A ++ B).refs.toList := by
@@ -771,8 +777,8 @@ theorem checkD72_rewriteProg {N : List String} {P : Program} {U U' : String → 
     · simp only [rej_ok, refs_ok, Array.append_empty, and_self]
   unfold checkD72 at h ⊢
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
-  refine ⟨⟨?_, h.1.2⟩, by rw [checkTwins_rewriteProg hU h.2]; rfl⟩
-  have h1 := h.1.1
+  refine ⟨⟨⟨?_, h.1.1.2⟩, h.1.2⟩, by rw [checkTwins_rewriteProg hU h.2]; rfl⟩
+  have h1 := h.1.1.1
   simp only [rewriteProg_composites, confinedParam_rewriteProg]
   simp only [rewriteProg, Array.toList_map, List.foldl_map]
   have hstep' : AppStep (fun acc g =>
@@ -825,21 +831,35 @@ theorem checkNoreturn_rewriteProg (N : List String) (P : Program) :
 theorem checkIncomplete_rewriteProg (N : List String) (P : Program) :
     checkIncomplete (rewriteProg N P) = checkIncomplete P := rfl
 
+theorem volMemberRoot_rewriteProg (N : List String) (P : Program) (e : Expr) :
+    volMemberRoot (rewriteProg N P) e = volMemberRoot P e := by
+  unfold volMemberRoot
+  split
+  · rw [find_rewriteProg]
+    cases P.globals.toList.find? _ <;> simp only [Option.map, rewriteCommon_type, rewriteCommon_name]
+  · rfl
+
+theorem checkVolMembers_rewriteProg (N : List String) (P : Program) :
+    checkVolMembers (rewriteProg N P) = checkVolMembers P := by
+  unfold checkVolMembers
+  simp only [rewriteProg_functions, volMemberRoot_rewriteProg]
+
 /-- **The slice of the rewritten unit** (`Slice.checkAt`): no refusal
 when the unit has none, for any names. -/
 theorem checkAt_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : checkAt fl P = #[]) :
     checkAt fl (rewriteProg N P) = #[] := by
   unfold checkAt at h ⊢
   simp only [Array.append_eq_empty_iff] at h ⊢
-  obtain ⟨⟨⟨⟨⟨⟨⟨htgt, hasm⟩, hdefs⟩, hdecls⟩, hcomps⟩, hstrs, hd72⟩, hinc⟩, hmay⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨htgt, hasm⟩, hdefs⟩, hdecls⟩, hcomps⟩, hstrs, hd72⟩, hinc⟩, hmay⟩, hvm⟩ := h
   obtain ⟨hdefs', href⟩ := defsCheck_rewriteProg N fl P hdefs
   have hU : ∀ s, (defsCheck fl (rewriteProg N P)).refs.toList.contains s = true →
       (defsCheck fl P).refs.toList.contains s = true := by
     intro s hs
     simp only [List.contains_iff_mem, Array.mem_toList_iff] at hs ⊢
     exact href s hs
-  refine ⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, hdefs'⟩, ?_⟩, checkComps_rewriteProg hU hcomps⟩, ?_, checkD72_rewriteProg hU hd72⟩,
-    by rw [checkIncomplete_rewriteProg]; exact hinc⟩, by rw [checkMayAlias_rewriteProg]; exact hmay⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, hdefs'⟩, ?_⟩, checkComps_rewriteProg hU hcomps⟩, ?_, checkD72_rewriteProg hU hd72⟩,
+    by rw [checkIncomplete_rewriteProg]; exact hinc⟩, by rw [checkMayAlias_rewriteProg]; exact hmay⟩,
+    by rw [checkVolMembers_rewriteProg]; exact hvm⟩
   · simp only [rewriteProg_target, fenvPragmas_rewriteProg]; exact htgt
   · simp only [rewriteProg_functions, checkNoreturn_rewriteProg]
     exact hasm
@@ -1021,8 +1041,9 @@ theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : Funct
     fun vars => stmt_ctxRw N { T, P, vars }
   cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, rewriteProg_composites]
 
-theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) (h : Frontend.Typed.checkAt fl P = true) :
-    Frontend.Typed.checkAt fl (rewriteProg N P) = true := by
+theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
+    (h : Frontend.Typed.checkAt fl P vla vol = true) :
+    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol = true := by
   unfold Frontend.Typed.checkAt at h ⊢
   unfold Frontend.Typed.usedDeclsOk at h ⊢
   simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites]
@@ -1041,14 +1062,14 @@ theorem scoped_rewriteProg (N : List String) (P : Program) :
 
 /-- **The intake of the rewritten unit** (A2): the rewritten unit passes
 the intake at the flag whenever the unit does, for any names. -/
-theorem sourceCheckAt_rewriteProg (N : List String) {fl : Bool} {P : Program} (h : sourceCheckAt fl P = .ok ()) :
-    sourceCheckAt fl (rewriteProg N P) = .ok () := by
+theorem sourceCheckAt_rewriteProg (N : List String) {fl vo : Bool} {P : Program} (h : sourceCheckAt fl P vo = .ok ()) :
+    sourceCheckAt fl (rewriteProg N P) vo = .ok () := by
   unfold sourceCheckAt sourceRejectionsAt at h ⊢
   simp only at h ⊢
   by_cases he : (Frontend.Slice.checkAt fl P ++ Frontend.Bounds.check P ++ Frontend.Names.check P).isEmpty = true
   · simp only [he, ↓reduceIte] at h
-    have hty : (Frontend.Typed.checkAt fl P && Proof.Progress.Scoped.check P) = true := by
-      by_cases ht : (Frontend.Typed.checkAt fl P && Proof.Progress.Scoped.check P) = true
+    have hty : (Frontend.Typed.checkAt fl P false vo && Proof.Progress.Scoped.check P) = true := by
+      by_cases ht : (Frontend.Typed.checkAt fl P false vo && Proof.Progress.Scoped.check P) = true
       · exact ht
       · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h; cases h
     rw [Array.isEmpty_iff, Array.append_eq_empty_iff, Array.append_eq_empty_iff] at he
@@ -1057,7 +1078,7 @@ theorem sourceCheckAt_rewriteProg (N : List String) {fl : Bool} {P : Program} (h
       rw [Array.isEmpty_iff, Array.append_eq_empty_iff, Array.append_eq_empty_iff]
       exact ⟨⟨checkAt_rewriteProg N fl P he.1.1, bounds_rewriteProg N P he.1.2⟩, names_check_rewriteProg N P he.2⟩
     rw [Bool.and_eq_true] at hty
-    have hty' : (Frontend.Typed.checkAt fl (rewriteProg N P) && Proof.Progress.Scoped.check (rewriteProg N P)) = true := by
+    have hty' : (Frontend.Typed.checkAt fl (rewriteProg N P) false vo && Proof.Progress.Scoped.check (rewriteProg N P)) = true := by
       rw [Bool.and_eq_true, scoped_rewriteProg]; exact ⟨typed_rewriteProg N fl P hty.1, hty.2⟩
     simp only [he', hty', ↓reduceIte]
   · simp only [he, Bool.false_eq_true, ↓reduceIte] at h; cases h
