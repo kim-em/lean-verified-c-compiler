@@ -264,3 +264,38 @@ theorem aLoad_sim (hI : MemInv ta m f) {fn : Bool} {t : Sty} {al : Nat} {p : Ptr
 end MemInv
 
 end VerifiedCC.Bridge
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat
+
+variable {ta : TA} {f : FMem}
+
+/-- What every `va_arg` step reads first: the `va_list` pointer, the
+structure's block and offset, and that it has no volatile byte. -/
+theorem vaArg_data {X : Cfg.Ctx} {ρ : Cfg.Temps} {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m : Mem}
+    {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ (.vaArg x p fn) m ρ₁ m₁) :
+    ∃ q b off blk, p.eval X ρ = some (.ptr q) ∧ m.Resolve (m.norm q) C.vaListSize 8 b off ∧ m.blocks b = some blk ∧
+      NoVolHit m b off C.vaListSize := by
+  cases hs with
+  | vaArgReg _ hp hg _ _ _ _ _ _ hn => cases hg with | mk hR hb => exact ⟨_, _, _, _, hp, hR, hb, hn⟩
+  | vaArgOvf _ hp hg _ _ _ _ _ _ hn => cases hg with | mk hR hb => exact ⟨_, _, _, _, hp, hR, hb, hn⟩
+  | vaArgSse _ hp hg _ _ _ _ _ _ hn => cases hg with | mk hR hb => exact ⟨_, _, _, _, hp, hR, hb, hn⟩
+  | vaArgSseOvf _ hp hg _ _ _ _ _ _ hn => cases hg with | mk hR hb => exact ⟨_, _, _, _, hp, hR, hb, hn⟩
+
+/-- Writing related bytes into a live object's block. -/
+theorem MemInv.setAt_rel {m : Mem} (hI : MemInv ta m f) {b : BlockId} {blk : Block} {a off : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    {bs : List AByte} {ws : List (BitVec 8)} (hlen : ws.length = bs.length) (hoff : off + bs.length ≤ blk.size)
+    (hrel : ∀ i (h : i < bs.length), ByteRel ta m bs[i] (ws[i]'(hlen ▸ h))) {f' : FMem}
+    (hw : writeBytes f (a + off) ws = some f') :
+    MemInv ta (m.setAt b off bs) f' ∧ MemExt ta ta m (m.setAt b off bs) ∧ Keeps m (m.setAt b off bs) := by
+  have e : m.setAt b off bs = m.update b (Mem.setBytes blk off bs) := by unfold Mem.setAt; rw [hb]
+  rw [e]
+  refine ⟨hI.setBytes hb hal ho hta hlen hoff hrel (writeBytes_eq hw), ⟨fun _ _ => rfl, fun b' blk' h => ?_⟩,
+    Keeps.setBytes hb off bs⟩
+  by_cases hbb : b' = b
+  · subst hbb; rw [hb] at h; cases h; exact ⟨Mem.setBytes blk off bs, by simp, rfl, id⟩
+  · exact ⟨blk', by simp [hbb, h], rfl, id⟩
+
+end VerifiedCC.Bridge
