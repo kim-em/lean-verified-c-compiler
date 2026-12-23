@@ -43,7 +43,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
         let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params ∧
       ∃ n, LowSAt fl (funcCtx T P body) body.body 0 fn.body n := by
-  unfold func at h
+  rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h
   obtain ⟨sig, hsig, h⟩ := bind_ok h
@@ -63,7 +63,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
 /-- A lowered function's variadic record is `Lower.vaOf`'s. -/
 theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) : vaOf f body = .ok fn.va := by
-  unfold func at h
+  rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, -, h⟩ := bind_ok h
   obtain ⟨params, -, h⟩ := bind_ok h
   obtain ⟨sig, -, h⟩ := bind_ok h
@@ -93,7 +93,7 @@ theorem func_va_none {T : Target} {P : Program} {f : FunctionDecl} {body : Funct
 makes no dynamic form yet). -/
 theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) : fn.dyns = [] := by
-  unfold func at h
+  rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, -, h⟩ := bind_ok h
   obtain ⟨params, -, h⟩ := bind_ok h
   obtain ⟨sig, -, h⟩ := bind_ok h
@@ -104,7 +104,7 @@ theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : Function
 /-- A lowered function's object tables are its unit's. -/
 theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by
-  unfold func at h
+  rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h
   obtain ⟨sig, hsig, h⟩ := bind_ok h

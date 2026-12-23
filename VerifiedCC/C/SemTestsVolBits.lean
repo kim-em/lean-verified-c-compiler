@@ -306,7 +306,7 @@ theorem bf_union_alt_ptr_defined : ¬ BFTouch X (starP (compT 11)) 11 0 (vb 4 (c
     have hd : ∀ k, k < 8 → (bfMask bfF 0 0).getLsbD k = true → k < 3 := by decide
     exact hd k (BitVec.lt_of_getLsbD hm) hm
   obtain ⟨-, hv⟩ := hv
-  have hb : Sub { target := T, unit := 0, comps, enums := #[], type := compT 12 } 4 ([] ++ [.member 12 1]) (0 + 0)
+  have hb : Sub .empty { target := T, unit := 0, comps, enums := #[], type := compT 12 } 4 ([] ++ [.member 12 1]) (0 + 0)
       (compT 11) ((compT 11).quals.union (compT 12).quals) :=
     Sub.member (mb := { name := some "b", type := compT 11, offset := 0, align := 4 }) Sub.self rfl rfl rfl
   exact VolFacts.not_volatileAt_of_leaf
