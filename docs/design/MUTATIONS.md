@@ -6081,6 +6081,44 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
 | `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
 
+## Enumerated types: parameters (ENUMS.md E2c)
+
+Mutations of the parameters of an enumerated type (docs/C-SEMANTICS.md,
+*Enumerated types at the boundary*, *Parameters*): `entryVal`'s
+enumerated arm and the enum table `BindParams.cons` passes it, the
+callee's unit `CallStep.internal` binds in, `EnumParams`' narrowing to
+the parameters with no chunk and the table `IntEnumCall` judges them in,
+and `DefCovered`'s enumerated parameters. `entryVal` and `EnumParams`
+now take the enum table, so the earlier mutations whose text names them
+were re-anchored and rerun (`c-r2-knr-entry`, `wr-bindparams-store`,
+`ea-enumparams-atomic`, the `ea-intenumcall-*` ones naming
+`EnumParams`, `m50-sig-enum-in`), and those whose tests moved to a
+parameter no rule binds were rerun (`atom-entry-atomic`,
+`atom-entry-atomic-incoming`, `ea-callub-enumparam`,
+`ea-intenumcall-compat`, `ea-intenumcall-fun-unit`,
+`ea-intenumcall-arg-unit`, `ea-intenumcall-pass`,
+`ea-intenumcall-passable`, `ea-intenumcall-atomic`,
+`ea-intenumcall-knr-atomic`, `ea-intenumcall-argexc`,
+`ea-intenumcall-args`, `ea-intenumcall-argtype`,
+`ea-intenumcall-knr-all`, `m50-defcov-body`, `cs-admits-uncovered`),
+each killed by its named test. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test (`ep-collide` was first rejected elsewhere, by
+`SemTestsVolatile`'s use of `CallStep.internal`, which the test file
+imported through `SemTestsEnumAccess`; it now imports
+`SemTestsEnumConv` and `WritableTactics` only, and is killed). The
+compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ep-entry-enum` | C/Step | entryVal: an argument to an enumerated parameter is not converted to its compatible type | C/SemTestsEnumParams `entry_vals` | not measured |
+| `ep-entry-table` | C/Step | BindParams.cons: the argument is converted in another unit's enum table (unit 1's, the caller's in the test) | C/SemTestsEnumParams `collide_call_binds` | not measured |
+| `ep-enumparams-narrow` | C/Step | EnumParams: every enumerated parameter is one no rule binds, whether or not it has a chunk | C/SemTestsEnumParams `enumParams_narrowed` | not measured |
+| `ep-intenumcall-narrow` | C/Step | IntEnumCall: a call into a definition with any enumerated parameter is outside the domain | C/SemTestsEnumParams `intEnumCall_u_none` | not measured |
+| `ep-intenumcall-table` | C/Step | IntEnumCall: the callee's parameters are judged in the caller's enum table | C/SemTestsEnumParams `collide_not_enumCall` | not measured |
+| `ep-defcov-enum` | C/AbiDomain | DefCovered: a definition with any enumerated parameter is not covered | C/SemTestsEnumParams `defCovered_enum` | not measured |
+| `ep-collide` | C/Step | CallStep.internal: the callee's parameters are bound in the caller's unit | C/SemTestsEnumParams `collide_call_binds` | not measured |
+
 ## Enumerated types at the boundary
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
