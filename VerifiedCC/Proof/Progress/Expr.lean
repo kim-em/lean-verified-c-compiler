@@ -681,7 +681,7 @@ def ParamsNotEnum (L : Linked) : Prop :=
 /-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
 theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he, _⟩, _⟩ => hP u sym d body hd q hq e he
 
 /-- A call with no argument or result of a type without an ABI value
 (`noAbiTy`) is not outside the domain. -/

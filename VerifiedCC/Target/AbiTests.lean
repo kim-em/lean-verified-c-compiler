@@ -1663,14 +1663,14 @@ def param (t : CType) : Param :=
   { (default : Param) with var := v, incoming := .ofType t }
 
 open LeanCFrontend.Ast in
-/-- `int cb(int);` then `int cb(enum E e) { ... }`: the type records the
-declaration's `int`, the body binds an `enum E`, so a call in is not
-covered; with an `int` body it is. -/
+/-- `int cb(int);` then `int cb(enum P e) { ... }`, `P` incomplete: the
+type records the declaration's `int`, the body binds an `enum P`, so a
+call in is not covered; with an `int` body it is. -/
 def cbTy : FunType := .mk (.ofType (.int .int)) [.ofType (.int .int)] false true
 
 open LeanCFrontend.Ast in
 theorem not_defCovered_enum_body :
-    DefCovered LeanCFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 0)] } =
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 1)] } =
       false := by decide
 
 open LeanCFrontend.Ast in

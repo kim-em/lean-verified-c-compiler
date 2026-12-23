@@ -7854,7 +7854,7 @@ with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
 (`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
-premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
+premise: `admits_uncovered` takes a call in to `void cbc(enum c x)` (`enum c` packed, one byte, so uncovered), with
 a decoding of its argument as the predicate quantifies over it (the
 `callInUncovered` event itself decodes none), in a memory with no
 placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
