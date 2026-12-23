@@ -8617,13 +8617,13 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1013, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1071, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 102, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 345, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 347, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
@@ -9382,7 +9382,8 @@ MUTATIONS += [
     dict(id="va-ovf-addr-placed",
          what="Red.vaArgOvf: a 16-byte read needs an overflow area aligned to 16, even a placed one",
          file=C_EXPR,
-         hunks=[("(w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome)", "(w = 2 → 16 ∣ blo.align)")],
+         hunks=[("      m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →\n      o' = vaOvfOff blo w oo →\n",
+                 "      m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align) →\n      o' = vaOvfOff blo w oo →\n")],
          test=(VA_TESTS, "va_arg_env_ovf_rounds")),
     dict(id="va-end-started",
          what="Red.vaEnd: bytes that read as a va_list with two null pointers (never started) may be ended",
