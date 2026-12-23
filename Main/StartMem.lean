@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import Main.Iface
 import VerifiedCC.Backend.X64.EmitLayout
 import Main.StartSize
 import VerifiedCC.Proof.Emit.TotalUnit
@@ -749,7 +750,7 @@ theorem mem_objDecls_iff {S : Linked} {s : Sym} {d : Nat × GlobalVar} (h : d �
   · obtain ⟨⟨P', u'⟩, hm, he'⟩ := List.mem_map.1 hu
     cases he'; exact List.mk_mem_zipIdx_iff_getElem?.1 hm
 
-theorem blockFacts_of {S : Linked} (hwf : S.WF)
+theorem blockFacts_of {S : Linked} (hwf : S.WF) (hret : ∀ u, S.retained u = [])
     (hpow : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList, Pow2 g.align)
     (hpos : ∀ (u : Nat) P, S.units[u]? = some P → ∀ g ∈ P.globals.toList,
       (g.status != .declaration || (usedSyms P).contains g.symbol) = true →
@@ -769,7 +770,7 @@ theorem blockFacts_of {S : Linked} (hwf : S.WF)
     rcases List.mem_append.1 hs with h | h
     · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
       obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-      have := hpos u P hP g hg hk
+      have := hpos u P hP g hg (by simpa [hret u] using hk)
       obtain ⟨n, hn, hn0⟩ : ∃ n, C.objSize S.target P.composites g.type.ty = some n ∧ 0 < n := by
         cases h' : C.objSize S.target P.composites g.type.ty with
         | none => rw [h'] at this; cases this
@@ -807,31 +808,32 @@ theorem typed_of_units {units : List (Opts × Ast.Program)} (h : ∀ u ∈ units
 startup block and the mapping of the environment's objects (both from
 `Open.declsFit` and the layout). -/
 theorem startMemPiece_of
-    (halign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-      StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+    (halign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
+      StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
       ∀ (b : Nat) s, (srcOf .x86_64_linux units).statics[b]? = some s → ∀ a,
-        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → a % stAlign (srcOf .x86_64_linux units) b = 0)
-    (hmapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-      StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+        (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a → a % stAlign (srcOf .x86_64_linux units) b = 0)
+    (hmapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
+      StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
       ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
-        (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
-        (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
-        (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
+        (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
+        (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
+        (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
         (Proof.Emit.flatOf s₀ (a + i)).isSome) :
     StartMemPiece := by
-  intro prof units lcs objs bases foreign envRet L st s₀ hP
+  intro prof units lcs objs bases commons foreign envRet L st s₀ hP
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
-  have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
+  have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf (fun _ => rfl)
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => VerifiedCC.Frontend.TypedAt.globalSize (fl := true) (typed_of_units hp.2.2.2.1 hP) g hg hk)
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
-  have hWF := layout_wf hp hb hbs hl hld
-    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
+  have hlo := linkOut_of_pipeline hp hf hl
+  have hWF := layout_wf hp hb hbs hlo hld
+    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
       (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hLF : LinkFacts (srcOf .x86_64_linux units) (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) := {
+  have hLF : LinkFacts (srcOf .x86_64_linux units) (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) := {
     statics := by
       rw [syms_middles, Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
     size b s hs := by
@@ -839,16 +841,16 @@ theorem startMemPiece_of
       | some s' =>
         rw [Proof.Lower.statics_getElem?_syms hsb] at hs; cases hs
         rw [stSize_sym hsb]
-        exact startSize prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s
+        exact startSize prof units lcs objs bases commons foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s
           (List.mem_of_getElem? hsb) _ (initBlock_blockFor hB (List.mem_of_getElem? hsb) _ _ false)
       | none =>
         rw [Proof.Lower.statics_lit hsb] at hs
         obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hs
         rw [stSize_lit hsb hx]
         exact lit_symsOf hlw rfl (List.mem_of_getElem? hx)
-    align := halign prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
+    align := halign prof units lcs objs bases commons foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
     envMapped b s a hs ho hobj ha i hi :=
-      hmapped prof units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
+      hmapped prof units lcs objs bases commons foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ b s a hs ho hobj ha i hi }
   exact ⟨_, startMem_spec hB (addrFacts_of hWF hLF)⟩
 
 /-! ### The alignments and the mapping, from the link -/
@@ -876,9 +878,9 @@ defines lies at an address aligned for every declaration of it
 (`objsOf` and `objAlignsOf`), inside a foreign piece of data of the
 link for the size of each complete declaration. -/
 theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
-    (hfit : Open.declsFit L (ifaceOf .x86_64_linux units) = true) (hwf : (srcOf .x86_64_linux units).WF) {s : Sym} (hs : s ∈ (srcOf .x86_64_linux units).syms)
+    (hfit : Open.declsFit L (ifaceOfSrc .x86_64_linux units) = true) (hwf : (srcOf .x86_64_linux units).WF) {s : Sym} (hs : s ∈ (srcOf .x86_64_linux units).syms)
     (hdefs : (srcOf .x86_64_linux units).objDefs s = []) {d : Nat × GlobalVar} (hd : d ∈ (srcOf .x86_64_linux units).objDecls s)
-    (objs : List X64.Obj) (st : Link.Linked.Stack) (a : Nat) (ha : (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a) :
+    (objs : List X64.Obj) (st : Link.Linked.Stack) (a : Nat) (ha : (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a) :
     a % d.2.align = 0 ∧ ∀ n, C.objSize Target.x86_64_linux ((srcOf .x86_64_linux units).comps d.1) d.2.type.ty = some n →
       ∃ p ∈ L.pieces, p.kind ≠ .text ∧ p.base ≤ a ∧ a + n ≤ p.hi := by
   obtain ⟨hext, rfl⟩ := env_external hwf hs hdefs hd
@@ -890,10 +892,10 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     have he : (d.2.linkage == .external) = true := by rw [hext]; rfl
     simp [he, hdefs, hs]
   simp only [Open.declsFit, Bool.and_eq_true, List.all_eq_true] at hfit
-  obtain ⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩ := hfit
+  obtain ⟨⟨⟨⟨⟨hA, -⟩, -⟩, hD⟩, -⟩, -⟩ := hfit
   cases hn : C.objSize Target.x86_64_linux P.composites d.2.type.ty with
   | some n =>
-    have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOf .x86_64_linux units).objs := by
+    have hm : (d.2.symbol, n, d.2.align) ∈ (ifaceOfSrc .x86_64_linux units).objs := by
       show _ ∈ Open.objsOf (srcOf .x86_64_linux units)
       unfold Open.objsOf
       exact List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg,
@@ -905,7 +907,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
     cases hn'
     exact ⟨p, hp, hk, hb, hh⟩
   | none =>
-    have hm : (d.2.symbol, d.2.align) ∈ (ifaceOf .x86_64_linux units).objAligns := by
+    have hm : (d.2.symbol, d.2.align) ∈ (ifaceOfSrc .x86_64_linux units).objAligns := by
       show _ ∈ Open.objAlignsOf (srcOf .x86_64_linux units)
       unfold Open.objAlignsOf
       refine List.mem_flatMap.2 ⟨P, List.mem_of_getElem? hP, List.mem_filterMap.2 ⟨d.2, hg, ?_⟩⟩
@@ -945,30 +947,31 @@ theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : L
 
 /-- The facts of the premises the startup memory uses: the lowering, the
 blocks' facts, and the layout's well-formedness. -/
-theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
-    (hP : StartPremises prof units lcs objs bases foreign envRet L st s₀) :
+theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases commons foreign envRet L st s₀}
+    (hP : StartPremises prof units lcs objs bases commons foreign envRet L st s₀) :
     (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf .x86_64_linux units) ∧
-      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).WF (middles (units.map (·.1)) lcs) := by
+      (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).WF (middles (units.map (·.1)) lcs) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
-  have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
+  have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf (fun _ => rfl)
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)
     (fun _ _ hP g hg hk => VerifiedCC.Frontend.TypedAt.globalSize (fl := true) (typed_of_units hp.2.2.2.1 hP) g hg hk)
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
-  have hWF := layout_wf hp hb hbs hl hld
-    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI)
+  have hlo := linkOut_of_pipeline hp hf hl
+  have hWF := layout_wf hp hb hbs hlo hld
+    (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
       (vols_in hp hb hbs hf hl hwf hld))
   exact ⟨by rw [List.mapM_map]; exact hp.1, hB, hWF⟩
 
 /-- **`halign`**: under the premises, every static object's address is
 aligned for its startup block (a literal's, by the layout, to its lowered
 global's alignment, `Lower.strGlobal`). -/
-theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
     ∀ (b : Nat) s, (srcOf .x86_64_linux units).statics[b]? = some s → ∀ a,
-      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → a % stAlign (srcOf .x86_64_linux units) b = 0 := by
-  intro prof units lcs objs bases foreign envRet L st s₀ hP b s hs a ha
+      (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a → a % stAlign (srcOf .x86_64_linux units) b = 0 := by
+  intro prof units lcs objs bases commons foreign envRet L st s₀ hP b s hs a ha
   obtain ⟨hl, hB, hWF⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2
@@ -977,8 +980,8 @@ theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progra
     rw [Proof.Lower.statics_getElem?_syms hsb] at hs; cases hs
     rw [stAlign_sym hsb]
     have hsm := List.mem_of_getElem? hsb
-    have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
-    rw [show symAlign (srcOf .x86_64_linux units) s = (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).align
+    have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
+    rw [show symAlign (srcOf .x86_64_linux units) s = (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).align
       from blockFor_align _ _ _]
     exact startAlign_of hl hWF (fun s hs hdefs d hd a ha => (declsFit_env hld.declsFit hwf hs hdefs hd objs st a ha).1)
       s hsm _ hib a ha
@@ -992,23 +995,23 @@ theorem startAlign : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Progra
 
 /-- **`hmapped`**: under the premises, an object of the environment is
 mapped in the loaded memory (`declsFit_env`, `Link.InitMem.mapped`). -/
-theorem startMapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
-    StartPremises prof units lcs objs bases foreign envRet L st s₀ →
+theorem startMapped : ∀ (prof : Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
+    StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
     ∀ (b : Nat) s a, (srcOf .x86_64_linux units).syms[b]? = some s →
-      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
-      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
-      (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
+      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).owner = .env →
+      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).isObject = true →
+      (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a → ∀ i, i < symSize (srcOf .x86_64_linux units) s →
       (Proof.Emit.flatOf s₀ (a + i)).isSome := by
-  intro prof units lcs objs bases foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
+  intro prof units lcs objs bases commons foreign envRet L st s₀ hP b s a hs ho hobj ha i hi
   obtain ⟨-, hB, -⟩ := premises_facts hP
   have hwf := hP.2.2.2.2.2.2.1
   have hld := hP.2.2.2.2.2.2.2
   have hsm := List.mem_of_getElem? hs
   have hsz : symSize (srcOf .x86_64_linux units) s =
-      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).size := blockFor_size _ _ _
-  have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
+      (blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s).size := blockFor_size _ _ _
+  have hib := initBlock_blockFor hB hsm (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false
   rw [hsz] at hi
-  generalize blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOf .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s = blk at hib ho hobj hi
+  generalize blockFor (srcOf .x86_64_linux units) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (Proof.Emit.flatOf s₀) false s = blk at hib ho hobj hi
   cases hib with
   | fnUnit _ _ hown _ _ => rw [hown] at ho; cases ho
   | fnEnv _ _ hk _ _ _ => simp [Block.isObject, hk] at hobj

@@ -126,15 +126,15 @@ unnamed static storage) and each has at most `startStride` bytes
 (`initMem_size_le`). So the corollary's statement takes no premise for
 the reservation. -/
 theorem imageStart_headroom {units : List (Compile.Opts × Ast.Program)} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    {s₀ : MachineState} {prof : Link.Profile} {c₀ : C.State × List C.Event}
-    (hL : LinkedFrom Compile.compileObj units bases foreign envRet L prof)
-    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ prof)
+    {commons : List (Label × Nat)} {foreign : List Link.Component} {envRet : Label} {L : Link.Linked}
+    {st : Link.Linked.Stack} {s₀ : MachineState} {prof : Link.Profile} {c₀ : C.State × List C.Event}
+    (hL : LinkedFrom Compile.compileObj units bases commons foreign envRet L prof)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc Target.x86_64_linux units) s₀ prof)
     (hc : StartupClass (srcOf Target.x86_64_linux units))
-    (hs : ImageStart Target.x86_64_linux units L s₀ c₀) : StartHeadroom c₀ := by
+    (hs : ImageStart units (srcOf Target.x86_64_linux units) L s₀ c₀) : StartHeadroom c₀ := by
   obtain ⟨hwf, -, m, hm, hi, hst⟩ := hs
   intro m' hm'
-  have hc' : c₀.1 = .wait [] (pin Target.x86_64_linux units L m) := by
+  have hc' : c₀.1 = .wait [] (pin units (srcOf Target.x86_64_linux units) L m) := by
     rcases hst with ⟨-, h⟩ | ⟨-, h⟩
     · exact h
     · rw [h] at hm'; cases hm'

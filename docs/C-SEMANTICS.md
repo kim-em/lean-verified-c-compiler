@@ -11970,9 +11970,32 @@ too (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one definition (6.9.2p2). Two units that each have a
-definition of the same symbol do not link (6.9p5: undefined in ISO C;
-GCC's default `-fno-common` rejects it too), so they have no semantics
-(`Linked.WF.oneDef`; common definitions: *Common symbols*).
+non-common definition of the same symbol do not link (6.9p5: undefined
+in ISO C), so they have no semantics (`Linked.WF.oneDef`). Under
+`-fno-common`, GCC's default since GCC 10 and so of the pinned GCC 11
+(docs/TOOLCHAIN.md), GCC makes two units' tentative `int n;` ordinary
+definitions in their objects (6.9.2p2), and GNU ld refuses the
+duplicate definition when it links them. Common definitions of a symbol count as
+one definition there (`objDefs`): two units with common `int n;`
+satisfy the raw `Linked.WF` and describe one object. Compatible types
+(6.2.7p2) are not enough for that: `Linked.WF.commons` also asks each
+common definition's type to have a size (`objSize`), every common
+definition of the name to have the same alignment, and the same volatile
+bytes (`volRanges`). So the same `int` type with an alignment specifier
+in one unit only (`_Alignas(16) int n;`; C17 6.7.5 leaves declarations
+of one object in different units with different alignment specifiers
+undefined) is refused (`common_align_refused`), where GNU ld would take
+the larger alignment. This is
+the GNU common extension (C17 J.5.11), not ISO C, for which 6.9p5 and
+6.9.2p2 make them two definitions (*Common symbols*). All of this is the
+raw `Linked.WF` of the units as elaborated (`srcOf`), under which a
+common definition beside another unit's strong definition is two
+definitions and is refused. The totality statement reads that case
+under the common rule instead (`srcJ`, VerifiedCCSpec/Correctness.lean;
+docs/design/COMMONS.md, section 3): a common definition of a name
+another unit defines strongly becomes a retained declaration
+(`C.Linked.dropShadowedCommons`), so `int x;` (common) in one unit
+beside `int x = 7;` in another is one object there.
 The attributes with which GCC and the frontend may disagree on whether
 an object is common are refused by the driver
 (`Driver.PlacementAttr`; *Refusals kept for agreement with GCC*); a
@@ -11989,10 +12012,17 @@ its overview's common-symbol item). *Sketch; the definitions are
 normative:* the common definitions of a name are one object, the first
 in link order its definition; the refusals are **model restrictions**.
 The semantics without attributes takes the units' assembler text and the
-environment's storage for a common symbol as premises; the linked-image
-check is to refuse foreign storage before the intake admits commons
-(#960). GCC's own stronger alignment of a common symbol is not
-modelled; C17 guarantees only the type's (6.2.8). Tests:
+environment's storage for a common symbol as premises. Three parts keep
+the environment's storage for a common apart: the attribute semantics
+refuses it (`LinkEnv.overrides`, `envStrong`); the linked-image check
+of a link with our commons reads the link's evidence
+(docs/design/COMMON-EVIDENCE.md); and the refinement statements read
+the resolved source (`srcAt`), in which a common of ours the foreign
+code provides is a retained declaration (`C.Linked.overrideCommons`). GCC's own stronger alignment of a common symbol is not
+modelled: the model gives the common the alignment its declaration
+requires, the type's (6.2.8) or a stronger one an alignment specifier
+asks for (`_Alignas`, 6.7.5, or GCC's `aligned` attribute; `GlobalVar.align`), and infers no placement alignment beyond
+that. Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 The linked-image check of a link to which a unit of ours contributes a
 common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
@@ -13157,7 +13187,16 @@ A weak symbol has external linkage (`ResolveOK.weakExt`,
 records `weak` on a block-scope `static` (`frontend_weak_static`).
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
-and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`):
+and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`).
+The table describes the attribute semantics' entry point (`Linked.Resolves`,
+`ResolveOK`). The refinement, no-stuck and safety statements do not go
+through it for commons: they read `srcAt` (VerifiedCCSpec/Correctness.lean;
+docs/design/COMMONS.md, section 3; totality's source premise is on
+`srcJ`), a direct rewrite in which a common
+of the units that a foreign regular definition provides becomes a
+retained declaration of the environment's object
+(`C.Linked.overrideCommons`), so the `envStrong` row's common case,
+`LinkEnv.overrides`, is a refusal of the attribute semantics only:
 
 | Refused | Field | Test |
 |---|---|---|

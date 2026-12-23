@@ -50,7 +50,7 @@ omit F in
 /-- The image's placement facts name only the startup blocks of the
 symbols. -/
 theorem pins_below {us : List (Compile.Opts × Ast.Program)} (L : VerifiedCC.Target.Link.Linked) :
-    ∀ c ∈ pins Target.x86_64_linux us L,
+    ∀ c ∈ pins us (srcOf Target.x86_64_linux us) L,
       PtrBelow ((srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length) c.p ∧
         PtrBelow ((srcOf Target.x86_64_linux us).syms.length + (srcOf Target.x86_64_linux us).strs.length) c.q := by
   intro c hc
@@ -72,13 +72,13 @@ start: the startup memory reveals it (it is exported), and the image
 places each revealed block at its label's address (`ImageMem`). -/
 theorem symsAt_of_imageStart {os : List Compile.Opts} (hmain : (⟨none, "main"⟩ : Sym) ∈ (linkOf units os).syms)
     {L : Link.Linked} {s₀ : MachineState} {c₀ : C.State × List C.Event}
-    (hs : ImageStart Target.x86_64_linux (os.zip units) L s₀ c₀) :
+    (hs : ImageStart (os.zip units) (linkOf units os) L s₀ c₀) :
     SymsAt (linkOf units os) {} c₀ (fun s => (Open.addrNat L s).getD 0) := by
   obtain ⟨-, -, m, hm, hi, hst⟩ := hs
   intro m' hm' s hs'
   replace hs' : s = "main" := by simpa [World.names] using hs'
   subst hs'
-  have hc : c₀.1 = .wait [] (pin Target.x86_64_linux (os.zip units) L m) := by
+  have hc : c₀.1 = .wait [] (pin (os.zip units) (linkOf units os) L m) := by
     rcases hst with ⟨-, h⟩ | ⟨-, h⟩
     · exact h
     · rw [h] at hm'; cases hm'
@@ -100,11 +100,12 @@ open VerifiedCC.Target in
 behaviour, the library calls are the world's, and every behaviour has
 the outcome `Common.Outcome {} output`. -/
 theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState}
+    {commons : List (Label × Nat)} {foreign : List Link.Component} {envRet : Label} {L : Link.Linked}
+    {st : Link.Linked.Stack} {s₀ : MachineState}
     {A : Nat → Prop} {c₀ : C.State × List C.Event} {prof : Link.Profile}
-    (hL : LinkedFrom Compile.compileObj (os.zip units) bases foreign envRet L prof)
-    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux (os.zip units)) s₀ prof)
-    (hs : ImageStart Target.x86_64_linux (os.zip units) L s₀ c₀) :
+    (hL : LinkedFrom Compile.compileObj (os.zip units) bases commons foreign envRet L prof)
+    (hld : Open.LinkLoaded L st (ifaceOfSrc Target.x86_64_linux (os.zip units)) s₀ prof)
+    (hs : ImageStart (os.zip units) (linkOf units os) L s₀ c₀) :
     Safe (C.openLTS (linkOf units os) (envW units os (fun s => (Open.addrNat L s).getD 0) A)) c₀ ∧
       CallsOK (linkOf units os) {} (fun s => (Open.addrNat L s).getD 0) A c₀ ∧
       ∀ b, Behaves (C.openLTS (linkOf units os) (envW units os (fun s => (Open.addrNat L s).getD 0) A)) c₀ b →
@@ -117,7 +118,7 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
     obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy _ rfl "main" (by simp [World.names])
-    have hcs : ∀ c ∈ pins Target.x86_64_linux (os.zip units) L ++ m.constraints,
+    have hcs : ∀ c ∈ pins (os.zip units) (linkOf units os) L ++ m.constraints,
         PtrBelow F.blocks c.p ∧ PtrBelow F.blocks c.q := by
       intro c hc
       rw [hm.constraints, List.append_nil] at hc
@@ -133,9 +134,14 @@ open VerifiedCC.Target in
 /-- **The full description, for the machine code**: as `MachineSpecOf`,
 with the outcome `Common.Outcome {} output` for the fact. -/
 theorem machine_run : MachineSpecOf units {} (Outcome {} output) := by
-  intro os prof bases foreign envRet L st s₀ A ho hL hld hfp
-  obtain ⟨c₀, hst, hb⟩ := compile_safe prof (envW units os (fun s => (Open.addrNat L s).getD 0) A) (os.zip units)
-    bases foreign envRet L st s₀ hL (F.wf os ho) hld hfp fun _ hc => (image_outcome F ho hL hld hc).1
+  intro os prof bases commons foreign envRet L st s₀ A ho hL
+  have h := srcAt_of_linkedFrom hL Target.x86_64_linux
+  intro S F' hld hfp
+  simp only [S, F', h] at hld hfp ⊢
+  have hs := compile_safe prof (envW units os (fun s => (Open.addrNat L s).getD 0) A) (os.zip units)
+    bases commons foreign envRet L st s₀ hL (h ▸ F.wf os ho)
+  simp only [h] at hs
+  obtain ⟨c₀, hst, hb⟩ := hs hld hfp fun _ hc => (image_outcome F ho hL hld hc).1
   refine ⟨c₀, hst, (image_outcome F ho hL hld hst).2.1, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hrel⟩ := hb bt hbt
   exact ⟨bs, hbs, (image_outcome F ho hL hld hst).2.2 bs hbs, hrel⟩

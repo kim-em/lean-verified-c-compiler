@@ -1,4 +1,5 @@
 import VerifiedCCSpec
+import VerifiedCC.C.RetainedFacts
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsLoader
@@ -109,6 +110,9 @@ import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ImageCommonsTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
+import VerifiedCC.Target.ProviderForTests
+import VerifiedCC.Target.ProviderFitTests
+import VerifiedCC.Target.ForeignForTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
@@ -278,6 +282,7 @@ import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
+import VerifiedCC.Target.OpenFixtures
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
@@ -292,6 +297,7 @@ import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Emit.DataLink
+import VerifiedCC.Proof.Emit.LinkHulls
 import VerifiedCC.Proof.Select.Match
 import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
@@ -589,6 +595,7 @@ import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonRewrite
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SymsFast

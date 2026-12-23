@@ -54,19 +54,18 @@ theorem secAlign_dvd {u : Mx.Unit} {g : Lc.Global} {items : Array LeanCFrontend.
 section placed at a multiple of the section's alignment (`hbase`) and its
 alignment a power of two (`hpow`, `unitChecks_globals`), its label, at
 `p.base + sizeOf pre` (`LabelPlacement`), is a multiple of `g.align`. -/
-theorem linked_global_aligned {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+theorem linked_global_aligned {cs : List Link.Component} {L : Link.Linked}
+    (hl : LinkOut cs L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     (hbase : ∀ (k : Nat) (s : ObjSection) (base : Nat), obj.sections[k]? = some s → bases[k]? = some base →
       base % s.align = 0)
-    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
-    (hkeep : (c.defs.any (·.name == symLabel o g.name) && Link.preempted cs i (symLabel o g.name)) = false) :
+    {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = globalKind g items ∧ ∃ pre post,
       p.dirs = pre ++ ⟨.label (symLabel o g.name), 0⟩ ::
         (globalSds o u g items (globalKind g items == .bss) ++ post) ∧
       0 < g.align ∧ (p.base + sizeOf pre) % g.align = 0 := by
-  obtain ⟨p, hp, hf, hk, ⟨j, s, hs, hb, hsa⟩, pre, post, hd, hpre⟩ := linked_global hl hc hobj hcomp hlen hg hi hkeep
+  obtain ⟨p, hp, hf, hk, ⟨j, s, hs, hb, hsa⟩, pre, post, hd, hpre⟩ := linked_global hl hc hobj hcomp hlen hg hi
   have hpow := unitChecks_globals (emit_unitChecks hobj) g hg items hi
   have hdv := secAlign_dvd hg hi
   rw [← hsa] at hdv

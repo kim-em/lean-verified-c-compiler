@@ -30,13 +30,13 @@ variable {al : Mx.Func → Assignment}
 
 /-- **A defined object's label is aligned** in the linked program. -/
 theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
+    (hL : LinkOut (compsOf objs bases foreign) L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
     (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
@@ -68,14 +68,14 @@ theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
 /-- **`LayoutGaps.globalAlign`**: every object of the units, at its
 address, is aligned. -/
 theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
       (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by

@@ -462,8 +462,10 @@ theorem mem_funDecls {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
 
 /-- **An object symbol of the link has a kept declaration**: one its unit
 defines, or declares and uses (`unitSyms`, from which `Linked.syms`
-comes; not a function's, `Linked.WF.oneKind`). -/
-theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne : L.objDecls s ≠ []) :
+comes; not a function's, `Linked.WF.oneKind`), for a link that retains
+nothing (`Linked.retained`, as `srcOf`). -/
+theorem kept_decl {L : Linked} (hwf : L.WF) (hr : L.retained = fun _ => []) {s : Sym} (hs : s ∈ L.syms)
+    (hne : L.objDecls s ≠ []) :
     ∃ d₀ ∈ L.objDecls s, ∃ P, L.units[d₀.1]? = some P ∧ d₀.2 ∈ P.globals.toList ∧
       (d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true := by
   have hs' := hs
@@ -475,6 +477,7 @@ theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne :
   rcases List.mem_append.1 hsu with h | h
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
     obtain ⟨hgm, hk⟩ := List.mem_filter.1 hg
+    simp only [hr, List.contains_nil, Bool.or_false] at hk
     exact ⟨(u, g), mem_objDecls hP hgm, P, hP, hgm, hk⟩
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     have hfm := (List.mem_filter.1 hf).1

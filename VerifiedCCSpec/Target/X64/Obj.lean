@@ -271,4 +271,10 @@ def Object.component (o : Object) (bases : List Nat) : Link.Component where
   vols := o.vols
   relro := []
 
+/-- **The contributions of a compiled unit** to symbol resolution
+(`Link.Contribution`): one per definition of `defs`, in order, from its
+form (`Link.SymDef.contribution`), as its component's
+(`Link.Component.contributions`). -/
+def Object.contributions (o : Object) : List Link.Contribution := o.defs.map Link.SymDef.contribution
+
 end VerifiedCC.Backend.X64
