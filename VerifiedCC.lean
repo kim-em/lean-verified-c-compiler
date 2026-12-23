@@ -192,6 +192,12 @@ import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.OpenLoadedTests
+import VerifiedCC.Compile.DynLoadedTests
+import VerifiedCC.Compile.DynPremiseChecks
+import VerifiedCC.Compile.DynLinkTests
+import VerifiedCC.Compile.DynIfaceAgree
+import VerifiedCC.Compile.DynWitnessTests
+import VerifiedCC.Compile.DynLocalTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests
@@ -402,6 +408,8 @@ import VerifiedCC.Proof.Lower.MatchCont
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.Lower.SimAlloc
 import VerifiedCC.Proof.Lower.MatchTemps
+import VerifiedCC.Proof.Lower.ResTemps
+import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.CodeRun
@@ -441,6 +449,7 @@ import VerifiedCC.Proof.Lower.Frame
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.Rel
 import VerifiedCC.Proof.Lower.SimEnv
+import VerifiedCC.Proof.Lower.RetMemFacts
 import VerifiedCC.Proof.Lower.SimRet
 import VerifiedCC.Proof.Lower.ProgressCode
 import VerifiedCC.Proof.Lower.ExprFacts
@@ -491,6 +500,9 @@ import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Lower.SliceFactsCheck
 import VerifiedCC.Proof.Lower.SimStmtInit
 import VerifiedCC.Proof.Lower.SimStmtBlock
+import VerifiedCC.Proof.Lower.SimRetMem
+import VerifiedCC.Proof.Lower.SimRetMemTests
+import VerifiedCC.Proof.Lower.SimRetMemCopyTests
 import VerifiedCC.Proof.Lower.SimStmtMain
 import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.CStep.SimPlug
@@ -505,6 +517,7 @@ import VerifiedCC.C.SemTestsRetMemRefused
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
+import VerifiedCC.Proof.CStep.ResDestSteps
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem

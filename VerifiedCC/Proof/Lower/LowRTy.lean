@@ -401,13 +401,12 @@ theorem isSomeAt_flt? {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? v
 theorem qIsPtr_flt? {vo : Bool} {q : QualType} (h : Typed.qIsPtr q vo = true) : Slice.QualType.flt? q = none := by
   obtain ⟨_, h'⟩ := sliceAt_ptr h; exact sliceAt_flt? h'
 
-theorem qIsFnPtr_flt? {q : QualType} (h : Typed.qIsFnPtr q = true) : Slice.QualType.flt? q = none := by
-  unfold Typed.qIsFnPtr at h
-  cases hq : Slice.QualType.slice? q with
-  | none => rw [hq] at h; cases h
-  | some τ => exact slice_flt? hq
+theorem qIsFnPtr_flt? {vo : Bool} {q : QualType} (h : Typed.qIsFnPtr q vo = true) : Slice.QualType.flt? q = none := by
+  have h' : (Slice.QualType.sliceAt? vo q).any Slice.Ty.isFnPtr = true := by cases vo <;> exact h
+  obtain ⟨_, hτ⟩ := fnPtrTy_ptr h'
+  exact sliceAt_flt? hτ
 
-theorem qIsPtrFn_flt? {vo : Bool} {q : QualType} (h : (Typed.qIsPtr q vo || Typed.qIsFnPtr q) = true) :
+theorem qIsPtrFn_flt? {vo : Bool} {q : QualType} (h : (Typed.qIsPtr q vo || Typed.qIsFnPtr q vo) = true) :
     Slice.QualType.flt? q = none :=
   (Bool.or_eq_true_iff.1 h).elim qIsPtr_flt? qIsFnPtr_flt?
 

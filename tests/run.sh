@@ -25,7 +25,7 @@ area_list=(
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
-  "tracker: tests/tracker_test.py"
+  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
@@ -5878,9 +5878,8 @@ else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
-# (one a frontend pin got wrong: alignof-assign-effect.c's and
-# alignof-function-declarator.c's the current pin's, alignof-assign.c's
-# and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
+# (one a frontend pin got wrong: alignof-assign-effect.c's d4fe3bf7's,
+# alignof-assign.c's and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
 # above. Another names its control in its comment.
@@ -6411,7 +6410,7 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 e="$out/reject-memcpy-volatile-dst.c.err"
 if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
    && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
-   && has -F -- "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects) [slice.volatile]" < "$e"; then
+   && grep -F -- "memcpy-volatile-dst.c:12:" "$e" | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
 else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
@@ -8476,7 +8475,8 @@ want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"),
         "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
         "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
         "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log"),
-        "musl_run_guard_test.py": ("musl-run-guard-test", "musl-run-guard-test.log")}
+        "musl_run_guard_test.py": ("musl-run-guard-test", "musl-run-guard-test.log"),
+        "externals_test.py": ("externals", "externals-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
@@ -8649,6 +8649,11 @@ if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
 fi # tracker
 
 if area theorems; then

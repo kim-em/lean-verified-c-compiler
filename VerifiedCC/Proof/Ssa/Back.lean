@@ -271,16 +271,28 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hs', hw⟩ := step_ren h.uses hx
       exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
-    | opUB hcall hvol hno =>
+    | opUB hcall hvol hno hnf =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
-      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
-      rintro ⟨ρs', m', hx⟩
-      exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_ ?_, .wrong⟩
+      · rintro ⟨ρs', m', hx⟩
+        exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+      · intro hs
+        apply hnf
+        change ExposeFails (instrSem.eval _ _) _ _
+        rw [h.same.ctx]
+        exact (exposeFails_ren h.uses).2 hs
     | vaArgPlacedUB hva hrm hno =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       refine .inl ⟨_, 0, .vaArgPlacedUB (by rwa [isVaArg_renI] at hva) hrm ?_, .wrong⟩
       rintro ⟨ρs', m', hx⟩
       exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+    | exposeRefused hf =>
+      obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
+      change ExposeFails (instrSem.eval _ _) _ _ at hf
+      rw [hi, h.same.ctx] at hf
+      have hs := (exposeFails_ren h.uses).1 hf
+      cases i <;> simp only [ExposeFails] at hs
+      exact .inl ⟨_, 0, .exposeRefused hs, .refused⟩
     | vol hvol _ hx =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       change VolInstrStep _ _ _ _ _ _ _ at hx
