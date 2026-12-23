@@ -323,15 +323,15 @@ theorem compat_erase_nf {T : Target} {P : Program} (hP : NoLinked P) {a b : CTyp
   match a, b, ga, gb, hn, h with
   | _, _, _, _, _, .same h => h
   | .pointer ⟨ta, qa, wa⟩, .pointer ⟨tb, qb, wb⟩, ga, gb, hn, .pointer hq hc => by
-    obtain ⟨qa', sa⟩ := ptr_sig (sigTy_ptr ga)
-    obtain ⟨qb', sb⟩ := ptr_sig (sigTy_ptr gb)
+    obtain ⟨qa', sa⟩ := ptr_sig (sigTy_ptr ga) ga.1
+    obtain ⟨qb', sb⟩ := ptr_sig (sigTy_ptr gb) gb.1
     have e := compat_erase_nf hP sa sb (by simpa only [noFn, QualType.ty] using hn) hc
     simp only [QualType.ty, QualType.quals] at e qa' qb' hq
     have hqq := quals_eq_of_cvr qa' qb' hq
     simp [CType.erase, QualType.erase, e, hqq]
   | .array ⟨ta, qa, wa⟩ n, .array ⟨tb, qb, wb⟩ m, ga, gb, hn, .array hq hc hn' => by
-    obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array (sigTy_arr ga)
-    obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array (sigTy_arr gb)
+    obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array (sigTy_arr ga) ga.1
+    obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array (sigTy_arr gb) gb.1
     have e := compat_erase_nf hP sa sb (by simpa only [noFn, QualType.ty] using hn) hc
     simp only [QualType.ty, QualType.quals] at e qa' qb' hq
     have hqq := quals_eq_of_cvr qa' qb' hq

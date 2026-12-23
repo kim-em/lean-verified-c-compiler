@@ -184,6 +184,7 @@ theorem sigPart_selG {es : Array EnumInfo} {q : QualType} {t : Ty} (h : Slice.si
   · obtain ⟨p, qs, w, rfl⟩ := volPtrG_ptr hv
     rw [slice_none_of_volPtrG hv] at h
     simp [Slice.sigPart?, Slice.QualType.flt?, QualType.ty] at h
+    split at h <;> cases h
 
 theorem fnRet_selG {es : Array EnumInfo} {r : QualType} {t : Ty} (h : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? es r)) = some t) :
     Slice.fnRet? r (Slice.sigPart? r (sigSelG es r)) = some t := by
