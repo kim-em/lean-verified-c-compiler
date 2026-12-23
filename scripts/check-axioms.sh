@@ -103,34 +103,71 @@ check_lists() {
   fi
   return $rc
 }
-# cross_check PROVED STATEMENTS UNPROVED (PR 21's second review): the
-# proved list is not empty; every proved row's statement is listed in
-# STATEMENTS (so statement-deps.sh tracks the statement proved); every
-# statement of STATEMENTS has a proved theorem or is listed in UNPROVED
-# (intentionally unproved, and then not proved). No Lean is run.
+# cross_check PROVED STATEMENTS UNPROVED EXTERNAL [EXTERNALS RESULTS]
+# (PR 21's second review): the proved list is not empty; every proved
+# row's statement is listed in STATEMENTS (so statement-deps.sh tracks
+# the statement proved); every statement of STATEMENTS has a proved
+# theorem, is listed in UNPROVED (intentionally unproved, and then not
+# proved) or in EXTERNAL (registered as having a theorem in another
+# repository, which only a current check establishes,
+# docs/design/EXTERNAL-PROOFS.md; then neither proved here nor listed as
+# unproved); and EXTERNAL lists exactly the statements, each with its
+# module, of the rows of the external-proofs table EXTERNALS
+# (scripts/tracker/externals.toml), whose rows and check records
+# (RESULTS) are well formed (scripts/tracker/externalrows.py --check).
+# No Lean is run.
 cross_check() {
-  local proved=() stmts=() unproved=() rc=0 x
+  local proved=() stmts=() unproved=() external=() rc=0 x
   mt_list=$1 mt_stmt=1; . scripts/main-theorems.sh
   proved=("${mt_stmts[@]}")
   mt_list=$2 mt_stmt=0; . scripts/main-theorems.sh
   stmts=("${mt_names[@]}")
   mt_list=$3 mt_stmt=0; . scripts/main-theorems.sh
   unproved=("${mt_names[@]}")
+  mt_list=$4 mt_stmt=0; . scripts/main-theorems.sh
+  external=("${mt_names[@]}")
   mt_stmt=0
   [ "${#proved[@]}" -gt 0 ] || { echo "check-axioms: $1 lists no proved theorem" >&2; return 1; }
   for x in "${proved[@]}"; do
     case " ${stmts[*]} " in *" $x "*) ;; *) echo "check-axioms: $1 proves $x, which $2 does not list (statement-deps.sh would not track it)" >&2; rc=1 ;; esac
     case " ${unproved[*]} " in *" $x "*) echo "check-axioms: $x is proved ($1) but listed as unproved in $3" >&2; rc=1 ;; esac
+    case " ${external[*]} " in *" $x "*) echo "check-axioms: $x is proved ($1) but also registered as external in $4" >&2; rc=1 ;; esac
   done
   for x in "${stmts[@]}"; do
-    case " ${proved[*]} ${unproved[*]} " in *" $x "*) ;; *) echo "check-axioms: the statement $x ($2) has no proved theorem in $1 and is not listed as unproved in $3" >&2; rc=1 ;; esac
+    case " ${proved[*]} ${unproved[*]} ${external[*]} " in *" $x "*) ;; *) echo "check-axioms: the statement $x ($2) has no proved theorem in $1 and is not listed as unproved in $3 or registered as external in $4" >&2; rc=1 ;; esac
   done
   for x in "${unproved[@]}"; do
     case " ${stmts[*]} " in *" $x "*) ;; *) echo "check-axioms: $3 lists $x, which $2 does not list" >&2; rc=1 ;; esac
   done
+  for x in "${external[@]}"; do
+    case " ${stmts[*]} " in *" $x "*) ;; *) echo "check-axioms: $4 lists $x, which $2 does not list" >&2; rc=1 ;; esac
+    case " ${unproved[*]} " in *" $x "*) echo "check-axioms: $x is listed both as unproved ($3) and registered as external ($4)" >&2; rc=1 ;; esac
+  done
+  python3 -I scripts/tracker/externalrows.py --check --statements "$2" --external-list "$4" \
+    --externals "${5:-scripts/tracker/externals.toml}" --results "${6:-scripts/tracker/externals-results.json}" >&2 || rc=1
   return $rc
 }
-cross_check scripts/main-proved.txt scripts/main-statements.txt scripts/main-unproved.txt || status=1
+cross_check scripts/main-proved.txt scripts/main-statements.txt scripts/main-unproved.txt scripts/main-external.txt || status=1
+# external_statements LIST: each statement registered in LIST is a
+# definition of a closed Prop declared in the module LIST names with it
+# (scripts/ExternalProbe.lean --statement), the only shape the external
+# check can compare. Exit 2 if the modules do not build.
+external_statements() {
+  local pairs=() m n rest
+  mt_list=$1 mt_stmt=0; . scripts/main-theorems.sh
+  [ "${#mt_names[@]}" -gt 0 ] || return 0
+  if [ -z "${probe_lib-}" ]; then
+    LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]/#/+}" >/dev/null 2>&1 || { echo "check-axioms: the external statements' modules do not build" >&2; return 2; }
+  fi
+  while read -r m n rest || [ -n "$m" ]; do
+    case "$m" in ''|'#'*) continue ;; esac
+    pairs+=("$m" "$n")
+  done < "$1"
+  lean_run scripts/ExternalProbe.lean --statement "${pairs[@]}"
+}
+external_statements scripts/main-external.txt; rc=$?
+[ $rc -eq 2 ] && exit 2
+[ $rc -eq 0 ] || status=1
 check_lists scripts/main-theorems.txt scripts/main-proved.txt scripts/main-compiler.txt; rc=$?
 [ $rc -eq 2 ] && exit 2
 [ $rc -eq 0 ] || status=1
@@ -156,6 +193,8 @@ theorem probeWeak : 1 = 1 := rfl
 def probeStmtBad : Prop := 1 = 2
 theorem probeAxStmt : probeStmtBad := probeAx
 def probeNotProp : Nat := 0
+universe u in
+def probeUStmt : Prop := Nonempty PUnit.{u}
 def probeEntry (o p : Nat) : Except String Nat := .ok (o + p)
 def probeForget (n : Nat) : Int := n
 def probeCompiler (o p : Nat) : Except String Int := (probeEntry o p).map probeForget
@@ -382,17 +421,55 @@ selftest_list "an exe line without its module is refused" reject 'malformed line
 selftest_list "a compiler file without its exe line is refused" reject 'no exe line' "$ok" "$(grep -v '^exe ' <<<"$pc")"
 selftest_list "a compiler file without its emission path is refused" reject 'no emit-path line' "$ok" "$(grep -v '^emit-path ' <<<"$pc")"
 # The cross-check of the lists (no Lean).
-selftest_cross() { # description, expected (accept|reject), proved, statements, unproved (lines, \n-separated)
+selftest_cross() { # description, expected (accept|reject), proved, statements, unproved, external (lines, \n-separated) [externals.toml text]
   printf '%b' "$3" > "$scratch/cp.txt"; printf '%b' "$4" > "$scratch/cs.txt"; printf '%b' "$5" > "$scratch/cu.txt"
-  if cross_check "$scratch/cp.txt" "$scratch/cs.txt" "$scratch/cu.txt" >/dev/null 2>&1; then r=accept; else r=reject; fi
+  printf '%b' "${6-}" > "$scratch/ce.txt"; printf '%b' "${7-}" > "$scratch/ct.toml"; printf '{}\n' > "$scratch/cr.json"
+  if cross_check "$scratch/cp.txt" "$scratch/cs.txt" "$scratch/cu.txt" "$scratch/ce.txt" "$scratch/ct.toml" "$scratch/cr.json" >/dev/null 2>&1; then r=accept; else r=reject; fi
   [ $r = "$2" ] && echo "PASS check-axioms selftest: $1" || { echo "FAIL check-axioms selftest: $1 (got $r)"; status=1; }
 }
-selftest_cross "the repository's lists are consistent" accept "$(cat scripts/main-proved.txt)\n" \
-  "$(cat scripts/main-statements.txt)\n" "$(cat scripts/main-unproved.txt)\n"
+# The repository's own files, as they are (a copy through printf '%b'
+# would unescape them).
+cross_check scripts/main-proved.txt scripts/main-statements.txt scripts/main-unproved.txt scripts/main-external.txt \
+    >/dev/null 2>&1 && echo "PASS check-axioms selftest: the repository's lists are consistent" \
+  || { echo "FAIL check-axioms selftest: the repository's lists are consistent (got reject)"; status=1; }
 selftest_cross "proved and unproved statements cover the list" accept "M a A\nM b B\n" "M A\nM B\nM C\n" "M C\n"
 selftest_cross "an empty proved list is refused" reject "# none\n" "M A\n" "M A\n"
 selftest_cross "a proved row whose statement is untracked is refused" reject "M a A\nM w Weaker\n" "M A\n" ""
 selftest_cross "a statement neither proved nor listed as unproved is refused" reject "M a A\n" "M A\nM B\n" ""
 selftest_cross "a proved statement listed as unproved is refused" reject "M a A\n" "M A\n" "M A\n"
 selftest_cross "an unproved entry that is no statement is refused" reject "M a A\n" "M A\n" "M Z\n"
+# Statements registered as external (docs/design/EXTERNAL-PROOFS.md).
+ext_row() { # STATEMENT MODULE: an externals.toml row proving it
+  printf '[[external]]\nname = "x-%s"\nstatement = "%s"\nstatement_module = "%s"\nsummary = "s"\nprograms = ["hello"]\nrepo = "https://github.com/o/r"\ncommit = "%s"\ntheorem = "R.t"\ntheorem_module = "R"\ntheorem_file = "R.lean"\nlicence = "Apache-2.0"\n' \
+    "$(tr '[:upper:].' '[:lower:]-' <<<"$1")" "$1" "$2" "0123456789abcdef0123456789abcdef01234567"
+}
+selftest_cross "a statement registered as external, with its row, covers the list" accept "M a A\n" "M A\nM B\n" "" "M B\n" "$(ext_row B M)"
+selftest_cross "a statement registered as external without a row is refused" reject "M a A\n" "M A\nM B\n" "" "M B\n" ""
+selftest_cross "a row whose statement is not registered as external is refused" reject "M a A\n" "M A\nM B\n" "M B\n" "" "$(ext_row B M)"
+selftest_cross "a row whose statement_module is not the list's is refused" reject "M a A\n" "M A\nM B\n" "" "M B\n" "$(ext_row B N)"
+selftest_cross "a statement listed with another module than the statements list's is refused" reject "M a A\n" "M A\nM B\n" "" "N B\n" "$(ext_row B N)"
+selftest_cross "a statement registered as external that is no statement is refused" reject "M a A\n" "M A\n" "" "M Z\n" "$(ext_row Z M)"
+selftest_cross "a statement proved here and registered as external is refused" reject "M a A\n" "M A\n" "" "M A\n" "$(ext_row A M)"
+selftest_cross "a statement listed as unproved and registered as external is refused" reject "M a A\n" "M A\nM B\n" "M B\n" "M B\n" "$(ext_row B M)"
+# The registered statements' shape (scripts/ExternalProbe.lean --statement).
+printf 'AxiomProbe probeStmt\n' > "$scratch/ext-ok.txt"
+external_statements "$scratch/ext-ok.txt" >/dev/null 2>&1 \
+  && echo "PASS check-axioms selftest: a registered closed Prop statement is accepted" \
+  || { echo "FAIL check-axioms selftest: a registered closed Prop statement was refused"; status=1; }
+for bad in "probeCStmt:its type is not Prop" "probeNotProp:its type is not Prop" "probeExact:is not a definition" \
+    "probeUStmt:it has universe parameters"; do
+  printf 'AxiomProbe %s\n' "${bad%%:*}" > "$scratch/ext-bad.txt"
+  external_statements "$scratch/ext-bad.txt" >"$scratch/ext.log" 2>&1 \
+    && { echo "FAIL check-axioms selftest: registering ${bad%%:*} (no closed Prop definition) was accepted"; status=1; } \
+    || { grep -qF "${bad#*:}" "$scratch/ext.log" \
+      && echo "PASS check-axioms selftest: registering ${bad%%:*} (no closed Prop definition) is refused" \
+      || { echo "FAIL check-axioms selftest: registering ${bad%%:*} was refused without '${bad#*:}': $(head -3 "$scratch/ext.log")"; status=1; }; }
+done
+printf 'AxiomProbeDrv probeStmt\n' > "$scratch/ext-bad.txt"
+external_statements "$scratch/ext-bad.txt" >"$scratch/ext.log" 2>&1 \
+  && { echo "FAIL check-axioms selftest: a statement registered with a module that only imports it was accepted"; status=1; } \
+  || { grep -qF "probeStmt is declared in AxiomProbe, not AxiomProbeDrv" "$scratch/ext.log" \
+    && echo "PASS check-axioms selftest: a statement registered with a module that only imports it is refused" \
+    || { echo "FAIL check-axioms selftest: the misregistered module was refused for another reason: $(head -3 "$scratch/ext.log")"; status=1; }; }
+selftest_cross "a malformed externals row is refused" reject "M a A\n" "M A\nM B\n" "" "M B\n" "$(ext_row B M | sed 's/^commit = .*/commit = "main"/')"
 exit $status

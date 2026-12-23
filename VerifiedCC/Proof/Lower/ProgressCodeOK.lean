@@ -362,7 +362,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
     rw [hd]; rfl
   refine ⟨hsl, fun x l hxl => ?_⟩
   rw [hX] at hxl
-  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
   have hx : x ∈ Frontend.Typed.labelNames a.body.body := by
     rw [labelNames_eq]
     have hxl' : (labs a.body.body).idxOf? (some x) = some l := hxl
@@ -373,6 +373,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
   have hc := c_seek_label a.body.body hx
   have hs := lowS_seek (swJ_label (X := funcCtx Target.x86_64_linux P a.body) (L := labs a.body.body) rfl hxl)
     hlow rfl
+  rw [← hsk] at hs
   cases hcs : C.seek (.label x) a.body.body with
   | none => rw [hcs] at hc; cases hc
   | some p =>

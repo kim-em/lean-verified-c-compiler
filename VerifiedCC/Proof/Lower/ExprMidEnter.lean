@@ -562,10 +562,12 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
     rotate_left
     · exact .inl (.inl hbad)
     refine .inl (.inr ⟨meas .skip K, _, .inr ⟨hstar, hlt⟩, .inl ?_⟩)
-    refine .expr (hx.act.temps _) hx.ctx hx.vars (.inr ⟨n, rest ++ tail₀, r, n', tail,
-      ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst
+    refine .expr (hx.stepAct (Lc.Step.instr (E := E) (log := log) (stk := stk') hs)) hx.ctx hx.vars (.inr ⟨n, rest ++ tail₀, r, n', tail,
+      ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
     simp [cfg, flatS, hK₁]
   | instrUB _ _ hn => exact .inl (.inl (((hstuck hn).ctx hK).pre hrs).bad)
+  | exposeRefused hf =>
+    exact .inl (.inl (((hstuck fun ⟨_, _, h⟩ => h.not_exposeFails hf).ctx hK).pre hrs).bad)
   | call hc' => cases hc' <;> simp [Cfg.isCall] at hic
   | callUB hc' => rw [hic] at hc'; cases hc'
   | vol hs => have h' := hs.isVol; rw [hiv] at h'; cases h'
@@ -576,9 +578,9 @@ part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
 theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hst
+  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hlr hst
 
 end VerifiedCC.Proof.Lower

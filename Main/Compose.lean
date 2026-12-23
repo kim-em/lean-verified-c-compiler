@@ -374,6 +374,12 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :
     ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro v hv
+  -- `funcMem` records no variadic entry.
+  cases hm : C.retInMem Target.x86_64_linux P.composites f.type.ret.ty
+  rotate_left
+  · rw [Proof.Lower.func_eq_mem hm] at hf
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hva, -⟩ := Proof.Lower.funcMem_inv hf
+    rw [hva] at hv; cases hv
   have h := Proof.Lower.func_va hf
   rw [hv] at h
   unfold Lower.vaOf at h
@@ -382,12 +388,12 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
     · rename_i r hr
       cases h
       have hpsl := (Proof.Lower.SF.typedFunc_facts htf).2.2.2
-      have hlen := Proof.Lower.SF.params_length hf
+      have hlen := Proof.Lower.SF.params_length hf hm
       refine Proof.Lower.vaFixed_fvaFix (Proof.Lower.SF.pw_of_index (by simp [hlen]) fun i c t hc ht => ?_) hr
       simp only [List.getElem?_map, Option.map_eq_some_iff] at hc ht
       obtain ⟨q, hq, rfl⟩ := hc
       obtain ⟨⟨j, t'⟩, hj, rfl⟩ := ht
-      obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
+      obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hm hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
       rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
