@@ -321,7 +321,9 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     fun b blk hb => by
     revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact trivial) | simp at hb⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
