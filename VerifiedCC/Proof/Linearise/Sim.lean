@@ -624,14 +624,14 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     have htop := KI.top (B := lf.body) (F := lineariseFunc lf) (σ := σ) (xs := xs)
       (bindParams_slots hbp (params_nodup hlf))
     have hr := Rel.run (us := us) (t := (go lf.body [] ([], .ret none []) ⟨firstLabel lf.body, []⟩).1) (s := lf.body)
-      (k := .scope (bs ++ xs) .stop) (a := { Lc.Act.start u lf with slots := σ, va }) (L := bs ++ xs)
+      (k := .scope (bs ++ xs) .stop) (a := { Lc.Act.start u lf vs with slots := σ, va }) (L := bs ++ xs)
       (stk := .internal dst body term (cact a L) :: stk)
       (stk' := .internal dst k a :: stk') (m := m'') (env := []) hlf hdl
       ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] (bs ++ xs) (bs ++ xs)))
       (fun y b hy _ => bindParams_none hbp hy)
       (Suffix.blk hentry) (.cons (.internal hck hds hk hLR hax hsuf) hs)
-    have hc : cact { Lc.Act.start u lf with slots := σ, va } (bs ++ xs) =
-        { Cfg.Act.start u (lineariseFunc lf) σ (bs ++ xs) with va } := by
+    have hc : cact { Lc.Act.start u lf vs with slots := σ, va } (bs ++ xs) =
+        { Cfg.Act.start u (lineariseFunc lf) σ (bs ++ xs) vs with va } := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
     exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 hbp hva⟩

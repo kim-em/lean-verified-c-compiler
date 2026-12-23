@@ -162,11 +162,11 @@ theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.e
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
-      Pw (ParamOK Target.x86_64_linux ccs slotOf decls) params lps →
+      Pw (ParamOK Target.x86_64_linux ccs es slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
       (∀ p ∈ params, p.incoming.ty.erase = p.var.type.ty.erase) →

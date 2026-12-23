@@ -33,7 +33,7 @@ macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl)) (by simp))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .int) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (by writable_bytes) rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
@@ -48,7 +48,7 @@ macro "compoundStepAt" v:term:max r:term:max : tactic => `(tactic| (
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
       (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl)) (by simp))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .int) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (by writable_bytes) rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl

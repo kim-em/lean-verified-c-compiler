@@ -74,8 +74,8 @@ theorem declVol_mA {x : String} (hx : x ∈ ["buf", "sum", "n", "i", "len", "sho
 
 theorem mLV_buf_type : (mLV "buf").type = tBuf := rfl
 
-theorem mLV_buf_obj (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
-    LocalObj L.target cs (mLV "buf") 16 16 := by
+theorem mLV_buf_obj (hT : L.target = Target.x86_64_linux) {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) :
+    LocalObj L.target cs es (mLV "buf") 16 16 := by
   rw [hT]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_sum_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "sum") 8 false := by
@@ -89,14 +89,14 @@ theorem mLV_int (hT : L.target = Target.x86_64_linux) {x : String} (hx : x ∈ [
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) : ∀ x ∈ ["buf", "sum", "n", "i", "len", "shown"],
     ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   have hx' := hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx'
   rcases hx' with rfl | rfl | h
   · exact ⟨_, 16, 16, mLV_eq u hx, mLV_buf_obj hT _⟩
-  · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_sum_int hT).obj.local _⟩
-  · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT (by simpa using h)).obj.local _⟩
+  · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_sum_int hT).obj.local _ _⟩
+  · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT (by simpa using h)).obj.local _ _⟩
 end
 
 /-! ### The values -/

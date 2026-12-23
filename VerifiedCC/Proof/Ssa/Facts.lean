@@ -160,7 +160,7 @@ theorem defsOf_getD {f : Func} {bs : Std.HashMap Label Nat} {p : Label} {pb : Bl
     (defsOf f bs).getD p {} = envAfter {} (bs.getD p 0) pb.body := by
   simp only [defsOf, Std.HashMap.getD_map, f.index_get, h]; rfl
 
-theorem lt_modulus {f : Func} {x : ATemp} (h : x ∈ f.vars) : x.2.idx < modulus f := by
+theorem lt_modulus_of {f : Func} {x : ATemp} (h : x ∈ f.vars ∨ f.resParam = some x) : x.2.idx < modulus f := by
   have : ∀ (xs : List ATemp) (n : Nat), (x ∈ xs ∨ x.2.idx < n) →
       x.2.idx < xs.foldl (fun n x => max n (x.2.idx + 1)) n := by
     intro xs
@@ -174,7 +174,15 @@ theorem lt_modulus {f : Func} {x : ATemp} (h : x ∈ f.vars) : x.2.idx < modulus
         · exact .inr (by dsimp only; omega)
         · exact .inl h
       · exact .inr (by dsimp only; omega)
-  exact this _ 1 (.inl h)
+  rcases h with h | h
+  · exact this _ _ (.inl h)
+  · exact this _ _ (.inr (by simp only [h, Option.elim_some]; omega))
+
+theorem lt_modulus {f : Func} {x : ATemp} (h : x ∈ f.vars) : x.2.idx < modulus f := lt_modulus_of (.inl h)
+
+/-- The temp entry parameter is below the modulus. -/
+theorem lt_modulus_res {f : Func} {x : ATemp} (h : f.resParam = some x) : x.2.idx < modulus f :=
+  lt_modulus_of (.inr h)
 
 /-! ### Parameter versions -/
 

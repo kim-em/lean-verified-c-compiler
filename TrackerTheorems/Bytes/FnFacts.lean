@@ -72,13 +72,13 @@ theorem fLV_h_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (fLV "
 theorem fLV_i_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (fLV "i") 4 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
-theorem access_tI (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
-theorem access_tU (hT : L.target = Target.x86_64_linux) : accessOf L.target tU = some (.int 4 false, 4) := by
+theorem access_tU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_tUL (hT : L.target = Target.x86_64_linux) : accessOf L.target tUL = some (.int 8 false, 8) := by
+theorem access_tUL {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tUL = some (.int 8 false, 8) := by
   rw [hT]; rfl
-theorem access_tcUC (hT : L.target = Target.x86_64_linux) : accessOf L.target tcUC = some (.int 1 false, 1) := by
+theorem access_tcUC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tcUC = some (.int 1 false, 1) := by
   rw [hT]; rfl
 
 theorem convInt_uint (hT : L.target = Target.x86_64_linux) {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) :
@@ -166,7 +166,7 @@ include hT
 
 omit hT in
 theorem pv_rdI {x : String} (hx : x = "key" ∨ x = "h" ∨ x = "i") {c : BlockId} (hc : (fBAct u b).locals x = some c)
-    {t : QualType} (ht : intTy t = true) {n : Nat} {s : Bool} {al : Nat} (ha : accessOf L.target t = some (.int n s, al))
+    {t : QualType} (ht : intTy t = true) {n : Nat} {s : Bool} {al : Nat} (ha : accessOf L.target (L.enums (fBAct u b).unit) t = some (.int n s, al))
     {v : Int} (hv : cellVal M c n s al = some v) (l₁ l₂ : SrcPos) :
     pureVal ⟨L, fBAct u b⟩ M (rdV x t l₁ l₂) = some v := by
   simp only [pureVal]

@@ -191,8 +191,8 @@ theorem succ_loadI {t : IR.Sty} (x : IR.Temp t) (a : IR.Expr .ptr) (al : Nat) (k
   unfold loadI ldInstr; simp only [hv, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
 
 /-- A store through a non-volatile lvalue is a `store` (`storeI`). -/
-theorem succ_storeI {t : IR.Sty} (T : LeanCFrontend.Target) (a : IR.Expr .ptr) (v : IR.Expr t) (al : Nat) {q : LeanCFrontend.Ast.QualType}
-    (hv : q.quals.volatile = false) : Succ (storeI T a v al q) (fun _ => True) := by
+theorem succ_storeI {es : Array LeanCFrontend.Ast.EnumInfo} {t : IR.Sty} (T : LeanCFrontend.Target) (a : IR.Expr .ptr) (v : IR.Expr t) (al : Nat) {q : LeanCFrontend.Ast.QualType}
+    (hv : q.quals.volatile = false) : Succ (storeI T es a v al q) (fun _ => True) := by
   unfold storeI stInstr; simp only [hv, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
 
 theorem succ_emitList : ∀ {sts : List IR.Lc.Stmt}, (∀ st ∈ sts, StOk st) → Succ (emitList sts) (fun _ => True)

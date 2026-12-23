@@ -51,7 +51,7 @@ theorem objDefs_heap : (linked o).objDefs ⟨some 0, "heap"⟩ = [(0, staticDef 
 
 theorem funDecls_heap : (linked o).funDecls ⟨some 0, "heap"⟩ = [] := by rfl
 
-theorem objSize_heap : objSize (linked o).target ((linked o).comps 0) (staticDef "heap").type.ty = some 40000 := by
+theorem objSize_heap {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "heap").type.ty = some 40000 := by
   rfl
 
 theorem staticDef_heap_init : (staticDef "heap").init = none := by rfl

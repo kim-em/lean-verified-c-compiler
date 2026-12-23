@@ -200,9 +200,9 @@ common definition is lowered as `common` with its zeros (`Lower.global`)
 and its read-only flag a declaration's, so dropping its `init` and its
 mark gives the lowering of the declaration it is rewritten to (which
 `Lower.constCommonCheck`, refusing only common definitions, passes). -/
-theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List String) {g : GlobalVar}
-    {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
-    Lower.global T cs (C.rewriteCommon names g) = .ok (Lc.rewriteCommon names y) := by
+theorem global_rewriteCommon (T : Target) (cs : Array Composite) (es : Array EnumInfo) (names : List String) {g : GlobalVar}
+    {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
+    Lower.global T cs es (C.rewriteCommon names g) = .ok (Lc.rewriteCommon names y) := by
   unfold Lower.global at h
   cases hc : Lower.constCommonCheck g with
   | error e => simp [hc, bind, Except.bind] at h
@@ -210,7 +210,7 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
   cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
   | none => rw [hc, hv] at h; simp [Lower.liftOpt, bind, Except.bind] at h
   | some _ =>
-    cases hs : C.objSize T cs g.type.ty with
+    cases hs : C.objSize T cs es g.type.ty with
     | none => rw [hc, hv, hs] at h; simp [Lower.liftOpt, bind, Except.bind] at h
     | some n =>
         rw [hc, hv, hs] at h
@@ -244,6 +244,8 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
 
 @[simp] theorem rewriteProg_composites (names : List String) (P : Program) :
     (rewriteProg names P).composites = P.composites := rfl
+@[simp] theorem rewriteProg_enums (names : List String) (P : Program) :
+    (rewriteProg names P).enums = P.enums := rfl
 @[simp] theorem rewriteProg_functions (names : List String) (P : Program) :
     (rewriteProg names P).functions = P.functions := rfl
 @[simp] theorem rewriteProg_strings (names : List String) (P : Program) :
@@ -253,24 +255,24 @@ theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List S
 
 /-- Lowering the rewritten globals, one by one, is rewriting the lowered
 ones (`global_rewriteCommon`). -/
-theorem mapM_global_rewriteCommon (T : Target) (cs : Array Composite) (names : List String) :
-    ∀ (l : List GlobalVar) (gs : List Lc.Global), l.mapM (Lower.global T cs) = .ok gs →
-      (l.map (C.rewriteCommon names)).mapM (Lower.global T cs) = .ok (gs.map (Lc.rewriteCommon names))
+theorem mapM_global_rewriteCommon (T : Target) (cs : Array Composite) (es : Array EnumInfo) (names : List String) :
+    ∀ (l : List GlobalVar) (gs : List Lc.Global), l.mapM (Lower.global T cs es) = .ok gs →
+      (l.map (C.rewriteCommon names)).mapM (Lower.global T cs es) = .ok (gs.map (Lc.rewriteCommon names))
   | [], gs, h => by
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
     subst h; rfl
   | g :: l, gs, h => by
     simp only [List.mapM_cons, List.map_cons] at h ⊢
-    cases hg : Lower.global T cs g with
+    cases hg : Lower.global T cs es g with
     | error e => rw [hg] at h; cases h
     | ok x =>
-      cases hl : l.mapM (Lower.global T cs) with
+      cases hl : l.mapM (Lower.global T cs es) with
       | error e => rw [hg, hl] at h; cases h
       | ok xs =>
         rw [hg, hl] at h
         simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
         subst h
-        rw [global_rewriteCommon T cs names hg, mapM_global_rewriteCommon T cs names l xs hl]
+        rw [global_rewriteCommon T cs es names hg, mapM_global_rewriteCommon T cs es names l xs hl]
         rfl
 
 /-- The rewrite keeps the unit's symbols (`Lower.unitRefs`), with the
@@ -302,14 +304,14 @@ theorem unit_rewriteCommons {T : Target} {P : Program} {fl : Bool} {keep names :
   have hf := filter_rewriteProg h keep
   unfold Lower.unit at hU ⊢
   rw [unitRefs_rewriteProg h, hf, usedSyms_rewriteProg, view_rewriteProg, visAttrs_rewriteProg]
-  simp only [rewriteProg_composites, rewriteProg_functions, rewriteProg_strings, rewriteProg_target]
+  simp only [rewriteProg_composites, rewriteProg_enums, rewriteProg_functions, rewriteProg_strings, rewriteProg_target]
   cases hg : (P.globals.toList.filter fun g =>
       g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).mapM
-        (Lower.global T P.composites) with
+        (Lower.global T P.composites P.enums) with
   | error e => rw [hg] at hU; cases hU
   | ok gs =>
     rw [hg] at hU
-    rw [mapM_global_rewriteCommon T P.composites names _ gs hg]
+    rw [mapM_global_rewriteCommon T P.composites P.enums names _ gs hg]
     simp only [bind, Except.bind] at hU ⊢
     split at hU
     · cases hU

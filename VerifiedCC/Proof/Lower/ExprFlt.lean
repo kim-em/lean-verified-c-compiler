@@ -53,7 +53,7 @@ theorem step_fneg {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} 
 
 /-- **`-x` with no lowered step**: C's `Red.fneg` would give it one. -/
 theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt} {x : Expr (.flt f)}
-    {n₁ : Nat} (hn : C.NodeInSlice L.target (.unary .neg ak e) ty) (hka : C.arithFltOf L.target ak = some f)
+    {n₁ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.unary .neg ak e) ty) (hka : C.arithFltOf L.target ak = some f)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x)) m ρ' m') :
     Wrongs L a (.op (.unary .neg ak e) ty [k]) m := by
@@ -73,7 +73,7 @@ theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.R
 `Red.farith` permits, unless the operands' accesses conflict
 (undefined). -/
 theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {f : C.FFmt} {ea eb : Expr (.flt f)} {o : FBin} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
+    {f : C.FFmt} {ea eb : Expr (.flt f)} {o : FBin} {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.arith op ak x y fe) ty)
     (hka : C.arithFltOf L.target ak = some f) (ho : fbinOf op = some o)
     (ha : CU L a G ρ ka m (some ⟨.flt f, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.flt f, eb⟩))
     (hra : ReadsBelow n₂ ea) (hrb : ReadsBelow n₂ eb) (h : InstrStep G ρ (.farith ⟨n₂⟩ o ea eb) m ρ' m') :
@@ -100,7 +100,7 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
 /-- **Floating arithmetic with no lowered step**: the operands are not
 both of the format, and C's `Red.farith` has no rule either. -/
 theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {f : C.FFmt} {ea eb : Expr (.flt f)} {o : FBin} {n₂ : Nat} (hn : C.NodeInSlice L.target (.arith op ak x y fe) ty)
+    {f : C.FFmt} {ea eb : Expr (.flt f)} {o : FBin} {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.arith op ak x y fe) ty)
     (hka : C.arithFltOf L.target ak = some f) (ho : fbinOf op = some o)
     (ha : CU L a G ρ ka m (some ⟨.flt f, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.flt f, eb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.farith ⟨n₂⟩ o ea eb) m ρ' m') :
@@ -122,7 +122,7 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
 /-- **A floating comparison**: the lowered `set` of `fcmp` is C's
 `Red.cmpFlt`, unless the operands' accesses conflict. -/
 theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {f : C.FFmt} {ea eb : Expr (.flt f)} {n₂ : Nat} (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
+    {f : C.FFmt} {ea eb : Expr (.flt f)} {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty)
     (hck : C.cmpFltOf L.target ck = some f)
     (ha : CU L a G ρ ka m (some ⟨.flt f, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.flt f, eb⟩))
     (hra : ReadsBelow n₂ ea) (hrb : ReadsBelow n₂ eb)
@@ -154,7 +154,7 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
 /-- **A floating comparison with no lowered step**: the operands are not
 both of the format, and C's `Red.cmpFlt` has no rule either. -/
 theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
-    {f : C.FFmt} {ea eb : Expr (.flt f)} {n₂ : Nat} (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
+    {f : C.FFmt} {ea eb : Expr (.flt f)} {n₂ : Nat} (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty)
     (hck : C.cmpFltOf L.target ck = some f)
     (ha : CU L a G ρ ka m (some ⟨.flt f, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.flt f, eb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.fcmp (cmpOf op) ea eb)) m ρ' m') :
@@ -181,7 +181,7 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
 theorem step_itof {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {x : Expr (.int w s)} {f : C.FFmt} {k₁ : IntKind} {n₁ : Nat}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁) (hsg : s = L.target.isSigned k₁)
     (h64 : L.target.intWidth k₁ ≤ 64) (hk : CU L a G ρ k m (some ⟨.int w s, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.flt f)) (.itof x)) m ρ' m') :
@@ -211,8 +211,7 @@ theorem step_itof {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualT
             rw [intToFlt_S hsg] at hred'
             exact CUm.red hred' (valR_set (tyOK_intToFltS _ _ _))
           | wideToFlt _ hsrc hw => cases hsrc; exact absurd (show L.target.intWidth k₁ > 64 from hw) (by omega)
-          | _ => simp_all
-        | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
+          | _ => simp_all [C.intKindIn]
       · exact CUm.wrong (inSlice1 rfl hn) hc
     | _ => simp [Expr.eval, h₁, IR.asInt] at hev
 
@@ -221,7 +220,7 @@ is no integer, and C's conversion has no rule either. -/
 theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {x : Expr (.int w s)} {f : C.FFmt} {k₁ : IntKind} {n₁ : Nat}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.flt f)) (he : e.ty.ty = .int k₁)
     (hk : CU L a G ρ k m (some ⟨.int w s, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.flt f)) (.itof x)) m ρ' m') :
@@ -235,7 +234,6 @@ theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     rintro ⟨r', m'', hred⟩
     cases hred with
     | conv hc => rw [he, hfk] at hc; cases hc <;> simp_all
-    | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
@@ -244,7 +242,7 @@ theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
 theorem step_ftoi {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
@@ -278,7 +276,6 @@ theorem step_ftoi {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualT
           cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
         | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
       | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-      | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
       | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -290,7 +287,7 @@ either. -/
 theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f : C.FFmt}
     {x : Expr (.flt f)} {w s} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.int w s)) (hnb : ty.ty ≠ .int .bool)
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w s)) (.ftoi x)) m ρ' m') :
@@ -315,7 +312,6 @@ theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
       cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
     | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
   | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-  | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
   | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
 
 /-- **Between floating formats**: the lowered `fconv`'s result is one
@@ -323,7 +319,7 @@ C's `Conv.fltToFlt` permits. -/
 theorem step_fconv {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
     {x : Expr (.flt f)} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.flt f'))
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩)) (hr : ReadsBelow n₁ x)
     (h : InstrStep G ρ (.fconv (⟨n₁⟩ : Temp (.flt f')) x) m ρ' m') :
@@ -345,15 +341,8 @@ theorem step_fconv {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
           cases fmt_eq hv.2 (fltConv_src hfc')
           rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
           exact CUm.red (.conv (.fltToFlt hk' hsrc hf₁ hfk hff hfc)) (valR_set (tyOK_fltConv hfc))
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all [C.intKindIn]
       | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-      | convEnumFlt _ hen hc =>
-        rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
-        split at hen
-        · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
-          obtain ⟨_, -, rfl, rfl⟩ := hen
-          cases hc <;> first | exact (hv.2.2.1 _ rfl).elim | simp_all
-        all_goals first | simp_all | simp at hen
       | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -362,7 +351,7 @@ value of its format, and C's conversion has no rule either. -/
 theorem step_fconv_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {f f' : C.FFmt}
     {x : Expr (.flt f)} {n₁ : Nat} 
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (hs : styOf? L.target ty.ty true = some (.flt f'))
     (hk : CU L a G ρ k m (some ⟨.flt f, x⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.fconv (⟨n₁⟩ : Temp (.flt f')) x) m ρ' m') :
@@ -378,15 +367,8 @@ theorem step_fconv_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty 
       cases fmt_eq hv.2 (fltConv_src hfc')
       rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
       exact h ⟨_, _, .fconv hv.1 hfc'⟩
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all [C.intKindIn]
   | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-  | convEnumFlt _ hen hc =>
-    rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
-    split at hen
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
-      obtain ⟨_, -, rfl, rfl⟩ := hen
-      cases hc <;> first | exact hv.2.2.1 _ rfl | simp_all
-    all_goals first | simp_all | simp at hen
   | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
 
 /-! ### The operand types of the floating conversions -/
@@ -405,7 +387,7 @@ theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Exp
     · rw [he] at hs ⊢
       simp only [sty] at hst hs
       cases hst
-      obtain ⟨-, hw, -⟩ := styOf_int_size hs
+      obtain ⟨-, hw, -⟩ := styOf_int_size (es := #[]) hs
       refine ⟨ik, rfl, rfl, ?_⟩
       have h64 := bits_n_le (kbits ik)
       by_cases hb : ik = .bool

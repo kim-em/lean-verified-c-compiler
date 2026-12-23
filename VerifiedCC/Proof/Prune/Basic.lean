@@ -220,11 +220,17 @@ variable {f : Func}
 @[simp] theorem pruneFunc_slots (f : Func) : (pruneFunc f).slots = f.slots := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_params (f : Func) : (pruneFunc f).params = f.params := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_va (f : Func) : (pruneFunc f).va = f.va := by unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_resParam (f : Func) : (pruneFunc f).resParam = f.resParam := by
+  unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_paramTys (f : Func) : (pruneFunc f).paramTys = f.paramTys := by
+  simp only [Func.paramTys, pruneFunc_params, pruneFunc_resParam]
+@[simp] theorem pruneFunc_slotArgs {α : Type} (f : Func) (vs : List α) : (pruneFunc f).slotArgs vs = f.slotArgs vs := by
+  simp only [Func.slotArgs, pruneFunc_resParam]
 @[simp] theorem pruneFunc_entry (f : Func) : (pruneFunc f).entry = f.entry := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_declPos (f : Func) : (pruneFunc f).declPos = f.declPos := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_tables (f : Func) : (pruneFunc f).tables = f.tables := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_abiParams (f : Func) : (pruneFunc f).abiParams = f.abiParams := by
-  simp only [Func.abiParams, pruneFunc_params, pruneFunc_sig]
+  simp only [Func.abiParams, pruneFunc_paramTys, pruneFunc_sig]
 @[simp] theorem pruneFunc_slotIds (f : Func) : (pruneFunc f).slotIds = f.slotIds := by
   simp only [Func.slotIds, pruneFunc_slots]
 theorem pruneFunc_slotDecl (f : Func) : (pruneFunc f).slotDecl = f.slotDecl := by
@@ -418,7 +424,7 @@ theorem pruneFunc_ok (hf : FuncOk f) : FuncOk (pruneFunc f) := by
       intro l b h; rw [pruneFunc_blocks hd] at h; exact h
     refine {
       labels := ?_, entry := ?_, edges := ?_, slotIds := ?_, dynIds := ?_, disjoint := ?_, slots := ?_,
-      allocs := ?_, dynAllocs := ?_, firsts := ?_, params := ?_, paramsNodup := ?_, sig := ?_ }
+      allocs := ?_, dynAllocs := ?_, firsts := ?_, params := ?_, paramsNodup := ?_, sig := ?_, resVa := ?_ }
     · rw [pruneFunc_blocks hd]
       exact ((List.filter_sublist).map _).nodup hf.labels
     · rw [pruneFunc_entry, pruneFunc_block_entry]; exact hf.entry
@@ -447,6 +453,7 @@ theorem pruneFunc_ok (hf : FuncOk f) : FuncOk (pruneFunc f) := by
     · intro p hp; rw [pruneFunc_slotIds]; exact hf.params p (by simpa using hp)
     · simpa using hf.paramsNodup
     · simpa using hf.sig
+    · simpa using hf.resVa
 
 end
 
