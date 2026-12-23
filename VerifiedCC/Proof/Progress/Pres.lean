@@ -75,15 +75,19 @@ theorem funDefIn_unit {u : Nat} {sym : String} {x : FunctionDecl × FunctionBody
 /-- The parameters of a function `Typed.func` accepts, at either flag,
 have slice types at the flag `vo` (`sliceAt? vo`) or, at `true`,
 floating types of the slice. -/
+theorem sigTyOk_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.sigTyOk es q vo = true) :
+    (Slice.QualType.sliceAt? es vo q).isSome = true := by
+  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
+
 theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl false vo = true) :
     ∀ q ∈ b.params.toList, (Slice.QualType.sliceAt? p.enums vo q.var.type).isSome = true ∨
       (Slice.QualType.flt? q.var.type).isSome = true := by
   cases fl
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-    exact fun q hq => .inl (h.1.1.1.1.1.1.1.2 q hq)
+    exact fun q hq => .inl (sigTyOk_sliceAt (h.1.1.1.1.1.1.1.2 q hq))
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-    exact fun q hq => h.1.1.1.1.1.1.1.1.2 q hq
+    exact fun q hq => (h.1.1.1.1.1.1.1.1.2 q hq).imp_left sigTyOk_sliceAt
 
 /-- The named-parameter type (`Slice.namedType`) of the type a
 definition `Typed.func` accepts is entered at (`Slice.defType`: its own
@@ -158,7 +162,14 @@ theorem param_notAtomicCplx {es : Array EnumInfo} {q : QualType}
 enumerated type (until docs/design/ENUMS.md E3-ii). -/
 theorem func_paramNotEnum {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl false vo = true) : ∀ q ∈ b.params.toList, ∀ e, q.var.type.ty ≠ .enum e := by
-  exact GAP_trusted_func_param_not_enum
+  cases fl
+  · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+    exact fun q hq => Typed.sigTyOk_not_enum (h.1.1.1.1.1.1.1.2 q hq)
+  · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+    intro q hq e he
+    rcases h.1.1.1.1.1.1.1.1.2 q hq with h' | h'
+    · exact Typed.sigTyOk_not_enum h' e he
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h'; rw [(flt?_inv hk).1] at he; cases he
 
 theorem param_notEnum {es : Array EnumInfo} {q : QualType}
     (h : (Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
@@ -277,7 +288,7 @@ theorem param_incoming (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Func
     | false =>
       -- Not floating: at `false` the parameters have slice types.
       simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
-      have h' : (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome = true := hf.1.1.1.1.1.1.1.2 p hp
+      have h' : (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome = true := sigTyOk_sliceAt (hf.1.1.1.1.1.1.1.2 p hp)
       obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
       have := sliceAt_notFlt h'
       rw [(flt?_inv hk).1] at this; simp [isFltTy] at this

@@ -83,6 +83,15 @@ theorem slice_isScalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q :
   · trivial
 
 /-- An integer type has its own kind in any enum table (`intKindIn`). -/
+/-- A type with an integer kind that is not enumerated is an integer type. -/
+theorem int_of_intKindIn {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, intKindIn es t = some k)
+    (hne : ∀ e, t ≠ .enum e) : ∃ k, t = .int k := by
+  obtain ⟨k, hk⟩ := h
+  cases t with
+  | int k' => exact ⟨k', rfl⟩
+  | enum e => exact absurd rfl (hne e)
+  | _ => simp [intKindIn] at hk
+
 theorem intKindIn_of {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, t = .int k) :
     ∃ k, intKindIn es t = some k := by
   obtain ⟨k, rfl⟩ := h; exact ⟨k, rfl⟩
@@ -1119,14 +1128,14 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hy⟩, -⟩, hct⟩, -⟩, -, -⟩, hnv⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hcte⟩, hy⟩, -⟩, hct⟩, -⟩, -, -⟩, hnv⟩ := h₁
     -- Of a non-volatile lvalue only, at every `vol` (`Typed.node'`).
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, GAP_trusted_ct_not_enum⟩⟩)) rfl
+          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, int_of_intKindIn (intTyAt_ty hct) (notEnum_of_match hcte)⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
   | fl, vo, _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1140,13 +1149,13 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
   | fl, vo, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
-    obtain ⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, -, -⟩, hnv⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, hcte⟩, -, -⟩, hnv⟩ := h₁
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, GAP_trusted_ct_not_enum⟩⟩)) rfl
+          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, int_of_intKindIn (intTyAt_ty hct) (notEnum_of_match hcte)⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
