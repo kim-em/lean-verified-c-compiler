@@ -27,13 +27,22 @@ theorem bitsOf_n {k : Nat} {w : Bits} (h : bitsOf k = some w) : w.n = k := by
   split at h <;> cases h <;> rfl
 
 /-- `_Bool` is lowered to the unsigned byte. -/
-theorem styOf_bool {es : Array EnumInfo} : styOf? es Target.x86_64_linux (.int .bool) = some (.int .b8 false) := by decide
+theorem styOf_bool {es : Array EnumInfo} : styOf? es Target.x86_64_linux (.int .bool) = some (.int .b8 false) := rfl
+
+/-- An enumerated type of the slice is lowered as its compatible integer
+type (`Slice.enumSliceKind?`). -/
+theorem styOf?_enum_int {es : Array EnumInfo} {T : Target} {e : Nat} {k : IntKind} {fl : Bool}
+    (he : Frontend.Slice.enumSliceKind? es e = some k) : styOf? es T (.enum e) fl = styOf? es T (.int k) fl := by
+  have hok := Frontend.Slice.enumSliceKind?_ok he
+  have hb := Frontend.Slice.enumSliceKind?_ne_bool he
+  cases fl <;> simp only [styOf?, he, Option.bind_some] <;>
+    cases k <;> first | exact absurd rfl hb | rfl | cases hok
 
 /-- The lowered type of an integer type other than `_Bool`: its width
 and signedness. -/
 theorem styOf_int {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s))
     (hb : k ≠ .bool) : k ≠ .bool ∧ w.n = T.intWidth k ∧ s = T.isSigned k := by
-  · have : styOf? _ T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+  · have : styOf? es T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
       cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at h
     rw [this] at h
     cases hw : bitsOf (T.intWidth k) with
@@ -58,7 +67,7 @@ theorem inRange_offset {es : Array EnumInfo} {T : Target} {k : IntKind} (h : sty
     C.InRange T k v ↔ C.FitsSigned 64 v := by
   have hb : k ≠ .bool := by
     rintro rfl
-    have he : styOf? _ T (.int .bool) = if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none := rfl
+    have he : styOf? es T (.int .bool) = if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none := rfl
     rw [he] at h; split at h <;> simp at h
   rw [inRange_iff_intFits h hb]; simp [Sty.IntFits, Bits.n]
 
@@ -70,9 +79,17 @@ theorem convTo_convInt {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bit
 
 /-- A lowered integer type comes from an integer type. -/
 theorem styOf_int_inv {es : Array EnumInfo} {T : Target} {t : CType} {w : Bits} {s : Bool} (h : styOf? es T t = some (.int w s)) :
-    ∃ k, t = .int k := by
-  cases t <;> simp [styOf?] at h
-  · exact ⟨_, rfl⟩
+    ∃ k, C.intKindIn es t = some k ∧ styOf? es T (.int k) = some (.int w s) ∧ (t ≠ .int .bool → k ≠ .bool) ∧
+      (t = .int k ∨ ∃ e, t = .enum e ∧ Frontend.Slice.enumSliceKind? es e = some k) := by
+  cases t with
+  | int k => exact ⟨k, rfl, h, fun hb hk => hb (by rw [hk]), .inl rfl⟩
+  | enum e =>
+    cases he : Frontend.Slice.enumSliceKind? es e with
+    | none => simp [styOf?, he] at h
+    | some k =>
+      refine ⟨k, ?_, (styOf?_enum_int he).symm.trans h, fun _ => Frontend.Slice.enumSliceKind?_ne_bool he, .inr ⟨e, rfl, he⟩⟩
+      simp [C.intKindIn, Frontend.Slice.enumSliceKind?_enumKind he]
+  | _ => simp [styOf?] at h
 
 /-- The width in bytes of a lowered integer type is the C type's size. -/
 theorem styOf_bytes {es : Array EnumInfo} {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? es T (.int k) = some (.int w s))
@@ -168,7 +185,7 @@ theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
         cases t with
         | int w s => exact ⟨w, s, rfl⟩
         | ptr | flt _ =>
-          have : styOf? _ T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+          have : styOf? es T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
             cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
@@ -181,6 +198,27 @@ theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
     simp only [styOf?, Option.some.injEq] at hs; subst hs
     obtain ⟨pt, pq, pw⟩ := p
     cases pt <;> simp_all [C.chunkOf, IsFnPtr, Cfg.chunkOf]
+  | enum e =>
+    cases he : Frontend.Slice.enumSliceKind? es e with
+    | none => simp [styOf?, he] at hs
+    | some k =>
+      have hb := Frontend.Slice.enumSliceKind?_ne_bool he
+      have hok := Frontend.Slice.enumSliceKind?_ok he
+      have hs' : styOf? es T (.int k) = some t := (styOf?_enum_int he).symm.trans hs
+      obtain ⟨w, s, rfl⟩ : ∃ w s, t = .int w s := by
+        cases t with
+        | int w s => exact ⟨w, s, rfl⟩
+        | ptr | flt _ =>
+          have : styOf? es T (.int k) = (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k) := by
+            cases k <;> first | exact absurd rfl hb | rfl | cases hok
+          rw [this] at hs'
+          cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs'
+      simp only [C.chunkOf, Frontend.Slice.enumSliceKind?_enumKind he] at hc
+      split at hc
+      · cases hc
+        obtain ⟨-, -, rfl⟩ := styOf_int hs' hb
+        simp [Cfg.chunkOf, styOf_bytes hs' hb]
+      · cases hc
   | _ => simp [styOf?] at hs
 
 /-- An access of `_Bool`: the C semantics' `_Bool` chunk, one byte,
