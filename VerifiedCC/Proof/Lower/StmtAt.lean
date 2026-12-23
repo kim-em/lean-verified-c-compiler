@@ -143,7 +143,8 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (volSyms_init hS.wf hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
-    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf⟩
+    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
+    fun m h => by cases h; exact (CStep.expAddr_init hm.1 : CStep.ExpAddr { m₀ with constraints := [] })⟩
 
 /-- **The setting at the flags `fl` and `vo`, from the lowering**: units
 that lower at them (`lowerAt fl · vo`) and link are `SettingAt fl vo`,

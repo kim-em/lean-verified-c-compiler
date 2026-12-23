@@ -558,6 +558,19 @@ theorem srcT_va_ptr {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Exp
   · simp only [Typed.node', Bool.and_eq_true] at h'
     exact isPtrTy_of_isPtr h'.1.2
 
+/-- `va_arg`'s operand is a pointer (`Typed.node'`, `Typed.nodeF`). -/
+theorem srcT_vaArg_ptr {vo fl : Bool} {Y : Typed.Ctx} {ty c l} {e : Ast.Expr}
+    (h : SrcTAt Y fl vo (.mk (.vaArg e) ty c l)) : isPtrTy e.ty = true := by
+  rcases h with h | h | h | h
+  · cases fl
+    · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; exact isPtrTy_of_isPtr h.1.1.2
+    · simp only [Typed.expr] at h; split at h
+      · simp only [Typed.nodeF, Bool.and_eq_true] at h; exact isPtrTy_of_isPtr h.1.2
+      · simp only [Typed.node', Bool.and_eq_true] at h; exact isPtrTy_of_isPtr h.1.1.2
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
+  · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+
 theorem srcT_vmKids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl vo (.mk n ty c l))
     (hk : C.vmKids n = some es) : False := by
   cases n <;> simp [C.vmKids] at hk <;>
@@ -712,6 +725,21 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       have hK : KidOK (srcL ps) a qa (.val (.ptr q) fq) := hd.1 _ (.inl hk) 0 qa _ rfl rfl
       have hsq := srcT_kids hs hk qa (List.mem_singleton_self _)
       obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_va_ptr (.inl rfl) hs)
+        ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
+      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+  | @vaArg ap ty q fq _ _ hr hres hin =>
+    subst hr
+    cases ht with
+    | op hns _ =>
+    obtain ⟨c, l, hs⟩ := hns
+    have hk : C.kidsOf (.vaArg ap) = some [ap] := rfl
+    refine .volVa (a := some ap) (by simp [C.vaAccessed]) hres hblk ?_ hin
+    cases hqa : addrObj ap with
+    | none => simpa [hqa] using volTouch_of_hit hv (X := ⟨srcL ps, a⟩) (e := none) (by intro _ _ _ _ _ _ h; cases h)
+    | some e =>
+      have hK : KidOK (srcL ps) a ap (.val (.ptr q) fq) := hd.1 _ (.inl hk) 0 ap _ rfl rfl
+      have hsq := srcT_kids hs hk ap (List.mem_singleton_self _)
+      obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_vaArg_ptr hs)
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
       simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
 

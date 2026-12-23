@@ -69,6 +69,50 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- No linked forward entry (`NoLinked`). -/
   noLinked : NoLinked X.P
 
+/-- The checks of `va_start`, `va_end` and `va_arg` (`Slice.vaExpr`) find
+nothing in the expression, at the root or not (varargs PR 2: `va_arg`'s
+type, `Slice.vaArgAt`, is checked there, not by `checkExpr`). -/
+def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites r e).rejections.isEmpty = true
+
+/-- `VaOk` of an operand from its node's: `Slice.vaNode` checks each
+operand, not at the root. -/
+macro "va_sub " h:term : tactic => `(tactic| (
+  obtain ⟨_, hva⟩ := ($h : VaOk _ _)
+  exact ⟨false, by
+    simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, Slice.vaList, Slice.vaOpt, rej_append,
+      isEmpty_append] at hva
+    simp [hva]⟩))
+
+/-- `va_sub` from an `SOk`. -/
+macro "va_kid " h:term : tactic => `(tactic| va_sub ($h).va)
+
+/-- `VaOk` of a list's member. -/
+theorem vaList_mem {cs : Array Composite} : ∀ {es : List Expr} {a : Expr},
+    (Slice.vaList cs es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs false a).rejections.isEmpty = true
+  | e :: es, a, h, hm => by
+    simp only [Slice.vaList, rej_append, isEmpty_append] at h
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact h.1
+    · exact vaList_mem h.2 hm
+
+/-- `VaOk` of a call's argument. -/
+theorem VaOk.callArg {X : Typed.Ctx} {f : Expr} {args : Array Expr} {g : FunType} {gen : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos} (h : VaOk X (.mk (.call f args g gen) ty c loc)) {a : Expr} (ha : a ∈ args.toList) :
+    VaOk X a := by
+  obtain ⟨r, h⟩ := h
+  obtain ⟨es⟩ := args
+  simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, rej_append, isEmpty_append] at h
+  exact ⟨false, vaList_mem h.2.2 ha⟩
+
+/-- `VaOk` of a builtin's argument. -/
+theorem VaOk.builtinArg {X : Typed.Ctx} {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos} (h : VaOk X (.mk (.builtin b args nm fe) ty c loc)) {a : Expr} (ha : a ∈ args.toList) :
+    VaOk X a := by
+  obtain ⟨r, h⟩ := h
+  obtain ⟨es⟩ := args
+  simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, rej_append, isEmpty_append] at h
+  exact ⟨false, vaList_mem h.2.2 ha⟩
+
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
 structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
@@ -77,12 +121,15 @@ structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
+  /-- The checks of `va_start`, `va_end` and `va_arg` find nothing in it
+  (`VaOk`): it is part of a definition's body (`Slice.checkVaUses`). -/
+  va : VaOk X e
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
-theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
+theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d) (hva : VaOk X x)
     (hc : (checkExpr x d' true).rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.functions x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
-  ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
+  ⟨hc, hm, fun s h => hs.refs s (hsub s h), hva⟩
 
 /-- The composite pass of an expression has no rejections only if that of
 its node has none (`Slice.compExpr`). -/
@@ -636,7 +683,7 @@ assignment whose value is discarded are its checks. -/
 theorem SOk.undisc {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
     (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false := by rfl) :
     SOk X (.mk n ty c loc) :=
-  ⟨checkExpr_disc d hn ha ▸ hs.check, hs.comp, hs.refs⟩
+  ⟨checkExpr_disc d hn ha ▸ hs.check, hs.comp, hs.refs, hs.va⟩
 
 /-- The slice admits `__builtin_memcpy` only where its value is discarded. -/
 theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}

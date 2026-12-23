@@ -79,6 +79,10 @@ inductive OrdAccess (X : C.Ctx) (r : C.RExpr) (m : C.Mem) : C.BlockId → Nat �
   varargs-defs PR 1b). -/
   | va {args nm fe ty p fp b off} : r = .op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp] →
       m.Resolve (m.norm p) vaListSize 8 b off → RedInSlice X.L.target r → OrdAccess X r m b off vaListSize
+  /-- `va_arg`'s read and store of the structure (`Red.vaArgReg` and the
+  others, `RedUB.volVa`; varargs PR 2-i). -/
+  | vaArg {ap ty p fp b off} : r = .op (.vaArg ap) ty [.val (.ptr p) fp] →
+      m.Resolve (m.norm p) vaListSize 8 b off → RedInSlice X.L.target r → OrdAccess X r m b off vaListSize
 
 /-- **The access-level fact**, of the expression `x` in memory `m` (of
 activation `a` of the linked program `L`): every ordinary access

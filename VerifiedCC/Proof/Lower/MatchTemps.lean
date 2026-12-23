@@ -157,7 +157,7 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
   | .ptrPtr h | .convPtr _ h _ | .nullKeep h => lowR_temps h
-  | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ | .builtin h _ | .fneg h _ => by
+  | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ | .builtin h _ | .fneg h _ | .vaArg _ _ h => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .vaStart h | .vaEnd h => by

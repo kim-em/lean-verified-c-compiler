@@ -197,11 +197,12 @@ theorem zrs_det {N S K ρ mL S₁ K₁ mL₁} (hle : meas S K ≤ N + 1)
 
 theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins K a stk m l t}
     (ht : Lc.Step us E log (.stmt (.instr ins) K a stk m) l t)
-    (hnc : Cfg.isCall ins = false) (hex : ∃ ρ' m', InstrStep (a.ctx us) a.temps ins m ρ' m') :
+    (hnc : Cfg.isCall ins = false) (hva : ins.isVaArg = false) (hex : ∃ ρ' m', InstrStep (a.ctx us) a.temps ins m ρ' m') :
     l = none ∧ ∃ ρ' m', InstrStep (a.ctx us) a.temps ins m ρ' m' ∧ t = .stmt .skip K { a with temps := ρ' } stk m' := by
   cases ht with
   | instr hst => exact ⟨rfl, _, _, hst, rfl⟩
   | instrUB _ _ hno => exact absurd hex hno
+  | vaArgPlacedUB hv => rw [hva] at hv; cases hv
   | call hc => cases hc <;> simp [Cfg.isCall] at hnc
   | callUB hc => rw [hnc] at hc; cases hc
   | vol hv => obtain ⟨_, _, hs⟩ := hex; have h' := hv.isVol; rw [hs.isVol] at h'; cases h'
@@ -210,7 +211,7 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
 /-- **An instruction** other than a call, which has a step by
 `InstrStep` (so not a volatile access). -/
 theorem zgood_instr {F ins L B ρ mL} (hnc : Cfg.isCall ins = false) (hex : ∃ ρ' mL', InstrStep G ρ ins mL ρ' mL')
-    (hall : ∀ ρ' mL', InstrStep G ρ ins mL ρ' mL' → ZGood G tgt mC F (L, B) ρ' mL') :
+    (hall : ∀ ρ' mL', InstrStep G ρ ins mL ρ' mL' → ZGood G tgt mC F (L, B) ρ' mL') (hva : ins.isVaArg = false := by rfl) :
     ZGood G tgt mC F (.instr ins :: L, B) ρ mL := by
   refine zgood_of_atoms fun S K hc hn => ?_
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
@@ -220,10 +221,10 @@ theorem zgood_instr {F ins L B ρ mL} (hnc : Cfg.isCall ins = false) (hex : ∃ 
     obtain ⟨ρ', mL', hst⟩ := hex
     exact ⟨_, _, .instr (by rw [hG, hρ]; exact hst)⟩
   · intro us E log a stk hG hρ l t ht
-    obtain ⟨rfl, ρ', mL', -, rfl⟩ := instr_inv ht hnc (by rw [hG, hρ]; exact hex)
+    obtain ⟨rfl, ρ', mL', -, rfl⟩ := instr_inv ht hnc hva (by rw [hG, hρ]; exact hex)
     exact ⟨rfl, _, _, _, _, rfl⟩
   · intro us E log a stk hG hρ l S' K' ρ' mL' ht
-    obtain ⟨-, ρ'', mL'', hst, he⟩ := instr_inv ht hnc (by rw [hG, hρ]; exact hex)
+    obtain ⟨-, ρ'', mL'', hst, he⟩ := instr_inv ht hnc hva (by rw [hG, hρ]; exact hex)
     simp only [Lc.State.stmt.injEq] at he
     obtain ⟨h1, h2, ha, -, h5⟩ := he
     have e : ρ' = ρ'' := congrArg Lc.Act.temps ha

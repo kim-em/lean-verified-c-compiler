@@ -137,7 +137,13 @@ theorem codeStep_memEq {s s' : St} {ρ' : Cfg.Temps} {mC mL mL' : C.Mem} (hm : M
 theorem codeStuck_memEq {s : St} {mC mL : C.Mem} (hm : MemEq mC mL) (h : CodeStuck G ρ mL s) :
     CodeStuck G ρ mC s := by
   cases s with
-  | instr i => exact ⟨h.1, instrStuck_memEq hm h.2⟩
+  | instr i =>
+    refine ⟨h.1, ?_⟩
+    rcases h.2 with h₂ | ⟨hva, m₁, hr, hno⟩
+    · exact .inl (instrStuck_memEq hm h₂)
+    · refine .inr ⟨hva, m₁.withExt mC.extDefs, ?_, instrStuck_memEq (MemEq.of_withExt _ _ _) hno⟩
+      have := hr.ext mC.extDefs
+      rwa [← hm.eq_withExt] at this
   | ite c _ _ => exact fun v hv => by rw [← truth_memEq_lc hm]; exact h v hv
   | _ => exact h.elim
 
@@ -169,7 +175,8 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, rfl⟩⟩
+    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -274,7 +281,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (
     | member hmb' hsz hfit hle hpa' =>
       rw [hcs, hmb] at hmb'; cases hmb'
       rw [hcs] at hsz
-      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
+      exact hst.2.of_not_va rfl ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
         (fun _ h => by
           simp only [memberWhole, hsz, Option.filter] at h
           split at h <;> cases h
@@ -443,6 +450,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
   | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
+  | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
 
 /-- The value a volatile load reads has the lowered type (`TyOK`), at
 the read kinds the lowering admits (`volOk`). -/
@@ -659,7 +667,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
-      (hinv.volAcc.star hrs).ctx hK⟩
+      (hinv.volAcc.star hrs).ctx hK, hinv.expAddr m rfl⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst

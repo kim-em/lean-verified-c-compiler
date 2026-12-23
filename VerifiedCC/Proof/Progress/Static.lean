@@ -963,6 +963,18 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
   | vo, _, _, _, .atomicRMW .., h, _, _ | vo, _, _, _, .atomicCompareExchange .., h, _, _
   | vo, _, _, _, .atomicFence .., h, _, _ | vo, _, _, _, .atomicSignalFence .., h, _, _ => by simp [Typed.nodeF] at h
 
+/-- The slice's `va_arg` types have a class and a chunk. -/
+theorem vaArg_classChunk {t : CType} (h : Slice.vaArgTyOk t = true) :
+    (vaClass Target.x86_64_linux t).isSome = true ∧ (chunkOf Target.x86_64_linux t).isSome = true := by
+  simp only [Slice.vaArgTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  have h1 := h.1
+  revert h1
+  unfold Slice.vaArgTyMsg?
+  intro h1
+  split at h1
+  case h_7 q => obtain ⟨q', _, _⟩ := q; cases q' <;> exact ⟨rfl, rfl⟩
+  all_goals first | exact ⟨rfl, rfl⟩ | cases h1
+
 theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
     Typed.node' (ctxOf P a) ty n fl false vo = true → scN B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)

@@ -152,6 +152,7 @@ theorem done_cond {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e c
       | some b =>
         rw [truth_memEqC hx.mem] at ht
         exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
+    | vaArgPlacedUB hv' => cases hv'
     | call hc => cases hc
     | callUB hcall => simp [Cfg.isCall] at hcall
     | vol hs => cases hs

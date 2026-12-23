@@ -321,11 +321,15 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
   | .var (.global _ _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _
   | .alignofType .., _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _
-  | .complexPart .., _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _ | .vaArg _, _, _, _, _, _, _
+  | .complexPart .., _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _
   | .compoundLit .., _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _ | .atomicLoad .., _, _, _, _, _, _
   | .atomicStore .., _, _, _, _, _, _ | .atomicExchange .., _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _ | .atomicFence _, _, _, _, _, _, _
   | .atomicSignalFence _, _, _, _, _, _, _ => by simp [scN]
+  | .vaArg e, _, _, _, _, hl, hc => by
+    simp only [checkNode] at hc
+    simp only [Typed.nodeLocals] at hl
+    simp only [scN]; exact scE_of e hl hc
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands.
   | .vlaSizeof _ e, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc

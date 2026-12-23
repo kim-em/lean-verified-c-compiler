@@ -143,6 +143,8 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vaStart (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .vaEnd h, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vaEnd (MRAt.seqEq h h₁)
+  | _, _, _, _, _, _, .vaArg hs' hok h, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vaArg hs' hok (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .logNot h hc, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logNot (MRAt.seqEq h h₁) hc
   | _, _, _, _, _, _, .toBool h hc, hs => by

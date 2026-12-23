@@ -10,6 +10,7 @@ import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
 import VerifiedCC.Proof.Lower.FunBlocks
+import VerifiedCC.Proof.CStep.ExpAddr
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.Proof.Lower.VolAccess
 import VerifiedCC.Proof.Lower.DesigMem
@@ -89,7 +90,7 @@ is one C step and an address and a store of the lowered code
 up (`StR.zero`). -/
 inductive ZeroRun (G : Cfg.Ctx) : Cfg.Temps → C.Mem → List St → C.Mem → Prop
   | done {ρ mL mC} : MemEq mC mL → ZeroRun G ρ mL [] mC
-  | step {ρ mL i rest mC} : Cfg.isCall i = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
+  | step {ρ mL i rest mC} : Cfg.isCall i = false → i.isVaArg = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → ZeroRun G ρ' mL' rest mC) → ZeroRun G ρ mL (.instr i :: rest) mC
 
 /-- **A run of lowered code that reaches C's memory**, without C: the
@@ -212,6 +213,9 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `VolAccAt`'s global case: the block's declared type agrees with each
   using unit's declaration (`objTypes`; c-2a-ii settled item 28, gap 2). -/
   wf : (srcL ps).WF
+  /-- Every exposed block has an address (`ExpAddr.lean`), for the placed
+  lemmas of `va_arg` (`Placed.lean`). -/
+  expAddr : ∀ m, memOf s = some m → CStep.ExpAddr m
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false

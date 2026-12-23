@@ -134,6 +134,12 @@ theorem RevealDead.ext {m m' : Mem} {p} (h : RevealDead m p m') : RevealDead (m.
   | none h1 => exact .none h1
   | other h1 => exact .other h1
 
+theorem RevealMore.ext {m m' : Mem} (h : RevealMore m m') : RevealMore (m.withExt d) (m'.withExt d) := by
+  induction h with
+  | refl => exact .refl
+  | step h1 _ ih => exact .step (h1.ext d) ih
+  | dead h1 _ ih => exact .dead (h1.ext d) ih
+
 theorem ExposeFrags.ext {m m' : Mem} {bs} (h : ExposeFrags m bs m') : ExposeFrags (m.withExt d) bs (m'.withExt d) := by
   induction h with
   | nil => exact .nil
