@@ -32,6 +32,14 @@ passes `2*500*m` as an `int` work size, which overflows (undefined behaviour) on
 `m > ⌊(2^31 - 1)/1000⌋ = 2147483`. So the statement covers `1 ≤ n ≤ nMax`, with
 `nMax = 64 · 2147483 = 137438912`; the driver returns 1 for any other `n`.
 
+At such sizes the arrays are far larger than any real machine's memory: at
+`n = nMax` the graph alone is `8 · n · words n` bytes, about 2.4·10^15, beyond
+x86-64's 2^47-byte address space. The theorem's realizability (`Common.Realizable`,
+a conjunct of the C theorem) rests there on the model, whose placements range over
+64-bit addresses, and on `malloc`'s contract, which has memory enough
+(`Libc.malloc`: a request of a positive size returns a block). So for large `n` the
+statement says what nauty computes with memory enough, not that a real run gets it.
+
 **The world** (`worldOf G`): `putchar`, `getchar` reading `stdinOf G`, and `malloc`
 and `free`, with their contracts (`Common.LibFn.contract?`). `malloc`'s contract
 has memory enough: a request of a positive size returns a block (`Libc.malloc`), so
