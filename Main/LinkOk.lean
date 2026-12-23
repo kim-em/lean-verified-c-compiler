@@ -2251,6 +2251,82 @@ theorem objects_apart (hO : OursOk units ours) (hfit : OursFit units ours)
       · have := (h.1 hb).1; omega
       · have := (h.2 (by omega)).1; omega
 
+/-! ### The common storage of a request of ours (for the start memory) -/
+
+/-- The extent `foldl` of `Link.ourCommonSize` is its start or one of
+the folded definitions' sizes. -/
+theorem ourFold_attained (n : Label) : ∀ (ds : List Link.SymDef) (m : Nat),
+    ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m = m ∨
+      ∃ d ∈ ds, d.name = n ∧ d.form ≠ .regular ∧
+        ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m = d.size
+  | [], _ => .inl rfl
+  | e :: ds, m => by
+    simp only [List.foldl_cons]
+    have key : ∀ m', (m' = m ∨ ∃ d ∈ e :: ds, d.name = n ∧ d.form ≠ .regular ∧ m' = d.size) →
+        (ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m' = m ∨
+          ∃ d ∈ e :: ds, d.name = n ∧ d.form ≠ .regular ∧
+            ds.foldl (fun m d => if d.name == n && d.form != .regular then max m d.size else m) m' = d.size) := by
+      intro m' hm'
+      rcases ourFold_attained n ds m' with h | ⟨d, hd, hdn, hdf, h⟩
+      · rw [h]; exact hm'
+      · exact .inr ⟨d, List.mem_cons_of_mem _ hd, hdn, hdf, h⟩
+    split
+    · rename_i he
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at he
+      refine key _ ?_
+      rcases Nat.le_total m e.size with h | h
+      · exact .inr ⟨e, List.mem_cons_self .., he.1, he.2, Nat.max_eq_right h⟩
+      · exact .inl (Nat.max_eq_left h)
+    · exact key m (.inl rfl)
+
+/-- **Where a common request lives in a successful link when its name
+resolves to common storage** (`commonStorage s al`), as the start memory
+needs it. This is a fact of any link `L` that `Link.linkWith` gives, not
+only one built from totality's premises. The request is a row of a
+nonforeign component. The name's address is the allocation's base `b`,
+a multiple of the storage's and the request's alignments. The extent of
+the nonforeign components (`Link.ourCommonSize`, at least the request's
+size and at most `s`) is the size of one of their common requests of the
+name. The link has the nonforeign `.bss` piece of that extent at `b`: a
+label, then blank (zero) bytes. -/
+theorem common_storage_of {cs : List Link.Component} {L : Link.Linked}
+    (h : Link.linkWith commons cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hf : c.foreign = false) {d : Link.SymDef} (hd : d ∈ c.defs) {a : Nat} (hform : d.form = .common a)
+    {s al : Nat} (hr : L.resolution d.name = some (.commonStorage s al)) :
+    ∃ b, Open.addrNat L d.name = some b ∧ b % al = 0 ∧ b % a = 0 ∧
+      d.size ≤ Link.ourCommonSize cs d.name ∧ Link.ourCommonSize cs d.name ≤ s ∧
+      (∃ c' ∈ cs, c'.foreign = false ∧ ∃ d' ∈ c'.defs, ∃ a', d'.name = d.name ∧ d'.form = .common a' ∧
+        d'.size = Link.ourCommonSize cs d.name) ∧
+      opiece d.name (Link.ourCommonSize cs d.name) b ∈ L.pieces := by
+  rcases ourCommon_resolves h hc hf hd hform with
+    ⟨-, -, -, x, -, -, -, -, -, -, hx, -⟩ | ⟨s', al', b, -, hres, -, hba, hbal, hle, hos, hpc⟩
+  · rw [hr] at hx; cases hx
+  rw [hr] at hres
+  obtain ⟨rfl, rfl⟩ : s = s' ∧ al = al' := by simpa using hres
+  have hwf := LinkWithOut.linkWith_wf h
+  obtain ⟨-, -, rfl⟩ := LinkWithFacts.linkWith_ok h
+  have hq : opiece d.name (Link.ourCommonSize cs d.name) b ∈
+      (linkL commons cs envRet prof).pieces :=
+    mem_linkL (List.mem_append_right _ hpc)
+  have hz : (b, (⟨.label d.name, 0⟩ : Link.SDir)) ∈ (opiece d.name (Link.ourCommonSize cs d.name) b).withAddrs := by
+    rw [withAddrs_eq]; simp [opiece, addrsFrom]
+  refine ⟨b, addrNat_of hwf hq hz, hba, hbal, hle, hos, ?_, hq⟩
+  -- the extent is the size of one nonforeign request: the request's size is positive
+  have hv := Proof.Emit.commonValid_of h (List.mem_of_getElem? hc) hd
+  have hpos : 0 < d.size := by
+    unfold Link.SymDef.commonValid at hv
+    rw [hform] at hv
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hv
+    omega
+  unfold Link.ourCommonSize at hle ⊢
+  rcases ourFold_attained d.name _ 0 with e | ⟨d', hd', hdn, hdf, e⟩
+  · rw [e] at hle; omega
+  · obtain ⟨c', hc', hd'c⟩ := List.mem_flatMap.mp hd'
+    obtain ⟨hc', hnf⟩ := List.mem_filter.mp hc'
+    cases hfm : d'.form with
+    | regular => exact absurd hfm hdf
+    | common a' => exact ⟨c', hc', by simpa using hnf, d', hd'c, a', hdn, hfm, e.symm⟩
+
 end link
 
 end VerifiedCC.Main.LinkOk
