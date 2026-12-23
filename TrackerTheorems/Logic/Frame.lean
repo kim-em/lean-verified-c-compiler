@@ -244,8 +244,8 @@ theorem x86 {k : IntKind} (ht : p.var.type = .mk (.int k) {} none) (hi : p.incom
   ⟨IntVar.x86 ht ha hk, by rw [ht, hi]⟩
 
 /-- An argument in range enters as itself. -/
-theorem entry (h : IntParam T p n sg) {x : Int} (hx : Fits sg n x) :
-    entryVal T p.incoming.ty p.var.type.ty (.int x) = .int x := by
+theorem entry (h : IntParam T p n sg) {es : Array EnumInfo} {x : Int} (hx : Fits sg n x) :
+    entryVal T es p.incoming.ty p.var.type.ty (.int x) = .int x := by
   obtain ⟨k, hk, hc⟩ := h.var.conv hx
   rw [h.incoming, hk]
   show Val.int (convInt T k x) = _
@@ -275,7 +275,7 @@ theorem x86 {t : QualType} (ht : p.var.type = .mk (.pointer t) {} none) (hi : p.
   ⟨PtrVar.x86 ht hf ha, by rw [ht, hi]⟩
 
 /-- A pointer argument enters as itself. -/
-theorem entry (h : PtrParam T p) (q : Ptr) : entryVal T p.incoming.ty p.var.type.ty (.ptr q) = .ptr q := by
+theorem entry (h : PtrParam T p) {es : Array EnumInfo} (q : Ptr) : entryVal T es p.incoming.ty p.var.type.ty (.ptr q) = .ptr q := by
   obtain ⟨t, ht⟩ := h.var.kind
   rw [h.incoming, ht]; rfl
 
