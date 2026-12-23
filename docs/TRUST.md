@@ -4173,10 +4173,10 @@ runs (docs/design/MUSL-SHARED.md, T-L1 and I11). Some of them are checked
 already: the reader's checks of `PT_INTERP`, `PT_PHDR` and `DT_DEBUG`
 (*The dynamic loader* above) and the musl inventory's pre-handoff binding
 check (MUSL-SH-2). MUSL-SH-3 adds the reader's musl mode (the
-interpreter path and four refusals, below). Its follow-up PR adds the run
-harness's identity guard, and each other check named below is named with
-the later step that owns it. Until those land, no image's full musl
-profile is checked.
+interpreter path and four refusals, below) and the run
+harness's identity guard (`scripts/musl_run_guard.py`). Each other check
+named below is named with the later step that owns it. Until those land,
+no image's full musl profile is checked.
 
 The driver chooses the reader's loader by its mode (`lean-cc
 --check-image=FILE --loader=musl`, `Elf.Loader`), never by the file. The
@@ -4318,13 +4318,57 @@ they extend this section when they do. Theorem 2D keeps its two images.
     both loaders find it by walking the table.
 - **Identity.** The file the kernel maps at the `PT_INTERP` path is the
   checked `libc.so`, and its bytes do not change while the run uses them.
-  - The run harness's guard will establish the path's contents
-    (MUSL-SH-3's follow-up, I11). It runs the executable in an
+  - The run harness's guard (`scripts/musl_run_guard.py`, I11)
+    establishes the path's contents. It runs the executable in an
     unprivileged user and mount namespace of its own, in which an overlay
     places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
-    the file visible at that path inside the namespace before the launch,
-    tears the namespace down itself afterwards, and never modifies the
-    host's `/lib`.
+    `libc.so`, its private copy and the file visible at that path inside
+    the namespace before the launch, and never modifies the host's `/lib`
+    (`tests/musl_run_guard_test.py`), given that no other mount exposes
+    that tree under the record or scratch paths (a premise below).
+    - It admits only the checked executable: the bytes it reads must have
+      the SHA-256 the caller gives for the image `lean-cc
+      --check-image=FILE --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
+      (`--sha256`). It opens the executable by the pathname given, as
+      `execve` resolves it, reads it once through that open file, and
+      runs a private snapshot of those bytes. It reads `PT_INTERP`'s name
+      at its file offset, as the kernel does, and compares it with the
+      string at its `p_vaddr` when that is nonzero, as musl reads it; it
+      reads `PT_DYNAMIC` and the `DT_NEEDED` names as musl reads the
+      loaded image, at their virtual addresses through the loadable
+      segments' file contents.
+    - A run counts as launched when the helper in the namespace reports
+      that its checks passed and its `execve` did not return. A run whose
+      process ends by a signal is recorded as unconfirmed, because the
+      signal may have come before the `execve`.
+    - The guard refuses on a host whose machine is not `x86_64`
+      (`os.uname`), where an emulator could run the image and resolve
+      its interpreter elsewhere. It writes nothing in the host's `/lib`:
+      the overlay is private to the namespace, and it refuses a record
+      or scratch directory whose resolved path is inside the directory
+      `/lib` resolves to (`--record=/lib` included); a bind alias of that
+      tree it cannot see, which a premise below excludes.
+    - The launch contract is six premises, which the guard does not
+      establish: a procfs of the guard's own PID namespace is mounted
+      at `/proc`; the run is not cancelled;
+      the program leaves no descendant running when its own process
+      ends; the host's resolution of `/lib` does not change during the
+      run (the overlay is mounted on the directory `/lib` resolved to
+      when the helper hashed the interpreter, and the kernel resolves
+      the path again at the `execve`), and no other mount (a bind
+      mount, say) exposes the `/lib` tree under the record or scratch
+      paths; the caller makes one attempt at
+      a time per record destination, whose directory's resolution does
+      not change during the run; and no `binfmt_misc` handler intercepts
+      x86-64 ELF files on the x86-64 host (the kernel then runs the
+      image itself). A run that breaks one is outside
+      this section. The guard refuses to run without procfs. It is the
+      subreaper of the run's process tree: when the program's process
+      ends, it kills each process left running and reaps each left
+      exited, and it passes `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`
+      to the program. It records a run in whose tree it found any such
+      process (an exited one included, conservatively), and a cancelled
+      one, as no evidence.
   - What is trusted is that no process writes the overlay's backing file
     between the hash and the end of the run, an in-place rewrite
     included. The guard gives the run a backing file of its own, outside
@@ -4347,8 +4391,9 @@ they extend this section when they do. Theorem 2D keeps its two images.
     So the search paths select nothing. These are `DT_RPATH`,
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
     `<prefix>/etc/ld-musl-x86_64.path`, which musl locates relative to
-    its own name (`:1127–1156`). The guard will require every `DT_NEEDED`
-    name to be a reserved name.
+    its own name (`:1127–1156`). The guard requires the `DT_NEEDED` list to
+    name `libc.so`, and each other name to match a reserved prefix or be
+    musl's exact own name, as above.
   - A run that starts the loader as a command (`ld-musl-x86_64.so.1
     ./t.exe`, the reference runs of MUSL-SHARED.md section 2) is outside
     this section. In that branch (`:1862–1912`):
@@ -4401,6 +4446,13 @@ they extend this section when they do. Theorem 2D keeps its two images.
 
   In each of these runs the executable's entry is never reached, so the
   run is not a successful startup and is not evidence for the theorem.
+  The guard's record does not show whether the executable's entry was
+  reached: its `evidence` says that the checked executable was launched
+  by the checked interpreter, not that startup succeeded, and a run
+  that exits with 127 can have `evidence` true. Its `status` alone does
+  not tell an exit from a signal (an exit with 143 and `SIGTERM` both
+  give 143): a run that ends by a signal is recorded with `launched:
+  null` and `evidence` false. Theorem 2D's other premises need their own evidence.
   It can still have run checked `libc.so` code before failing: the
   bootstrap calls, and the diagnostic's own `vdprintf`.
 - **Lookup.** This covers the relocations of the final pass (stage 3)

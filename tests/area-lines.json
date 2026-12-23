@@ -2265,7 +2265,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "96d072a5078ea01fd50cdcfb8e2aa29edf156febaffb8952fcd08e7e83db66a2",
+  "digest": "6730b8cb5d5fc6b98c0e0de98ad3b586f4e11445fefadcacbe34c4d7bf2d2785",
   "none": [
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
@@ -2647,7 +2647,7 @@
    "pass \"intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0\"",
    "\"theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused\"",
    "# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py\"",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py\"",
    "\"workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share\"",
    "# job runs every area (docs/TESTING.md, *CI*).",
    "# nightly.yml's long restores CI's Lake cache read only, with ci.yml's",

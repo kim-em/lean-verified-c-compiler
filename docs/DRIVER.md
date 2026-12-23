@@ -1117,7 +1117,13 @@ name whose first entry is undefined with a nonzero value
 (`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
 loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
 loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
-checks the image and exits; it does not run it.
+checks the image and exits. Running an admitted dynamically linked
+executable by its interpreter, with its launch recorded
+(`--record=FILE`), is a separate invocation of `scripts/musl_run_guard.py`, which
+checks the executable and the interpreter against SHA-256 digests the
+caller supplies (that they are the checked files' digests is the
+caller's premise) and runs the program by its interpreter in a private
+mount namespace.
 
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in
