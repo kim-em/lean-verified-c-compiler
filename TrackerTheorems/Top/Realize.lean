@@ -328,8 +328,8 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
       (some (.callIn (gridAddr b) [] [] 0 0))
       (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) []
         (startMem (linkOf units os))) := by
-    refine .callIn (rs := []) ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
-      (.scalar hrim (by rw [hpar]; exact .nil)) .none F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
+    refine .callIn ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
+      (.scalar hrim (by rw [hpar]; exact .nil)) F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
     simp [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
       Libc.NoReads, Libc.NoAllocs, syms]
     exact VerifiedCC.Proof.CStep.histViewOf_eq_nil.2 rfl

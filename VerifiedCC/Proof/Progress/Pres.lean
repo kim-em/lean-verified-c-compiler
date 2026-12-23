@@ -369,62 +369,27 @@ theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionD
   · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
     fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
-/-- The result object's slot a call in binds (`BindRes.some`): a fresh
-block of the unit, alive, the next block of `m`. -/
-theorem bindRes_some_facts {a : Act} {m m₂ : Mem} {p : Ptr} {rs : List BlockId} (h : BindRes L a m (some p) m₂ rs)
-    (hw : MInv m) :
-    rs = [m.next] ∧ MInv m₂ ∧ Keep m m₂ ∧ m₂.next = m.next + 1 ∧
-      ∃ blk, m₂.blocks m.next = some blk ∧ blk.alive = true ∧ blk.owner = .unit := by
-  cases h with
-  | some _ _ hc hi =>
-    obtain ⟨hw₀, hk₀⟩ := alloc_pres hc hw
-    obtain ⟨hw₁, hk₁⟩ := initialise_pres hi hw₀
-    obtain ⟨blk', hb', -, ho, ha⟩ := hk₁ m.next _ (alloc_new m _ _ _ _)
-    exact ⟨rfl, hw₁, hk₀.trans hk₁, by rw [initialise_next hi]; rfl,
-      blk', hb', ha rfl (by simp [newBlock]), by simpa [newBlock] using ho⟩
-
 /-- **Entering a function whose result is returned in memory**, by a call
-in (`Step.callIn` with `InArgs.mem`): as `enter_fun`, with the result
-object's slot (`BindRes.some`) before the parameters' blocks, bound by
-no name (`SlotBlock`). -/
+in (`Step.callIn` with `InArgs.mem`): as `enter_fun`, at the activation
+whose result destination is the result object (`Act.startIn`). -/
 theorem enter_funMem (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) {m m₂ m' : Mem} {stk : List Frame} (hm : MemOKAt fl vo L m [] stk)
-    {p : Ptr} {rs : List BlockId} (hres : BindRes L (Act.startIn u d body (some p)) m (some p) m₂ rs)
-    {vs : List Val} {a' : Act} {bs : List BlockId}
-    (hb : BindParams L (Act.startIn u d body (some p)) m₂ body.params.toList vs a' m' bs)
+    (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl vo L m [] stk)
+    {p : Ptr} {vs : List Val} {a' : Act} {bs : List BlockId}
+    (hb : BindParams L (Act.startIn u d body (some p)) m body.params.toList vs a' m' bs)
     (hrm : retInMem L.target (L.comps u) d.type.ret.ty = true) :
-    SInvAt fl vo L (.stmt body.body (.endBlock (rs ++ bs) .stop) a' stk m') := by
+    SInvAt fl vo L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   have facts := defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd
   obtain ⟨hnames, hsizes, hnd, hst⟩ := func_facts facts.func
-  obtain ⟨rfl, hw₂, hk₂, hn₂, hslot⟩ := bindRes_some_facts hres hm.1
   have hlv : ∀ q ∈ body.params.toList, (Act.startIn u d body (some p)).localVar q.var.name = some q.var := fun q hq =>
     find_name hnames (List.mem_append_left _ (List.mem_map_of_mem hq))
-  have af := bindParams_facts hb hw₂ hlv
+  have af := bindParams_facts hb hm.1 hlv
+  have hm' := hm.enter af.minv af.keep af.nodup af.fresh af.live
   have hbody : a'.body = body := af.body
   have hfn : a'.fn = d := af.fn
   have hunit : a'.unit = u := af.unit
-  have hfr : ∀ b ∈ bs, m.next < b := fun b hb =>
-    Nat.lt_of_lt_of_le (by rw [hn₂]; exact Nat.lt_succ_self _) (af.fresh b hb)
-  have hm' := hm.enter af.minv (hk₂.trans af.keep)
-    (List.nodup_cons.2 ⟨fun h => Nat.lt_irrefl _ (hfr _ h), af.nodup⟩)
-    (fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact Nat.le_refl _
-      · exact Nat.le_of_lt (hfr b hb))
-    (fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact keep_alive_unit af.keep hslot
-      · exact af.live b hb)
-  have hsl : SlotBlock a' m.next := by
-    refine ⟨by rw [af.resDest]; rfl, fun x hx => ?_⟩
-    by_cases hxn : x ∈ body.params.toList.map (·.var.name)
-    · obtain ⟨b, hb, he⟩ := af.bound x hxn
-      rw [hx] at he; cases he
-      exact Nat.lt_irrefl _ (hfr _ hb)
-    · rw [af.other x hxn] at hx; cases hx
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
     af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), by rw [af.resDest, hunit, hfn, hrm]; rfl, af.outDest,
     fun b hb => by simp [vaBlocks, af.va, Act.startIn, Act.start] at hb,
@@ -436,12 +401,8 @@ theorem enter_funMem (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functi
       (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
     · unfold ctxOf; rw [hbody, hfn]; exact hst
     · rw [hbody]; exact (func_gotos facts.func)
-  · refine ⟨pnames body, [], (List.append_nil _).symm, fun x hx => ?_, .inl ⟨rfl, by rw [hbody]; rfl, rfl, fun b hb => ?_⟩⟩
-    · obtain ⟨b, hb, he⟩ := af.bound x hx
-      exact ⟨b, List.mem_cons_of_mem _ hb, he⟩
-    · rcases List.mem_cons.1 hb with rfl | hb
-      · exact .inr (.inr hsl)
-      · exact .inl (af.onto (List.nodup_append.1 hnd).1 b hb)
+  · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
+    fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
 /-- **Entering a variadic function** (`CallStep.internalVa`): as
 `enter_fun`, with the register save area and the overflow area after the
@@ -502,11 +463,10 @@ theorem enter_funVa (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functio
     · refine .inl ⟨xs, B', hB, fun x hx => ?_, .inl ⟨rfl, hxs', hB', fun b hb => ?_⟩⟩
       · obtain ⟨b, hb, he⟩ := hxs x hx; exact ⟨b, List.mem_append_left _ hb, he⟩
       · rcases List.mem_append.1 hb with hb | hb
-        · rcases hon b hb with h | h | h
+        · rcases hon b hb with h | h
           · exact .inl h
           · rw [hva] at h; cases h
-          · exact .inr (.inr h)
-        · exact .inr (.inl (by simpa [vaBlocks] using hb))
+        · exact .inr (by simpa [vaBlocks] using hb)
     · exact hk'.elim
     · cases h
 
@@ -700,8 +660,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
       (by rw [af.resDest, af.unit, af.fn]; exact hact.resDest), af.outDest.trans hact.outDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩, P, xs.toList ++ B,
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
-      af.bound, .inr (hk.congr af.body af.fn af.va (fun x hx => af.other x fun h => hfresh x h hx)
-        (fun b hb => slot_af af hm.1 hm.2.1 b (List.mem_append_left _ hb)))⟩⟩
+      af.bound, .inr (hk.congr af.body af.fn af.va (fun x hx => af.other x fun h => hfresh x h hx))⟩⟩
   | blockUB => trivial
   -- Variable length arrays and `alloca` are outside the slice.
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
@@ -1181,19 +1140,18 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
   -- vol := false: generalised by c-2a-iii-2d
-  | callInVol _ ht _ _ _ _ hv =>
+  | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
-  | callIn _ ht _ hops hin hres _ hbind =>
+  | callIn _ ht _ hops hin _ hbind =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     cases hin with
     | scalar hrm hof =>
-      obtain ⟨rfl, rfl⟩ := hres.of_none
       obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
       exact enter_fun hU hdef (hm'.recordEv _) hbind hrm
     | mem hrm hof₀ _ _ _ _ _ _ hof =>
       obtain ⟨hm', -⟩ := hs.pres (((envOps_pres hops).trans (ofAbi_pres hof₀)).trans (ofAbiList_pres hof))
-      exact enter_funMem hU hdef (hm'.recordEv _) hres hbind hrm
+      exact enter_funMem hU hdef (hm'.recordEv _) hbind hrm
   | callInUB => trivial
   | exit => trivial
   | abort => trivial
