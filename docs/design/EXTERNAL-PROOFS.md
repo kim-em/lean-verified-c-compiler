@@ -90,8 +90,9 @@ scratch directory and only its last 4 MiB kept. In order:
    environment reduced to `ENV_KEEP` (no `GIT_*`, `ELAN_TOOLCHAIN` or
    other variables of the caller), with `LEAN_NUM_THREADS` at most 8
    (the checker's `-j`), with a `HOME` of the check's own and no global
-   or system git configuration (`GIT_CONFIG_GLOBAL=/dev/null`,
-   `GIT_CONFIG_NOSYSTEM=1`; elan's home and Lake's cache stay the
+   or system git configuration, attributes or template
+   (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`,
+   `GIT_ATTR_NOSYSTEM=1`, an empty `GIT_TEMPLATE_DIR`; elan's home and Lake's cache stay the
    caller's), and also git's `core.autocrlf` off, `core.eol` LF and
    `core.ignoreStat` off: the host's git configuration neither converts
    the checkouts nor hides a change. That first build only
@@ -101,7 +102,7 @@ scratch directory and only its last 4 MiB kept. In order:
    commit's, whose elaboration read a file that has changed since. The
    checkout is then reset to the commit and cleaned (no file of the first
    build left but the dependencies' checkouts under `.lake/packages`), and
-   the verdict's build, with a `TMPDIR` of its own, elaborates the
+   the verdict's build, with a `TMPDIR` and `HOME` of its own, elaborates the
    repository's own modules afresh: its build directory removed, the artifact cache off,
    the dependencies' up to date. A failure counts as the proof's only for
    a deterministic source error: a Lean diagnostic at a source position
@@ -268,7 +269,7 @@ of its modules:
     proof's elaboration reads (the module is elaborated afresh);
 - accepted, with a warm cache, a proof whose module of the repository's,
   restored in the first build, is another commit's; a proof whose build
-  makes a file (at the root, under `.lake` and in `TMPDIR`); and a proof
+  makes a file (at the root, under `.lake`, in `TMPDIR` and in `HOME`); and a proof
   reading a committed file's bytes on a host whose git configuration has
   `core.autocrlf = true`, `core.eol = crlf` and a smudge filter (for the
   filter the repository's attributes name) that rewrites it; refused, on a host with

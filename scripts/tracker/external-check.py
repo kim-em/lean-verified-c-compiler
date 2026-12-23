@@ -232,7 +232,10 @@ def base_env():
         env.setdefault("ELAN_HOME", os.path.join(home, ".elan"))
         if "LAKE_CACHE_DIR" not in env:
             env.setdefault("XDG_CACHE_HOME", os.path.join(home, ".cache"))
-        env.update(HOME=CHILD_HOME, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # No system attributes or template either (an empty template
+        # directory, for the clone and Lake's dependency clones).
+        env.update(HOME=CHILD_HOME, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1",
+                   GIT_TEMPLATE_DIR=os.path.join(os.path.dirname(CHILD_HOME), "git-template"))
     # A checkout's bytes are the commit's, whatever the host's git
     # configuration converts, and its status sees every file (Lake's
     # clones of the dependencies too).
@@ -646,7 +649,7 @@ def check(entry, a, rec):
     # traces only a module's source and imports, not a file its
     # elaboration read). Then the checkout is the commit's again (no file
     # of the first build left, but the dependencies' checkouts under
-    # .lake/packages), and the verdict's build, with a TMPDIR of its own,
+    # .lake/packages), and the verdict's build, with a TMPDIR and HOME of its own,
     # elaborates the
     # repository's own modules afresh, with no build directory and no
     # cache, the dependencies' up to date. The whole output (the
@@ -661,7 +664,9 @@ def check(entry, a, rec):
     if os.path.lexists(os.path.join(work, ".lake", "build")):
         raise Trouble("cannot remove the repository's first build")
     fresh["TMPDIR"] = os.path.join(a.scratch_dir, "tmp-fresh")
+    fresh["HOME"] = os.path.join(a.scratch_dir, "home-fresh")
     os.mkdir(fresh["TMPDIR"])
+    os.mkdir(fresh["HOME"])
     rc, out, err = run([lake, "build", "+" + mod], cwd=work, env=fresh, check=False, keep=None)
     with open(os.path.join(a.scratch_dir, "build2.log"), "w", encoding="utf-8") as f:
         f.write(out + err)
@@ -845,6 +850,7 @@ def main(argv=None):
             os.mkdir(SPOOL)
             os.mkdir(CHILD_TMP)
             os.mkdir(CHILD_HOME)
+            os.mkdir(os.path.join(a.scratch_dir, "git-template"))
             check(entry, a, rec)
         except Refused as e:
             rec.update(verdict="failed", reason=one_line(e) or "refused")

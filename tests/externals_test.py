@@ -334,6 +334,17 @@ check("checker: an end of file or a failed helper process, at a source position,
       isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: end of file\n"), xc.Trouble)
       and isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: process 'z3' exited with code 1\nstderr:\n"),
                      xc.Trouble))
+_t = tempfile.mkdtemp(dir="/var/tmp", prefix="xc-env.")
+xc.CHILD_HOME = os.path.join(_t, "home")
+os.makedirs(xc.CHILD_HOME)
+os.makedirs(os.path.join(_t, "git-template"))
+_p = subprocess.run(["git", "var", "GIT_ATTR_SYSTEM"], env=xc.base_env(), capture_output=True, text=True)
+_q = subprocess.run(["git", "init", "-q", os.path.join(_t, "r")], env=xc.base_env(), capture_output=True, text=True)
+check("checker: git reads no system attributes and copies no template",
+      not _p.stdout.strip() and _q.returncode == 0 and not os.path.exists(os.path.join(_t, "r", ".git", "info")),
+      _p.stdout + _q.stderr)
+xc.CHILD_HOME = None
+shutil.rmtree(_t)
 check("checker: a Lean I/O error, at a source position too, is a host error",
       xc.HOST_ERRORS.search("error: Proof.lean:3:2: permission denied (error code: 13)\n  file: c.txt\n")
       is not None
@@ -782,6 +793,7 @@ if ready:
         # first build made is left.
         sha = variant('import Stmt\n#eval IO.FS.createDir "generated"\n#eval IO.FS.createDir ".lake/certificates"\n'
                       '#eval show IO Unit from do IO.FS.createDir ⟨(← IO.getEnv "TMPDIR").getD "" ++ "/cert-gen"⟩\n'
+                      '#eval show IO Unit from do IO.FS.createDir ⟨(← IO.getEnv "HOME").getD "" ++ "/state"⟩\n'
                       'theorem Proof.t : Stmt.Main := trivial\n')
         run_check("a file the first build makes is not left for the fresh build", sha, 0, ": current (")
         # The host's git configuration does not convert the checkout.
