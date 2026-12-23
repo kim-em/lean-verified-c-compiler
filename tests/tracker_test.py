@@ -2906,15 +2906,18 @@ try:
             tpm_.row_verdicts(tpr_, dict(run=False)),
             tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
             tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True))]
-    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, and a libc"
-          " listing a function with no contract in this revision (a draft too) are a FAIL of both statements;"
-          " a bench workload is linked",
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["strlen"]), dict(run=True, link=True)),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", "free"], world="TrackerTheorems/G/World.lean"),
+                              dict(run=True, link=True))]
+    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, a libc"
+          " listing a function with no contract in this revision (a draft too), and one listing free without"
+          " malloc, are a FAIL of both statements; a bench workload is linked",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
-          and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
+          and "memset, with no contract" in tpo_[3][0][3] and "strlen, with no contract" in tpo_[4][0][3]
+          and "free without malloc" in tpo_[5][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
-    # Each output function this revision gives a contract is registered, not
+    # Each function this revision gives a contract is registered, not
     # only absent from the refusal's wording: a draft (no proofs) listing it,
     # with a world (as the row loader asks of a libc other than putchar's) and
     # Lean's pair probe accepting the row (stubbed), is a SKIP of both
@@ -2924,14 +2927,179 @@ try:
     tpm_.run_probe = lambda text_: ("", None)
     tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
     try:
-        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_], world="TrackerTheorems/G/World.lean"),
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", *f_.split()],
+                                           world="TrackerTheorems/G/World.lean"),
                                      dict(run=True, link=True))
-                for f_ in ("printf", "puts", "fputs")}
+                for f_ in ("printf", "puts", "fputs", "malloc", "malloc free")}
     finally:
         tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
-    check("theorem-proofs: a draft listing printf, puts or fputs (each with putchar) is a SKIP of both statements,"
-          " not a refusal for a function with no contract",
+    check("theorem-proofs: a draft listing printf, puts, fputs or malloc, or malloc and free (each with putchar),"
+          " is a SKIP of both statements, not a refusal for a function with no contract",
           all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
+    # getchar (section 4.6): a draft listing it, whose programs.toml row has
+    # a committed stdin file, is a SKIP of both statements, and the pair
+    # probe is given that file's bytes (its hexadecimal digits and SHA-256)
+    # to compare with the world's stdin; a row with no stdin file is given
+    # none, and the probe refuses a world with one. Refused before Lean
+    # (neither the math closure's probe nor the pair probe runs, counted
+    # around each refusal): getchar with no stdin file, a stdin file
+    # without getchar, getchar beside fputs, and a stdin that is absolute,
+    # climbs out with '..', or is missing.
+    wc_in_ = "scripts/tracker/classics/wc.input"
+    wc_bytes_ = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{wc_in_}"], stdout=subprocess.PIPE,
+                               check=True).stdout
+    gq_ = dict(run=True, link=True, stdin=wc_in_)
+    gr_ = dict(tpr_, proofs=[], libc=["getchar", "printf"], world="TrackerTheorems/G/World.lean")
+    texts_, probes_ = [], []
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: (probes_.append(text_), ("", None))[1]
+    tpm_.lean_output = lambda text_: (texts_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+
+    def before_lean_(r_, q_):
+        """The verdicts of the row, and whether no probe ran for them."""
+        n_ = (len(texts_), len(probes_))
+        v_ = tpm_.row_verdicts(r_, q_)
+        return v_, (len(texts_), len(probes_)) == n_
+    # The stdin file is read from git, at HEAD, in a scratch repository
+    # with a tracked control file (in/fixture1.input): refused before Lean,
+    # a tracked symbolic link to a file outside the repository and one to
+    # an untracked file inside it, an untracked file named
+    # in/fixture[1].input (a glob that matches the control file), and an
+    # untracked file; the control file, whose checkout bytes were edited
+    # after the commit, is given its committed bytes.
+    gs_ = tempfile.mkdtemp(prefix="vcc-stdin-git-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+    try:
+        gok_ = tpm_.row_verdicts(gr_, gq_)
+        n_probes_ = len(probes_)
+        gnone_ = tpm_.row_verdicts(dict(tpr_, proofs=[]), dict(run=True, link=True))
+        gbad_ = [before_lean_(dict(gr_, libc=["getchar"]), dict(run=True, link=True)),
+                 before_lean_(dict(gr_, libc=["printf"]), gq_),
+                 before_lean_(dict(gr_, libc=["getchar", "fputs"]), gq_),
+                 before_lean_(gr_, dict(gq_, stdin=os.path.join(ROOT, wc_in_))),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/../scripts/tracker/classics/wc.input")),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/tracker/classics/no-such.input"))]
+        n_texts_ = len(texts_)
+        # Spellings of wc's committed file with redundant '/' and '.'
+        # components read its committed bytes; one ending in '/' or '/.'
+        # is refused before Lean.
+        gspell_ = []
+        for x_ in ("./" + wc_in_, wc_in_.replace("/", "//", 1), wc_in_.replace("/", "/./", 1)):
+            gspell_.append((tpm_.row_verdicts(gr_, dict(gq_, stdin=x_)), texts_[-1]))
+        gtrail_ = [before_lean_(gr_, dict(gq_, stdin=wc_in_ + x_)) for x_ in ("/", "/.")]
+        # A missing path with a line feed is reported on one line.
+        gnl_ = before_lean_(gr_, dict(gq_, stdin="missing\npart.input"))
+        grepo_ = os.path.join(gs_, "repo")
+        os.makedirs(os.path.join(grepo_, "in"))
+        for fn_, b_ in ((os.path.join(gs_, "outside.input"), b"outside"),
+                        (os.path.join(grepo_, "in", "fixture1.input"), b"committed"),
+                        (os.path.join(grepo_, "in", "fixture[1].input"), b"untracked glob"),
+                        (os.path.join(grepo_, "in", "untracked.input"), b"untracked"),
+                        (os.path.join(grepo_, "in", "lit[1].input"), b"literal"),
+                        (os.path.join(grepo_, "in", "empty.input"), b""),
+                        (os.path.join(grepo_, "in", "a\u2028b.input"), b"sep")):
+            with open(fn_, "wb") as f_:
+                f_.write(b_)
+        os.chmod(os.path.join(grepo_, "in", "empty.input"), 0o755)
+        os.symlink("lit[1].input", os.path.join(grepo_, "in", "l\x85.input"))
+        os.symlink(os.path.join("..", "..", "outside.input"), os.path.join(grepo_, "in", "out.input"))
+        os.symlink("untracked.input", os.path.join(grepo_, "in", "inner.input"))
+        genv_ = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        for a_ in (["init", "-q"], ["add", "--", "in/fixture1.input", "in/out.input", "in/inner.input",
+                                           "in/lit[1].input", "in/empty.input", "in/a\u2028b.input", "in/l\x85.input"],
+                   ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixtures"]):
+            subprocess.run(["git", "-C", grepo_] + a_, check=True, env=genv_, stdout=subprocess.DEVNULL)
+        # A replacement object for in/lit[1].input's blob, which the
+        # checker ignores (git --no-replace-objects).
+        grb_ = subprocess.run(["git", "-C", grepo_, "hash-object", "-w", "--stdin"], input=b"replaced", check=True,
+                              env=genv_, stdout=subprocess.PIPE).stdout.decode().strip()
+        glo_ = subprocess.run(["git", "-C", grepo_, "rev-parse", "HEAD:in/lit[1].input"], check=True, env=genv_,
+                              stdout=subprocess.PIPE).stdout.decode().strip()
+        subprocess.run(["git", "-C", grepo_, "replace", glo_, grb_], check=True, env=genv_)
+        with open(os.path.join(grepo_, "in", "fixture1.input"), "wb") as f_:
+            f_.write(b"edited")
+        saved_repo_ = tpm_.REPO
+        tpm_.REPO = grepo_
+        try:
+            ggit_ = [before_lean_(gr_, dict(gq_, stdin=x_))
+                     for x_ in ("in/out.input", "in/inner.input", "in/fixture[1].input", "in/untracked.input")]
+            gedit_ = tpm_.row_verdicts(gr_, dict(gq_, stdin="in/fixture1.input"))
+            gedit_text_ = texts_[-1]
+            # Accepted: a committed file whose name holds brackets, with
+            # its own bytes, and an empty executable file (mode 100755),
+            # as an empty stdin. A path with a line separator is shown
+            # escaped, on one line: a file without getchar, a symbolic
+            # link.
+            glit_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/lit[1].input")), texts_[-1])
+            gempty_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/empty.input")), texts_[-1])
+            gsep_ = [before_lean_(dict(gr_, libc=["printf"]), dict(gq_, stdin="in/a\u2028b.input")),
+                     before_lean_(gr_, dict(gq_, stdin="in/l\x85.input"))]
+        finally:
+            tpm_.REPO = saved_repo_
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+        shutil.rmtree(gs_, ignore_errors=True)
+    check("theorem-proofs: a getchar draft with a committed stdin file is a SKIP of both statements, its probe"
+          " comparing the world's stdin with the file's bytes; a row with no stdin file is probed for none",
+          [v_[0] for v_ in gok_] == ["SKIP", "SKIP"] and [v_[0] for v_ in gnone_] == ["SKIP", "SKIP"]
+          and n_texts_ == 2 and n_probes_ >= 1 and f'got == "{wc_bytes_.hex()}"' in texts_[0]
+          and hashlib.sha256(wc_bytes_).hexdigest() in texts_[0] and "Option.some 2" in texts_[0]
+          and "sd.isAppOf ``Option.none" in texts_[1] and wc_bytes_.hex() not in texts_[1])
+    check("theorem-proofs: getchar without a stdin file, a stdin file without getchar, getchar beside fputs, and a"
+          " stdin that is absolute, has '..' or is missing are a FAIL of both statements, before Lean",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in gbad_)
+          and "has no stdin file" in gbad_[0][0][0][3] and "does not list getchar" in gbad_[1][0][0][3]
+          and "beside fputs" in gbad_[2][0][0][3] and "not a relative path" in gbad_[3][0][0][3]
+          and "not a relative path" in gbad_[4][0][0][3]
+          and "not a file committed at this repository's HEAD" in gbad_[5][0][0][3])
+    check("theorem-proofs: a stdin file is HEAD's regular blob, read from git: a tracked symbolic link (out of the"
+          " repository, or to an untracked file in it), an untracked file whose name is a glob matching a tracked"
+          " one, and an untracked file are a FAIL of both statements before Lean; an edited checkout is probed"
+          " with the committed bytes",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in ggit_)
+          and all("is a symbolic link at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (0, 1))
+          and all("not a file committed at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (2, 3))
+          and [v_[0] for v_ in gedit_] == ["SKIP", "SKIP"]
+          and f'got == "{b"committed".hex()}"' in gedit_text_ and b"edited".hex() not in gedit_text_
+          and hashlib.sha256(b"committed").hexdigest() in gedit_text_)
+    one_line_ = lambda why_: len(why_.splitlines()) == 1
+    check("theorem-proofs: a stdin path with redundant '/' and '.' components reads the committed file's bytes, one"
+          " ending in '/' or '/.' is refused before Lean; a bracketed name committed is read literally, its"
+          " replacement object ignored, and an empty executable file is an empty stdin",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and f'got == "{wc_bytes_.hex()}"' in x_ for t_, x_ in gspell_)
+          and all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and "ends in '/' or '/.'" in t_[0][3]
+                  for t_, nl_ in gtrail_)
+          and [v_[0] for v_ in glit_[0]] == ["SKIP", "SKIP"] and f'got == "{b"literal".hex()}"' in glit_[1]
+          and b"replaced".hex() not in glit_[1]
+          and [v_[0] for v_ in gempty_[0]] == ["SKIP", "SKIP"] and 'got == ""' in gempty_[1]
+          and "(0 bytes, SHA-256 " + hashlib.sha256(b"").hexdigest() in gempty_[1])
+    check("theorem-proofs: a stdin path's line separators are shown escaped, each refusal on one line (a missing"
+          " file, one without getchar, a symbolic link)",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and one_line_(t_[0][3])
+              for t_, nl_ in [gnl_] + gsep_)
+          and "missing\\x0apart.input is not a file committed" in gnl_[0][0][3]
+          and "in/a\\u2028b.input, and the row's libc does not list getchar" in gsep_[0][0][0][3]
+          and "in/l\\x85.input is a symbolic link" in gsep_[1][0][0][3])
+    # The probe's messages naming the stdin path are whole Lean string
+    # literals, in theorem-ast.py's escapes: a path with '"', a backslash
+    # and braces is written escaped, and reads back as itself.
+    tas_q_ = importlib.util.spec_from_file_location("theorem_ast_q_", os.path.join(ROOT, "scripts", "tracker",
+                                                                                 "theorem-ast.py"))
+    tam_q_ = importlib.util.module_from_spec(tas_q_)
+    tas_q_.loader.exec_module(tam_q_)
+    qpath_ = 'in/a "b" \\x{c}.input'
+    qtext_ = tpm_.pair_text(gr_, "TrackerTheorems.Fib.Program", ["TrackerTheorems"], "TrackerTheorems.G.World",
+                            gr_["libc"], None, (qpath_, b"ab"))
+    qlits_ = [ln_.strip()[len("throwError (toMessageData "):-1] for ln_ in qtext_.splitlines()
+              if ln_.strip().startswith("throwError (toMessageData ")]
+    qsamples_ = [qpath_, "tab\there\nnl \x7f ext" + "ern {x}"]
+    check("theorem-proofs: the probe's messages naming the stdin path are Lean string literals that read back as"
+          " the message, the path's quotes, backslash and braces included",
+          [tam_q_.lean_unstring(l_) for l_ in qlits_]
+          == ["PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin file " + qpath_,
+              "PROBE-PAIR-FAIL the world's stdin is not the bytes of the row's stdin file " + qpath_
+              + f" (2 bytes, SHA-256 {hashlib.sha256(b'ab').hexdigest()})"]
+          and qpath_ not in qtext_
+          and all(tpm_.lean_string(x_) == tam_q_.lean_string(x_) for x_ in qsamples_))
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked
     # program, and is a FAIL of both statements as not run.
