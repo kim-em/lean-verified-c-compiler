@@ -202,10 +202,10 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true 
     C.Mem.encode (.flt .f64) (.f64 negZero64) = some ([0, 0, 0, 0, 0, 0, 0, 0x80].map .int) ∧
     fn.params[0]? = some (0, .flt .f64) := by
   have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
-  have hD := cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf
+  have hD := (cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf).1 (by decide)
   have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
     .cons rfl (.cons (by unfold EntryId; decide) .nil)
-  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
+  exact ⟨actR_entry rfl hf hD.entry (C.retInMem_of_notComp hD.retNotComp) hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
 
 /-! ### The external call's signature -/
 

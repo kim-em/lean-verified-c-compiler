@@ -380,6 +380,7 @@ import VerifiedCC.Proof.Lower.MatchCont
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.Lower.SimAlloc
 import VerifiedCC.Proof.Lower.MatchTemps
+import VerifiedCC.Proof.Lower.ResTemps
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.CodeRun

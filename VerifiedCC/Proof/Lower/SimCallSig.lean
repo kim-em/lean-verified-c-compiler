@@ -124,11 +124,11 @@ prototyped too, with C's compatibility of the two types: the lowered
 definition's signature is the call's. -/
 theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hft : Typed.funTypeOk fty fl vo = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
   rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
   have hfp : fty.prototyped = true := by
     cases fl <;> cases vo <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
@@ -142,11 +142,11 @@ type the call passes its arguments as (`Slice.CallDefOK`'s second case:
 a call without a prototype, or of a function without one). -/
 theorem call_sig_def {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hc : C.funCompat (Frontend.Slice.defType d body) (Frontend.Slice.callType fty cargs) = true)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
     fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
   rw [VerifiedCC.Proof.Common.sigOf?_compatAt _ fl hc (by simp) (by simp)] at hfs
   exact Option.some.inj (hfs.symm.trans hsig)
 
@@ -389,7 +389,7 @@ and 6.7.6.3p15)
 and the arguments' typing at the prototype (`hal`). -/
 theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
     (habi : Pw (fun (c : CType) (t : Sty) => styOf? Target.x86_64_linux c fl = some t)
       (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
@@ -400,7 +400,7 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
       (body.params.toList.map (·.incoming.ty)) vs)
     (hal : Typed.argList Y cargs fty.params fl false vo = true) :
     fn.sig = sig := by
-  obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf hm
   have hpw := params_zipIdx_sty hps
   have hal' := argList_sty hal
   have hmap := old_params_sty hpw habi hargs
@@ -513,7 +513,7 @@ parameters' passed types, or are `C.ArgExc`'s pointers, 6.5.2.2p6). -/
 theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
     {vs : List C.Val}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
       (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo))
     (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
@@ -526,7 +526,7 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₃ u₄) exc false (cargs.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs) :
     fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
   obtain ⟨-, hp0, -, hptr⟩ := Slice.unprotoIndirectOk_facts hok
   have hpa := ptrObj_args hptr
   obtain ⟨hl, hpi⟩ := Common.argsOK_ptrObj hargs (by

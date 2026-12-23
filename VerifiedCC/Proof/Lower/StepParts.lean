@@ -356,6 +356,27 @@ structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat)
   stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
   dst : DstChain a'.fn.sig.ret stk'
   mem : MemEq m m'
+  /-- When the function is `MemBody`, the code sets no `resTemp` but at
+  an entry load (`ActRes`, the statement part of `LcRes`). -/
+  res : ActRes a'.fn a'.temps S K
+
+/-- The activation after a target step that keeps the stack is related
+(`ActRAt.temps`): when the C activation has a result object, the step
+keeps `resTemp` (`ActRAt.stepStk_resTemp`). -/
+theorem ExprAtAt.stepAct {fl ps us i S K a' stk' m' a stk m P X} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.stepStk_resTemp hx.res hst)
+
+/-- So is the activation after a step that is not a call
+(`ActRAt.step_resTemp`). -/
+theorem ExprAtAt.stepActNC {fl ps us i S K a' stk' m' a stk m P X} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ stk'' m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk'' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.step_resTemp hx.res hst hnc)
 
 /-- `ExprAtAt` without the floats slice. -/
 abbrev ExprAt := ExprAtAt false
@@ -464,7 +485,7 @@ def MidStepAt (fl : Bool) : Prop :=
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn a'.temps S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 

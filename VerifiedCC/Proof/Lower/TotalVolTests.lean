@@ -80,7 +80,7 @@ its volatile loads and stores, lowers, at either floats flag, to a
 function that passes its checks. -/
 theorem vol_func_ok (fl : Bool) :
     ∃ fn, Lower.func Target.x86_64_linux vUnit vF vBody fl = .ok fn ∧ fn.check = true :=
-  (func_ok (vo := true) (vF_typed fl) (by decide +kernel) vBody_erase).imp fun _ h => ⟨h.1, h.2.1⟩
+  (func_ok (vo := true) (vF_typed fl) vBody_erase).imp fun _ h => ⟨h.1, h.2.1⟩
 
 -- The lowered body, at either floats flag: the store to and the read of
 -- `v` are a `vstore` and a `vload` at `&v`, those through `p` at `p`'s
@@ -114,7 +114,7 @@ theorem sF_refused (fl : Bool) : Frontend.Typed.func Target.x86_64_linux sUnit s
 
 theorem vol_store_ok (fl : Bool) :
     ∃ fn, Lower.func Target.x86_64_linux sUnit sF sBody fl = .ok fn ∧ fn.check = true :=
-  (func_ok (vo := true) (sF_typed fl) (by decide +kernel) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
+  (func_ok (vo := true) (sF_typed fl) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
 
 #guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux sUnit sF sBody fl with
   | .ok fn => acc fn.body | .error _ => []) = List.replicate 2 ["scope []", "vstore i32 @&v 3:i32 al4", "end"]
@@ -142,7 +142,7 @@ theorem aF_refused (fl : Bool) : Frontend.Typed.func Target.x86_64_linux aUnit a
 
 theorem vol_va_ok (fl : Bool) :
     ∃ fn, Lower.func Target.x86_64_linux aUnit aF aBody fl = .ok fn ∧ fn.check = true :=
-  (func_ok (vo := true) (aF_typed fl) (by decide +kernel) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
+  (func_ok (vo := true) (aF_typed fl) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
 
 #guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux aUnit aF aBody fl with
   | .ok fn => fn.va | .error _ => none) = [some (8, 48, 0), some (8, 48, 0)]

@@ -113,32 +113,85 @@ theorem find_id : ∀ {l : List SlotDecl} {k : Nat}, (∀ j d, l[j]? = some d �
 
 variable {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
 
-theorem slots_length (h : func T P f body fl = .ok fn) : fn.slots.length = (funcVars body).length := by
-  obtain ⟨-, -, hs, -, -⟩ := func_inv h
+theorem slots_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) : fn.slots.length = (funcVars body).length := by
+  obtain ⟨-, -, hs, -, -⟩ := func_inv h hm
   simpa using (pw_length (forall₂_of_mapM hs)).symm
 
-theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = body.params.toList.length := by
-  obtain ⟨-, -, -, hp, -⟩ := func_inv h
+theorem params_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) : fn.params.length = body.params.toList.length := by
+  obtain ⟨-, -, -, hp, -⟩ := func_inv h hm
   simpa using (pw_length (forall₂_of_mapM hp)).symm
 
-/-- The slot declaration of object `i` of the function. -/
+/-- The slot declaration of object `i` of the function, by either
+lowering (`func_slots`). -/
 theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨-, -, hs, -, -⟩ := func_inv h
-  obtain ⟨d, hd⟩ := some_of_length (slots_length h).symm hv
+  obtain ⟨slots, extra, hs, he⟩ := func_slots h
+  have hl : slots.length = (funcVars body).length := by simpa using (pw_length (forall₂_of_mapM hs)).symm
+  obtain ⟨d, hd⟩ := some_of_length hl.symm hv
   have := pw_index (forall₂_of_mapM hs) (zipIdx_some hv) hd
   dsimp only at this
-  obtain ⟨size, hsz, he⟩ := bind_ok this
-  cases he
-  exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
+  obtain ⟨size, hsz, he'⟩ := bind_ok this
+  cases he'
+  have hd' : fn.slots[i]? = slots[i]? := by rw [he, List.getElem?_append_left (List.getElem?_eq_some_iff.1 hd).1]
+  rw [hd] at hd'
+  exact ⟨_, hd', liftOpt_ok hsz, rfl, rfl, rfl, rfl⟩
+
+/-- The result slot of a lowering by `funcMem`: the last slot, numbered
+after the objects (`Lower.resSlot`). -/
+theorem funcMem_resSlot (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) :
+    ∃ rs, Lower.resSlot T f (funcVars body).length = .ok rs ∧ fn.slots.length = (funcVars body).length + 1 ∧
+      fn.slots[(funcVars body).length]? = some rs ∧ rs.id = (funcVars body).length ∧
+      fn.params = (rs.id, .ptr) :: fn.params.tail := by
+  rw [func_eq_mem hm] at h
+  obtain ⟨slots, params, -, rs, -, hs, -, -, -, hrs, -, -, hsl, -, hp, -⟩ := funcMem_inv h
+  have hl : slots.length = (funcVars body).length := by simpa using (pw_length (forall₂_of_mapM hs)).symm
+  have hid : rs.id = (funcVars body).length := by
+    unfold Lower.resSlot at hrs
+    obtain ⟨_, -, hrs⟩ := bind_ok hrs
+    obtain ⟨_, -, hrs⟩ := bind_ok hrs
+    cases hrs; rfl
+  refine ⟨rs, hrs, by simp [hsl, hl], by rw [hsl, ← hl]; simp, hid, by rw [hp]; rfl⟩
+
+/-- A lowered function's parameters: the result slot's pointer first, by
+`funcMem`, then parameter `i` at slot `i`, of its lowered type. -/
+theorem func_params_cases (h : func T P f body fl = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+    (C.retInMem T P.composites f.type.ret.ty = true ∧ q = ((funcVars body).length, .ptr)) ∨
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+  have key : ∀ params, (body.params.toList.zipIdx.mapM fun (p, i) => do
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        pure (i, t)) = .ok params → q ∈ params →
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+    intro params hp hq
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
+    obtain ⟨x, hx⟩ := some_of_length (pw_length (forall₂_of_mapM hp)).symm hi
+    have := pw_index (forall₂_of_mapM hp) hx hi
+    obtain ⟨t, ht, he⟩ := bind_ok this
+    cases he
+    rw [List.getElem?_zipIdx] at hx
+    obtain ⟨p, hp', hpx⟩ := Option.map_eq_some_iff.1 hx
+    cases hpx
+    exact ⟨_, p, hp', by simp, liftOpt_ok ht⟩
+  cases hm : C.retInMem T P.composites f.type.ret.ty
+  · exact .inr (key _ (func_inv h hm).2.2.2.1 hq)
+  · obtain ⟨rs, -, -, -, hid, -⟩ := funcMem_resSlot h hm
+    rw [func_eq_mem hm] at h
+    obtain ⟨-, params, -, rs', -, -, hp, -, -, hrs', -, -, -, -, hps, -⟩ := funcMem_inv h
+    rw [hps] at hq
+    rcases List.mem_cons.1 hq with rfl | hq
+    · refine .inl ⟨rfl, ?_⟩
+      unfold Lower.resSlot at hrs'
+      obtain ⟨_, -, hrs'⟩ := bind_ok hrs'
+      obtain ⟨_, -, hrs'⟩ := bind_ok hrs'
+      cases hrs'; rfl
+    · exact .inr (key _ hp hq)
 
 /-- The lowered parameter `i`. -/
-theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
+theorem func_param (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
     ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
-  obtain ⟨-, -, -, hps, -⟩ := func_inv h
-  obtain ⟨st, hst⟩ := some_of_length (params_length h).symm hp
+  obtain ⟨-, -, -, hps, -⟩ := func_inv h hm
+  obtain ⟨st, hst⟩ := some_of_length (params_length h hm).symm hp
   have := pw_index (forall₂_of_mapM hps) (zipIdx_some hp) hst
   dsimp only at this
   obtain ⟨t, ht, he⟩ := bind_ok this
@@ -146,13 +199,13 @@ theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp :
   exact ⟨t, hst, liftOpt_ok ht⟩
 
 /-- The slot declaration of slot `i`. -/
-theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slotDecl (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = false) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
   obtain ⟨d, hd, hsz, -, hal, hrl, hty⟩ := func_slot h hv
   have hids : ∀ j e, fn.slots[j]? = some e → e.id = 0 + j := fun j e he => by
-    obtain ⟨v', hv'⟩ := some_of_length (slots_length h) he
+    obtain ⟨v', hv'⟩ := some_of_length (slots_length h hm) he
     obtain ⟨e', he', -, hid, -, -, -⟩ := func_slot h hv'
     rw [he] at he'; cases he'; rw [hid, Nat.zero_add]
   refine ⟨d, ?_, hsz, hal, hrl, hty⟩
@@ -228,6 +281,21 @@ theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
       simp [Slice.checkObjTy, Slice.QualType.object?, Slice.QualType.compObject?, hs, Slice.CType.fnTyOut,
         Slice.QualType.flt?, Slice.typeReject, reject_ne, QualType.ty] at h1
     all_goals (cases hf : Slice.CType.fnTyOut (CType.pointer q') <;> simp [hf, Slice.reject] at h1)
+
+/-- `DefSliceAt` without its function type's fact: what `Slice.checkAt
+fl` and `Typed.checkAt fl · false vo` say of the parameters and objects
+of a definition of a unit that lowers, whether or not its result is
+returned in memory. -/
+structure DefParamsAt (fl vo : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
+  params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
+    Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
+    (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
+      p.var.align = Slice.fltAlign k)
+  objs : ∀ v ∈ funcVars body, ∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
+  names : ((funcVars body).map (·.name)).Nodup
+  nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type vo = false
+  pmap : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
+    (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo)
 
 /-- What `Slice.checkAt fl` and `Typed.checkAt fl · false vo` say of a
 definition of a unit that lowers at the flags `fl` and `vo`: each
@@ -307,9 +375,9 @@ theorem typedFunc_pmap {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDe
   cases fl <;> cases vo <;> simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at h <;>
     first | exact h.1.1.1.1.1.1.2 | exact h.1.1.1.1.1.1.1.2
 
-theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
+theorem defParams {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
     {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
-    (hb : d.body = some body) : DefSliceAt fl vo d body := by
+    (hb : d.body = some body) : DefParamsAt fl vo d body := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
@@ -317,7 +385,7 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
-  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf (.inl (noSret_of_check hc d hd body hb)), typedFunc_pmap htf⟩
+  refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf⟩
   · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -331,6 +399,38 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps
   · have := hsz v hv'
     rw [CStep.objSize_of_sizeOf hn] at this
     simpa using this
+
+theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
+    {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
+    (hb : d.body = some body) : DefSliceAt fl vo d body := by
+  obtain ⟨U, hU⟩ := lowerAt_unit hl hP
+  obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
+  have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+    have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
+  have h := defParams hl hP hd hb
+  exact ⟨h.params, h.objs, h.names, h.nobool, Progress.func_funType htf (.inl (noSret_of_check hc d hd body hb)), h.pmap⟩
+
+/-- A definition of a unit that lowers whose result is returned in
+memory is typed by `Typed.defRetMemOk` (`Typed.func`'s other arm,
+`funTypeOk`, asks a result type of the slices). -/
+theorem defRetMem {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us) {u : Nat}
+    {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
+    (hb : d.body = some body) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true) :
+    Typed.defRetMemOk Target.x86_64_linux P d body fl vo = true := by
+  obtain ⟨U, hU⟩ := lowerAt_unit hl hP
+  obtain ⟨-, ht, -⟩ := lowerAt_ok hU
+  have h : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+    have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
+  have hnf : ∀ fl', Typed.funTypeOk (Slice.namedType (Slice.defType d body)) fl' vo = false := fun fl' => by
+    cases hf : Typed.funTypeOk (Slice.namedType (Slice.defType d body)) fl' vo
+    · rfl
+    · obtain ⟨c, hc⟩ := C.comp_of_retInMem hm
+      have := (Progress.funType_noAbiAt hf).2 c
+      rw [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at this
+      exact absurd hc this
+  cases fl <;> cases vo <;> simp only [Typed.func, hnf, Bool.false_or, Bool.and_eq_true] at h
+  all_goals first | exact h.1.1.1.1.1.2.1 | exact h.1.1.1.1.1.1.2.1
 
 /-- At either flag, the received types of the parameters of a
 definition of a unit that lowers slice as the declared ones
@@ -417,10 +517,12 @@ theorem defObjsPos {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : 
   rw [hn] at this
   simpa using this
 
-/-- The objects of an activation of a definition are described by its
-lowering's slot declarations, at either flag. -/
+/-- The objects of an activation of a definition whose result is not
+returned in memory are described by its lowering's slot declarations,
+at either flag (`slotsOK_of_func` for both lowerings). -/
 theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
-    (hf : func Target.x86_64_linux P d body fl = .ok fn) :
+    (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) :
     ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites
       (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a := by
   intro a ha
@@ -432,7 +534,7 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       unfold C.Act.localVar at hlv; rw [ha] at hlv; exact hlv
     have hv := find_findIdx hx hlv'
-    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hv
+    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hm hv
     exact ⟨dd, hdd, hsz, hdal, by rw [hrl, ha], hty⟩
 
 /-- A floating type of the floats slice: its lowered type at `true`, its
@@ -485,15 +587,16 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl vo d body)
     (hcov : d.type.variadic = false → C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
-  have hlen := params_length hf
+  have hlen := params_length hf hm
   refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
     obtain ⟨st, hst, rfl⟩ := Option.map_eq_some_iff.1 ht
-    obtain ⟨t, ht', hsty⟩ := func_param hf hp
+    obtain ⟨t, ht', hsty⟩ := func_param hf hm hp
     rw [ht'] at hst; cases hst
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
@@ -503,9 +606,9 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
       have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
       exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
-    obtain ⟨t, hst', hsty⟩ := func_param hf hp
+    obtain ⟨t, hst', hsty⟩ := func_param hf hm hp
     rw [hst'] at hst; cases hst
-    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf (funcVars_param hp)
+    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf hm (funcVars_param hp)
     have hname := findIdx_name hs.names (funcVars_param hp)
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
@@ -540,12 +643,12 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
       · rw [hacc, hdal, hal]; exact ⟨_, rfl, .inl rfl⟩
       · exact hty
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
-  · exact func_slotsOK hf
+  · exact func_slotsOK hf hm
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
   · -- The marks: a parameter's is its function type's, which is the
     -- one of the type the caller passes (fn-ptr F3b-i).
     show abiTys _ fn.sig.fnParams = _
-    rw [sigOf?_fnParams (func_inv hf).2.1]
+    rw [sigOf?_fnParams (func_inv hf hm).2.1]
     have hm : fnMarks (Slice.defType d body).params = body.params.toList.map (fun p => isFnPtr p.incoming.ty) := by
       have hft := hs.fnTy
       have h1 : fnMarks (Slice.defType d body).params = ((Slice.defType d body).params.map (Slice.QualType.sliceAt? vo)).map
@@ -569,6 +672,165 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     rw [List.map_map] at this
     rw [hm]; exact this
 
+/-! ### Definitions whose result is returned in memory -/
+
+/-- The lowered parameters after the result slot, of a lowering by
+`funcMem`. -/
+theorem funcMem_params (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) :
+    body.params.toList.zipIdx.mapM (fun (p, i) => do
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        pure (i, t)) = .ok fn.params.tail := by
+  rw [func_eq_mem hm] at h
+  obtain ⟨_, params, _, _, _, _, hp, _, _, _, _, _, _, _, hps, _⟩ := funcMem_inv h
+  rw [hps]; exact hp
+
+theorem paramsMem_length (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) :
+    fn.params.tail.length = body.params.toList.length := by
+  simpa using (pw_length (forall₂_of_mapM (funcMem_params h hm))).symm
+
+/-- The lowered parameter `i` after the result slot. -/
+theorem func_paramMem (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true) {i : Nat}
+    {p : Param} (hp : body.params.toList[i]? = some p) :
+    ∃ t, fn.params.tail[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
+  obtain ⟨st, hst⟩ := some_of_length (paramsMem_length h hm).symm hp
+  have := pw_index (forall₂_of_mapM (funcMem_params h hm)) (zipIdx_some hp) hst
+  dsimp only at this
+  obtain ⟨t, ht, he⟩ := bind_ok this
+  cases he
+  exact ⟨t, hst, liftOpt_ok ht⟩
+
+/-- The result slot is declared, after the objects' slots. -/
+theorem funcMem_slotDecl_res (h : func T P f body fl = .ok fn) (hm : C.retInMem T P.composites f.type.ret.ty = true)
+    {rs : SlotDecl} (hrs : Lower.resSlot T f (funcVars body).length = .ok rs) : slotDecl fn.slots rs.id = some rs := by
+  obtain ⟨rs', hrs', hl, hget, hid, -⟩ := funcMem_resSlot h hm
+  rw [hrs] at hrs'; cases hrs'
+  unfold slotDecl
+  rw [List.find?_eq_some_iff_getElem]
+  have hi : (funcVars body).length < fn.slots.length := by omega
+  refine ⟨by simp, (funcVars body).length, hi, (List.getElem?_eq_some_iff.1 hget).2, fun j hj => ?_⟩
+  obtain ⟨v, hv⟩ : ∃ v, (funcVars body)[j]? = some v := ⟨_, List.getElem?_eq_getElem hj⟩
+  obtain ⟨d, hd, -, hdid, -⟩ := func_slot h hv
+  rw [List.getElem?_eq_getElem (by omega)] at hd; cases hd
+  simp only [hdid, hid]
+  simp only [Bool.not_eq_true']
+  exact beq_false_of_ne (Nat.ne_of_lt hj)
+
+/-- **A definition whose result is returned in memory and its lowering
+are `DefMemOKAt`**, at either flag. -/
+theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefParamsAt fl vo d body)
+    (hdm : Typed.defRetMemOk Target.x86_64_linux P d body fl vo = true)
+    (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
+    (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = true)
+    (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
+    DefMemOKAt fl P d body fn := by
+  have hlen := paramsMem_length hf hm
+  have hf' := hf
+  rw [func_eq_mem hm] at hf'
+  obtain ⟨_, params, sig, rs, _, _, _, hsig, hvar, hrs, _, hsg, _, _, hps, _⟩ := funcMem_inv hf'
+  obtain ⟨rs', bd, hrs', hbd, nS, hS⟩ := funcMem_body hf hm
+  rw [hrs] at hrs'; cases hrs'
+  obtain ⟨rs'', hrs'', -, -, hid, hps'⟩ := funcMem_resSlot hf hm
+  rw [hrs] at hrs''; cases hrs''
+  have hpe : Pw (ParamOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
+      body.params.toList fn.params.tail := by
+    refine pw_of_index hlen.symm fun i p st hp hst => ?_
+    obtain ⟨t, hst', hsty⟩ := func_paramMem hf hm hp
+    rw [hst'] at hst; cases hst
+    obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl_any hf (funcVars_param hp)
+    have hname := findIdx_name hs.names (funcVars_param hp)
+    rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
+    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
+      have hna' : ∀ (q : QualType) τ, Slice.QualType.slice? q = some τ → ∀ e n, q.ty ≠ .array e n := by
+        rintro ⟨t, q, w⟩ τ h e n he
+        simp only [QualType.ty] at he; subst he
+        simp [Slice.QualType.slice?, Slice.CType.slice?] at h
+      rw [CStep.localAlign_of_not_array (hna' _ _ hτ)] at hdal
+      have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
+        have h1 := SliceCheck.slice_size hτ
+        rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
+      refine ⟨hname, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩,
+        fun _ _ _ h => absurd h (Progress.slice_notFltKind (by rw [hτ]; rfl) _)⟩
+      · have hnb : τ ≠ .int .bool := by
+          rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp)
+          cases vo <;> simp [Typed.qIsBool, hτ, sliceV_of_sliceAt (vo := false) hτ] at this
+        rw [hdal, hal]
+        cases hfn : τ.isFnPtr
+        · exact ⟨_, access_slice hτ hnb hfn, .inl rfl⟩
+        · obtain ⟨h1, h2⟩ := access_sliceFn hτ hfn
+          exact ⟨_, h1, .inr ⟨rfl, h2⟩⟩
+      · exact hty
+    · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts hk
+      obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
+      rw [hsty] at hst''; cases hst''
+      rw [CStep.localAlign_of_not_array (fun e n he => by rw [hvt] at he; cases he)] at hdal
+      have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
+        obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 hsom
+        rw [CStep.objSize_of_sizeOf hn] at hsz; rw [hn, hsz]
+      refine ⟨hname, by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
+      · rw [hacc, hdal, hal]; exact ⟨_, rfl, .inl rfl⟩
+      · exact hty
+      · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
+  have hne : ∀ x s, (funcCtx Target.x86_64_linux P body).E.slotOf x = some s → s ≠ rs.id := by
+    intro x s hx
+    obtain ⟨hlt, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hx
+    rw [hid]; exact Nat.ne_of_lt hlt
+  refine ⟨?_, ⟨hpe, fun a ha => slotsOK_of_func hf ha,
+    ⟨rs, hrs, hps', funcMem_slotDecl_res hf hm hrs, hne, bd, hbd, nS, hS⟩⟩,
+    fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp)), hcov, hvar, ?_, hnv⟩
+  · refine pw_of_index (by rw [List.length_map, List.length_map, hlen]) fun i c t hc ht => ?_
+    rw [List.getElem?_map] at hc ht
+    obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
+    obtain ⟨st, hst, rfl⟩ := Option.map_eq_some_iff.1 ht
+    obtain ⟨t, ht', hsty⟩ := func_paramMem hf hm hp
+    rw [ht'] at hst; cases hst
+    rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
+    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
+      exact ⟨styOf?_sliceFl hinc, noAbiTy_of_styOfAt (fl := fl) (styOf?_sliceFl hinc)⟩
+    · obtain ⟨-, -, -, -, hvt⟩ := flt_facts hk
+      obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
+      have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
+      exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
+  · -- The marks: the result object's address is no pointer to a
+    -- function; a parameter's is its function type's, which is the one
+    -- of the type the caller passes (fn-ptr F3b-i).
+    show abiTys _ fn.sig.fnParams = _
+    have hE : (entryType Target.x86_64_linux P d body).params = C.resSlotTy d :: (Slice.defType d body).params := by
+      unfold entryType; rw [if_pos hm]; split; rename_i hd; rw [hd]; rfl
+    rw [hsg, sigOf?_fnParams hsig, hE]
+    have hmk : fnMarks (Slice.defType d body).params = body.params.toList.map (fun p => isFnPtr p.incoming.ty) := by
+      have h1 : fnMarks (Slice.defType d body).params = ((Slice.defType d body).params.map (Slice.QualType.sliceAt? vo)).map
+          (fun o => o.any Slice.Ty.isFnPtr) := by
+        rw [fnMarks, List.map_map]
+        refine List.map_congr_left fun q hq => ?_
+        cases fl <;> simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hdm
+        · exact isFnPtr_sliceFlt (.inl (hdm.2 q hq))
+        · exact isFnPtr_sliceFlt (hdm.2 q hq)
+      rw [h1, ← hs.pmap, List.map_map]
+      refine List.map_congr_left fun p hp => ?_
+      rcases hs.params p hp with ⟨τ, hτ, hinc, -⟩ | ⟨-, k, hk, hinc, -⟩
+      · simp only [Function.comp, sliceAt_of_slice (vo := vo) hτ, Option.any_some]; exact (isFnPtr_slice hinc).symm
+      · have hn : Slice.QualType.sliceAt? vo p.var.type = none := by
+          cases vo
+          · exact flt?_slice hk
+          · exact sliceV_float (flt?_ty hk)
+        simp only [Function.comp, hn, Option.any_none]; rw [flt?_ty hinc]; rfl
+    have hisf : isFnPtr (C.resSlotTy d).ty = false := by
+      obtain ⟨c, hc⟩ := C.comp_of_retInMem hm
+      show isFnPtr (.pointer d.type.ret) = false
+      generalize d.type.ret = r at hc ⊢
+      obtain ⟨t, q, w⟩ := r
+      simp only [QualType.ty] at hc; subst hc; rfl
+    have hfm : fnMarks (C.resSlotTy d :: (Slice.defType d body).params) =
+        ((C.resSlotTy d).ty :: body.params.toList.map (·.incoming.ty)).map isFnPtr := by
+      show isFnPtr (C.resSlotTy d).ty :: fnMarks _ = _
+      rw [hmk, List.map_cons, List.map_map]; rfl
+    rw [hfm, hps, abiTys_map_isFnPtr (by rw [hps] at hlen; simpa using hlen.symm)]
+    simp only [List.map_cons, List.tail_cons]
+    show abiOf (C.resSlotTy d).ty .ptr :: _ = _
+    rw [show abiOf (C.resSlotTy d).ty .ptr = ⟨.ptr, false⟩ from by simp [abiOf, hisf]]
+    rfl
+
 end SF
 
 open SF in
@@ -580,8 +842,14 @@ theorem sliceFacts_setting {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     have hV := objsNoVol_of_lower hl u sym d body hd
     rw [CStep.comps_of_unit hP] at hV
-    exact defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf
+    have hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type :=
       fun p hp => hV p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+    refine ⟨fun hm => defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf hm hnv, fun hm => ?_⟩
+    -- A result returned in memory (`Lower.funcMem`), not variadic.
+    have hdm := defRetMem hl hP hmem hb hm
+    have hvar : d.type.variadic = false := by
+      cases fl <;> simp only [Typed.defRetMemOk, Bool.and_eq_true, Bool.not_eq_true'] at hdm <;> exact hdm.1.2
+    exact defOK_mem (defParams hl hP hmem hb) hdm (defCovered hl hP hmem hb hvar) hf hm hnv
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     rw [CStep.comps_of_unit hP]

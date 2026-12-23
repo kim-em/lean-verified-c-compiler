@@ -403,14 +403,14 @@ starts with the call type's prototype's, the definition's
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
   obtain ⟨hfp, hfv, -⟩ := compatTy_fun_variadic hc hdv hdp
   have hvb' : sig.va = true := by rw [hvb, vaCallOf, hfp, hfv]; rfl
-  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
   rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
   obtain ⟨R, -, -, hc'⟩ := hc
   simp only [C.tyCompatIn] at hc'
@@ -466,12 +466,12 @@ call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
 theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
   have hdp : (Frontend.Slice.defType d body).params = [] := by
     have := typed_params_length htf
     rw [hb] at this
