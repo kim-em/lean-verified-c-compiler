@@ -1331,7 +1331,11 @@ theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.v
   | some v =>
     rw [show (Select.selFunc opt (postFunc oa q fn)).va = (postFunc oa q fn).va from rfl, postFunc_va] at hv
     simp only [Option.all_some, beq_iff_eq]
-    rw [hvf fn hfn v hv, fvaFixed, ← postFunc_params oa q, hok.sig]
+    have hrn : (postFunc oa q fn).resParam = none :=
+      hok.resVa.resolve_right (by rw [postFunc_va, hv]; exact Option.some_ne_none v)
+    have hpt : (postFunc oa q fn).params.map (·.2) = (postFunc oa q fn).paramTys := by
+      rw [Cfg.Func.paramTys, hrn, resTys_none, List.nil_append]
+    rw [hvf fn hfn v hv, fvaFixed, ← postFunc_params oa q, hpt, hok.sig]
     rfl
 
 /-- **`unitChecks` of the selected unit of a lowered unit**, after the
