@@ -88,7 +88,7 @@ theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' rd' : Bool} (hs : SOk X e d
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨⟨rd', hc⟩, hm, fun s h => hs.refs s (hsub s h)⟩
 
-/-- The read-in-place flag `e` was checked at (`SOk.checkRd`). -/
+/-- A read-in-place flag at which `e`'s check succeeds (`SOk.checkRd`; a chosen witness, not necessarily the flag the enclosing check passed). -/
 noncomputable def SOk.rd {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) : Bool :=
   Classical.choose hs.checkRd
 

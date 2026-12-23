@@ -6603,7 +6603,7 @@ conversions between pointer types of the slice pass the type check
 | `c2-memberpun-base` | Frontend/Slice | memberPun: no member of `*q` admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-addrpath` | Frontend/Slice | memberPun: an element of a member array not admitted by `C.addrPath` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `pun-rd-off` | Frontend/Slice | checkCondArms: a read in place is not exempt (the `slice.pun` read lift undone) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
-| `pun-rd-member` | Frontend/Slice | checkNode's `.member` arm: every member access counts as read in place (a store through a converted pointer is in) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-member` | Frontend/Slice | checkNode's `.member` arm: the member access's own check takes it as read in place (a byte member store through a converted pointer is in) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
 | `pun-rd-decay-value` | Frontend/Slice | checkNode's `.conv` arm: an array decay passes `rd` although its value is used | tests/lean/IntakeTests `pun_read_in_place` | not measured |
 | `pun-rd-ptradd` | Frontend/Slice | checkNode's `.ptrAdd` arm: pointer arithmetic passes `rd` to its pointer operand unread | tests/lean/IntakeTests `pun_read_in_place` | not measured |
 | `pun-rd-deref` | Frontend/Slice | checkNode's `.deref` arm: a dereference of a decay passes `rd` although its designation is not read (`&*` of a member array) | tests/lean/IntakeTests `pun_read_in_place` | not measured |

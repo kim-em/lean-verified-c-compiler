@@ -965,7 +965,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   pass this check; the access may still be refused by `slice.pun`
   (below: a store `*(char *)(k ? (void *)&g.i : (void *)&h.i) = 0`, both
   arms representations, is a conditional outside its recognised forms;
-  the read is in place). Subobject
+  the lvalue-converted read of the same designation passes `slice.pun`). Subobject
   provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
   removed by #361's P2) refused a conversion to a pointer to a structure
@@ -1039,13 +1039,16 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   (`Slice.memberPun`). Since the `slice.pun` read lift every other
   access is in when it is read in place (`Slice.checkExpr`'s `rd`: the
   operand of an lvalue conversion, through member accesses and through
-  `*` of an array's decay or of that decay plus an index), under
-  `slice.pun-unseq` (`Slice.pun2`): the type-punned reads written inline
-  (`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`,
+  `*` of an array's decay or of that decay plus an index) as far as
+  `slice.pun` goes, under `slice.pun-unseq` (`Slice.pun2`): the
+  type-punned reads written inline (`*(unsigned char *)&s.i` for a
+  structure `s`, `((unsigned char *)&s)[1]`,
   `((unsigned char *)&p)[0]` for a pointer `p`, docs/C-SEMANTICS.md
   `c17-144`), a byte member through a conversion of pointer arithmetic
   or of a call's result (`((union u *)((unsigned char *)&g + 1 -
-  1))->c`, `((MemPage *)getExtra(p))->isInit`), and conditionals; the
+  1))->c`, `((MemPage *)getExtra(p))->isInit`), and conditionals (a
+  view of a union member, `*(unsigned char *)&g.i`, stays
+  `slice.union-addr`'s); the
   soundness argument is docs/C-SEMANTICS.md's *Accesses read in place*.
   Refused: every other such access, a store, a read-modify-write, the
   operand of `&` (`&*` included), an array's decay used as a value, and

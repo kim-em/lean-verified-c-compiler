@@ -353,6 +353,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(void) { return ((unsigned char *)&g.c)[0 + 0]; }") ["slice.union-addr"]
   run_tac expectEq (rejections "unsigned char f(int *p, int i) { return ((unsigned char *)p)[i]; }") []
+  -- Stored through too: not read in place, so only `Slice.punBase`
+  -- (which follows the offset) admits it.
+  run_tac expectEq (rejections "void f(int *p, int i) { ((unsigned char *)p)[i] = 1; }") []
   -- Pointer arithmetic below the start does not hide the conversion
   -- (`Slice.tcIn` recurses through it): a computed zero offset to a first
   -- member (6.7.2.1p15).
@@ -616,6 +619,9 @@ theorem voidptr_outside : True := by
   -- Refused by slice.union-addr (#279, decision 72); see #435.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void *v; char f(void) { return *(char *)(v = &g.c); }") ["slice.union-addr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(void) { return ((union u *)(void *)(&g - 0))->c; }") []
+  -- Stored through too: not read in place, so only the round trip
+  -- through `void *` (`Slice.startsTC`, `Slice.tcIn`) admits it.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void f(void) { ((union u *)(void *)(&g - 0))->c = 1; }") []
   run_tac expectEq (rejections "void *getbuf(void); unsigned char f(int i) { return ((unsigned char *)getbuf())[i]; }") []
   run_tac expectEq (rejections "void *f(void **p) { return p[1]; }") []
   run_tac expectEq (rejections "const void *f(const void *p) { return p + 1; }") ["slice.expr"]

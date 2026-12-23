@@ -2297,8 +2297,10 @@ a byte view of `x` is an access to `x`. A union member's address
 (`(unsigned char *)&g.i`) or a structure's is no such start: a view of
 a member of a union could designate another member it overlaps. Nor is a
 pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
-pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
-inline spellings stay refused. -/
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s (`varView`
+is false of it; its inline read passes `checkCondArms` since the
+`slice.pun` read lift, as a read in place, and its inline store stays
+refused). -/
 def varView : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _ _) .. => varView x
   | .mk (.conv .cast x _ _ _) .. => varView x
@@ -2513,8 +2515,8 @@ def Expr.isDecay : Expr → Bool
   | .mk (.conv .arrayDecay ..) .. => true
   | _ => false
 
-/-- The pointer operand of `*` is an array's decay, or that decay plus an
-index (`a[i]`, `*(a + i)`): the element it designates is in the array, so
+/-- The pointer operand of `*` is an array's decay, or that decay plus or
+minus one offset (`a[i]`, `*(a + i)`, `*(a - i)`): the element it designates is in the array, so
 the array lvalue's designation is consumed by the `*` (`checkNode`'s `rd`). -/
 def Expr.decayProj : Expr → Bool
   | .mk (.conv .arrayDecay ..) .. => true
@@ -2603,11 +2605,12 @@ expression statement, the third clause of a `for`, the operand of a cast to
 6.5.17p2). With `floats` (the floats slice, the compiled language
 since #692's S3b, `check`), a floating constant of type `float` or `double` is in the
 slice, and so is an expression or a variable of a floating type
-(`QualType.flt?`). `rd` says that the expression, an lvalue, is read in
-place (`checkCondArms`): set by an lvalue conversion for its operand, and
-passed on only through member accesses, `*` of an array's decay (or of
-that decay plus an index) and that decay; every other operand is checked
-with `rd` false. -/
+(`QualType.flt?`). `rd` says that the expression is part of a designation
+that the eventual load consumes, read in place (`checkCondArms`): set by
+an lvalue conversion for its operand, and passed on only through member
+accesses, `*` of an array's decay (or of that decay plus one pointer
+offset), that offset's pointer operand and that decay; every other operand
+is checked with `rd` false. -/
 def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false) → (rd : Bool := false) → Result
   | .mk node ty _ loc, discarded, false, rd =>
     match ExprNode.forbidden? node with

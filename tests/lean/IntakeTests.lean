@@ -2603,7 +2603,8 @@ theorem identity_cast_int :
 /-- An integer-to-pointer conversion is a type-changing conversion for
 `slice.pun` (`tcIn`) and a base of an element access it admits
 (`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
-`(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
+`(struct s *)n` is no recognised form (`.base` mode; the intake refuses it
+only when it is not read in place, since the `slice.pun` read lift). -/
 theorem intToPtr_pun :
     (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
       (true, true) := by
@@ -2623,7 +2624,7 @@ private def ucView (q : QualType) : Expr :=
 `&*` (`(unsigned char *)n + 1`, `&*(unsigned char *)n`); `varView` takes
 the address of a variable of a scalar type, through a conversion and
 pointer arithmetic, but not of a structure or a pointer (`c17-144`'s
-inline byte read stays out); `wideChunk` holds of an
+inline byte read is no `varView`, and passes only as a read in place); `wideChunk` holds of an
 access wider than a byte only, not of a byte or a structure. -/
 theorem pun_p1_forms :
     punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
@@ -6071,6 +6072,10 @@ theorem pun_read_in_place : True := by
       ((rdS ++ "int f(int i) { return *(((struct S *)((unsigned char *)p + 1 - 1))->a + i); }"), some []),
       ((rdS ++ "int f(int i) { return ((unsigned char *)&g.n)[i]; }"), some []),
       ((rdS ++ "struct T { long a; long b; } t; int f(void) { return (*(struct S *)(&t.b + 1 - 1)).c; }"), some []),
+      -- `*` of the bare decay, and a fresh read in place inside a call's
+      -- argument.
+      ((rdS ++ "int f(void) { return *((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some []),
+      ((rdS ++ "int sink(int); int f(void) { return sink(*((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some []),
       -- Everything else stays refused: a store, a read-modify-write (compound
       -- assignment, increment), `&`, `&*`, an array decay used as a value (also
       -- plus an index), and an aggregate assignment's right operand.
@@ -6084,6 +6089,14 @@ theorem pun_read_in_place : True := by
       ((rdS ++ "unsigned char *f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
       ((rdS ++ "unsigned char *f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->a + 1; }"), some ["slice.pun"]),
       ((rdS ++ "struct T { long a; long b; } t; void f(void) { h = *(struct S *)(&t.b + 1 - 1); }"), some ["slice.pun"]),
+      -- A converted aggregate destination; a decay passed as an argument,
+      -- stored, and passed through a cast, a comma and a conditional.
+      ((rdS ++ "struct T { long a; long b; } t; void f(void) { *(struct S *)(&t.b + 1 - 1) = h; }"), some ["slice.pun"]),
+      ((rdS ++ "int sink(unsigned char *); int f(void) { return sink(((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *r; void f(void) { r = ((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
+      ((rdS ++ "void *f(void) { return (void *)((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return (0, ((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(int k) { return k ? ((struct S *)((unsigned char *)p + 1 - 1))->a : g.a; }"), some ["slice.pun"]),
       -- The three programs design v1 was refuted by stay refused: a `memcpy`
       -- source operand (the address of a byte, c17-143), an escaping member
       -- address (#455), and a byte store into a function pointer object
@@ -6112,7 +6125,20 @@ theorem pun_read_in_place : True := by
     for (src, want) in cases do
       let got := ids? src
       unless got == want do throwError m!"{src}: got {repr got}, want {repr want}"
+      -- The integer slice (`checkExpr`'s other arm) agrees on the programs
+      -- without floating types.
+      unless (src.splitOn "float").length > 1 do
+        let got := idsAt? false src
+        unless got == want do throwError m!"{src} (integer slice): got {repr got}, want {repr want}"
   trivial
+
+-- A whole aggregate read by value through the conversion is outside the
+-- slice anyway (`slice.type`, without `slice.pun`): an aggregate is only a
+-- designator on the way to a scalar read in the read lift.
+#guard (ids? (rdS ++ "int use(struct S); int f(void) { return use(*(struct S *)((unsigned char *)p + 1 - 1)); }")).map
+    (fun l => (l.contains "slice.type", l.contains "slice.pun")) == some (true, false)
+#guard (ids? (rdS ++ "int f(void) { struct S x = *(struct S *)((unsigned char *)p + 1 - 1); return x.c; }")).map
+    (fun l => (l.contains "slice.type", l.contains "slice.pun")) == some (true, false)
 
 /-- `pun_read_premise`'s definitional half: `Expr.mayOverlap` as the
 argument reads it. -/
@@ -6137,7 +6163,19 @@ theorem pun_read_premise : True := by
       -- root store of the full expression is sequenced, so not counted).
       ((rdS ++ "int x; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (x = 1); }"), some []),
       ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (g.n = 1); }"), some []),
-      ((rdS ++ "int x; void f(void) { x = ((struct S *)((unsigned char *)p + 1 - 1))->c; }"), some [])
+      ((rdS ++ "int x; void f(void) { x = ((struct S *)((unsigned char *)p + 1 - 1))->c; }"), some []),
+      -- The root exemption with a destination that would be risky when
+      -- nested: a store and a compound assignment through `*q` at the
+      -- root (also under a cast to `void`), and the same nested.
+      ((rdS ++ "void f(void) { q = &g.n; *q = ((unsigned char *)&g.n)[0]; }"), some []),
+      ((rdS ++ "void f(void) { (void)(*q = ((unsigned char *)&g.n)[0]); }"), some []),
+      ((rdS ++ "void f(void) { *q += ((unsigned char *)&g.n)[0]; }"), some []),
+      ((rdS ++ "void f(int k) { (void)(k ? (*q += ((unsigned char *)&g.n)[0]) : 0); }"), some ["slice.pun-unseq"]),
+      ((rdS ++ "int x; void f(void) { x = (*q = ((unsigned char *)&g.n)[0]); }"), some ["slice.pun-unseq"]),
+      -- A builtin's own write is a callee's (not in the footprint); a
+      -- writer in its operands is nested.
+      ((rdS ++ "int f(void) { return ((unsigned char *)&g.n)[0] + __builtin_add_overflow(2, 3, &g.n); }"), some []),
+      ((rdS ++ "int y; int f(void) { return __builtin_add_overflow(((unsigned char *)&g.n)[0], *q = 1, &y); }"), some ["slice.pun-unseq"])
     ]
     for (src, want) in cases do
       let got := ids? src

@@ -4,11 +4,14 @@
    docs/C-SEMANTICS.md, *Accesses read in place*):
    - a byte of a member array element, as membyte.c spells it,
      ((const unsigned char *)&r->words[i])[k];
-   - a byte of an array of structures, as quake's common.c,
-     ((byte *)info)[i];
+   - a byte of an array of structures, as quake's common.c spells it
+     ((byte *)info)[i], here from the whole array, ((byte *)&info)[i], so
+     that the offsets stay within the object the view starts from (C17
+     6.3.2.3p7; docs/C-SEMANTICS.md c17-5);
    - a member array element of a structure reached through a converted
      byte offset, as quake's sv_move.c,
-     ((edict_t *)((byte *)sv.edicts + e))->v.origin[2], with an int;
+     ((edict_t *)((byte *)sv.edicts + e))->v.origin[2], with an int, here
+     with sv.edicts a pointer to the whole array for the same reason;
    - a byte member through a conversion of a call's result, as sqlite's
      ((MemPage *)sqlite3PagerGetExtra(p))->isInit;
    - a byte of a pointer object read after its pointee's lifetime ends
@@ -37,15 +40,15 @@ static unsigned crc_bytes(void) {
   entry info[2] = { { "ab", 258 }, { "cd", 772 } };
   unsigned s = 0; int i;
   for (i = 0; i < (int)sizeof info; i++)
-    s = s * 31u + ((byte *)info)[i];
+    s = s * 31u + ((byte *)&info)[i];
   return s;
 }
 
 typedef struct { int origin[3]; int enemy; } entvars;
 typedef struct edict_s { int free; entvars v; } edict;
 static edict edicts[3] = { { 0, { { 1, 2, 3 }, 0 } }, { 0, { { 4, 5, 6 }, 0 } }, { 0, { { 7, 8, 9 }, 0 } } };
-struct server { edict *edicts; };
-static struct server sv = { edicts };
+struct server { edict (*edicts)[3]; };
+static struct server sv = { &edicts };
 
 static int origin2(int off) {
   return ((edict *)((byte *)sv.edicts + off))->v.origin[2];
