@@ -57,9 +57,11 @@ theorem ctype_sliceV {t : CType} {τ : Ty} (h : Slice.CType.sliceV? t = some τ)
   · split at h
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
-  · rcases ctype_slice h with ⟨_, -, h', -⟩ | ⟨_, τ', h', rfl⟩
-    · cases h'
-    · exact .inr ⟨_, τ', h', rfl⟩
+  · split at h
+    · split at h
+      · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+      · cases h
+    · cases h
   · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
     exact .inr ⟨_, σ, rfl, h.symm⟩
   · cases h
@@ -105,6 +107,20 @@ def volPtrG : QualType → Bool
   | .mk (.pointer (.mk .void pq _)) q _ => Slice.sliceQuals q && Slice.sliceQualsAt true pq && pq.volatile
   | .mk (.pointer p) q _ => Slice.sliceQuals q && (C.hasVolatile p && Slice.volObjTy p || volPtrG p)
   | _ => false
+
+/-- `volPtrG` is the slice's `Slice.volPtrTy`. -/
+theorem volPtrG_eq : ∀ q : QualType, volPtrG q = Slice.volPtrTy q
+  | .mk (.pointer (.mk .void _ _)) _ _ => by simp [volPtrG, Slice.volPtrTy]
+  | .mk (.pointer (.mk (.pointer p) pq pw)) _ _ => by
+    simp only [volPtrG, Slice.volPtrTy, volPtrG_eq (.mk (.pointer p) pq pw)]
+  | .mk (.pointer (.mk (.int _) _ _)) _ _ | .mk (.pointer (.mk (.enum _) _ _)) _ _
+  | .mk (.pointer (.mk (.float _) _ _)) _ _ | .mk (.pointer (.mk (.complex _) _ _)) _ _
+  | .mk (.pointer (.mk (.array ..) _ _)) _ _ | .mk (.pointer (.mk (.function _) _ _)) _ _
+  | .mk (.pointer (.mk (.composite _) _ _)) _ _ | .mk (.pointer (.mk .nullptr _ _)) _ _
+  | .mk (.pointer (.mk (.atomic ..) _ _)) _ _ => by simp [volPtrG, Slice.volPtrTy]
+  | .mk .void _ _ | .mk (.int _) _ _ | .mk (.enum _) _ _ | .mk (.float _) _ _
+  | .mk (.complex _) _ _ | .mk (.array ..) _ _ | .mk (.function _) _ _ | .mk (.composite _) _ _
+  | .mk .nullptr _ _ | .mk (.atomic ..) _ _ => by simp [volPtrG, Slice.volPtrTy]
 
 theorem slice_none_of_volPtrG : ∀ {q : QualType}, volPtrG q = true → Slice.QualType.slice? q = none
   | .mk (.pointer (.mk .void pq _)) q _, h => by
@@ -185,6 +201,23 @@ theorem sliceParamsVG_of : ∀ {ps : List QualType} {ts : Slice.TyList},
       | none => intro h; cases h
       | some ts' => intro h; rw [sigPart_selG hq, sliceParamsVG_of hqs]; exact h
 
+/-- `sigSelG` is the slice's view of a signature's part. -/
+theorem sigSelG_eq (q : QualType) :
+    sigSelG q = if Slice.volPtrTy q then Slice.QualType.sliceV? q else Slice.QualType.slice? q := by
+  unfold sigSelG; rw [volPtrG_eq]
+
+/-- `sliceParamsVG` is the slice's `QualType.sliceParamsV?`. -/
+theorem sliceParamsVG_eq : ∀ ps : List QualType, sliceParamsVG ps = Slice.QualType.sliceParamsV? ps
+  | [] => rfl
+  | q :: qs => by
+    simp only [sliceParamsVG, Slice.QualType.sliceParamsV?, sigSelG_eq, sliceParamsVG_eq qs]
+    cases Slice.sigPart? q (if Slice.volPtrTy q = true then Slice.QualType.sliceV? q else Slice.QualType.slice? q) <;>
+      cases Slice.QualType.sliceParamsV? qs <;> rfl
+
+/-- `slicePG` is the slice's `QualType.sliceP?`. -/
+theorem slicePG_eq (q : QualType) : slicePG q = Slice.QualType.sliceP? q := by
+  unfold slicePG Slice.QualType.sliceP?; rw [volPtrG_eq]
+
 /-- **The pointers to functions of `CType.sliceV?`**: their result and
 parameters are of the views with the pointers to volatile. -/
 -- interface of #1190 (a)-2: re-proved there, statement unchanged
@@ -193,15 +226,16 @@ theorem ctype_sliceV_fn {r : QualType} {ps : List QualType} {v p : Bool} {q : Qu
     Slice.plainQuals q = true ∧ (p || (ps.isEmpty && !v)) = true ∧
       ∃ r' ps', Slice.fnRet? r (Slice.sigPart? r (sigSelG r)) = some r' ∧
       sliceParamsVG ps = some ps' ∧ τ = .ptr (.fn r' (if v then ps'.vaEnd else ps')) := by
-  simp only [Slice.CType.sliceV?, Slice.CType.slice?] at h
+  simp only [Slice.CType.sliceV?] at h
   split at h
   · rename_i hc
     simp only [Bool.and_eq_true] at hc
+    rw [← sigSelG_eq, ← sliceParamsVG_eq] at h
     revert h
-    cases hr : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r)) <;>
-      cases hps : Slice.QualType.sliceParams? ps <;> simp only [reduceCtorEq, false_implies]
+    cases hr : Slice.fnRet? r (Slice.sigPart? r (sigSelG r)) <;>
+      cases hps : sliceParamsVG ps <;> simp only [reduceCtorEq, false_implies]
     intro h; cases h
-    exact ⟨hc.1, hc.2, _, _, fnRet_selG hr, sliceParamsVG_of hps, rfl⟩
+    exact ⟨hc.1, hc.2, _, _, rfl, rfl, rfl⟩
   · cases h
 
 /-! ### `slice?` is a part of `sliceV?` -/
@@ -214,8 +248,17 @@ theorem ctype_sliceV_of : ∀ {t : CType} {τ : Ty}, Slice.CType.slice? t = some
     split at h
     · simp only [sliceQualsAt_of (by assumption), ↓reduceIte]; exact h
     · cases h
-  | .pointer (.mk (.function f) q w), _, h => by
-    simp only [Slice.CType.sliceV?]; exact h
+  | .pointer (.mk (.function (.mk r ps v p)) q w), _, h => by
+    simp only [Slice.CType.slice?] at h
+    simp only [Slice.CType.sliceV?]
+    split at h
+    · rename_i hc
+      simp only [hc, ↓reduceIte]
+      revert h
+      cases hr : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r)) <;>
+        cases hps : Slice.QualType.sliceParams? ps <;> simp only [reduceCtorEq, false_implies]
+      rw [← sigSelG_eq, ← sliceParamsVG_eq, fnRet_selG hr, sliceParamsVG_of hps]; exact id
+    · cases h
   | .pointer (.mk (.array e n) q w), _, h | .pointer (.mk (.int k) q w), _, h
   | .pointer (.mk (.pointer p) q w), _, h | .pointer (.mk (.float k) q w), _, h
   | .pointer (.mk (.enum k) q w), _, h | .pointer (.mk (.complex k) q w), _, h
@@ -278,6 +321,14 @@ theorem sliceP_noneG {q : QualType} (h : Slice.QualType.sliceV? q = none) : slic
   cases h' : slicePG q with
   | none => rfl
   | some τ => rw [sliceV_of_slicePG h'] at h; cases h
+
+/-- A value type of the slice (`sliceP?`, #1190 (a)) is one of `sliceV?`. -/
+theorem sliceV_of_sliceP {q : QualType} {τ : Ty} (h : Slice.QualType.sliceP? q = some τ) :
+    Slice.QualType.sliceV? q = some τ :=
+  sliceV_of_slicePG (by rw [slicePG_eq]; exact h)
+
+theorem sliceP_none {q : QualType} (h : Slice.QualType.sliceV? q = none) : Slice.QualType.sliceP? q = none := by
+  rw [← slicePG_eq]; exact sliceP_noneG h
 
 /-! ### Facts of the shape -/
 
@@ -411,11 +462,17 @@ theorem scalarAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isScalar e vo = true) 
     ∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ := by
   unfold Typed.isScalar at h; rw [tyOf_eq] at h; exact Option.isSome_iff_exists.mp h
 
-theorem fnPtrAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE e = true) :
-    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) := by
-  obtain ⟨τ, hτ⟩ := fnPtr_of h; exact ⟨τ, sliceAt_of_slice hτ⟩
+/-- A slice type that is a function pointer is a pointer type. -/
+theorem fnPtrTy_ptr {σ : Option Ty} (h : σ.any Slice.Ty.isFnPtr = true) : ∃ τ, σ = some (.ptr τ) := by
+  cases σ with
+  | none => cases h
+  | some σ => cases σ <;> first | exact ⟨_, rfl⟩ | simp [Slice.Ty.isFnPtr] at h
 
-theorem ptrOrFnAt_of {vo : Bool} {e : Ast.Expr} (h : (Typed.isPtr e vo || Typed.isFnPtrE e) = true) :
+theorem fnPtrAt_of {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE e vo = true) :
+    ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) := by
+  unfold Typed.isFnPtrE at h; rw [tyOf_eq] at h; exact fnPtrTy_ptr h
+
+theorem ptrOrFnAt_of {vo : Bool} {e : Ast.Expr} (h : (Typed.isPtr e vo || Typed.isFnPtrE e vo) = true) :
     ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) :=
   (Bool.or_eq_true_iff.1 h).elim ptrAt_of fnPtrAt_of
 
@@ -479,18 +536,12 @@ theorem valOkAt_ptrTy {vo : Bool} {ty : QualType} (h : ∃ τ, Slice.QualType.sl
     obtain ⟨τ', h'⟩ := h
     rw [h'] at hτ; cases hτ; rfl
 
-theorem valOkAt_fnPtr {vo : Bool} {ty : QualType} (h : Typed.qIsFnPtr ty = true) (e : Expr .ptr) :
+theorem valOkAt_fnPtr {vo : Bool} {ty : QualType} (h : Typed.qIsFnPtr ty vo = true) (e : Expr .ptr) :
     ValOkAt vo ty (some ⟨.ptr, e⟩) := by
-  unfold Typed.qIsFnPtr at h
-  cases hs : Slice.QualType.slice? ty with
-  | none => rw [hs] at h; cases h
-  | some σ =>
-    rw [hs] at h
-    cases σ with
-    | ptr τ => exact valOkAt_ptrTy ⟨τ, sliceAt_of_slice hs⟩ e
-    | _ => simp [Slice.Ty.isFnPtr] at h
+  have h' : (Slice.QualType.sliceAt? vo ty).any Slice.Ty.isFnPtr = true := by cases vo <;> exact h
+  exact valOkAt_ptrTy (fnPtrTy_ptr h') e
 
-theorem valOkAt_ptrFn {vo : Bool} {ty : QualType} (h : (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty) = true)
+theorem valOkAt_ptrFn {vo : Bool} {ty : QualType} (h : (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty vo) = true)
     (e : Expr .ptr) : ValOkAt vo ty (some ⟨.ptr, e⟩) :=
   (Bool.or_eq_true_iff.1 h).elim (fun h => valOkAt_ptr h e) (fun h => valOkAt_fnPtr h e)
 
@@ -608,13 +659,15 @@ theorem isFnPtr_sliceV {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceV
   · split at ht <;> cases ht; rfl
   · split at ht <;> cases ht; rfl
   · split at ht <;> cases ht; rfl
-  · exact isFnPtr_ctypeSlice ht
+  · split at ht
+    · split at ht <;> cases ht; rfl
+    · cases ht
   · rename_i q hc hv hf
     obtain ⟨σ, hσ, rfl⟩ := Option.map_eq_some_iff.1 ht
     obtain ⟨t', qs', w'⟩ := q
     cases σ with
     | fn r ps => exact absurd hσ elemV_ne_fn
-    | _ => cases t' <;> first | rfl | exact absurd rfl (hf _ _ _)
+    | _ => cases t' <;> first | rfl | (rename_i f; cases f; exact (hf _ _ _ _ _ _ rfl).elim)
   · cases ht
 
 theorem isFnPtr_sliceAt {vo : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :

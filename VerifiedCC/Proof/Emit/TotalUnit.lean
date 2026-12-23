@@ -639,6 +639,19 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
   | none =>
     rw [ho] at h2
     simp only at h2
+    split at h2
+    · -- A pointer of `sliceP?` alone, at its type's alignment.
+      split at h2
+      · next t hsp hc =>
+        rw [beq_iff_eq.1 hc]
+        cases t with
+        | int k =>
+          cases k <;> first | decide |
+            (rename_i w; show (Target.x86_64_linux.intLayout (.bits _ w)).size ≤ 16
+             simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
+        | flt k => cases k <;> decide
+        | _ => simp [Slice.Ty.size]
+      · exact nomatch h2
     cases fl
     · simp only at h2
       split at h2

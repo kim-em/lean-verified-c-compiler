@@ -633,7 +633,7 @@ theorem calleeR_direct {X : ECtx} {Y : Typed.Ctx} {fl fn n code callee n'} (h : 
 /-- An indirect callee (`directOf fn = none`) of a typed call is a typed
 expression: `Typed.callee` admits only named functions. -/
 theorem callee_expr_of_indirect {Y : Typed.Ctx} {fn : Ast.Expr} {fl : Bool} (hd : directOf fn = none)
-    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn) = true) :
+    (h : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true) :
     Typed.expr Y fn fl false vo = true := by
   rcases Bool.or_eq_true_iff.1 h with h | h
   · exfalso
@@ -962,7 +962,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     have h1 : SlotsLt N (fltOneE f) := by cases f <;> simp [fltOneE]
     cases pre <;> simp_all
   | fl, _, _, _, _, _, .callVoid (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn) = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
@@ -974,7 +974,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     | direct => simp_all
     | indirect hd hr => simp_all
   | fl, _, _, _, _, _, .callVal (fn := fn) (args := args) (fty := fty) hc ha _ _, ht => by
-    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn) = true ∧
+    have ht' : (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true ∧
         Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'

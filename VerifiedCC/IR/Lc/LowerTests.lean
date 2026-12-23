@@ -2272,12 +2272,13 @@ theorem slice_sliceV_fnptr :
 -- volatile function pointer object is refused at every flag (`sliceV?`
 -- keeps a pointer to a function strict: the lowering makes no volatile
 -- access of one, `Lower.volOk`; a completeness limit, #1370); a signature
--- with a pointer to volatile stays strict (refused at every flag).
+-- with a pointer to volatile is typed at `vol := true` (#1190 (a)), but
+-- not with `vla`, whose call types stay strict (`Typed.funTypeOkV`).
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p(1); }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p == g; }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, false, false, false, false, false, false, false]
-#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, true, false, false, false, true, false, false]
 
 /-- `void (*volatile)(void)`: a volatile object holding a pointer to a
 function. -/

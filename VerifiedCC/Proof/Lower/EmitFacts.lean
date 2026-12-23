@@ -384,7 +384,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   apply LowRAt.rec
     (motive_1 := fun fl e _ code r _ _ => Typed.expr Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood X.P S code vo ∧ RGood X.P S r)
-    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn) = true →
+    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true →
       (∀ s ∈ C.exprRefs fn, s ∈ S) → CodeGood X.P S code vo ∧ match c with
         | .direct g => ∃ s ln, g = refOf s ln ∧ directOf fn = some s ∧ C.declLinkage X.P s = some ln ∧ s ∈ S
         | .indirect p => ESyms (SymGood X.P S) p ∧ directOf fn = none)

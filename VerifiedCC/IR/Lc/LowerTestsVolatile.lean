@@ -330,13 +330,15 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
   ["internal: an lvalue outside the lowering's scope"]
 
-/-! ### Through the source predicates (`lower`): a volatile read is
-rejected, its plain twin lowers -/
+/-! ### Through the source predicates (`lower`): a volatile read through a
+pointer to volatile lowers (#1190 (a)), as its plain twin does; a volatile
+read-modify-write stays rejected (#1346) -/
 
-#guard rejections "int f(volatile int *p) { return *p; }" =
-  ["slice.type", "slice.type", "slice.volatile"]
-#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
+#guard rejections "int f(volatile int *p) { return *p; }" = []
+#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = true
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
+#guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
+#guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 
 /-! ### Refused at `vol := true`: bit-fields, `va_arg`, `va_copy` and compound literals
 

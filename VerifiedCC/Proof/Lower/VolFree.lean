@@ -108,10 +108,11 @@ open Frontend Frontend.Slice
 open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' check_functionAt
   checkFunction_paramsAt)
 
-/-- An object type `checkObjTy` admits, at either flag, whose structures
-and unions `checkCompObj` admits, is `Good`. -/
+/-- An object type without a volatile part that `checkObjTy` admits, at
+either flag, whose structures and unions `checkCompObj` admits, is
+`Good`. -/
 theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
-    {al : Nat} (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
+    {al : Nat} (hv : hasVolatile q = false) (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
     (h2 : (checkCompObj cs loc' what' q al).rejections.isEmpty = true) : Good cs q := by
   unfold checkObjTy at h1
   cases ho : QualType.object? q with
@@ -129,6 +130,20 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
     | none =>
       rw [hco] at h1
       simp only at h1
+      split at h1
+      · -- A pointer of `sliceP?` alone holds no structure or union.
+        rename_i hsp
+        refine ⟨hv, fun c hc => ?_⟩
+        rcases Option.isSome_iff_exists.1 hsp with ⟨τ, hτ⟩
+        obtain ⟨t, qs, w⟩ := q
+        unfold QualType.sliceP? at hτ
+        split at hτ
+        · obtain ⟨t', qs', w', he, ht⟩ := Proof.Lower.sliceV_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_sliceV ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+        · obtain ⟨t', qs', w', he, -, ht⟩ := Proof.Lower.slice_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
       split at h1
       · simp [reject_ne] at h1
       cases fl with
@@ -377,7 +392,7 @@ theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVa
   unfold checkObjTyV at h1
   cases hv : hasVolatile g.type
   · simp only [hv, Bool.false_eq_true, ↓reduceIte] at h1
-    exact .inl (good_of_checks h1 h2.1)
+    exact .inl (good_of_checks hv h1 h2.1)
   · exact .inr rfl
 
 /-- **The parameters and locals of a definition of a unit in the slice
@@ -414,7 +429,8 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   have h1 := hloc.1.2
   split at h1
   · simp [reject_append_ne] at h1
-  · exact good_of_checks h1 (hvo v hv)
+  · rename_i hnv
+    exact good_of_checks (by simpa using hnv) h1 (hvo v hv)
 
 /-! ### Declarations of a symbol -/
 

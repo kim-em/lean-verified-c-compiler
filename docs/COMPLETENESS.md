@@ -405,6 +405,38 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
+**Refused: the completeness limits of pointers to volatile** (#1190
+(a); docs/C-SEMANTICS.md, *What the intake admits*, `volatile-pointers`).
+Pointers to volatile objects are admitted, but these forms around them
+are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
+* a read-modify-write through one (`*p += 1`, `(*p)++`), as of every
+  volatile lvalue (#1346; `vol_ptr_rmw_refused`);
+* a conversion of one to an integer (`slice.conv`;
+  `vol_decay_conv_refused`);
+* a `__builtin_memcpy` operand that is one, at any depth
+  (`Slice.checkMemcpyPtr`), checked before the operand's conversion to
+  the builtin's parameter type. So the destination `(void *)vp` and the
+  source `(const void *)vp` are refused, but the source `(void *)vp` (or
+  `(void *)vpp`) is admitted: its implicit conversion to `const void *`
+  is the outer one checked. The admitted form agrees with C17 both ways
+  (`vol_ptr_memcpy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
+  `memcpy_volPtr_volatile_ub`);
+* an overflow builtin storing through one (`Slice.checkBuiltinTy`;
+  `Typed.ovfTargetOk` is strict);
+* a pointer to a pointer to a function with one in its signature,
+  `int (**)(volatile int *)` (`slice.type`);
+* one in a function with a variably modified type: under `vla` a
+  function is typed at `vol := false` (c-2c's design), so it is refused
+  at every flag, while its plain twin is typed at `vla := true`. Lifting
+  this means typing the `vla` path at `vol` (`Typed.func`'s `vla`
+  clause, `usedDeclsOk`, volatile views of the variably modified types),
+  measured at 45 trusted lines or more;
+* an explicit alignment other than the pointer's own (`_Alignas(16)`,
+  `aligned(32)`; `slice.align`; `vol_ptr_align`).
+Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
+`vol_ptr_align` and `vol_ptr_limits_refused` in
+`tests/lean/VolFlipTests.lean`. #1370 tracks lifting them.
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)

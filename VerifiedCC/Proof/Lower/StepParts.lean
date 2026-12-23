@@ -234,10 +234,9 @@ theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     have hi : Typed.isIntTy e vo = false := by
       cases vo <;> simp only [Typed.isIntTy, Typed.qIsIntTy] <;>
         simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
-    have hid : ∀ k, Slice.identityPtrCast k e.ty ty = false := fun k => by
-      cases hb : Slice.identityPtrCast k e.ty ty
-      · rfl
-      · obtain ⟨τ, hτ⟩ := (identityPtrCast_spec hb).2.1; rw [hsl] at hτ; cases hτ
+    have hid : Typed.isPtr e vo = false := by
+      cases vo <;> simp only [Typed.isPtr, Typed.tyOf] <;>
+        simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
     have hc : Slice.fltConvOk ck e.ty ty = false := by
       simp [Slice.fltConvOk, hfl, hsl]
     rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl

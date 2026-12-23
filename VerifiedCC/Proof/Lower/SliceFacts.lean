@@ -223,39 +223,46 @@ theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} 
 
 /-! ### The facts of a definition -/
 
-/-- **An object `Slice.checkLocal` admits of a slice type at either flag
-`vo` is of `slice?`'s**: an integer or pointer type passes `checkObjTy`
-only through `slice?` (`QualType.object?`), so a pointer that only
-`sliceV?` types (`volatile int *`) is refused. -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
-    (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
-    (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : Slice.QualType.slice? v.type = some τ := by
-  simp only [Slice.checkLocal, rej_append, isEmpty_append] at h
-  have h1 := h.1.2
-  split at h1
-  · simp [reject_append_ne] at h1
-  cases hs : Slice.QualType.slice? v.type with
-  | some τ' => rw [sliceAt_of_slice hs] at hτ; exact hτ ▸ rfl
-  | none =>
-    exfalso
-    obtain ⟨t, qs, w, hq, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape (q := v.type) hτ <;>
-      rw [hq] at hs h1 <;> cases fl <;>
-      simp [Slice.checkObjTy, Slice.QualType.object?, Slice.QualType.compObject?, hs, Slice.CType.fnTyOut,
-        Slice.QualType.flt?, Slice.typeReject, reject_ne, QualType.ty] at h1
-    all_goals (cases hf : Slice.CType.fnTyOut (CType.pointer q') <;> simp [hf, Slice.reject] at h1)
-
 /-- **A local `Slice.checkLocal` admits of a slice type at either flag
-`vo` has that type's alignment**: an object type of the slice's
-(`checkAlign`'s `object?` arm). -/
+`vo` has that type's alignment**: an object type of the first slice's
+(`checkAlign`'s `object?` arm), or, at `true`, a pointer to volatile or
+to a function over one (`sliceP?`'s arm, #1190 (a)). -/
 -- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem sliceAt_local_align {fl vo : Bool} {fn : String} {v : LocalVar}
     (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : v.align = τ.size := by
-  have hs := slice_of_sliceAt_local h hτ
-  rcases check_align_object h (object_of_slice hs) with h | ⟨⟨h, -⟩, -⟩
-  · exact h
-  · omega
+  cases hs : Slice.QualType.slice? v.type with
+  | some τ' =>
+    rw [sliceAt_of_slice hs] at hτ; cases hτ
+    rcases check_align_object h (object_of_slice hs) with h | ⟨⟨h, -⟩, -⟩
+    · exact h
+    · omega
+  | none =>
+    cases vo
+    · change Slice.QualType.slice? v.type = some τ at hτ; rw [hs] at hτ; cases hτ
+    obtain ⟨t, qs, w, hq, hsh⟩ := sliceAt_shape hτ
+    have ho : Slice.QualType.object? v.type = none := by
+      rw [hq] at hs ⊢
+      rcases hsh with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.object?, hs]
+    have hc : Slice.QualType.compObject? v.type = none := by
+      rw [hq]; rcases hsh with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.compObject?]
+    have hf : Slice.QualType.flt? v.type = none := by
+      rw [hq]; rcases hsh with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [Slice.QualType.flt?]
+    simp only [Slice.checkLocal, rej_append, isEmpty_append] at h
+    have h1 := h.1.2
+    split at h1
+    · simp [reject_append_ne] at h1
+    simp only [Slice.checkObjTy, ho, hc] at h1
+    cases hp : Slice.QualType.sliceP? v.type with
+    | none =>
+      rw [hp] at h1
+      cases hfn : Slice.CType.fnTyOut v.type.ty <;> cases fl <;>
+        simp [hfn, hf, Slice.typeReject, Slice.reject] at h1
+    | some t =>
+      have := Lower.sliceV_of_sliceP hp
+      change Slice.QualType.sliceV? v.type = some τ at hτ
+      rw [hτ] at this; cases this
+      exact check_align_sliceP (by simp only [Slice.checkLocal, rej_append, isEmpty_append]; exact h) ho hp
 
 /-- What `Slice.checkAt fl` and `Typed.checkAt fl · false vo` say of a
 definition of a unit that lowers at the flags `fl` and `vo`: each
