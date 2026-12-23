@@ -757,7 +757,7 @@ theorem inSlice : C.NodeInSlice L.target (L.enums ap.unit) node boolTy := ⟨_, 
 
 theorem target : C.ovfTarget args.toList = some (.int, intTy) := rfl
 
-theorem sty : styOf? ctxP.T intTy.ty false = some (.int .b32 true) := rfl
+theorem sty {es : Array EnumInfo} : styOf? es ctxP.T intTy.ty false = some (.int .b32 true) := rfl
 
 theorem align : C.alignOf ctxP.T ctxP.P.enums intTy.ty = some 4 := rfl
 

@@ -451,14 +451,14 @@ theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ
     CU.pre (.single (RStep.red (C.Red.commaL (k := .val v fp) rfl))) (CU.seqd (.inr ⟨x, y, rfl⟩) hy fun _ h => h)
 
 /-- A type of pointer form is a pointer type. -/
-theorem ptr_of_styOf {T : Target} {t : CType} (hs : styOf? T t = some .ptr) : ∃ q, t = .pointer q := by
+theorem ptr_of_styOf {es : Array EnumInfo} {T : Target} {t : CType} (hs : styOf? es T t = some .ptr) : ∃ q, t = .pointer q := by
   revert hs; cases t <;> intro hs <;> simp [styOf?] at hs
   · rename_i k₂; cases k₂ <;> simp at hs <;> (rename_i h; cases h)
   · exact ⟨_, rfl⟩
 
-theorem convPtr_cast {cf fe : Bool} {rp} {ck e ty} {T : Target}
+theorem convPtr_cast {es : Array EnumInfo} {cf fe : Bool} {rp} {ck e ty} {T : Target}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hs : styOf? T ty.ty = some .ptr) : ck = .cast := by
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hs : styOf? es T ty.ty = some .ptr) : ck = .cast := by
   obtain ⟨q, hq⟩ := ptr_of_styOf hs
   rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     simp [C.NodeInSlice, C.ConvInSlice, C.CplxConvInSlice, C.IsCplx, C.IsFlt, C.IsInt64, C.IsWideInt, C.IsBoolEnum, C.intKindIn, C.CastSame, hq] at hn ⊢
@@ -553,8 +553,8 @@ theorem tr_src {fl vo : Bool} {Y : Typed.Ctx} {e} (h : TRAt Y fl vo (.src e)) : 
 
 /-- The lowered type of a type with the flag, if not floating, is the
 one without it. -/
-theorem styOf?_unflag {fl : Bool} {T : Target} {c : CType} {t : Sty} (h : styOf? T c fl = some t)
-    (ht : ∀ f, t ≠ .flt f) : styOf? T c = some t := by
+theorem styOf?_unflag {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType} {t : Sty} (h : styOf? es T c fl = some t)
+    (ht : ∀ f, t ≠ .flt f) : styOf? es T c = some t := by
   cases fl
   · exact h
   · by_cases hc : ∃ k, c = .float k
@@ -564,7 +564,7 @@ theorem styOf?_unflag {fl : Bool} {T : Target} {c : CType} {t : Sty} (h : styOf?
     · rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact h
 
 /-- A type of floating lowered type is a floating type of that format. -/
-theorem styOf_flt_inv {T : Target} {c : CType} {f : C.FFmt} (h : styOf? T c true = some (.flt f)) :
+theorem styOf_flt_inv {es : Array EnumInfo} {T : Target} {c : CType} {f : C.FFmt} (h : styOf? es T c true = some (.flt f)) :
     ∃ k, c = .float k ∧ C.fltFmt T k = some f := by
   cases c with
   | float k =>
@@ -579,8 +579,8 @@ theorem styOf_flt_inv {T : Target} {c : CType} {f : C.FFmt} (h : styOf? T c true
 
 /-- A floating constant whose type lowers to its format: C evaluates it
 to its bit pattern, the lowered constant's value (`Red.floatConst`). -/
-theorem fconst_cu (hT : L.target = Target.x86_64_linux) {f : C.FFmt} {T : Target} (hT' : T = Target.x86_64_linux)
-    {n : FloatBits} {b : BitVec f.bits} {ty c l} (hs : styOf? T ty.ty true = some (.flt f))
+theorem fconst_cu {es : Array EnumInfo} (hT : L.target = Target.x86_64_linux) {f : C.FFmt} {T : Target} (hT' : T = Target.x86_64_linux)
+    {n : FloatBits} {b : BitVec f.bits} {ty c l} (hs : styOf? es T ty.ty true = some (.flt f))
     (hv : C.fltConst f n = some (fltVal f b)) :
     CU L a G ρ (.src (.mk (.floatConst n) ty c l)) m (some ⟨.flt f, .fconst b⟩) := by
   obtain ⟨k, hk, hf⟩ := styOf_flt_inv hs
@@ -590,8 +590,8 @@ theorem fconst_cu (hT : L.target = Target.x86_64_linux) {f : C.FFmt} {T : Target
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
-theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
-    (hs' : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.intConst v) ty c l)) :
+theorem intConst_valR {es : Array EnumInfo} {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs' : styOf? es T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   have hs := styOf?_unflag hs' (fun _ h => by cases h)
   have h : Typed.qIsIntTy ty vo = true ∧ Typed.constOk ty v vo = true := by
@@ -614,8 +614,8 @@ theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.
   exact constVal_ofInt hf
 
 /-- `sizeof` of a type: an integer constant (`intConst_valR`). -/
-theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.sizeofType t v e) ty c l)) :
+theorem sizeofType_valR {es : Array EnumInfo} {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? es T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
@@ -628,8 +628,8 @@ theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Targe
     · simp [AggSrcT] at h))
 
 /-- `_Alignof` of a type: an integer constant (`intConst_valR`). -/
-theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.alignofType t v e) ty c l)) :
+theorem alignofType_valR {es : Array EnumInfo} {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? es T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl vo (.mk (.alignofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h

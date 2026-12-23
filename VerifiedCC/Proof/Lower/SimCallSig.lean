@@ -92,11 +92,11 @@ theorem funCompat_ret {f g : FunType} (h : C.funCompat f g = true) : C.qtCompat 
   cases f; cases g; simp only [C.funCompat, Bool.and_eq_true] at h; exact h.1
 
 /-- Compatible result types of the slice (or `void`) lower alike. -/
-theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
+theorem ret_agree {es : Array EnumInfo} {r r' : QualType} (hc : C.qtCompat r r' = true)
     (hr : (Slice.QualType.slice? r).isSome ∨ Slice.isVoidTy r = true)
     (hr' : (Slice.QualType.slice? r').isSome ∨ Slice.isVoidTy r' = true) :
     (r.ty = .void ∧ r'.ty = .void) ∨
-      (r.ty ≠ .void ∧ r'.ty ≠ .void ∧ styOf? Target.x86_64_linux r.ty = styOf? Target.x86_64_linux r'.ty) := by
+      (r.ty ≠ .void ∧ r'.ty ≠ .void ∧ styOf? es Target.x86_64_linux r.ty = styOf? es Target.x86_64_linux r'.ty) := by
   obtain ⟨t, q, w⟩ := r
   obtain ⟨t', q', w'⟩ := r'
   simp only [C.qtCompat, Bool.and_eq_true] at hc
@@ -126,7 +126,7 @@ theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
     (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (hft : Typed.funTypeOk fty fl vo = true)
-    (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
+    (hsig : sigOf? P.enums Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
   rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
@@ -144,7 +144,7 @@ theorem call_sig_def {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
     {fty : FunType} {cargs : Array Expr} {sig : Sig}
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (hc : C.funCompat (Frontend.Slice.defType d body) (Frontend.Slice.callType fty cargs) = true)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
+    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
   rw [VerifiedCC.Proof.Common.sigOf?_compatAt _ fl hc (by simp) (by simp)] at hfs
@@ -213,14 +213,14 @@ theorem pw_zipIdx {α β : Type} {R : α × Nat → β → Prop} :
 
 /-- The lowered parameter types of a definition (`Lower.func`'s
 `params`) are its parameters' declared types'. -/
-theorem params_zipIdx_sty {T : Target} {fl : Bool} {l : List Param} {out : List (Nat × Sty)}
+theorem params_zipIdx_sty {es : Array EnumInfo} {T : Target} {fl : Bool} {l : List Param} {out : List (Nat × Sty)}
     (h : l.zipIdx.mapM (fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? es T p.var.type.ty fl)
         pure (i, t)) = .ok out) :
-    Pw (fun (p : Param) (st : Nat × Sty) => styOf? T p.var.type.ty fl = some st.2) l out := by
-  have h₁ := mapM_except_pw (R := fun (pi : Param × Nat) (st : Nat × Sty) => styOf? T pi.1.var.type.ty fl = some st.2)
+    Pw (fun (p : Param) (st : Nat × Sty) => styOf? es T p.var.type.ty fl = some st.2) l out := by
+  have h₁ := mapM_except_pw (R := fun (pi : Param × Nat) (st : Nat × Sty) => styOf? _ T pi.1.var.type.ty fl = some st.2)
     (fun ⟨p, i⟩ st hg => by
-      cases ht : styOf? T p.var.type.ty fl with
+      cases ht : styOf? _ T p.var.type.ty fl with
       | none => simp [ht, liftOpt, bind, Except.bind] at hg
       | some t =>
         simp only [ht, liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hg
@@ -228,10 +228,10 @@ theorem params_zipIdx_sty {T : Target} {fl : Bool} {l : List Param} {out : List 
   exact pw_imp (fun _ _ ⟨_, h⟩ => h) (pw_zipIdx h₁)
 
 /-- `argList`: each argument lowers as its parameter type, which lowers. -/
-theorem argList_sty {Y : Typed.Ctx} {fl vo : Bool} :
+theorem argList_sty {es : Array EnumInfo} {Y : Typed.Ctx} {fl vo : Bool} :
     ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList Y es qs fl false vo = true →
-      Pw (fun (a : CType) (q : QualType) => styOf? Target.x86_64_linux a fl = styOf? Target.x86_64_linux q.ty fl ∧
-        (styOf? Target.x86_64_linux q.ty fl).isSome) (es.map (·.ty.ty)) qs
+      Pw (fun (a : CType) (q : QualType) => styOf? es Target.x86_64_linux a fl = styOf? es Target.x86_64_linux q.ty fl ∧
+        (styOf? es Target.x86_64_linux q.ty fl).isSome) (es.map (·.ty.ty)) qs
   | [], [], _ => .nil
   | e :: es, q :: qs, h => by
     cases fl with
@@ -339,13 +339,13 @@ types (`ps`, lowered to `ts`, which its passed types lower to as well),
 and a prototype's (`qs`), through arguments (`as`) that agree with the
 passed types (`C.ArgsOK`, no exceptions) and lower as the prototype's
 parameters. -/
-theorem old_params_sty {T : Target} {fl : Bool} {L : C.Linked} {u₁ u₂ : Nat} :
+theorem old_params_sty {es : Array EnumInfo} {T : Target} {fl : Bool} {L : C.Linked} {u₁ u₂ : Nat} :
     ∀ {ps : List Param} {ts : List (Nat × Sty)} {as : List CType} {qs : List QualType} {vs : List C.Val},
-      Pw (fun (p : Param) (st : Nat × Sty) => styOf? T p.var.type.ty fl = some st.2) ps ts →
-      Pw (fun (c : CType) (t : Sty) => styOf? T c fl = some t) (ps.map (·.incoming.ty)) (ts.map (·.2)) →
+      Pw (fun (p : Param) (st : Nat × Sty) => styOf? es T p.var.type.ty fl = some st.2) ps ts →
+      Pw (fun (c : CType) (t : Sty) => styOf? es T c fl = some t) (ps.map (·.incoming.ty)) (ts.map (·.2)) →
       C.ArgsOK T (L.CompatTy u₁ u₂) false false as (ps.map (·.incoming.ty)) vs →
-      Pw (fun (a : CType) (q : QualType) => styOf? T a fl = styOf? T q.ty fl ∧ (styOf? T q.ty fl).isSome) as qs →
-      (ps.map (·.var.type)).map (fun q => styOf? T q.ty fl) = qs.map (fun q => styOf? T q.ty fl)
+      Pw (fun (a : CType) (q : QualType) => styOf? es T a fl = styOf? es T q.ty fl ∧ (styOf? es T q.ty fl).isSome) as qs →
+      (ps.map (·.var.type)).map (fun q => styOf? es T q.ty fl) = qs.map (fun q => styOf? es T q.ty fl)
   | [], [], [], [], [], .nil, .nil, .nil, .nil => rfl
   | p :: ps, st :: ts, a :: as, q :: qs, v :: vs, .cons hv hvs, .cons hi his, .cons hc hargs, .cons ⟨haq, hq⟩ hqs => by
     simp only [List.map_cons, List.cons.injEq]
@@ -364,14 +364,14 @@ theorem old_params_sty {T : Target} {fl : Bool} {L : C.Linked} {u₁ u₂ : Nat}
   | [], [], [], [], _ :: _, _, _, h, _ | _ :: _, _ :: _, _ :: _, _ :: _, [], _, _, h, _ => by cases h <;> simp_all
 
 /-- A lowered signature with a result: the result type lowers. -/
-theorem sigOf?_ret_some {T : Target} {fl : Bool} {f : FunType} {s : Sig} (h : sigOf? T f fl = some s)
-    (hv : f.ret.ty ≠ .void) : ∃ y, styOf? T f.ret.ty fl = some y := by
-  cases hy : styOf? T f.ret.ty fl with
+theorem sigOf?_ret_some {es : Array EnumInfo} {T : Target} {fl : Bool} {f : FunType} {s : Sig} (h : sigOf? es T f fl = some s)
+    (hv : f.ret.ty ≠ .void) : ∃ y, styOf? es T f.ret.ty fl = some y := by
+  cases hy : styOf? _ T f.ret.ty fl with
   | some y => exact ⟨y, rfl⟩
   | none =>
     exfalso
     unfold sigOf? at h
-    generalize f.params.mapM (fun q => styOf? T q.ty fl) = o at h
+    generalize f.params.mapM (fun q => styOf? _ T q.ty fl) = o at h
     cases o with
     | none => cases h
     | some ps =>
@@ -391,10 +391,10 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
-    (habi : Pw (fun (c : CType) (t : Sty) => styOf? Target.x86_64_linux c fl = some t)
+    (habi : Pw (fun (c : CType) (t : Sty) => styOf? P.enums Target.x86_64_linux c fl = some t)
       (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
     (hpar : ∀ p ∈ body.params.toList, isFnPtr p.incoming.ty = isFnPtr p.var.type.ty)
-    (hsig : sigOf? Target.x86_64_linux fty fl = some sig)
+    (hsig : sigOf? P.enums Target.x86_64_linux fty fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
@@ -427,8 +427,8 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   intro hfs hr
   obtain ⟨r', ps', v', p'⟩ := fty
   simp only [FunType.ret, FunType.params] at hsig hmap hmk hr ⊢
-  have e : sigOf? Target.x86_64_linux (.mk r (body.params.toList.map (·.var.type)) v true) fl =
-      sigOf? Target.x86_64_linux (.mk r' ps' v' p') fl := by
+  have e : sigOf? _ Target.x86_64_linux (.mk r (body.params.toList.map (·.var.type)) v true) fl =
+      sigOf? _ Target.x86_64_linux (.mk r' ps' v' p') fl := by
     unfold sigOf?
     simp only [FunType.params, FunType.ret]
     rw [mapM_congr_map hmap, hmk]
@@ -445,7 +445,7 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
       simp only [FunType.ret, QualType.ty] at hy hy'
       have hk := VerifiedCC.Proof.Common.styOfK?_compatIn_right Target.x86_64_linux hr hy
       rw [VerifiedCC.Proof.Common.styOfK?_of_styOf? Target.x86_64_linux _ hy'] at hk
-      have hyy : styOf? Target.x86_64_linux tr fl = styOf? Target.x86_64_linux tr' fl := by
+      have hyy : styOf? _ Target.x86_64_linux tr fl = styOf? _ Target.x86_64_linux tr' fl := by
         rw [hy, hy', Option.some.inj hk]
       cases tr <;> cases tr' <;> first | exact absurd rfl hv | exact absurd rfl hv' | simp only [hyy, hfr]
   rw [e, hsig] at hfs
@@ -514,7 +514,7 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
       (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
         p.var.align = Slice.fltAlign k))
     (hpro : fty.prototyped = false) (hok : Slice.unprotoIndirectOk fty cargs = true)
-    (hsig : sigOf? Target.x86_64_linux (Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? P.enums Target.x86_64_linux (Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₃ u₄) exc false (cargs.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs) :

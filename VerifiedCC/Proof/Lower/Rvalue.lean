@@ -39,8 +39,8 @@ abbrev IH (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) (fl vo : Bool) : Prop :=
 abbrev IHL (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) (fl vo : Bool) : Prop :=
   Typed.lvalue Y e fl false vo = true → Succ (lvalue X e fl) (fun _ => True)
 
-theorem succ_styOfAt {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (styOf T q fl) (· = sty τ) := by
+theorem succ_styOfAt {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
+    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
   subst hT; unfold styOf; rw [styOf?_sliceAtFl h]; exact Succ.pure rfl
 
 theorem succ_alignOfQAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
@@ -750,7 +750,7 @@ theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv 
     exact absurd hl (hk k)
 
 /-- A lowered type is no structure or union. -/
-theorem styOf?_noComp {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf? T t fl = some s) :
+theorem styOf?_noComp {es : Array EnumInfo} {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf? es T t fl = some s) :
     ∀ k, t ≠ .composite k := by
   rintro k rfl; rw [styOf?_comp] at h; cases h
 

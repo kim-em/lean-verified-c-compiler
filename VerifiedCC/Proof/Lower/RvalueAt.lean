@@ -58,7 +58,7 @@ lookup succeeds, and the formats of its arithmetic and comparison
 kinds. -/
 theorem flt_sty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k)
     (es : Array LeanCFrontend.Ast.EnumInfo := #[]) :
-    styOf? Target.x86_64_linux q.ty true = some (.flt (fmtOf k)) ∧ (C.alignOf Target.x86_64_linux es q.ty).isSome ∧
+    styOf? _ Target.x86_64_linux q.ty true = some (.flt (fmtOf k)) ∧ (C.alignOf Target.x86_64_linux es q.ty).isSome ∧
       (∀ ak, Typed.fltArithOk ak (some k) = true → C.arithFltOf Target.x86_64_linux ak = some (fmtOf k)) ∧
       (∀ ck, Typed.fltCmpOk ck (some k) = true → C.cmpFltOf Target.x86_64_linux ck = some (fmtOf k)) := by
   rw [flt?_ty h]
@@ -67,8 +67,8 @@ theorem flt_sty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some
     · cases ak <;> simp only [Typed.fltArithOk] at hak <;> first | rfl | cases hak
     · cases ck <;> simp only [Typed.fltCmpOk] at hck <;> first | rfl | cases hck
 
-theorem succ_styOfF {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {k : FloatKind}
-    (h : Slice.QualType.flt? q = some k) : Succ (styOf T q true) (· = .flt (fmtOf k)) := by
+theorem succ_styOfF {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {k : FloatKind}
+    (h : Slice.QualType.flt? q = some k) : Succ (styOf es T q true) (· = .flt (fmtOf k)) := by
   subst hT; unfold styOf; rw [(flt_sty h).1]; exact Succ.pure rfl
 
 theorem succ_alignOfF {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {k : FloatKind}
@@ -122,11 +122,11 @@ theorem succ_fltConvFresh {v : AExpr} {t : Sty}
 slice: a value of its slice type's lowered type when `ty` is in the
 slice (`slice?`), and of its floating type's when `flt?` recognises
 `ty`. -/
-abbrev ValOkT (vo : Bool) (ty : QualType) (r : Option AExpr) : Prop := ValOkAt vo ty r ∧ FltOk ty r
+abbrev ValOkT (es : Array EnumInfo) (vo : Bool) (ty : QualType) (r : Option AExpr) : Prop := ValOkAt vo ty r ∧ FltOk es ty r
 
 /-- The induction hypothesis for an operand, with the flag. -/
 abbrev IHT (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) (vo : Bool) : Prop :=
-  Typed.expr Y e true false vo = true → Succ (rvalue X e true) (ValOkT vo e.ty)
+  Typed.expr Y e true false vo = true → Succ (rvalue X e true) (ValOkT X.P.enums vo e.ty)
 
 /-- **A successful lowering's result has its type** (`lowR_valOkAt`,
 `lowR_valOkTAt`): a value of the lowered type when the expression's type
@@ -134,7 +134,7 @@ is in the slice (`slice?`) or, with the flag, floating (`flt?`); for a
 `void` expression both predicates hold of any result, `none` included. -/
 theorem succ_typed (hc : Compat X Y) {e : Ast.Expr} (he : Typed.expr Y e fl false vo = true)
     (h : Succ (rvalue X e fl) (fun _ => True)) :
-    Succ (rvalue X e fl) (fun r => ValOkAt vo e.ty r ∧ (fl = true → FltOk e.ty r)) := by
+    Succ (rvalue X e fl) (fun r => ValOkAt vo e.ty r ∧ (fl = true → FltOk X.P.enums e.ty r)) := by
   intro s hs
   obtain ⟨r, s', hr, hs', -⟩ := h s hs
   obtain ⟨code, -, hl⟩ := rvalue_inv (X := X) (fl := fl) e s r s' hr
@@ -152,7 +152,7 @@ theorem ihT_of (hc : Compat X Y) {e : Ast.Expr}
   fun he => Succ.mono (succ_typed hc he (h he)) fun _ h => ⟨h.1, h.2 rfl⟩
 
 /-- An operand of floating type `k` has a value of its lowered format. -/
-theorem Succ.bindF {β : Type} {x : LM (Option AExpr)} {ty : QualType} {k : FloatKind} (hx : Succ x (ValOkT vo ty))
+theorem Succ.bindF {es : Array EnumInfo} {β : Type} {x : LM (Option AExpr)} {ty : QualType} {k : FloatKind} (hx : Succ x (ValOkT es vo ty))
     (hk : Slice.QualType.flt? ty = some k) {f : AExpr → LM β} {P : β → Prop}
     (hf : ∀ e : Expr (.flt (fmtOf k)), Succ (f ⟨.flt (fmtOf k), e⟩) P) :
     Succ (x >>= fun r => needVal r >>= f) P :=
@@ -162,14 +162,14 @@ theorem Succ.bindF {β : Type} {x : LM (Option AExpr)} {ty : QualType} {k : Floa
     exact Succ.bind (succ_needVal rfl) fun _ h => h ▸ hf e
 
 /-- An operand of slice type `τ` has a value of type `sty τ`. -/
-theorem Succ.bindS {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOkT vo ty))
+theorem Succ.bindS {es : Array EnumInfo} {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOkT es vo ty))
     (hτ : Slice.QualType.sliceAt? vo ty = some τ) {f : AExpr → LM β} {P : β → Prop}
     (hf : ∀ e : Expr (sty τ), Succ (f ⟨sty τ, e⟩) P) : Succ (x >>= fun r => needVal r >>= f) P :=
   Succ.bindValAt (Succ.mono hx fun _ h => h.1) hτ fun ⟨t, e⟩ hv => by
     dsimp only at hv; subst hv; exact hf e
 
 /-- An operand of a slice type or a floating type has a value. -/
-theorem Succ.bindAny {β : Type} {x : LM (Option AExpr)} {e : Ast.Expr} (hx : Succ x (ValOkT vo e.ty))
+theorem Succ.bindAny {es : Array EnumInfo} {β : Type} {x : LM (Option AExpr)} {e : Ast.Expr} (hx : Succ x (ValOkT es vo e.ty))
     (hs : (Typed.isScalar e vo || Typed.isFlt e) = true) {f : AExpr → LM β} {P : β → Prop}
     (hf : ∀ v, Succ (f v) P) : Succ (x >>= fun r => needVal r >>= f) P := by
   rcases Bool.or_eq_true_iff.mp hs with hs | hs
@@ -231,7 +231,7 @@ theorem nodeF_conv (hc : Compat X Y) {cf fe : Bool} {rp} {ty : QualType} {k e} (
     (he : Typed.expr Y e true false vo = true) (hk : Slice.fltConvOk k e.ty ty = true)
     (hcode : rvalueNode X ty (.conv k e cf fe rp) true = (do
       let v ← needVal (← rvalue X e true)
-      let t ← styOf X.T ty true
+      let t ← styOf X.P.enums X.T ty true
       match v.1, t with
       | .ptr, .ptr => pure (some v)
       | .flt _, _ | _, .flt _ =>
@@ -412,7 +412,7 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
     rcases hli with ⟨hi, -⟩ | hf
     · exact intTy_nonvol hi
     · exact flt_nonvol hf
-  have key : ∃ tl, Succ (styOf X.T l.ty true) (· = tl) ∧ (C.alignOf Target.x86_64_linux X.P.enums l.ty.ty).isSome ∧
+  have key : ∃ tl, Succ (styOf _ X.T l.ty true) (· = tl) ∧ (C.alignOf Target.x86_64_linux X.P.enums l.ty.ty).isSome ∧
       (IsIntSty tl ∨ ∃ f, tl = .flt f) ∧ l.ty.ty ≠ .int .bool := by
     rcases hli with ⟨hi, hnb⟩ | hf
     · obtain ⟨kl, hkl⟩ := intTy_of hi
@@ -472,12 +472,12 @@ theorem nodeF_incDec (hc : Compat X Y) {fe : Bool} {ty : QualType} {pre inc l k 
 
 /-- The signature of a function type whose parameters and result each
 have a lowered type, or (the result) are `void`. -/
-theorem sigOf?_of {f : FunType} {fl : Bool}
-    (hp : ∀ q ∈ f.params, ∃ t, styOf? Target.x86_64_linux q.ty fl = some t)
-    (hr : (∃ t, styOf? Target.x86_64_linux f.ret.ty fl = some t) ∨ Slice.isVoidTy f.ret = true) :
-    ∃ sig, sigOf? Target.x86_64_linux f fl = some sig := by
-  have key : ∀ l : List QualType, (∀ q ∈ l, ∃ t, styOf? Target.x86_64_linux q.ty fl = some t) →
-      ∃ ps, l.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some ps := by
+theorem sigOf?_of {es : Array EnumInfo} {f : FunType} {fl : Bool}
+    (hp : ∀ q ∈ f.params, ∃ t, styOf? es Target.x86_64_linux q.ty fl = some t)
+    (hr : (∃ t, styOf? es Target.x86_64_linux f.ret.ty fl = some t) ∨ Slice.isVoidTy f.ret = true) :
+    ∃ sig, sigOf? es Target.x86_64_linux f fl = some sig := by
+  have key : ∀ l : List QualType, (∀ q ∈ l, ∃ t, styOf? _ Target.x86_64_linux q.ty fl = some t) →
+      ∃ ps, l.mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) = some ps := by
     intro l hl
     induction l with
     | nil => exact ⟨[], rfl⟩
@@ -500,13 +500,13 @@ theorem sigOf?_of {f : FunType} {fl : Bool}
       cases t <;> simp [Slice.isVoidTy, QualType.ty]
 
 /-- A function type of the typing at the flags has a signature. -/
-theorem sigOf?_okAt {f : FunType} {fl vo : Bool} (h : Typed.funTypeOk f fl vo = true) :
-    ∃ sig, sigOf? Target.x86_64_linux f fl = some sig := by
-  have hs : ∀ q : QualType, Typed.sigTyOk q vo = true → ∃ t, styOf? Target.x86_64_linux q.ty fl = some t :=
+theorem sigOf?_okAt {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (h : Typed.funTypeOk f fl vo = true) :
+    ∃ sig, sigOf? es Target.x86_64_linux f fl = some sig := by
+  have hs : ∀ q : QualType, Typed.sigTyOk q vo = true → ∃ t, styOf? _ Target.x86_64_linux q.ty fl = some t :=
     fun q hq => by
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (sigTyOk_sliceAt hq); exact ⟨_, styOf?_sliceAtFl hτ⟩
   have hf : ∀ q : QualType, (Slice.QualType.flt? q).isSome = true →
-      ∃ t, styOf? Target.x86_64_linux q.ty true = some t := fun q hq => by
+      ∃ t, styOf? _ Target.x86_64_linux q.ty true = some t := fun q hq => by
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hq; exact ⟨_, (flt_sty hk).1⟩
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   · obtain ⟨⟨-, hps⟩, hret⟩ := h
@@ -515,19 +515,19 @@ theorem sigOf?_okAt {f : FunType} {fl vo : Bool} (h : Typed.funTypeOk f fl vo = 
     -- `||` nests to the left.
     exact sigOf?_of (fun q hq => (hps q hq).elim (hs q) (hf q)) (hret.imp_left (Or.elim · (hs _) (hf _)))
 
-theorem succ_sigOf {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed.funTypeOk f fl vo = true) :
-    Succ (sigOf T f fl) (fun sig => f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some sig.params) := by
+theorem succ_sigOf {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed.funTypeOk f fl vo = true) :
+    Succ (sigOf es T f fl) (fun sig => f.params.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some sig.params) := by
   subst hT
   obtain ⟨sig, hs⟩ := sigOf?_okAt h
   unfold sigOf; rw [hs]; exact Succ.pure (sigOf?_params hs)
 
 /-- The arguments have the lowered types of the parameters `qs`. -/
-def ArgsOk (fl : Bool) (qs : List QualType) (vs : List AExpr) : Prop :=
-  qs.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some (vs.map (·.1))
+def ArgsOk (es : Array EnumInfo) (fl : Bool) (qs : List QualType) (vs : List AExpr) : Prop :=
+  qs.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some (vs.map (·.1))
 
 /-- The induction hypothesis for a call's arguments. -/
 abbrev IHA (X : ECtx) (Y : Typed.Ctx) (args : Array Ast.Expr) (fl vo : Bool) : Prop :=
-  ∀ qs, Typed.argList Y args.toList qs fl false vo = true → Succ (rvalueArgs X args fl) (ArgsOk fl qs)
+  ∀ qs, Typed.argList Y args.toList qs fl false vo = true → Succ (rvalueArgs X args fl) (ArgsOk X.P.enums fl qs)
 
 theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (ihf : IH X Y fn fl vo) (iha : IHA X Y args fl vo)
     (h : Typed.node' Y ty (.call fn args fty gen) fl false vo = true) :
@@ -572,10 +572,10 @@ theorem node_call (hc : Compat X Y) {ty : QualType} {fn args fty gen} (ihf : IH 
       exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _ (by simp [Instr.sigOk, hp, hr]))
         fun _ _ => Succ.pure trivial
 
-theorem list_cons (hc : Compat X Y) {e es q qs}
+theorem list_cons (hc : Compat X Y) {e X.P.enums q qs}
     (ih : Typed.expr Y e fl false vo = true → Succ (rvalue X e fl) (fun _ => True))
-    (ihs : Typed.argList Y es qs fl false vo = true → Succ (rvalueList X es fl) (ArgsOk fl qs))
-    (h : Typed.argList Y (e :: es) (q :: qs) fl false vo = true) : Succ (rvalueList X (e :: es) fl) (ArgsOk fl (q :: qs)) := by
+    (ihs : Typed.argList Y X.P.enums qs fl false vo = true → Succ (rvalueList X X.P.enums fl) (ArgsOk X.P.enums fl qs))
+    (h : Typed.argList Y (e :: X.P.enums) (q :: qs) fl false vo = true) : Succ (rvalueList X (e :: X.P.enums) fl) (ArgsOk X.P.enums fl (q :: qs)) := by
   cases fl
   · simp only [Typed.argList, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
     obtain ⟨he, hq, hs, hl⟩ := h
@@ -878,11 +878,11 @@ theorem args_succ (hc : Compat X Y) : ∀ (args : Array Ast.Expr) (fl : Bool), I
     exact list_succ hc es fl qs h
 
 /-- **Arguments**: lowering `Typed` arguments succeeds, at either flag. -/
-theorem list_succ (hc : Compat X Y) : ∀ (es : List Ast.Expr) (fl : Bool) (qs : List QualType),
-    Typed.argList Y es qs fl false vo = true → Succ (rvalueList X es fl) (ArgsOk fl qs)
+theorem list_succ (hc : Compat X Y) : ∀ (X.P.enums : List Ast.Expr) (fl : Bool) (qs : List QualType),
+    Typed.argList Y X.P.enums qs fl false vo = true → Succ (rvalueList X X.P.enums fl) (ArgsOk X.P.enums fl qs)
   | [], _, [], _ => by rw [rvalueList]; exact Succ.pure rfl
   | [], _, _ :: _, h => by simp [Typed.argList] at h
-  | e :: es, fl, q :: qs, h => list_cons hc (rvalue_ok hc e fl) (list_succ hc es fl qs) h
+  | e :: X.P.enums, fl, q :: qs, h => list_cons hc (rvalue_ok hc e fl) (list_succ hc X.P.enums fl qs) h
   | _ :: _, _, [], h => by simp [Typed.argList] at h
 end
 

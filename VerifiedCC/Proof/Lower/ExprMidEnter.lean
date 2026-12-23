@@ -62,7 +62,7 @@ def Ent (L : C.Linked) (a : C.Act) (h : C.RExpr) (m : C.Mem) (P : C.RExpr → Pr
 has a scalar type for (`styOf?`, which has no enumerated arm yet) is
 the type's own: the type is `.int k`. -/
 theorem int_of_intKindIn_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} {k : IntKind}
-    {fl : Bool} {s : Sty} (hk : C.intKindIn es t = some k) (hs : styOf? T t fl = some s) : t = .int k := by
+    {fl : Bool} {s : Sty} (hk : C.intKindIn es t = some k) (hs : styOf? es T t fl = some s) : t = .int k := by
   cases t with
   | int k' => simp only [C.intKindIn, Option.some.injEq] at hk; rw [hk]
   | enum e => cases fl <;> simp [styOf?] at hs
@@ -371,8 +371,8 @@ theorem tr_nodeAt {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y
 
 /-- A type of a lowered integer type is no floating type of the floats
 slice. -/
-theorem flt?_none_of_int {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s : Bool}
-    (h : styOf? T q.ty fl = some (.int w s)) : Slice.QualType.flt? q = none := by
+theorem flt?_none_of_int {es : Array EnumInfo} {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s : Bool}
+    (h : styOf? es T q.ty fl = some (.int w s)) : Slice.QualType.flt? q = none := by
   cases hf : Slice.QualType.flt? q with
   | none => rfl
   | some k => rw [flt?_ty hf] at h; cases fl <;> simp [styOf?] at h
@@ -561,7 +561,7 @@ end
 /-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
 mid-stage `MidMAt`, C having caught up on the operands (its steps before
 the redex) but not taken the combined redex, or C silently goes wrong. -/
-theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
+theorem midEnter_holds (fl : Bool) : MidEnterAt X.P.enums fl := by
   intro vo ps us _ hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
@@ -594,9 +594,9 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
 /-- **The expression-step theorem** for the expression match, with every
 part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
 either flag. -/
-theorem exprMatch_step_all {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+theorem exprMatch_step_all {es : Array EnumInfo} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us) {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hnc : NotCall es S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
   exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hlr hst

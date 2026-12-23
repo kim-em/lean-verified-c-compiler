@@ -157,13 +157,13 @@ theorem funcMem_resSlot (h : func T P.view f body fl = .ok fn) (hm : C.retInMem 
 
 /-- A lowered function's parameters: the result slot's pointer first, by
 `funcMem`, then parameter `i` at slot `i`, of its lowered type. -/
-theorem func_params_cases (h : func T P.view f body fl = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
+theorem func_params_cases {es : Array EnumInfo} (h : func T P.view f body fl = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     (C.retInMem T P.composites P.enums f.type.ret.ty = true ∧ q = ((funcVars body).length, .ptr)) ∨
-      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? es T p.var.type.ty fl = some q.2 := by
   have key : ∀ params, (body.params.toList.zipIdx.mapM fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? _ T p.var.type.ty fl)
         pure (i, t)) = .ok params → q ∈ params →
-      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? T p.var.type.ty fl = some q.2 := by
+      ∃ i p, body.params.toList[i]? = some p ∧ q.1 = i ∧ styOf? _ T p.var.type.ty fl = some q.2 := by
     intro params hp hq
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
     obtain ⟨x, hx⟩ := some_of_length (pw_length (forall₂_of_mapM hp)).symm hi
@@ -189,8 +189,8 @@ theorem func_params_cases (h : func T P.view f body fl = .ok fn) {q : SlotId × 
     · exact .inr (key _ hp hq)
 
 /-- The lowered parameter `i`. -/
-theorem func_param (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
-    ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
+theorem func_param {es : Array EnumInfo} (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
+    ∃ t, fn.params[i]? = some (i, t) ∧ styOf? es T p.var.type.ty fl = some t := by
   obtain ⟨-, -, -, hps, -⟩ := func_inv h hm
   obtain ⟨st, hst⟩ := some_of_length (params_length h hm).symm hp
   have := pw_index (forall₂_of_mapM hps) (zipIdx_some hp) hst
@@ -259,9 +259,9 @@ open Frontend.Slice (Ty) in
 names** (a parameter's received type, `Slice.checkFunction`) lowers as
 it, is a pointer to a function as it is, and is converted at entry as
 itself. -/
-theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} {τ : Ty}
+theorem incoming_sliceAt {es : Array EnumInfo} {vo fl : Bool} {T : Target} {q : QualType} {a : CType} {τ : Ty}
     (h : Slice.QualType.sliceAt? vo q = some τ) (he : a.erase = q.ty.erase) :
-    styOf? Target.x86_64_linux a fl = some (sty τ) ∧ isFnPtr a = τ.isFnPtr ∧
+    styOf? es Target.x86_64_linux a fl = some (sty τ) ∧ isFnPtr a = τ.isFnPtr ∧
       ∀ es, C.entryVal T es a q.ty = C.entryVal T es a a := by
   have hs := styOf?_sliceAtFl (fl := fl) h
   have hf := isFnPtr_sliceAt h
@@ -559,7 +559,7 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
 access at its alignment (`Slice.fltAlign`), that `sizeOf` succeeds on
 it, and the type itself. -/
 theorem flt_facts {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    ∃ t, styOf? Target.x86_64_linux q.ty true = some t ∧
+    ∃ t, styOf? es Target.x86_64_linux q.ty true = some t ∧
       C.accessOf Target.x86_64_linux es q = some (Cfg.chunkOf t, Slice.fltAlign k) ∧
       (C.sizeOf Target.x86_64_linux es q.ty).isSome ∧ q.ty = .float k := by
   obtain ⟨ht, hk, -⟩ := Progress.flt?_inv h
@@ -622,7 +622,7 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
       exact ⟨hi, noAbiTy_of_styOfAt (fl := fl) hi⟩
     · obtain ⟨-, -, -, -, hvt⟩ := flt_facts (es := P.enums) hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts (es := P.enums) hinc
-      have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
+      have hsi : styOf? _ Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
       exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
     obtain ⟨t, hst', hsty⟩ := func_param hf hm hp
@@ -699,9 +699,9 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
 
 /-- The lowered parameters after the result slot, of a lowering by
 `funcMem`. -/
-theorem funcMem_params (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
+theorem funcMem_params {es : Array EnumInfo} (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
     body.params.toList.zipIdx.mapM (fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? es T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params.tail := by
   rw [func_eq_mem hm] at h
   obtain ⟨_, params, _, _, _, _, hp, _, _, _, _, _, _, _, hps, _⟩ := funcMem_inv h
@@ -712,9 +712,9 @@ theorem paramsMem_length (h : func T P.view f body fl = .ok fn) (hm : C.retInMem
   simpa using (pw_length (forall₂_of_mapM (funcMem_params h hm))).symm
 
 /-- The lowered parameter `i` after the result slot. -/
-theorem func_paramMem (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) {i : Nat}
+theorem func_paramMem {es : Array EnumInfo} (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) {i : Nat}
     {p : Param} (hp : body.params.toList[i]? = some p) :
-    ∃ t, fn.params.tail[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
+    ∃ t, fn.params.tail[i]? = some (i, t) ∧ styOf? es T p.var.type.ty fl = some t := by
   obtain ⟨st, hst⟩ := some_of_length (paramsMem_length h hm).symm hp
   have := pw_index (forall₂_of_mapM (funcMem_params h hm)) (zipIdx_some hp) hst
   dsimp only at this
@@ -816,7 +816,7 @@ theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : 
       exact ⟨hi, noAbiTy_of_styOfAt (fl := fl) hi⟩
     · obtain ⟨-, -, -, -, hvt⟩ := flt_facts (es := P.enums) hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts (es := P.enums) hinc
-      have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
+      have hsi : styOf? _ Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
       exact ⟨hsi, noAbiTy_of_styOfAt hsi⟩
   · -- The marks: the result object's address is no pointer to a
     -- function; a parameter's is its function type's, which is the one
@@ -864,8 +864,8 @@ end SF
 open SF in
 /-- **The facts of the first slice, of units that lower**, at either
 flag. -/
-theorem sliceFacts_setting {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
+theorem sliceFacts_setting {es : Array EnumInfo} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) : DefsOKAt fl ps ∧ RetsOKAt es fl ps ∧ ObjsPos es ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt fl ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     have hV := objsNoVol_of_lower hl u sym d body hd

@@ -33,8 +33,8 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 /-- **Pointer to integer**: the lowered `ptrToInt` is C's
 `Conv.ptrToInt`, the result in range of the C type as of the lowered
 one. -/
-theorem step_ptrToInt {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s} {k₂ : IntKind}
-    (hty : ty.ty = .int k₂) (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool)
+theorem step_ptrToInt {es : Array EnumInfo} {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s} {k₂ : IntKind}
+    (hty : ty.ty = .int k₂) (hs : styOf? es L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) (hr : ReadsBelow n₁ p)
     (h : InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
     CUm L a G ρ' (.op (.conv .pointerToInt e cf fe rp) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
@@ -49,9 +49,9 @@ theorem step_ptrToInt {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.
 
 /-- Pointer to integer with no lowered step: C has no rule, or some
 placement puts the address out of range of the type (undefined). -/
-theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
+theorem step_ptrToInt_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
     {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .pointerToInt e cf fe rp) ty) (hty : ty.ty = .int k₂)
-    (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
+    (hs : styOf? es L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
     Wrongs L a (.op (.conv .pointerToInt e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hsx, hx⟩ | hw
@@ -77,9 +77,9 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {
 /-- **Pointer difference**: the lowered `ptrDiff` is C's `Red.ptrDiff`,
 the result in range of `ptrdiff_t`, unless the operands' accesses
 conflict. -/
-theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
+theorem step_ptrDiff {es : Array EnumInfo} {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
     {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
-    (hs : styOf? L.target (.int k₂) = some .offset)
+    (hs : styOf? es L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
     (h : InstrStep G ρ (.ptrDiff ⟨n₂⟩ pa pb sz) m ρ' m') :
@@ -102,9 +102,9 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
       | ptrDiff hnc' => exact hnc hnc'
 
 /-- Pointer difference with no lowered step: C's redex has none either. -/
-theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
+theorem step_ptrDiff_stuck {es : Array EnumInfo} {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
     {n₂ : Nat} {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
-    (hs : styOf? L.target (.int k₂) = some .offset)
+    (hs : styOf? es L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrDiff ⟨n₂⟩ pa pb sz) m ρ' m') :
     Wrongs L a (.op (.ptrDiff x y sz) ty [ka, kb]) m := by

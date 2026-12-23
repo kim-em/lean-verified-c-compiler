@@ -93,7 +93,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
-example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
+example  {es : Array EnumInfo}{ps us} [Profiles ps] (hS : Setting es ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : Inv ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -115,7 +115,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
   msAt_reach hS hms hinv hlr h
 
 /-- The steps of every matched state at `false` too (with `LcRes`). -/
-example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
+example  {es : Array EnumInfo}{ps us} [Profiles ps] (hS : Setting es ps us) {E log i t s₁ l t'}
     (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (hlr : LcRes t) (h : Lc.Step us E log t l t') :
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
   msAt_reach hS hms hinv hlr h
@@ -149,11 +149,11 @@ example {vo : Bool} {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true vo 
   exact call_reach hS hms hinv hR h
 
 /-- The calls' readiness at `true`, from the setting alone. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
+example  {es : Array EnumInfo}{vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
       (.expr e c k a stk m))
     (hinv : InvAt true vo ps (.expr e c k a stk m)) :
-    CallReadyAt true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    CallReadyAt es true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log)
         (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call hS hms hinv
@@ -170,7 +170,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
 setting's flags-off typing. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
+example  {es : Array EnumInfo}{ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt es true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
@@ -182,7 +182,7 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : 
 return facts and code legality, with no setting (so no flags-off typing
 or lowering) and no units' facts (a result object at a return is
 covered, `MSAt.retMem`). -/
-example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
+example  {es : Array EnumInfo}{ps us} [Profiles ps] (hR : RetsOKAt es true ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
       CodeOK a'.fn code B)
@@ -209,8 +209,8 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.
 def dblQ : QualType := .mk (.float .double) {} none
 
 /-- **A `double`'s type lowers at the flag only**, to binary64. -/
-example : styOf? Target.x86_64_linux dblQ.ty true = some (.flt .f64) ∧
-    styOf? Target.x86_64_linux dblQ.ty false = none := by decide
+example  {es : Array EnumInfo}: styOf? es Target.x86_64_linux dblQ.ty true = some (.flt .f64) ∧
+    styOf? es Target.x86_64_linux dblQ.ty false = none := by decide
 
 /-- **A `double` subobject is one an initialiser's step matches at the
 flag**, and it is not a structure or union. -/
@@ -244,20 +244,20 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
 /-- **A ready call at `true` relates its arguments at `true` and takes its
 signature from `sigOf?` at `true`** (its trailing arguments' C types
 aside, `Sig.vaTys`). -/
-example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
+example  {es : Array EnumInfo}{EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
       e c k a stk m}
-    (h : CallReadyAt true EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (h : CallReadyAt es true EM ps us E log dst f sig args K a' m' e c k a stk m)
     (hb : ¬ SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log)) :
     ∃ (tys : List CType) (fty : FunType) (cargs : Array Ast.Expr),
-      Pw (AbiTyRAt true Target.x86_64_linux) tys (args.map (·.1)) ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some { sig with vaTys := [], va := false } := by
+      Pw (AbiTyRAt es true Target.x86_64_linux) tys (args.map (·.1)) ∧
+      sigOf? es Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some { sig with vaTys := [], va := false } := by
   rcases h with h | ⟨-, -, -, cargs, fty, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpw, -, hsig, -⟩
   · exact absurd h hb
   · exact ⟨_, fty, cargs, hpw, hsig⟩
 
 /-- A `double` argument is related at `true` only. -/
-example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
-    ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
+example  {es : Array EnumInfo}: AbiTyRAt es true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
+    ¬ AbiTyRAt es false Target.x86_64_linux dblQ.ty (.flt .f64) := by
   exact ⟨⟨by decide, by decide⟩, fun h => absurd h.1 (by decide)⟩
 
 /-! ### A call's floating argument and result -/
@@ -290,8 +290,8 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
 /-- **Compatible prototyped function types have one signature at
 `true`** (`Common.sigOf?_compatIn`): here `double (double)` with
 itself, across units. -/
-example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
-    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
+example  {es : Array EnumInfo}{R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+    ∀ {s : Sig}, sigOf? es Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
   have hc : C.funCompatIn R E dblFn dblFn = true := by
     simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
   exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs (by decide)⟩
@@ -315,9 +315,9 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} 
 
 /-- **`double (double)` passes `Typed.funTypeOk` at `true` only**, and
 `sigOf?` lowers it at `true` only, to a binary64 parameter and result. -/
-example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
-    sigOf? Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
-    sigOf? Target.x86_64_linux dblFn false = none := by decide
+example  {es : Array EnumInfo}: Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
+    sigOf? es Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? _ Target.x86_64_linux dblFn false = none := by decide
 
 /-- `const double (const float)`: a prototype whose AST keeps the
 qualifiers of its result and parameter. The pinned frontend strips a
@@ -331,23 +331,23 @@ as the unqualified ones** (#870; Codex #1016 round 5): `Typed.funTypeOk`
 at `true` only, the call's unqualified `double` result matches
 (`retMatches`), and `sigOf?` gives the SSE signature of `double (float)`,
 whose result is related at `true` (`retTyR_of_sig`). -/
-example : Typed.funTypeOk cdFn true = true ∧ Typed.funTypeOk cdFn false = false ∧
+example  {es : Array EnumInfo}: Typed.funTypeOk cdFn true = true ∧ Typed.funTypeOk cdFn false = false ∧
     Typed.retMatches cdFn dblQ true = true ∧
-    sigOf? Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
-    sigOf? Target.x86_64_linux cdFn false = none := by decide
+    sigOf? es Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? _ Target.x86_64_linux cdFn false = none := by decide
 
-example : RetTyRAt true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
+example  {es : Array EnumInfo}: RetTyRAt es true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (vo := false) (sig := { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] }) (by decide)
     (by decide)
 
 /-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
 `double` result to the signature's binary64. -/
-example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
+example  {es : Array EnumInfo}: RetTyRAt es true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (vo := false) (sig := { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] }) (by decide)
     (by decide)
 
 /-- And not at `false`: `styOf?` has no floating type there. -/
-example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
+example  {es : Array EnumInfo}: ¬ RetTyRAt es false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
   rintro (⟨h, -⟩ | ⟨t, ht, h, -⟩)
   · cases h
   · cases ht; exact absurd h (by decide)
@@ -375,7 +375,7 @@ def mixAbiTy : List AbiTy := [⟨.int .b32 true, false⟩, ⟨.flt .f32, false�
 
 theorem mix_abiOfs : abiOfs (mixC.map (·.1)) (mixLc.map (·.1)) = mixAbiTy := rfl
 
-theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) :=
+theorem mix_abiTy {es : Array EnumInfo} : Pw (AbiTyRAt es true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) :=
   .cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ .nil))
 
 /-- **A mixed `int`, binary32 `-0.0`, binary64 NaN argument list** becomes
@@ -528,11 +528,11 @@ parameters**: the two declarations are compatible, and both lower at
 `true` to one signature (`Common.sigOf?_compatIn`); with `double` in
 place of the prototyped `float` parameter they are not compatible
 (6.7.6.3p15). -/
-example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+example  {es : Array EnumInfo}{R : Nat → Nat → Bool} {E : C.EnumCmp} :
     C.funCompatIn R E mixFn mixFnC = true ∧
-      sigOf? Target.x86_64_linux mixFn true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
-      sigOf? Target.x86_64_linux mixFnC true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
-      (∀ {s s' : Sig}, sigOf? Target.x86_64_linux mixFn true = some s → sigOf? Target.x86_64_linux mixFnC true = some s' →
+      sigOf? es Target.x86_64_linux mixFn true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
+      sigOf? _ Target.x86_64_linux mixFnC true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
+      (∀ {s s' : Sig}, sigOf? _ Target.x86_64_linux mixFn true = some s → sigOf? _ Target.x86_64_linux mixFnC true = some s' →
         s = s') ∧
       C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
   have hc : C.funCompatIn R E mixFn mixFnC = true := by
@@ -551,7 +551,7 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? _ Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
     (fun _ => rfl) (fun _ => rfl) decls hd

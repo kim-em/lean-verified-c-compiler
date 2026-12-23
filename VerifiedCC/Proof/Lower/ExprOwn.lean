@@ -98,8 +98,8 @@ theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl vo (.op 
 
 /-- A slice type has the same lowered type with the flag (it is no
 floating type). -/
-theorem styOf?_slice_fl {T : Target} {q : QualType} {τ : Slice.Ty} (fl : Bool)
-    (h : Slice.QualType.slice? q = some τ) : styOf? T q.ty fl = styOf? T q.ty := by
+theorem styOf?_slice_fl {es : Array EnumInfo} {T : Target} {q : QualType} {τ : Slice.Ty} (fl : Bool)
+    (h : Slice.QualType.slice? q = some τ) : styOf? es T q.ty fl = styOf? es T q.ty := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   cases fl
   · rfl
@@ -181,7 +181,7 @@ theorem head_arith {fl fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg :
 theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L.target)
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv ck e cf fe rp) ty [k]))
-    (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.T ty.ty fl = some (.int w' s')) :
+    (h : MRAt X G ρ m fl k n [] (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w' s')) :
     HeadOKAt L a X G ρ m fl (.op (.conv ck e cf fe rp) ty [k]) n (.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))) []
       (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -225,7 +225,7 @@ theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT :
 theorem head_ptrToInt {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
     (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k]))
     (ht : TRAt Y fl vo (.op (.conv .pointerToInt e cf fe rp) ty [k])) (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁)
-    (hs : styOf? X.T ty.ty fl = some (.int w s)) :
+    (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w s)) :
     HeadOKAt L a X G ρ m fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)) []
       (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -250,7 +250,7 @@ theorem head_ptrToInt {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L
 theorem head_ptrDiff {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
     (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.ptrDiff x y sz) ty [ka, kb]))
     (ha : MRAt X G ρ m fl ka n [] (some ⟨.ptr, pa⟩) n₁) (hb : MRAt X G ρ m fl kb n₁ [] (some ⟨.ptr, pb⟩) n₂)
-    (hs : styOf? X.T ty.ty fl = some .offset) :
+    (hs : styOf? X.P.enums X.T ty.ty fl = some .offset) :
     HeadOKAt L a X G ρ m fl (.op (.ptrDiff x y sz) ty [ka, kb]) n (.instr (.ptrDiff ⟨n₂⟩ pa pb sz)) []
       (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -333,7 +333,7 @@ theorem isFnPtr_inv {t : CType} (h : IsFnPtr t) : ∃ f qs w, t = .pointer (.mk 
 chunk and alignment: the same chunk, but `.bool` for `_Bool` and
 `.fnPtr` for a pointer to a function (`ChunkR`). -/
 theorem access_chunkR {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
-    (hs : styOf? T q.ty = some t) (hal : C.alignOf T es q.ty = some al)
+    (hs : styOf? es T q.ty = some t) (hal : C.alignOf T es q.ty = some al)
     (ha : (C.accessOf T es q).isSome) : ∃ c, C.accessOf T es q = some (c, al) ∧ ChunkR c t := by
   obtain ⟨⟨c, al'⟩, hacc⟩ := Option.isSome_iff_exists.mp ha
   by_cases hb : q.ty = .int .bool
@@ -430,7 +430,7 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
     (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k]))
-    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
+    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hnv' : e.ty.quals.volatile = false) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -486,7 +486,7 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl vo (.op (.assign lv rv) ty [kl, kr]))
-    (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
+    (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.P.enums X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hnv' : lv.ty.quals.volatile = false) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by

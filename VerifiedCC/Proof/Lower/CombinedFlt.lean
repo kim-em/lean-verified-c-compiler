@@ -219,8 +219,8 @@ theorem store_val {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v v' : C.
 /-- **C's conversion involving a floating type is the lowered one**, of
 the lowered types of its source and destination, keeping the memory. -/
 theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {e : Expr t₁} {n : Nat}
-    {st : St} {x v : C.Val} (hcv : FltConvR ⟨t₁, e⟩ t₂ n st) (h₁ : styOf? T ty₁ true = some t₁)
-    (h₂ : styOf? T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool) (hb₂ : ty₂ ≠ .int .bool)
+    {st : St} {x v : C.Val} (hcv : FltConvR ⟨t₁, e⟩ t₂ n st) (h₁ : styOf? P.enums T ty₁ true = some t₁)
+    (h₂ : styOf? P.enums T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool) (hb₂ : ty₂ ≠ .int .bool)
     (hk : k = .usualArith ∨ k = .assign) (h : C.Conv T P m k ty₁ ty₂ x m' v) : m' = m ∧ LCv t₁ t₂ x v := by
   cases hcv with
   | @itof w s _ f =>
@@ -260,7 +260,7 @@ theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k 
 /-- **The lowered conversion is one of C's**, of a kind the conversion
 takes (`usualArith` only to a floating type). -/
 theorem lcv_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {x v : C.Val}
-    (h₁ : styOf? T ty₁ true = some t₁) (h₂ : styOf? T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool)
+    (h₁ : styOf? P.enums T ty₁ true = some t₁) (h₂ : styOf? P.enums T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool)
     (hb₂ : ty₂ ≠ .int .bool) (hk : k = .assign ∨ (k = .usualArith ∧ ∃ f, t₂ = .flt f)) (h : LCv t₁ t₂ x v) :
     C.Conv T P m k ty₁ ty₂ x m v := by
   cases h with
@@ -291,7 +291,7 @@ theorem lcv_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : C
 
 /-- The access of an lvalue of a lowered integer (not `_Bool`) or
 floating type, with the flag. -/
-theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {al : Nat} (hs : styOf? T q.ty true = some t)
+theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {al : Nat} (hs : styOf? es T q.ty true = some t)
     (hnb : q.ty ≠ .int .bool) (hp : t ≠ .ptr) (hal : C.alignOf T es q.ty = some al) :
     C.accessOf T es q = some (Cfg.chunkOf t, al) := by
   by_cases hf : ∃ f, t = .flt f
@@ -311,9 +311,9 @@ theorem accessOf_styT {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : 
 
 /-- A floating lvalue's access, with the flag: its format's chunk. -/
 theorem flt_access {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
-    (hq : q.ty = .float fk) (hs : styOf? T q.ty fl = some t) (hal : C.alignOf T es q.ty = some al) :
+    (hq : q.ty = .float fk) (hs : styOf? es T q.ty fl = some t) (hal : C.alignOf T es q.ty = some al) :
     C.accessOf T es q = some (Cfg.chunkOf t, al) := by
-  have hs' : styOf? T q.ty true = some t := by cases fl <;> simp_all [styOf?]
+  have hs' : styOf? _ T q.ty true = some t := by cases fl <;> simp_all [styOf?]
   refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
   rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
   obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
@@ -332,22 +332,22 @@ def fcompSets : List St :=
     .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)]
 
 /-- The temporaries once the load has given `x`. -/
-def fcT₁ : Cfg.Temps := ρ.set ⟨tl, ⟨n₂⟩⟩ x
+def fcT₁ (es : Array EnumInfo) : Cfg.Temps := ρ.set ⟨tl, ⟨n₂⟩⟩ x
 
 /-- **The stages of a floating compound assignment** between the lowered
 load (of `x`, from `ρ`) and the lowered store, the right operand's value
 being `yv`: the code still to run and the temporaries, with the values
 each instruction chose. -/
 inductive FCompStage : List St → Cfg.Temps → Prop
-  | s₁ : FCompStage (fcompSets n₂ a al tl fo er cy cz) (fcT₁ ρ n₂ tl x)
+  | s₁ : FCompStage (fcompSets n₂ a al tl fo er cy cz) (fcT₁ es ρ n₂ tl x)
   | s₂ {av} : LCv tl (.flt f) x av →
-      FCompStage (fcompSets n₂ a al tl fo er cy cz).tail ((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av)
+      FCompStage (fcompSets n₂ a al tl fo er cy cz).tail ((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av)
   | s₃ {av zv} : LCv tl (.flt f) x av → C.FltArith f fo.op av yv zv →
       FCompStage (fcompSets n₂ a al tl fo er cy cz).tail.tail
-        (((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv)
+        (((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv)
   | s₄ {av zv zv'} : LCv tl (.flt f) x av → C.FltArith f fo.op av yv zv → LCv (.flt f) tl zv zv' →
       FCompStage (fcompSets n₂ a al tl fo er cy cz).tail.tail.tail
-        ((((fcT₁ ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv).set ⟨tl, ⟨n₂ + 3⟩⟩ zv')
+        ((((fcT₁ es ρ n₂ tl x).set ⟨.flt f, ⟨n₂ + 1⟩⟩ av).set ⟨.flt f, ⟨n₂ + 2⟩⟩ zv).set ⟨tl, ⟨n₂ + 3⟩⟩ zv')
 
 end FCompound
 
@@ -359,8 +359,8 @@ format `f`), the arithmetic, and `Typed`'s conversion kinds (C17
 back as if by assignment). -/
 structure FCompTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (o : ArithOp) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
     (tl : Sty) (f : C.FFmt) (fo : FBin) : Prop where
-  sl : styOf? T l.ty.ty true = some tl
-  sc : styOf? T ct.ty true = some (.flt f)
+  sl : styOf? es T l.ty.ty true = some tl
+  sc : styOf? es T ct.ty true = some (.flt f)
   nbl : l.ty.ty ≠ .int .bool
   kind : C.arithFltOf T k = some f
   op : fbinOf o = some fo
@@ -415,7 +415,7 @@ undefined, or the load is the C load and the stages begin. -/
 theorem fcompound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : FCompTy T es k o l ct tc fc tl f fo)
     (hp : tl ≠ .ptr) (hal : C.alignOf T es l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp tl) a al (readKind T es l.ty)) m ρ' m₁) :
-    ∃ b off x, ρ' = fcT₁ ρ n₂ tl x ∧ C.accessOf T es l.ty = some (Cfg.chunkOf tl, al) ∧
+    ∃ b off x, ρ' = fcT₁ es ρ n₂ tl x ∧ C.accessOf T es l.ty = some (Cfg.chunkOf tl, al) ∧
       m.LoadV (Cfg.chunkOf tl) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf tl) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (fcompRedex o k l r ct tc fc fe ty p f₁ yv f₂) m) := by

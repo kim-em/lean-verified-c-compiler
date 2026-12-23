@@ -210,13 +210,13 @@ theorem def_slice {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
       rw [CStep.enums_of_unit (L := srcL ps) hP]; exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
-theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
+theorem lc_of_c {es : Array EnumInfo} {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps} (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
-    (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
+    (habi : Pw (AbiTyRAt es fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
     (hfits : Pw ArgFits (args.map (·.1)) vs)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hsig : sigOf? es Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl vo = true) {Y : Typed.Ctx}
     (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true)
@@ -381,9 +381,9 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b sb blk b' kind
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (the calls of `stmtAt_reach`). -/
-theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+theorem call_reach {es : Array EnumInfo} {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
     (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hR : CallReadyAt es fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,

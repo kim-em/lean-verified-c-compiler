@@ -129,7 +129,7 @@ variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} 
   {kl kc : IntKind} {vr : AExpr} {T : Target}
 
 /-- The redex of a compound assignment. -/
-abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool) (ty : QualType)
+abbrev compRedex (es : Array EnumInfo) (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool) (ty : QualType)
     (p : C.Ptr) (f₁ : C.Footprint) (y : Int) (f₂ : C.Footprint) : C.RExpr :=
   .op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]
 
@@ -138,8 +138,8 @@ structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc
     (wl wc : Bits) (sl sc : Bool) (kl kc : IntKind) : Prop where
   hl : l.ty.ty = .int kl
   hct : ct.ty = .int kc
-  sl' : styOf? T (.int kl) = some (.int wl sl)
-  sc' : styOf? T (.int kc) = some (.int wc sc)
+  sl' : styOf? es T (.int kl) = some (.int wl sl)
+  sc' : styOf? es T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
   /-- The lvalue is not a `_Bool` (`Typed` refuses a compound assignment to one). -/
   nbl : kl ≠ .bool
@@ -237,7 +237,7 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
-        C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
+        C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
@@ -328,7 +328,7 @@ theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = 
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
-    C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
+    C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT hE
   refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
@@ -461,8 +461,8 @@ structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl 
     (kl kc : IntKind) : Prop where
   hl : l.ty.ty = .int kl
   hct : ct.ty = .int kc
-  sl' : styOf? T (.int kl) = some (.int wl sl)
-  sc' : styOf? T (.int kc) = some (.int wc sc)
+  sl' : styOf? _ T (.int kl) = some (.int wl sl)
+  sc' : styOf? _ T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
   /-- The lvalue is not a `_Bool` (`Typed` refuses `++`/`--` on one). -/
   nbl : kl ≠ .bool
@@ -565,7 +565,7 @@ theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Exp
 
 /-- The C access of an integer lvalue of a lowered type. -/
 theorem accessOf_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {kl : IntKind} {wl : Bits} {sl : Bool} {al : Nat}
-    (hl : q.ty = .int kl) (hs : styOf? T (.int kl) = some (.int wl sl)) (hnb : kl ≠ .bool)
+    (hl : q.ty = .int kl) (hs : styOf? es T (.int kl) = some (.int wl sl)) (hnb : kl ≠ .bool)
     (hal : C.alignOf T es q.ty = some al) :
     C.accessOf T es q = some (Cfg.chunkOf (.int wl sl), al) := by
   obtain ⟨c, hc⟩ : ∃ c, C.chunkOf T es q.ty = some c := by

@@ -293,9 +293,9 @@ theorem mapM_append_some {α β : Type} {f : α → Option β} :
 parameters start another's, with its result, has a signature whose
 parameters and marks start the other's, with its result
 (`IR.SigFits`). -/
-theorem sigOf?_prefix {T : Target} {fl : Bool} {r : QualType} {ps qs : List QualType} {v v' p p' : Bool} {s' : Sig}
-    (h : sigOf? T (.mk r (ps ++ qs) v' p') fl = some s') :
-    ∃ s, sigOf? T (.mk r ps v p) fl = some s ∧ s.params <+: s'.params ∧ s.ret = s'.ret ∧
+theorem sigOf?_prefix {es : Array EnumInfo} {T : Target} {fl : Bool} {r : QualType} {ps qs : List QualType} {v v' p p' : Bool} {s' : Sig}
+    (h : sigOf? es T (.mk r (ps ++ qs) v' p') fl = some s') :
+    ∃ s, sigOf? es T (.mk r ps v p) fl = some s ∧ s.params <+: s'.params ∧ s.ret = s'.ret ∧
       s.fnParams = s'.fnParams.take s.params.length ∧ s.fnRet = s'.fnRet := by
   simp only [sigOf?, FunType.params, FunType.ret, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
   obtain ⟨zs, hzs, h⟩ := h
@@ -325,7 +325,7 @@ theorem mapM_append_split {α β : Type} {f : α → Option β} :
 /-- **A type the lowering takes fits as a trailing argument's**
 (`IR.VaTyFits`): where C lays it out, its class and chunk are those of
 its lowered IR type. -/
-theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+theorem vaTyFits_of_styOf? {es : Array EnumInfo} {c : CType} {fl : Bool} {t : Sty} (h : styOf? es Target.x86_64_linux c fl = some t) :
     VaTyFits c t := by
   intro k ch hk hch
   cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
@@ -352,7 +352,7 @@ theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.
 /-- **A type the lowering takes has its lowered IR type's class**
 (`IR.vaClassOfSty`), the class `C.vaFixed` places a named parameter of it
 at. -/
-theorem vaClass_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+theorem vaClass_of_styOf? {es : Array EnumInfo} {c : CType} {fl : Bool} {t : Sty} (h : styOf? es Target.x86_64_linux c fl = some t) :
     C.vaClass Target.x86_64_linux c = some (vaClassOfSty t) := by
   cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
   case false.pointer | true.pointer =>
@@ -399,8 +399,8 @@ theorem vaFixed_fvaFix : ∀ {cs : List CType} {ts : List Sty} {gp fp o : Nat} {
     simp only [fvaFix]; exact vaFixed_fvaFix hr h
 
 /-- The trailing types of a call fit the IR types they are passed at. -/
-theorem forall₂_vaTyFits {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
-    qs.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs
+theorem forall₂_vaTyFits {es : Array EnumInfo} {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
+    qs.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs
   | [], zs, h => by simp at h; subst h; exact .nil
   | q :: qs, zs, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
@@ -418,7 +418,7 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
@@ -441,10 +441,10 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   rw [hva]
   simp only [SigFits, Option.isSome_some, ↓reduceIte]
   refine ⟨hp, hr, hm, hfr, ?_, hvb'⟩
-  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? Target.x86_64_linux q.ty fl) =
+  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) =
       some sig.params := sigOf?_params hsig
   obtain ⟨zs₁, zs₂, h₁, h₂, he⟩ := mapM_append_split hq
-  have hs₁ : ps.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
+  have hs₁ : ps.mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
   rw [h₁] at hs₁; cases hs₁
   rw [he, List.drop_left, hvt]
   have h3 := forall₂_vaTyFits h₂
@@ -482,7 +482,7 @@ theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : F
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm

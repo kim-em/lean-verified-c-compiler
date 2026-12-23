@@ -226,7 +226,7 @@ theorem inv_convBody {cf fe : Bool} {rp} {k e ty c l} (ih : RInvAt X false e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
     {s r s'} {f : AExpr → LM (Option AExpr)}
     (hf : ∀ v, f v = (do
-      let t ← styOf X.T ty
+      let t ← styOf X.P.enums X.T ty
       match v.1, t with
       | .ptr, .ptr => pure (some v)
       | _, _ => some <$> convFresh t v))
@@ -277,7 +277,7 @@ theorem inv_convBodyT {cf fe : Bool} {rp} {k e ty c l} (ih : RInvAt X true e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
     {s r s'} {f : AExpr → LM (Option AExpr)}
     (hf : ∀ v, f v = (do
-      let t ← styOf X.T ty true
+      let t ← styOf X.P.enums X.T ty true
       match v.1, t with
       | .ptr, .ptr => pure (some v)
       | .flt _, _ | _, .flt _ =>

@@ -97,10 +97,10 @@ theorem expr_void {fl vl vo : Bool} {Y : Typed.Ctx} {node : ExprNode} {ty : Qual
 
 /-- A `void` call has no result: the lowered signature of a function type
 with a `void` result has none. -/
-theorem sigOf?_voidTy {fl : Bool} {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f fl = some sig)
+theorem sigOf?_voidTy {es : Array EnumInfo} {fl : Bool} {T : Target} {f : FunType} {sig : Sig} (h : sigOf? es T f fl = some sig)
     (hv : f.ret.ty = .void) : sig.ret = none := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? _ T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -116,7 +116,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
     ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
   | fl, _, _, _, _, _, .vload _ hs _ _ _, _, hv => by
-    simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf?] at hs
+    simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf? X.P.enums] at hs
   | _, _, _, _, _, _, .vassign _ hs _ _ _ _, ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
