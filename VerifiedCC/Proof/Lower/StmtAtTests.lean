@@ -143,16 +143,17 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : 
   ret_step hU hV hR (exprMatch_resumesInt us) hms hinv h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
-return facts and code legality alone, with no setting (so no flags-off
-typing or lowering). -/
-example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
+return facts, code legality and the units (`UnitsAt`, whose `noSret`
+excludes a result object at a return until Quake Q5 PR C1b-ii-b 2c),
+with no setting (so no flags-off typing or lowering). -/
+example {ps us} [Profiles ps] (hR : RetsOKAt true ps) (hU : Progress.UnitsAt true true (srcL ps))
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
       CodeOK a'.fn code B)
     {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
-  rel_progress hR hcode h hf
+  rel_progress hR hcode hU h hf
 
 /-- The environment's step at `true`, from the setting. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
