@@ -111,6 +111,13 @@ theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m
     · rfl
   · rfl
 
+/-- `va_arg`'s moved overflow cursor (`C.VaOvfNext`): nothing, or a
+reveal. -/
+theorem vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : C.VaOvfNext m b o m' np) : OwnK m m' := by
+  cases h with
+  | inBlock => exact refl _
+  | past _ _ hr => exact ofGrow (reveal_grow hr)
+
 theorem zeroPick {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : OwnK m m' := by
   rcases h.memEq with rfl | ⟨q, c, rfl⟩
   · exact refl _
@@ -219,9 +226,11 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
   | vaArgReg _ _ hg _ _ hL => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
-  | vaArgOvf _ _ hg _ _ hL => exact (vaListGet hg).trans ((commit _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ hL _ _ _ _ hn =>
+    exact (vaListGet hg).trans ((commit _ _ _).trans ((load hL).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
   | vaArgSse _ _ hg _ _ hL => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
-  | vaArgSseOvf _ _ hg _ _ hL => exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hL _ _ _ _ hn =>
+    exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hL).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _

@@ -21,8 +21,8 @@ called as `f(1, 5, 7L, -1, s, 9L, 11, (__int128)1 << 70)`, with the
   7.16.1.1p2): the IR asks no slot record;
 * `lc_vaArg_class`: the IR type picks the class (an `int` read is no SSE
   step, a `double` one no INTEGER step);
-* `lc_vaArg_isVaArg`: `Instr.isVaArg`, `Instr.flatRefused` (the flat
-  bridge and selection refuse `vaArg` until PR 2-ii).
+* `lc_vaArg_isVaArg`: `Instr.isVaArg` tells `vaArg` apart, and it is no
+  atomic operation (`Instr.isAtomic`, which the flat bridge excludes).
 -/
 
 namespace VerifiedCC.IR.SemTestsVa
@@ -104,7 +104,7 @@ theorem lc_vaArg_overflow :
   .vaArgOvf rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
     (by decide) (.blk rfl)
     (load_of [11, 0, 0, 0] 11 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
-    (noVolArea _ (inst_ty _ _ _) 48 0 (.inr rfl) _ _) rfl (by writable_bytes) (noVol 48 0)
+    (noVolArea _ (inst_ty _ _ _) 48 0 (.inr rfl) _ _) rfl (by writable_bytes) (noVol 48 0) (.inBlock rfl (by decide))
 
 /-- **Reading past the last argument steps** in the IR, where C has no
 step (`va_arg_past_last_no_step`, C17 7.16.1.1p2): the IR does not ask
@@ -144,14 +144,14 @@ theorem lc_vaArg_class (ρ' : Cfg.Temps) (m m' : Mem) :
     | vaArgSse h0 => cases h0
     | vaArgSseOvf h0 => cases h0
 
-/-- `va_arg` is told apart (`Instr.isVaArg`), and the flat bridge
-excludes it with the atomic operations (`Instr.flatRefused`) until PR
-2-ii; `va_start` and `va_end` are not excluded. -/
+/-- `va_arg` is told apart (`Instr.isVaArg`; `va_start` is not), and the
+flat bridge, which excludes the atomic operations (`Instr.isAtomic`),
+does not exclude it. -/
 theorem lc_vaArg_isVaArg :
     (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).isVaArg = true ∧
-      (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).flatRefused = true ∧
-      (Instr.vaStart (.temp ⟨1⟩)).flatRefused = false ∧ (Instr.vaEnd (.temp ⟨1⟩)).flatRefused = false ∧
-      (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).flatRefused = true :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+      (Instr.vaStart (.temp ⟨1⟩)).isVaArg = false ∧
+      (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).isAtomic = false ∧
+      (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true :=
+  ⟨rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.SemTestsVa
