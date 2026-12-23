@@ -19,7 +19,17 @@ be exposed (of a dead block with no address and no room for one) makes
 the exposure fail (`Cfg.ExposeFails`), and the instruction refuses
 (`expose_refused`), and does not go wrong (`expose_refused_not_wrong`);
 the range past the end is an operand failure, undefined
-(`expose_past_end_ub`). They also show, on a
+(`expose_past_end_ub`). These operand failures are undefined too and
+do not refuse (`bad_wrong`): the range past the end over that
+fragment (`memF_past_end`: the range is checked first), a dead or
+function block carrying it, an unbound slot, an indeterminate
+temporary, a raw null pointer, a missing block. No byte one past the
+end steps (`expose_zero_end`); none at the offset after it is undefined
+(`expose_zero_past_end_wrong`). In Cfg, at any instruction rules an
+exposure that continues does not refuse (`cfg_op_not_refused`); at the
+test rules `RAll` and at the shared rules the failed exposure's only
+step is the refusal (`rAll_memF`, `cfg_memF_refused`), and the range
+past the end goes wrong (`cfg_past_end_wrong`). They also show, on a
 unit without dynamic forms, that the -O0 and -O1 passes and the prune
 leave the instruction in place, between the slot's allocation and its
 release, and that selection gives it no code.
@@ -152,6 +162,215 @@ theorem expose_past_end_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : Li
     Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 17)) k aArr stk memArr) none .wrong :=
   .instrUB rfl rfl (by rw [aArr_ctx]; exact fun ⟨_, _, h⟩ => expose_past_end h)
     (by rw [aArr_ctx]; exact expose_past_end_not_fails)
+
+/-! ### Which failures refuse
+
+Only a failed exposure of a valid operand refuses. Every other failure
+of the operand is undefined, and none of them refuses: a range past
+the end (also over `memF`'s unexposable fragment), a dead or function
+block carrying that fragment, an unbound slot, an indeterminate
+temporary, a raw null pointer, and a missing block. -/
+
+/-- The operand of `.exposeFrags p n` is no range of a live object, as
+`InstrStep.exposeFrags` asks. -/
+def BadOperand (eval : {t : Sty} → Expr t → Option Val) (m : Mem) (p : Expr .ptr) (n : Nat) : Prop :=
+  ¬ ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
+      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size
+
+variable {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame}
+
+/-- A bad operand goes wrong, and does not refuse. -/
+theorem bad_wrong {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {a : Act} {m : Mem}
+    {p : Expr .ptr} {n : Nat} (hbad : BadOperand (fun e => e.eval (a.ctx []) a.temps) m p n) :
+    Step [] E log (.stmt (.instr (.exposeFrags p n)) k a stk m) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused := by
+  refine ⟨.instrUB rfl rfl ?_ ?_, fun h => ?_⟩
+  · rintro ⟨_, _, h⟩
+    cases h with
+    | exposeFrags hp hn hb ha ho hs _ => exact hbad ⟨_, _, _, _, _, hp, hn, hb, ha, ho, hs⟩
+  · rintro ⟨pp, b, off, sub, blk, hp, hn, hb, ha, ho, hs, -⟩
+    exact hbad ⟨pp, b, off, sub, blk, hp, hn, hb, ha, ho, hs⟩
+  · cases h with
+    | exposeRefused hf =>
+      obtain ⟨pp, b, off, sub, blk, hp, hn, hb, ha, ho, hs, -⟩ := hf
+      exact hbad ⟨pp, b, off, sub, blk, hp, hn, hb, ha, ho, hs⟩
+    | call hc => cases hc
+
+/-- The 17 bytes from `arrF`'s start, past its end, though its first
+byte cannot be exposed: undefined, not refused. The range is checked
+before the exposure. -/
+theorem memF_past_end :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 17)) k aArr stk memF) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 17)) k aArr stk memF) none .refused := by
+  refine bad_wrong ?_
+  rw [aArr_ctx]
+  rintro ⟨pp, b, off, sub, blk, hp, hn, hb, -, -, hsz⟩
+  simp only [Expr.eval, ctxArr, ↓reduceIte, Option.map_some, Option.some.injEq, Val.ptr.injEq] at hp
+  subst hp; simp only [Mem.norm] at hn; cases hn
+  simp only [memF, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  simp [arrF, arr] at hsz
+
+/-- `memF` with block 0 (`arrF`, its fragment included) replaced by `blk0`. -/
+def memF0 (blk0 : Block) : Mem := { memF with blocks := fun b => if b = 0 then some blk0 else if b = 1 then some gone else none }
+
+/-- A bad operand over `memF0 blk0` at slot 0, if `blk0` is dead or no object. -/
+theorem slot0_bad {blk0 : Block} (h : blk0.alive = false ∨ blk0.isObject = false) (n : Nat) :
+    BadOperand (fun e => e.eval (aArr.ctx []) aArr.temps) (memF0 blk0) (.slot 0) n := by
+  rw [aArr_ctx]
+  rintro ⟨pp, b, off, sub, blk, hp, hn, hb, hal, hob, -⟩
+  simp only [Expr.eval, ctxArr, ↓reduceIte, Option.map_some, Option.some.injEq, Val.ptr.injEq] at hp
+  subst hp; simp only [Mem.norm] at hn; cases hn
+  simp only [memF0, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  rcases h with h | h <;> simp [h] at hal hob
+
+/-- A dead block carrying `arrF`'s fragment goes wrong, not refused. -/
+theorem dead_frag_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk (memF0 { arrF with alive := false })) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk (memF0 { arrF with alive := false })) none
+        .refused :=
+  bad_wrong (slot0_bad (.inl rfl) 1)
+
+/-- So does a function block carrying it. -/
+theorem fun_frag_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk (memF0 { arrF with kind := .function none "f" }))
+        none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk
+        (memF0 { arrF with kind := .function none "f" })) none .refused :=
+  bad_wrong (slot0_bad (.inr rfl) 1)
+
+/-- An unbound slot (slot 1) goes wrong, not refused. -/
+theorem unbound_slot_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 1) 1)) k aArr stk memF) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 1) 1)) k aArr stk memF) none .refused := by
+  refine bad_wrong ?_
+  rw [aArr_ctx]
+  rintro ⟨pp, b, off, sub, blk, hp, -⟩
+  simp [Expr.eval, ctxArr] at hp
+
+/-- An indeterminate temporary goes wrong, not refused. -/
+theorem indet_temp_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.temp ⟨0⟩) 1)) k aArr stk memF) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.temp ⟨0⟩) 1)) k aArr stk memF) none .refused := by
+  refine bad_wrong ?_
+  rw [aArr_ctx]
+  rintro ⟨pp, b, off, sub, blk, hp, -⟩
+  simp [Expr.eval, aArr, ρ₀, Cfg.Temps.init] at hp
+
+/-- A raw null pointer goes wrong, not refused. -/
+theorem null_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags .null 1)) k aArr stk memF) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags .null 1)) k aArr stk memF) none .refused := by
+  refine bad_wrong ?_
+  rintro ⟨pp, b, off, sub, blk, hp, hn, -⟩
+  simp only [Expr.eval, Option.some.injEq, Val.ptr.injEq] at hp
+  subst hp; simp [Mem.norm] at hn
+
+/-- `memF` without block 0, which slot 0 still names. -/
+def memNo0 : Mem := { memF with blocks := fun b => if b = 1 then some gone else none }
+
+/-- A missing block goes wrong, not refused. -/
+theorem missing_block_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memNo0) none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memNo0) none .refused := by
+  refine bad_wrong ?_
+  rw [aArr_ctx]
+  rintro ⟨pp, b, off, sub, blk, hp, hn, hb, -⟩
+  simp only [Expr.eval, ctxArr, ↓reduceIte, Option.map_some, Option.some.injEq, Val.ptr.injEq] at hp
+  subst hp; simp only [Mem.norm] at hn; cases hn
+  simp [memNo0] at hb
+
+/-! ### Zero bytes at the end -/
+
+/-- The temporaries with `t1 = p`. -/
+abbrev ρp (q : Ptr) : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr q)
+
+/-- No byte at offset 16 of the 16-byte `arr`, one past its end, is
+exposed: the step changes nothing. -/
+theorem expose_zero_end :
+    InstrStep ctxArr (ρp (.blk 0 16 .whole)) (.exposeFrags (.temp ⟨1⟩) 0) memArr (ρp (.blk 0 16 .whole)) memArr :=
+  .exposeFrags (pp := .blk 0 16 .whole) (b := 0) (off := 16) (blk := arr) (by decide) rfl rfl rfl rfl (by decide)
+    (by show Mem.ExposeFrags memArr [] memArr; exact .nil)
+
+/-- At offset 17, past one-past-the-end, no byte is undefined, not refused. -/
+theorem expose_zero_past_end_wrong :
+    Step [] E log (.stmt (.instr (.exposeFrags (.temp ⟨1⟩) 0)) k { aArr with temps := ρp (.blk 0 17 .whole) } stk memArr)
+        none .wrong ∧
+      ¬ Step [] E log (.stmt (.instr (.exposeFrags (.temp ⟨1⟩) 0)) k { aArr with temps := ρp (.blk 0 17 .whole) } stk
+        memArr) none .refused := by
+  refine bad_wrong ?_
+  rintro ⟨pp, b, off, sub, blk, hp, hn, hb, -, -, hsz⟩
+  have e : (Expr.temp (t := .ptr) ⟨1⟩).eval (({ aArr with temps := ρp (.blk 0 17 .whole) } : Act).ctx [])
+      (ρp (.blk 0 17 .whole)) = some (.ptr (.blk 0 17 .whole)) := by
+    simp [Expr.eval, Cfg.Temps.set]
+  simp only [e, Option.some.injEq, Val.ptr.injEq] at hp
+  subst hp; simp only [Mem.norm] at hn; cases hn
+  simp only [memArr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  simp [arr] at hsz
+
+/-! ### Cfg: refusal excludes success -/
+
+/-- **For any instruction rules**, an exposure that steps to its
+continuation does not also refuse: a successful `exec` has the premises
+of success (`InstrSem.exec_expose`), which a failed exposure lacks. -/
+theorem cfg_op_not_refused (R : Cfg.InstrSem) {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event}
+    {p : Expr .ptr} {n : Nat} {body : List Cfg.Inst} {term : Cfg.Term} {a a' : Cfg.Act} {stk : List Cfg.Frame}
+    {m m' : Mem} (hop : Cfg.Step R gs E log (.run (.op (.exposeFrags p n) :: body) term a stk m) none
+      (.run body term a' stk m')) :
+    ¬ Cfg.Step R gs E log (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused := by
+  intro hr
+  cases hr with
+  | exposeRefused hf =>
+    cases hop with
+    | op _ _ hx => exact R.exec_not_exposeFails hx hf
+
+/-- Slot 0 of a Cfg activation is block 0. -/
+def actF : Cfg.Act := Cfg.SemTests.act Cfg.SemTests.twoWay Cfg.Temps.init ctxArr.slot
+
+/-- The Cfg state exposing `arrF`'s first byte. -/
+def runF (n : Nat) (m : Mem) : Cfg.State := .run [.op (.exposeFrags (.slot 0) n)] (.ret none) actF [] m
+
+/-- At the test rules `RAll` (a no-op for every instruction with a
+step's premises), the exposure of `memF` refuses, and its only silent
+step is the refusal: no no-op continuation. -/
+theorem rAll_memF (E : EnvSpec) (log : List Event) :
+    Cfg.Step Cfg.SemTests.RAll [] E log (runF 1 memF) none .refused ∧
+      ∀ l s', Cfg.Step Cfg.SemTests.RAll [] E log (runF 1 memF) l s' → s' = .refused := by
+  have hf : Cfg.ExposeFails (Cfg.SemTests.RAll.eval (actF.ctx []) actF.temps) memF (.exposeFrags (.slot 0) 1) :=
+    ⟨.blk 0 0 .whole, 0, 0, .whole, arrF, rfl, rfl, rfl, rfl, rfl, by decide, memF_no_expose⟩
+  refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
+  cases h with
+  | op _ _ hx => exact absurd hf (Cfg.SemTests.RAll.exec_not_exposeFails hx)
+  | opUB _ _ _ hnf => exact absurd hf hnf
+  | exposeRefused => rfl
+  | vol hv => cases hv
+  | volUB hv => cases hv
+
+/-- **At the shared rules** (`Cfg.lts`'s `instrSem`), the exposure of
+`memF` refuses, and every step it has is the refusal: no continuation
+and no `.wrong`. -/
+theorem cfg_memF_refused (E : EnvSpec) (log : List Event) :
+    Cfg.Step instrSem [] E log (runF 1 memF) none .refused ∧
+      ∀ l s', Cfg.Step instrSem [] E log (runF 1 memF) l s' → s' = .refused := by
+  have hf : Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memF (.exposeFrags (.slot 0) 1) :=
+    ⟨.blk 0 0 .whole, 0, 0, .whole, arrF, rfl, rfl, rfl, rfl, rfl, by decide, memF_no_expose⟩
+  refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
+  cases h with
+  | op _ _ hx => exact absurd hf (instrSem.exec_not_exposeFails hx)
+  | opUB _ _ _ hnf => exact absurd hf hnf
+  | exposeRefused => rfl
+  | vol hv => cases hv
+  | volUB hv => cases hv
+
+/-- At the shared rules, the range past the end goes wrong, and does not
+refuse. -/
+theorem cfg_past_end_wrong (E : EnvSpec) (log : List Event) :
+    Cfg.Step instrSem [] E log (runF 17 memArr) none .wrong ∧
+      ¬ Cfg.Step instrSem [] E log (runF 17 memArr) none .refused := by
+  have hnf : ¬ Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memArr (.exposeFrags (.slot 0) 17) :=
+    expose_past_end_not_fails
+  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => expose_past_end h) hnf, fun h => ?_⟩
+  cases h with
+  | exposeRefused hf => exact hnf hf
 
 /-! ### The middle end keeps it -/
 
