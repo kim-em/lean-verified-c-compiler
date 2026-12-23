@@ -932,7 +932,7 @@ theorem extRet_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 entry. -/
 theorem entryIds {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {slotOf decls} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs es slotOf decls) params lps →
-      ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
+      ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T es) params vs
   | [], [], .nil, _, _, _, _, _, _, h => by cases h; exact .nil
   | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, _, h => by
     cases h with

@@ -366,10 +366,9 @@ theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List 
     | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (ofAbi_c ht h)
 
-/-- A value read from the ABI needs no conversion at entry: a parameter
-whose declared type is the one the caller passes holds the argument. -/
-theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T tb te m c a m' v) :
-    C.entryVal T c c v = v := by
+/-- An integer value read from the ABI needs no conversion at entry. -/
+theorem entryVal_ofAbi_int {T : Target} {m m' : C.Mem} {k : IntKind} {a v} (h : C.OfAbi T tb te m (.int k) a m' v) :
+    C.entryVal T te (.int k) (.int k) v = v := by
   cases h with
   | @int k n bv hk hnb hsz =>
     have hw : T.intWidth k = 8 * n := by
@@ -389,10 +388,25 @@ theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAb
     split
     · rename_i h0; rw [h0]
     · rename_i h0; omega
+
+/-- A value read from the ABI needs no conversion at entry: a parameter
+whose declared type is the one the caller passes holds the argument. -/
+theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T tb te m c a m' v) :
+    C.entryVal T te c c v = v := by
+  cases h with
+  | int hk hnb hsz => exact entryVal_ofAbi_int (tb := tb) (m := m) (m' := m) (.int hk hnb hsz)
+  | bool hv => exact entryVal_ofAbi_int (tb := tb) (m := m) (m' := m) (.bool hv)
   | ptr => rfl
   | funPtr => rfl
   | f32 | f64 => rfl
-  | agg | enum => rfl
+  | agg => rfl
+  | @enum e info _ _ v he hc h =>
+    -- As its compatible integer type (`OfAbi.enum`), whose value needs
+    -- no conversion either.
+    have hk : C.enumKind te e = some info.compatible := by simp [C.enumKind, he, hc]
+    have hw : C.entryVal T te (.enum e) (.enum e) v = C.entryVal T te (.int info.compatible) (.int info.compatible) v := by
+      cases v <;> simp [C.entryVal, hk]
+    rw [hw]; exact entryVal_ofAbi_int h
 
 theorem c_toAbi_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {tb : Array Composite} {m : C.Mem} {k : IntKind} {n N : Nat} {v : Int} (hs : C.scalarSize T es (.int k) = some n)
     (hN : N = 8 * n) : C.ToAbi T tb es m (.int k) (.int v) m (.mk N (BitVec.ofInt N v)) := by
