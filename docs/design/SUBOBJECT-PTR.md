@@ -2782,7 +2782,7 @@ per **pair**:
   UA1′ (the `slice.union-addr` lift): a touch that is not rooted
   (`C.rootedLv`), on a byte two members of a union share in the block's
   declared layout (`C.SharedBytes`), is `TouchKind.opaque` and matches
-  nothing (docs/C-SEMANTICS.md, `c17-UA1-1`), which is never less defined
+  nothing (docs/C-SEMANTICS.md, `c17-1519-1`), which is never less defined
   than the physical match. S3 replaces `opaque` with designation
   evidence: a touch with a declared path is matched by it, and `opaque`
   stays only for touches without one, on shared bytes. So for a foreign

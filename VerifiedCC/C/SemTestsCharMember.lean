@@ -419,7 +419,7 @@ def derefQ : Ast.Expr := ex (.deref (.mk (.var (.local "q")) (.mk (.pointer char
 /-! The non-volatile representation-access cases through `q` below that use
 `unionObjU` are pinned in storage with no declared type: in a declared union they are
 `TouchKind.opaque` on the shared bytes and conflict with nothing
-(`SemTestsOpaque`, docs/C-SEMANTICS.md `c17-UA1-1`). -/
+(`SemTestsOpaque`, docs/C-SEMANTICS.md `c17-1519-1`). -/
 
 def gObjU : Block := SemTests.blk0 .untyped 4 4 (.object true) .unit none false .undef
 def unionObjU : Mem :=

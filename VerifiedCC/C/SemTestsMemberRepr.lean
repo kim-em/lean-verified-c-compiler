@@ -172,7 +172,7 @@ def wI : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 abbrev rC : Bool := MemberRepr unionObj 0 0 backcastC
 /-- The kind the rules record for the byte: the lvalue is not rooted
 (a conversion), and `g`'s byte is shared, so the access is opaque
-(`touchKindAt`, docs/C-SEMANTICS.md `c17-UA1-1`). -/
+(`touchKindAt`, docs/C-SEMANTICS.md `c17-1519-1`). -/
 abbrev kC : TouchKind := touchKindAt unionObj 0 0 (.int 1 true) backcastC
 
 theorem backcast_kind : kC = .opaque .plain := by decide

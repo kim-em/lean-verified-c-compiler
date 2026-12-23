@@ -12,7 +12,7 @@ An access through an lvalue that is not rooted (`C.rootedLv`), on a byte
 two members of a union share in the block's declared layout
 (`C.SharedBytes`), is `opaque` (`C.touchKindAt`, `C.aggKindAt`), and
 `C.Touch.Same` matches no opaque access (docs/C-SEMANTICS.md,
-`c17-UA1-1`). With `union u { int i; char c; } u` (`uMem`) and pointers
+`c17-1519-1`). With `union u { int i; char c; } u` (`uMem`) and pointers
 `p` (`int *`) and `q` (`char *`, at byte 0, the byte `u.c` shares; bytes
 1 to 3 are `u.i`'s alone) read from objects:
 
