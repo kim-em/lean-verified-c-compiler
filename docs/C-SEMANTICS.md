@@ -3091,11 +3091,20 @@ destination's padding through a character type is defined. Indeterminate member 
   activation's result destination (`Act.resDest`). The parameters are
   bound from the remaining arguments, as for any call in (`BindParams`).
   No automatic object holds the pointer: no block is allocated for it
-  and no name binds it. It costs no address space: it leaves the
-  memory's `next`, `clock`, lifetime history and placements as they
-  were, and `Step.callInUB` has no placement case for it, since only the
-  parameters can fail to be placed. C uses it only at the return, where
-  `Step.retOutMem` and its variants store the result through it.
+  and no name binds it. Recording it leaves the decoded memory (the
+  memory `InArgs` gives) unchanged: its `next`, `clock`, lifetime history
+  and placements are as decoded, and `Step.callInUB` has no placement
+  case for it, since only the parameters can fail to be placed. Compared
+  with a model that allocated a slot for it, the placements later rules
+  range over can differ, as they do for any automatic object a model
+  adds or leaves out (the placement-choice imprecision of
+  [c17-129](#c17-129)). C uses it only at the return: a successful
+  return with a value stores the result through it and returns its
+  address (`Step.retOutMem`); a return that reaches the end without a
+  value stores nothing (`Step.retOutMemMissing`), and a return with a
+  value whose destination can no longer be written is the environment's
+  violation (`Step.retOutMemGone`; docs/TRUST.md, *A result returned in
+  memory*).
 
   PR C1b-ii-b will admit the supported memory-result structure
   definitions (`retInMem` excludes unions, `not_retInMem_union`) only for
