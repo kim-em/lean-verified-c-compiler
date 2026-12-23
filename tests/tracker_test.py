@@ -962,7 +962,9 @@ check("classify: va_arg, va_copy and the va_start/va_end placement and operand l
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs")
+      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.va-arg-comp", "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
 # Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
 # definitions and drops the "is variadic" rule: a slice.abi refusal whose

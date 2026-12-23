@@ -7411,10 +7411,23 @@ this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
 list the environment wrote whose overflow or register-save address
 decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
 block): `vaArgBad` may judge a reading C steps by; kept out by*
-`slice.abi` (`va_list` parameters refused, tests/intake/reject/valist-param.c)
-and `CallInTarget` (no call in to a variadic definition,
-`SemTestsCallSpec.callInTarget_not_variadic`), so no compiled unit's
-`va_arg` reads an environment list. For example, integer bytes `0x1010`
+`slice.va-arg-list` (`Slice.vaArgListMsg`: `va_arg` reads only an
+automatic `va_list` object of its function, named directly, used
+nowhere but as the operand of `va_start`, `va_end` and `va_arg`, so
+neither its address nor its decay reaches another function;
+tests/intake/reject/va-arg-list-*.c), `slice.abi` (`va_list` parameters
+refused, tests/intake/reject/valist-param.c) and `CallInTarget` (no call
+in to a variadic definition,
+`SemTestsCallSpec.callInTarget_not_variadic`). Another function's
+`va_start` or `va_copy` is matched by a `va_end` in that function
+(7.16.1.2p2, 7.16.1.3p2), so no list it initialised outlives its call,
+and the compiled function's own list is written only by its own
+`va_start` and `va_arg`: no compiled unit's `va_arg` reads an
+environment list. Without the first, a foreign `forward(va_list)` could
+`va_copy` its argument into a shared `va_list` and call a compiled
+function that reads that with `va_arg` before its `va_end`, or a
+function given `&ap` could `va_arg` through it (7.16p3 and its footnote
+let the caller go on using `ap`). For example, integer bytes `0x1010`
 as `overflow_arg_area`, with a 16-byte block at `0x1000`, a 16-byte one
 at `0x1010` and a zero-size one at `0x1010`, decode for `Red` as the
 first two (the cursor at the end of the first, as the slot record
@@ -7665,9 +7678,11 @@ admitted); the object is otherwise used as any
 object is, so a definition can start its list, pass it on to a function
 such as `vsprintf`, end it, and read its bytes (c17-1378-1). Since PR 2 it admits `va_arg`,
 anywhere in an expression, when its operand is a pointer to the `va_list`
-structure (`C.isVaListParam`: the decay of a `va_list` object, or of
-`*pap` for a `va_list *pap`) neither `const` nor `volatile`
-(`Slice.vaArgOperandOk`), and its type is `int`, `unsigned int`, `long`,
+structure (`C.isVaListParam`) neither `const` nor `volatile`
+(`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
+object of the function, named directly, used only as the operand of
+`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, the keep-out of
+*Volatility and placement checks*), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types
@@ -7676,9 +7691,9 @@ compares such a type with the argument's across units by `CompMatch`'s
 layout, the flexible-member compatibility entry of *Known
 imprecisions*); every other operand and type is refused, a completeness
 limit, with a message of its own (`float`, which arrives as `double`;
-`_Bool`, the character types and `short`, which arrive as `int`; types
-of more than one eightbyte; structures and unions; any other type; and
-the operand; tests/intake/reject/va-arg-*.c). The compiled `va_arg` is
+`_Bool`, the character types and `short`, which arrive as `int`;
+`__int128`, `long double` and the complex types; structures and unions;
+any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg` is
 GCC's expansion (psABI §3.5.7), without the semantics' order and type
 checks, which are undefined where they fail. `va_copy` stays refused
 (`Slice.checkExpr`, `slice.expr`). A call in by the environment

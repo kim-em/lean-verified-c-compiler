@@ -4034,6 +4034,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   placement. A list the environment wrote, whose integer-byte addresses
   may decode ambiguously (`Mem.IntToPtr`'s `.two`), may be judged
   undefined where `Red` steps: less defined than C17, kept out by
+  `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
+  function that does not escape; another function's `va_start` and
+  `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),
   `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
   functions*). -/
   | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →

@@ -3948,6 +3948,9 @@ reject them).
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-next-end` | C/Varargs | VaOvfNext.inBlock: a cursor one past the overflow area's end is not a pointer into it | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-ovf-next-past-ptr` | C/Varargs | VaOvfNext.past: a cursor past the area's end stays a pointer into it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
+| `va-ovf-next-past-addr` | C/Varargs | VaOvfNext.past: the address-only cursor is the offset, not the area's address plus it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
 | `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
@@ -8782,8 +8785,10 @@ first; these mutate the record routes. Registered and run once on the PR.
 
 The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
 the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
-decision-72 refusal of a type naming a structure or union,
-`CType.namesComp`, `slice.va-arg-comp`) and `Typed`'s `vaArg` arms.
+decision-72 refusals of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
+could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+`Typed`'s `vaArg` arms.
 Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -8800,6 +8805,9 @@ Registered and run once on the PR.
 | `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
 | `va-arg-operand-unchecked` | Slice | checkNode: va_arg's operand is not checked as an expression | LowerTests `va_arg_operand_checked` | not measured |
 | `va-arg-scoped` | Scoped | scN: the operand of a va_arg is not scoped | ScopeTests `scN_vaArg` | not measured |
+| `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
+| `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
+| `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 

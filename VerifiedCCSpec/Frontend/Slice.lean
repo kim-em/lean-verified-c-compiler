@@ -6814,13 +6814,106 @@ def vaArgOperandOk (cs : Array Composite) (e : Expr) : Bool :=
 def vaArgOperandMsg : String :=
   "a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice"
 
+/-- `Slice.checkVaUses`'s message for the list `va_arg` reads (code
+`slice.va-arg-list`): at a `va_arg` whose operand is not the decay of an
+automatic `va_list` object of the function named directly
+(`Expr.vaObj?`), and at the declaration of such an object that `va_arg`
+reads and that is used other than as the operand of `va_start`,
+`va_end` and `va_arg` (`Stmt.vaEsc`). Another function can then write
+the list (through its address, or after `va_copy` into a shared object,
+C17 7.16p3 and its footnote), and a list another function wrote can
+hold its addresses as integer bytes, which the semantics may read
+ambiguously (`RedUB.vaArgBad`; decision 72). A list of the function's own
+that never escapes is written only by the function's own `va_start` and
+`va_arg`: a `va_start` or `va_copy` elsewhere is matched by a `va_end`
+in its own function (C17 7.16.1.2p2, 7.16.1.3p2). A completeness
+limit. -/
+def vaArgListMsg : String :=
+  "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
+
+mutual
+/-- The local `x` is used in the expression other than as the operand,
+decayed and named directly (`Expr.vaObj?`), of a `va_start`, a `va_end`
+or a `va_arg`: at any depth, in its operands, arguments, a compound
+literal's initialiser and the statements of a statement expression. -/
+def Expr.vaEsc (cs : Array Composite) (x : String) : Ast.Expr → Bool
+  | .mk n _ _ _ => ExprNode.vaEsc cs x n
+
+def ExprNode.vaEsc (cs : Array Composite) (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+  | .vaArg e => if Expr.vaObj? cs e == some x then false else Expr.vaEsc cs x e
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _
+  | .atomicLoad e _ _ => Expr.vaEsc cs x e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      Expr.vaEsc cs x a || Expr.vaEsc cs x b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      Expr.vaEsc cs x a || Expr.vaEsc cs x b || Expr.vaEsc cs x c
+  | .call g args _ _ => Expr.vaEsc cs x g || Expr.vaEscArgs cs x args
+  | .builtin b args nm fe =>
+      if ExprNode.isVaSE (.builtin b args nm fe) && (match args with
+          | ⟨[e]⟩ => Expr.vaObj? cs e == some x
+          | _ => false) then false
+      else Expr.vaEscArgs cs x args
+  | .compoundLit _ steps => Expr.vaEscSteps cs x steps
+  | .stmtExpr _ body v => Stmt.vaEscArr cs x body || Expr.vaEscOpt cs x v
+
+def Expr.vaEscArgs (cs : Array Composite) (x : String) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.vaEscList cs x es
+
+def Expr.vaEscList (cs : Array Composite) (x : String) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => Expr.vaEsc cs x e || Expr.vaEscList cs x es
+
+def Expr.vaEscOpt (cs : Array Composite) (x : String) : Option Ast.Expr → Bool
+  | none => false
+  | some e => Expr.vaEsc cs x e
+
+def Expr.vaEscSteps (cs : Array Composite) (x : String) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.vaEscStepList cs x st
+
+def Expr.vaEscStepList (cs : Array Composite) (x : String) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.vaEsc cs x e || Expr.vaEscStepList cs x st
+  | _ :: st => Expr.vaEscStepList cs x st
+
+/-- `Expr.vaEsc` in some expression of the statement. -/
+def Stmt.vaEsc (cs : Array Composite) (x : String) : Stmt → Bool
+  | .expr e => Expr.vaEsc cs x e
+  | .init _ steps => Expr.vaEscSteps cs x steps
+  | .block _ body => Stmt.vaEscArr cs x body
+  | .ite c t e => Expr.vaEsc cs x c || Stmt.vaEsc cs x t || Stmt.vaEsc cs x e
+  | .while c b | .switch c b => Expr.vaEsc cs x c || Stmt.vaEsc cs x b
+  | .doWhile b c => Stmt.vaEsc cs x b || Expr.vaEsc cs x c
+  | .for c st b _ => Expr.vaEscOpt cs x c || Expr.vaEscOpt cs x st || Stmt.vaEsc cs x b
+  | .case _ _ b | .default b | .label _ b => Stmt.vaEsc cs x b
+  | .ret e => Expr.vaEscOpt cs x e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.vaEsc cs x e
+  | .vlaExit _ j => Stmt.vaEsc cs x j
+  | .asm _ outs ins => Expr.vaEscArgs cs x outs || Expr.vaEscArgs cs x ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.vaEscArr (cs : Array Composite) (x : String) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.vaEscList cs x ss
+
+def Stmt.vaEscList (cs : Array Composite) (x : String) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.vaEsc cs x st || Stmt.vaEscList cs x ss
+end
+
 /-- `Slice.checkVaUses`'s messages for `va_arg`'s type. -/
 def vaArgFloatMsg : String :=
   "a va_arg of type float is outside the slice (a float argument arrives promoted to double, C17 6.5.2.2p7)"
 def vaArgPromotedMsg : String :=
   "a va_arg of type _Bool, char or short is outside the slice (such an argument arrives promoted to int, C17 6.5.2.2p7)"
 def vaArgWideMsg : String :=
-  "a va_arg of a type of more than one eightbyte (__int128, long double, a complex type) is outside the slice"
+  "a va_arg of type __int128, long double or a complex type is outside the slice"
 def vaArgAggMsg : String :=
   "a va_arg of a structure or union type is outside the slice"
 def vaArgOtherMsg : String :=
@@ -6880,7 +6973,8 @@ def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone && !CType.namesComp t
 under its own code, `slice.va-arg-comp`), each with its own diagnostic
 at the node's location. -/
 def vaArgAt (cs : Array Composite) (ty : QualType) (loc : SrcPos) : ExprNode → Result
-  | .vaArg e => (if vaArgOperandOk cs e then ok else reject "slice.expr" loc vaArgOperandMsg) ++
+  | .vaArg e => (if !vaArgOperandOk cs e then reject "slice.expr" loc vaArgOperandMsg
+      else if (Expr.vaObj? cs e).isNone then reject "slice.va-arg-list" loc vaArgListMsg else ok) ++
       (match vaArgTyMsg? ty.ty with
        | some msg => reject "slice.expr" loc msg
        | none => if CType.namesComp ty.ty then reject "slice.va-arg-comp" loc vaArgCompMsg else ok)
@@ -7001,11 +7095,24 @@ def Stmt.listFoldFull (g : Bool → Expr → Result) : List Stmt → Result
   termination_by structural x => x
 end
 
+/-- `va_arg` reads the automatic object `x`, named directly
+(`Expr.vaObj?`), somewhere in the statement. -/
+def Stmt.vaArgReads (cs : Array Composite) (x : String) (s : Stmt) : Bool :=
+  Stmt.anyNode (fun n => match n with
+    | .vaArg e => Expr.vaObj? cs e == some x
+    | _ => false) s
+
 /-- The restriction on `va_start` and `va_end`, and the checks of
-`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`). -/
+`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and, at
+its declaration, each automatic `va_list` object that `va_arg` reads and
+that escapes (`Stmt.vaEsc`, `vaArgListMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => Stmt.foldFull (checkVaFull p.composites) b.body
+  | some b => Stmt.foldFull (checkVaFull p.composites) b.body ++
+      b.locals.toList.foldl (fun acc v =>
+        if Stmt.vaArgReads p.composites v.name b.body && Stmt.vaEsc p.composites v.name b.body then
+          acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
+        else acc) ok
   | none => ok
 
 /-- The checks of the definitions of a unit (`checkGlobal`,

@@ -5650,16 +5650,20 @@ for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has 
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # The refusals of va_arg (varargs-defs PR 2; Slice.vaArgAt): each
-# fixture is refused at its va_arg, with the message of its own case
+# fixture is refused at its va_arg (a list that escapes, at its
+# declaration: Slice.checkVaUses), with the message of its own case
 # (docs/C-SEMANTICS.md, Variadic functions, *The compiler*). From the
 # loop's run.
 for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice" \
          "va-arg-float:10:slice.expr:a va_arg of type float is outside the slice" \
          "va-arg-short:11:slice.expr:a va_arg of type _Bool, char or short is outside the slice" \
-         "va-arg-wide:10:slice.expr:a va_arg of a type of more than one eightbyte (__int128, long double, a complex type) is outside the slice" \
+         "va-arg-wide:10:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
          "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
-         "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice"; do
+         "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
+         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then

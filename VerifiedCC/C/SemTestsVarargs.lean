@@ -1275,6 +1275,71 @@ theorem va_arg_ovf_past_end : Red X (argR intTy ap) mEnvPast (.val (.int 7) []) 
     (.inr ⟨_, rfl, by decide⟩) rfl (by writable_bytes) rfl (by va_shape)
     (.past rfl (by decide) (.known rfl rfl rfl))
 
+/-- The environment's 12-byte overflow area of `mEnvPast`, not yet
+placed, holding the `int` 7 at offset 8. -/
+def freshOvf : Block :=
+  Mem.setBytes { blkOf .unknown 12 8 0 with addr := none, owner := .envHeap } 8 ((bytesOfInt 4 7).map .int)
+
+/-- `mEnvPast` with the area (2) not yet placed. -/
+def mEnvFresh : Mem := apAt 48 8 (base.update 2 freshOvf)
+
+/-- A placement of `mEnvFresh` with the area at 0x1000. -/
+def plFresh (b : BlockId) : Nat :=
+  if b = 0 then 16 else if b = 1 then 128 else if b = 2 then 0x1000 else if b = 3 then 48 else 0
+
+theorem mEnvFresh_none (b : Nat) : mEnvFresh.blocks (b + 4) = none := by
+  have h1 : b + 4 ≠ 1 := by omega
+  have h2 : b + 4 ≠ 2 := by omega
+  have h3 : b + 4 ≠ 3 := by omega
+  simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base, h1, h2, h3]
+
+theorem mEnvFresh_some {b : BlockId} {blk : Block} (hb : mEnvFresh.blocks b = some blk) :
+    b = 0 ∨ b = 1 ∨ b = 2 ∨ b = 3 :=
+  match b, hb with
+  | 0, _ => .inl rfl
+  | 1, _ => .inr (.inl rfl)
+  | 2, _ => .inr (.inr (.inl rfl))
+  | 3, _ => .inr (.inr (.inr rfl))
+  | b + 4, hb => by rw [mEnvFresh_none] at hb; cases hb
+
+theorem mEnvFresh_valid : mEnvFresh.ValidAddr 2 freshOvf 0x1000 := by
+  refine ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => ?_, plFresh, ?_, rfl⟩
+  · rcases mEnvFresh_some hb' with rfl | rfl | rfl | rfl
+    all_goals first
+      | exact absurd rfl hne
+      | (simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base] at hb'; subst hb'
+         simp [Mem.setBytes, blkOf] at ha'; subst ha'; right; decide)
+  · refine Mem.placement_of_bounded ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+      simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base] at hc⟩ (fun b blk hb => ?_)
+    · rcases mEnvFresh_some hb with rfl | rfl | rfl | rfl
+      all_goals (simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base] at hb; subst hb
+                 simp [Mem.setBytes, blkOf, freshOvf, plFresh, Block.Fits, Mem.addrBound])
+    · rcases mEnvFresh_some hb with rfl | rfl | rfl | rfl <;>
+      rcases mEnvFresh_some hb' with rfl | rfl | rfl | rfl
+      all_goals first
+        | exact absurd rfl hne
+        | (simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base] at hb hb'; subst hb hb'
+           simp [Mem.setBytes, blkOf, freshOvf, plFresh])
+    · rcases mEnvFresh_some hb with rfl | rfl | rfl | rfl
+      all_goals (simp [mEnvFresh, apAt, Mem.setAt, Mem.update, base] at hb; subst hb
+                 simp [Mem.setBytes, blkOf, freshOvf, plFresh, Mem.addrBound])
+
+/-- **The past-end cursor of an area not yet placed** (`VaOvfNext.past`
+with `Mem.Reveal.fresh`): the step places the area (here at 0x1000) and
+stores that address plus 16; the area stays unexposed. -/
+theorem va_arg_ovf_past_end_fresh :
+    Red X (argR intTy ap) mEnvFresh (.val (.int 7) [])
+      ((mEnvFresh.update 2 { freshOvf with addr := some 0x1000 }).setAt 0 8 (ptrFrags (.addr 0x1010))) ∧
+    (((mEnvFresh.update 2 { freshOvf with addr := some 0x1000 }).setAt 0 8 (ptrFrags (.addr 0x1010))).blocks 2).map
+      (·.exposed) = some false :=
+  ⟨.vaArgOvf (w := 1) (o' := 8) (u := 0) (t := intTy.ty) (sf := 0) rfl rfl
+    (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide)
+    (.blk rfl) rfl (fun h => by cases h) rfl
+    (load_of (b := 2) (off := 8) (s := true) [7, 0, 0, 0] 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (.inr ⟨_, rfl, by decide⟩) rfl (by writable_bytes) rfl (by va_shape)
+    (.past rfl (by decide) (.fresh rfl rfl rfl mEnvFresh_valid)), by decide⟩
+
 /-- **A `va_arg` through the address-only cursor has no step**: the
 address designates no object (`VaCursor` asks for a block), and
 `gp_offset` 48 leaves no register. -/

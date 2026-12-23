@@ -477,7 +477,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       by simpa only [Bool.or_eq_true] using hsig.2⟩
   · have hva := Lower.SliceCheck.check_vaUsesAt (fl := true) hs hf (by simp [hb])
     simp only [Slice.checkVaUses, hb] at hva
-    exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs hva
+    exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs (isEmpty_append.1 (rej_append _ _ ▸ hva)).1
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body

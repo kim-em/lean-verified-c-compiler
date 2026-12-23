@@ -2785,10 +2785,11 @@ to a `va_list` structure neither `const` nor `volatile`, naming no
 structure or union (`Slice.vaArgAt`, run by `Slice.checkVaUses` on every
 full expression of every definition, variadic or not, statement
 expressions included), and refuses every other one with its case's
-message. -/
+message. The list read must be an automatic `va_list` object of the
+function, named directly, that does not escape (`slice.va-arg-list`). -/
 
 open VerifiedCC.Frontend.Slice (vaArgOperandMsg vaArgFloatMsg vaArgPromotedMsg vaArgWideMsg vaArgAggMsg
-  vaArgOtherMsg vaArgCompMsg)
+  vaArgOtherMsg vaArgCompMsg vaArgListMsg)
 
 def vaArgSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); " ++
@@ -2799,13 +2800,17 @@ def vaArgSrc : String :=
 #guard vaLowers vaArgSrc
 -- `double`, `unsigned long long` and a pointer to a function: in.
 #guard vaLowers "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); double d = __builtin_va_arg(ap, double); unsigned long long u = __builtin_va_arg(ap, unsigned long long); int (*g)(int) = __builtin_va_arg(ap, int (*)(int)); __builtin_va_end(ap); return (int)d + (int)u + (g != 0); }"
--- A 16-byte `__int128` is no one-eightbyte read: the lowering fails.
-#guard (bodyTagsAny "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __int128 x = __builtin_va_arg(ap, __int128); __builtin_va_end(ap); return (int)x; }" "f").all (· != "vaArg")
+-- `short` is no type the lowering reads (`Lower.vaArgTyOk`; an argument
+-- arrives promoted): the lowering fails, on the `va_arg` itself.
+#guard match bodyTagsAny "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); short x = __builtin_va_arg(ap, short); __builtin_va_end(ap); return x; }" "f" with
+  | [m] => (m.splitOn "a va_arg of a type other than int, long, long long").length > 1
+  | _ => false
 
 /-- The `va_arg` refusals' messages among a source's. -/
 def vaArgMsgs (src : String) : List String :=
   (rejectionMsgs src).filter fun m =>
-    [vaArgOperandMsg, vaArgFloatMsg, vaArgPromotedMsg, vaArgWideMsg, vaArgAggMsg, vaArgOtherMsg, vaArgCompMsg].contains m
+    [vaArgOperandMsg, vaArgFloatMsg, vaArgPromotedMsg, vaArgWideMsg, vaArgAggMsg, vaArgOtherMsg, vaArgCompMsg,
+      vaArgListMsg].contains m
 
 def vaArgOf (ty : String) : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_arg(ap, " ++ ty ++ "); __builtin_va_end(ap); return n; }"
@@ -2817,6 +2822,8 @@ def vaArgOf (ty : String) : String :=
 #guard vaArgMsgs (vaArgOf "unsigned char") = [vaArgPromotedMsg]
 #guard vaArgMsgs (vaArgOf "__int128") = [vaArgWideMsg]
 #guard vaArgMsgs (vaArgOf "long double") = [vaArgWideMsg]
+#guard vaArgMsgs (vaArgOf "float _Complex") = [vaArgWideMsg]
+#guard vaArgMsgs (vaArgOf "double _Complex") = [vaArgWideMsg]
 #guard vaArgMsgs (vaArgOf "struct P { int a; }") = [vaArgAggMsg]
 -- An enumerated type is the frontend's `.enum`, not an integer type: the
 -- catch-all.
@@ -2828,14 +2835,37 @@ def vaArgOf (ty : String) : String :=
 #guard vaArgMsgs ("struct S { int a; }; " ++ vaArgOf "int (*)(struct S *)") = [vaArgCompMsg]
 #guard vaArgMsgs ("union U { int a; }; " ++ vaArgOf "union U **") = [vaArgCompMsg]
 #guard vaArgMsgs (vaArgOf "void *") = []
+#guard vaLowers (vaArgOf "void *")
 -- The operand: a pointer to a volatile `va_list` structure.
 #guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); volatile __builtin_va_list *q = (volatile __builtin_va_list *)&ap; int x = __builtin_va_arg(*q, int); __builtin_va_end(ap); return x; }" =
   [vaArgOperandMsg]
 -- A definition that is not variadic, on a file-scope and a static list:
--- the checks run there too (and an admitted type is not refused by them).
-#guard vaArgMsgs "__builtin_va_list g; int f(void) { return (int)__builtin_va_arg(g, float); }" = [vaArgFloatMsg]
-#guard vaArgMsgs "int f(void) { static __builtin_va_list s; return __builtin_va_arg(s, short); }" = [vaArgPromotedMsg]
-#guard vaArgMsgs "__builtin_va_list g; int f(void) { return __builtin_va_arg(g, int); }" = []
+-- the checks run there too; neither list is an automatic object of the
+-- function (`slice.va-arg-list`), and the type has its own refusal.
+#guard vaArgMsgs "__builtin_va_list g; int f(void) { return (int)__builtin_va_arg(g, float); }" = [vaArgListMsg, vaArgFloatMsg]
+#guard vaArgMsgs "int f(void) { static __builtin_va_list s; return __builtin_va_arg(s, short); }" = [vaArgListMsg, vaArgPromotedMsg]
+#guard vaArgMsgs "__builtin_va_list g; int f(void) { return __builtin_va_arg(g, int); }" = [vaArgListMsg]
+-- The routes by which another function could write the list `va_arg`
+-- reads (`slice.va-arg-list`): a shared list a foreign function
+-- `va_copy`s into before calling back (C17 7.16.1.2p2 lets it end the
+-- copy only after the call returns); `&ap` passed, or `ap` itself (it
+-- decays); `ap` stored; and a list that is a member.
+#guard vaArgMsgs ("typedef __builtin_va_list va_list; va_list saved; int forward(va_list); " ++
+  "int consume(void) { return __builtin_va_arg(saved, int); } " ++
+  "int f(int n, ...) { va_list ap; __builtin_va_start(ap, n); int r = forward(ap); __builtin_va_end(ap); return r; }") =
+  [vaArgListMsg]
+#guard vaArgMsgs "void vfoo(__builtin_va_list *); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); vfoo(&ap); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "void vbar(__builtin_va_list); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); vbar(ap); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "void *keep; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); keep = ap; int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }" =
+  [vaArgListMsg]
+#guard vaArgMsgs "struct W { __builtin_va_list l; }; int f(int n, ...) { struct W w; return __builtin_va_arg(w.l, int); }" =
+  [vaArgListMsg]
+-- A list that escapes but that no `va_arg` reads is not refused for it
+-- (`vprintf(fmt, ap)`, PR 1b's consumer).
+#guard vaArgMsgs "void vbar(__builtin_va_list); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); vbar(ap); __builtin_va_end(ap); return n; }" = []
+#guard vaLowers "void vbar(__builtin_va_list); int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); vbar(ap); __builtin_va_end(ap); return n; }"
 -- Inside a statement expression (in statement position).
 #guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ int y = __builtin_va_arg(ap, short); y; }); __builtin_va_end(ap); return n; }" =
   [vaArgPromotedMsg]
@@ -2875,18 +2905,63 @@ def vaCs : Array Ast.Composite :=
 /-- `ap`, decayed: a pointer to the structure, qualified by `q`. -/
 def apQ (q : Ast.Quals) : Ast.Expr := .mk (.var (.local "ap")) (ptrQ (.mk (.composite 0) q none)) .rvalue pos0
 
+/-- The decay of the automatic `va_list` object `ap`, its element
+qualified by `q` (`Slice.Expr.vaObj?`'s form). -/
+def apD (q : Ast.Quals) : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.local "ap")) (.mk (.array (.mk (.composite 0) q none) (.fixed 1)) {} none) .lvalue pos0)
+    false false []) (ptrQ (.mk (.composite 0) q none)) .rvalue pos0
+
 open VerifiedCC.Frontend.Slice (vaArgAt checkVaFull) in
 /-- `vaArgAt`, and `checkVaFull` running it: the operand's and the
-type's refusals, each under its code. -/
+type's refusals, each under its code; a pointer to the structure that
+is not the decay of an automatic list named directly is refused under
+`slice.va-arg-list`. -/
 theorem va_arg_at :
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = [] ∧
-    ((vaArgAt vaCs (.mk (.float .float) {} none) pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs (ptrQ compQ) pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.va-arg-comp"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ { volatile := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ { const := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = [] ∧
+    ((vaArgAt vaCs (.mk (.float .float) {} none) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs (ptrQ compQ) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.va-arg-comp"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apD { volatile := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apD { const := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
     ((vaArgAt vaCs intTy pos0 (.vaArg readP)).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((checkVaFull vaCs false (.mk (.vaArg (apQ {})) (.mk (.float .float) {} none) .rvalue pos0)).rejections.map (·.id)).toList =
+    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.va-arg-list"] ∧
+    ((checkVaFull vaCs false (.mk (.vaArg (apD {})) (.mk (.float .float) {} none) .rvalue pos0)).rejections.map (·.id)).toList =
       ["slice.expr"] := by
+  decide +kernel
+
+open VerifiedCC.Frontend.Slice (Stmt.vaEsc) in
+/-- `Stmt.vaEsc`: `ap` read by `va_arg` (or named by `va_start`) does not
+escape; `&ap`, and `ap` stored, do. -/
+theorem va_arg_list_esc :
+    Stmt.vaEsc vaCs "ap" (.expr (.mk (.vaArg (apD {})) intTy .rvalue pos0)) = false ∧
+    Stmt.vaEsc vaCs "ap" (.expr (.mk (.builtin .vaStart #[apD {}] "" false) voidTy .rvalue pos0)) = false ∧
+    Stmt.vaEsc vaCs "ap" (.expr (.mk (.addrOf (match apD {} with | .mk (.conv _ v _ _ _) _ _ _ => v | e => e))
+      (ptrQ voidTy) .rvalue pos0)) = true ∧
+    Stmt.vaEsc vaCs "ap" (.expr (.mk (.assign (.mk (.var (.global "keep")) (ptrQ voidTy) .lvalue pos0) (apD {}))
+      (ptrQ voidTy) .rvalue pos0)) = true ∧
+    Stmt.vaEsc vaCs "bp" (.expr (.mk (.assign (.mk (.var (.global "keep")) (ptrQ voidTy) .lvalue pos0) (apD {}))
+      (ptrQ voidTy) .rvalue pos0)) = false := by
+  decide +kernel
+
+/-- A definition with the automatic `va_list` object `ap` and body `st`. -/
+def vaListQ : Ast.QualType := .mk (.array compQ (.fixed 1)) {} none
+
+def vaFn (st : Ast.Stmt) : Ast.FunctionDecl :=
+  { (default : Ast.FunctionDecl) with
+    body := some { params := #[], locals := #[{ name := "ap", type := vaListQ, align := 8, loc := pos0 }], body := st } }
+
+/-- A unit with the built-in `va_list` structure as composite 0. -/
+def vaProg : Ast.Program := { (default : Ast.Program) with composites := vaCs }
+
+open VerifiedCC.Frontend.Slice (checkVaUses) in
+/-- `checkVaUses` refuses, at its declaration, a list `va_arg` reads that
+escapes (`&ap`), and not one that does not, nor one that escapes but
+that no `va_arg` reads. -/
+theorem va_arg_list_uses :
+    let rd : Ast.Stmt := .expr (.mk (.vaArg (apD {})) intTy .rvalue pos0)
+    let esc : Ast.Stmt := .expr (.mk (.addrOf (.mk (.var (.local "ap")) vaListQ .lvalue pos0)) (ptrQ voidTy) .rvalue pos0)
+    ((checkVaUses vaProg (vaFn (.block #[] #[rd, esc]))).rejections.map (·.id)).toList = ["slice.va-arg-list"] ∧
+    ((checkVaUses vaProg (vaFn (.block #[] #[rd]))).rejections.map (·.id)).toList = [] ∧
+    ((checkVaUses vaProg (vaFn (.block #[] #[esc]))).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
 open VerifiedCC.Frontend.Slice (checkExpr) in

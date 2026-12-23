@@ -1503,7 +1503,11 @@ arguments with `va_arg` (*`va_arg`*, below).
 `Slice.checkVaUses` admits `va_arg(ap, T)` anywhere in an expression
 when its operand is a pointer to the `va_list` structure
 (`C.isVaListParam`) neither `const` nor `volatile`
-(`Slice.vaArgOperandOk`), and `T` is `int`, `unsigned int`, `long`,
+(`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
+object of the function, named directly, which is used nowhere but as the
+operand of `va_start`, `va_end` and `va_arg` (`Expr.vaObj?`,
+`Stmt.vaEsc`; `slice.va-arg-list`, at the `va_arg` or at the object's
+declaration), and `T` is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
 (`CType.namesComp`, `slice.va-arg-comp`, decision 72:
@@ -1511,12 +1515,18 @@ docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 `Typed`'s `vaArg` arms type it (`node'` for the integer and pointer
 types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
-A `va_list *` cannot reach it: a pointer to an array of structures is
-outside the slice by its type, and a `va_list` parameter by `slice.abi`.
-Admitting `va_list` parameters (the deferred design) must first close
-the departure an environment list brings: `C.RedUB.vaArgBad` may judge
-an ambiguous decoding of its integer-byte addresses that `C.Red` steps
-by (docs/C-SEMANTICS.md, *Variadic functions*).
+The list restriction keeps out every list another function could have
+written: `C.RedUB.vaArgBad` may judge an ambiguous decoding of such a
+list's integer-byte addresses that `C.Red` steps by (decision 72;
+docs/C-SEMANTICS.md, *Variadic functions*). A file-scope or static list,
+or one reached through a pointer or a member, could have been written
+by a foreign function that `va_copy`s into it and calls back before its
+`va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
+function); a list whose address or decay is passed on could have been
+read by `va_arg` through it (7.16p3 and its footnote). A `va_list`
+parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
+deferred design) or lifting the list restriction must first close that
+departure (the any-reading rule).
 
 The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
 (`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of

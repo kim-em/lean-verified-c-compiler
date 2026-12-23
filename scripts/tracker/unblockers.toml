@@ -912,6 +912,15 @@ unblocker = "varargs-defs"
 code = "slice.va-arg-comp"
 unblocker = "varargs-defs"
 
+# A va_arg of a list another function could write (Slice.vaArgListMsg:
+# not an automatic va_list object of the function named directly, or one
+# whose address escapes; decision 72, RedUB.vaArgBad's reading of a list
+# another function wrote) is varargs-defs, which owns the any-reading
+# rule that would lift it.
+[[rule]]
+code = "slice.va-arg-list"
+unblocker = "varargs-defs"
+
 # A definition outside the ABI relation's domain (Slice.checkCovered,
 # decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
 # definitions, a variadic one is refused here only for a named parameter

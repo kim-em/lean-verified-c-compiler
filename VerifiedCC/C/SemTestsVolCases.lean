@@ -1486,6 +1486,39 @@ theorem vaArgLoad_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp
     exact ⟨_, _, _, _, _, .sseOvf h1 h2 h3 h4 h5 h6, rfl, _, _, _, _, .inr ⟨_, _, _, hn⟩, rfl⟩
   | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
 
+/-- **`VaArgLoad` chooses the bank as the rules do** (the other direction
+of the guard on its copied premises): with `gp_offset` 48 (the registers
+used up) an `int`'s read is the overflow area's (block 2), never the
+register save area's, so weakening `VaArgLoad.reg`'s cutoff (or another
+bank-selection premise) fails here. -/
+theorem vaArgLoad_ovf_at_48 {c bq oq m₂}
+    (h : VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apAt 48 0) SemTestsVarargs.ap SemTestsVarargs.intTy c bq oq m₂) :
+    bq = 2 := by
+  have hn : ∀ {b off m₁ gp ovf reg}, VaListGet (SemTestsVarargs.apAt 48 0) SemTestsVarargs.ap b off m₁ gp ovf reg →
+      gp = 48 ∧ ovf = .blk 2 0 .whole := by
+    intro b off m₁ gp ovf reg h
+    cases h with
+    | mk hR hb hd hf₂ _ =>
+      cases hR
+      rw [SemTestsVarargs.getBytes_at hb,
+        show SemTestsVarargs.bytesAt (SemTestsVarargs.apAt 48 0) 0 0 4 = (bytesOfInt 4 48).map .int by decide] at hd
+      rw [SemTestsVarargs.getBytes_at hb,
+        show SemTestsVarargs.bytesAt (SemTestsVarargs.apAt 48 0) 0 8 8 = ptrFrags (.blk 2 0 .whole) by decide] at hf₂
+      obtain ⟨-, hv⟩ := SemTestsVarargs.decode_ints hd
+      cases hv
+      exact ⟨by decide, SemTestsVarargs.field_frags hf₂⟩
+  cases h with
+  | reg hw _ hg hle =>
+    obtain ⟨rfl, -⟩ := hn hg
+    cases hw
+    exact absurd hle (by decide)
+  | ovf _ _ hg _ hc _ _ _ hl =>
+    obtain ⟨-, rfl⟩ := hn hg
+    obtain ⟨rfl, rfl⟩ := SemTestsVarargs.cursor_blk hc
+    exact (SemTestsVarargs.load_at rfl hl).1
+  | sse hcl => exact absurd hcl (by decide)
+  | sseOvf hcl => exact absurd hcl (by decide)
+
 /-- **A `va_arg` step whose argument read touches a volatile object is
 undefined at its own placement** (`RedUB.volVaArg` at `Mem.RevealMore.refl`,
 through `vaArgLoad_of_red`). -/

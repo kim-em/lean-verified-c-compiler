@@ -20,7 +20,7 @@ static long sum(int n, ...) {
     s = s * 3 + va_arg(ap, long);
   }
   unsigned u = va_arg(ap, unsigned);
-  const char *c = va_arg(ap, const char *);
+  const char *c = va_arg(ap, char *); /* the arguments are char * (C17 6.4.5p6) */
   double d = va_arg(ap, double);
   va_end(ap);
   return s + (long)u + *c + (long)(d * 4);
