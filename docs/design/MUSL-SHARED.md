@@ -569,7 +569,9 @@ a pointer the units were not given:
   is outside C17 6.5.2.2p9 and 6.7.6.3p15 whatever contract the
   function has. The call needs a hosted startup adapter modelled
   separately, under C17 5.1.2.2.1p1, with a test for each supported
-  `main` form.
+  `main` form. The joint statement, Theorem 2D, carries the same
+  obligation (section 5.4, the application's acceptance item after
+  T-S5).
 * **Other callbacks.** Every callback a test hands to `libc.so`
   (`atexit`, `qsort`, `pthread_create`, `bsearch`, signal handlers), and
   the executable's own call of a `dlsym` result (`functional/dlopen`,
@@ -941,6 +943,214 @@ Specification (`VerifiedCCSpec`):
   environment's fault, an invalid address produced by our code is
   ours. This extends decision D11, which leaves dynamic TLS, and so
   run-time loads, out of milestone 10's first version.
+* **T-S5. The joint link's layout and the loader's objects**
+  (`VerifiedCCSpec/Correctness.lean`, *Theorem 2D*;
+  `VerifiedCCSpec/Target/X64/DynLink.lean`). (i) Each image is a loaded
+  object of its own: `DynLinkedFrom` marks the executable's pieces as of
+  object `0` and `libc.so`'s as of object `1` (`Link.inImage`). The
+  checks then run in stages. `Link.link` (`Linked.wfErrors`) checks, in
+  address order, that no two consecutive pieces overlap, over all
+  objects, and section rank only between consecutive pieces of one
+  object. The loader assumption, not the link, asks each object's pieces
+  to form one run (`Link.LinkLoaded.images`, `Linked.imageErrors`), after
+  which rank holds throughout each object's run. The machine has one code
+  range per object (`Image.code`, #1291). (ii) Theorem 2's placement
+  premise (`Main.Placed`, `Main.Apart`, one global section order) stays
+  as it is: Theorem 2D does not use it. Its placement is `BasesFit` (one
+  aligned base per section, supplied independently), the link's checks
+  and the loader assumption's run check. Combined, they still differ from
+  `Placed`: non-overlap is global, section order holds only within each
+  object, and each object's pieces form one run, which `Placed` does not
+  ask. (iii) `Link.link` and `linkWith` refuse a writable object that
+  overlaps any loaded object's `.rodata` range
+  (`Linked.readOnlyObjects`, #1381), not one hull over both images, which
+  would refuse a writable object of the lower image that lies between the
+  two images' `.rodata` ranges, as the executable's `counter` and `buf`
+  do in `LinkTests.two_object_writable_links`. `ImageCheck`'s `segmentProblems`, `roSegmentProblems`
+  and `codeUnmapped` still read one hull; for the joint image each is an
+  obligation of the joint image check, to be made per object there. (iv)
+  The loader's hidden data objects (`Link.loaderDataObjs`, the inventory's
+  `loader_data_objects_hidden`) are listed by the joint source and target
+  (`Main.dynSrc`, `Main.dynImage`), those that `libc.so`'s units define
+  and it does not export (`Main.dynLoaderObjs`). The private-object rule:
+  a listed object is private at startup unless a block the environment
+  reaches there holds a pointer to it or the environment owns it
+  (`C.ExportReach`, #1304), and a checked unit's pointer to it, passed
+  out later, shares it. The environment's loader write
+  (`C.EnvOp.loaderWrite`) is judged by the source: before the handoff,
+  an integer byte within the object, where it is writable; the target's
+  `Open.Ops.loaderWrite` checks only that the label is listed and the
+  byte mapped. Ordinary shared writes are separate: once a listed object
+  is shared, an ordinary environment write (`C.EnvOp.write`) may modify
+  a byte of it while the environment has control, where it is writable,
+  as of any live, shared object with an address. Sharing does not make a
+  byte writable: a checked unit can share the address of the listed
+  `const` `__libc_version`, and no ordinary write modifies it.
+  `__environ` is exported and not listed. When the list is empty (a
+  `libc.so` whose units define no listed object, or export each one they
+  define; `DynLocalTests.local_crt_names` checks `dynLoaderObjs lib =
+  []`), the startup memory has `Mem.loaderOn` false, the trace has no
+  `.handoff`, and a handoff is the environment's violation
+  (`Mem.EnvBadOps.handoffBad`; the target's `Open.Ops.handoff` asks for a
+  nonempty list), as in any link with no list. The loader's contract
+  (docs/TRUST.md) says the real loader hands off once, before its
+  transfer to the executable's entry; the trace carries that only as a
+  `.handoff` marker in the operation list of an environment response at
+  a boundary (a return to checked code or a call in), since the foreign
+  transfer itself is no event. So the marker is represented only for a
+  nonempty list, in a response at a boundary after the real handoff, and
+  a run that reaches no boundary after the handoff has no marker in its
+  trace. The statement asks that no
+  foreign component other than the loader's (`ldso`) names one of them
+  directly (`OnlyLoaderNames`, reading each foreign component's
+  mentions, definitions and input symbols, `Component.extSyms`, B(iv)b);
+  it does not restrict pointers. The inventory scans, fail-closed, its
+  selected libc, CRT and archive inputs of the `lean-cc`-built `libc.so`
+  (MUSL-SH-6) against the candidate spellings; the scan is pending until
+  that build exists. The scan and `OnlyLoaderNames` are not
+  interchangeable: the scan reads a larger candidate set (`__environ`
+  included) over its own selected inputs, and the premise reads the fixed
+  list `Link.loaderDataObjs` over the foreign components of the joint
+  inputs, less `ldso`. A hit of the scan need not falsify the premise,
+  and an empty scan with complete inputs is sufficient evidence for the
+  premise only on components that are the authenticated per-object
+  components of both images (the `libc.so` check's acceptance item
+  below). It does not establish `OnlyLoaderNames` over an
+  arbitrary executable's selected foreign inputs, which the application
+  checks (the application's acceptance item below). (v) The load interface (`Main.dynIface`) is the units'
+  after resolution across the images with no inline copy called, fixed
+  by that construction, so a checked alias is ours and a foreign
+  override is foreign. That it equals the chosen resolution's interface,
+  which the run reads, follows from the premise `DynNoInlineOnly`
+  (`DynIfaceAgree.dynIface_agree`), a completeness limit. (vi) A common request is refused in the joint link
+  (`Link.imageOwnOK`), a completeness limit. (vii) RELRO. With
+  per-object foreign components, a `PT_GNU_RELRO` range that spans
+  several input objects is not represented in the joint link:
+  `Link.link`'s candidates (`Linked.relroCandidates`) drop a range that
+  meets another component's piece. Theorem 2D does not need the
+  modelled RELRO. A checked store reaches only a writable object (a
+  modification of an object defined `const` is undefined, C17 6.7.3p6),
+  and the `libc.so` and executable image check's RELRO item below keeps
+  every writable checked object out of each image's `PT_GNU_RELRO`,
+  declarations included at their resolved provider's address. C17
+  6.7.3p6 excludes modifying an object defined `const`; it does not
+  exclude a store to a mutable object that ELF placed in RELRO. Foreign
+  writes are the environment's.
+
+Obligations the statement leaves to other steps (from its reviews):
+
+* **The PIC step (MUSL-SH, `-fPIC` code generation), acceptance item:**
+  a call or address of a name another image can interpose goes through
+  that name's public label, which the image check ties to its `@PLT` or
+  GOT reference, never through a unit-local alias. The `.pic` backend
+  today calls a unit's own function through a local alias
+  (`Backend/X64/Seq.lean`, `callLabel`), which the joint link's demotion
+  leaves bound to the losing body. The step also specifies the checked
+  representation, or projection, of a call between the two images. The
+  fixtures place the executable near `0x401000` and `libc.so` near
+  `0x7f0000000000` (`DynLoadedTests`), farther apart than a 32-bit
+  displacement reaches, while emission writes `call f` (`rel32`) and the
+  link model computes the full target address; `Link.link` refuses a
+  retained modifier (`f@PLT`, `LinkError.modifier`). The real call goes
+  through a PLT stub and a GOT slot, foreign bytes, which replayed
+  instruction by instruction in `Open` would look like an external call,
+  where the joint source has a call between checked units. The item
+  states the relocation width and actual target of that transit and
+  adds a real cross-image call fixture.
+  Every checked reference to an interposable name goes through its
+  public label in every mode `lean-cc` offers for Theorem 2D; otherwise
+  2D's statement gains an `Opts` premise selecting the interposable
+  mode. Its acceptance test: the interposition fixture with the library
+  compiled `.pic` (executable `f` returning 1, library `f` returning 2,
+  library `g` calling `f`), checking that a call in to `g` returns 1,
+  the executable's `f`. With today's backend it returns 2 through the
+  unit-local alias (`Backend/X64/Seq.lean`, `callLabel`), so Theorem 2D
+  cannot be proved for today's `.pic` mode until this step lands.
+* **The static-target-alias PR, acceptance item:** a `DT_INIT` or
+  `DT_FINI` entry (or an `.init_array` entry) that reaches a checked
+  function through an alias to a `static` target is a startup root of the
+  source, shared at startup, and the image check confirms that the tag
+  reaches the same resolved function; otherwise the loader's call in is
+  the environment's violation. Exported init/fini names of both images
+  are refused by foreignOne or modelled as interposed; this PR gives a
+  tag target an image-local identity where the real image binds it
+  locally.
+* **The `libc.so` check (MUSL-SH-5), acceptance item:** each foreign
+  component of either image is built from one input object, the way the
+  commons check builds its evidence components, so that its `extSyms`
+  are that object's external names, which the check authenticates.
+  `OnlyLoaderNames` and `dynEnv.bounds` read `extSyms` only of such
+  components. The image check's merged foreign component has lossy
+  `extSyms`: it misses a reference between two foreign objects, a hidden
+  name the link made local, and everything in an image linked without
+  `--emit-relocs`. Nothing in Theorem 2D reads it. The check's run must
+  cover the actual gcc-built `libc.so` and nauty objects. Bytes the
+  linker creates come from no input object: the pinned `libc.so` has
+  `.plt`, `.got` and `.got.plt`. The check represents them as a residual
+  opaque component, as the commons check adds one beside its per-input
+  evidence components (`ImageCommons.lean`), authenticates it against
+  the image, and keeps it out of the input references that
+  `OnlyLoaderNames` and `dynEnv.bounds` read.
+* **The `libc.so` and executable image check (MUSL-SH-5), acceptance
+  item, RELRO:** the check refuses any writable extent of a checked
+  unit, in either image, that overlaps that image's `PT_GNU_RELRO`
+  range, as rounded by musl, and the PR adds a negative test: a checked
+  writable object placed inside an image's RELRO range is refused. The
+  check reads each writable extent at its resolved provider's address
+  and compares it with the provider image's rounded RELRO, a foreign
+  provider included: a checked executable can store through
+  `extern int x` to an object in `libc.so`'s foreign data, and
+  `Component.writable` includes declarations. It adds a negative test
+  for that case beside the owning-image one. This
+  is code in the check, not a trusted fact. Theorem 2D does not model a
+  RELRO range that spans several input objects (T-S5 (vii)), so this
+  check is what keeps the loader's `mprotect` of RELRO away from every
+  byte a checked store may reach.
+* **The application of Theorem 2D (MUSL-SH-5, MUSL-SH-6), acceptance
+  item (the loader identity obligation):** `ldso` is the caller's
+  choice in the statement, so the application must fix it: it uses the
+  authenticated loader occurrences
+  among `libc.so`'s foreign components as `ldso`, never all of
+  `lib.foreign`, which would make `OnlyLoaderNames` vacuous for the
+  library. `OnlyLoaderNames` is checked over the authenticated foreign
+  components of both images, the executable's selected foreign inputs
+  included, not only the libc and CRT inputs the inventory enumerates.
+  The premise `∀ c ∈ ldso, c ∈ lib.foreign` cannot establish either
+  fact. The application also states its route for the call of `main`,
+  which Theorem 2D does not make a valid C call (`Correctness.lean`,
+  *Hosted startup*). musl's `libc_start_main_stage2` calls `main`
+  through `int (*)(int, char **, char **)`. If that caller is checked, a
+  `main` in either hosted form of C17 5.1.2.2.1p1 is called through an
+  incompatible type (6.7.6.3p15), which is undefined (6.5.2.2p9); if it
+  is foreign, the call of `main` is an ABI call in from the environment.
+  Either route carries the hosted startup adapter of section 4.3, with a
+  test for each supported `main` form.
+* **Contract names under the joint spelling (Theorem 2D):** the
+  environment's contracts (`C.EnvSpec.contract`) are keyed by the name
+  an external call names. The joint link qualifies only names an image
+  defines and does not export (`s$i`), and resolution binds those inside
+  the image, so no call to a qualified name reaches the environment and
+  a contract table keyed by the names as written needs no translation.
+  The exception is a name the statement asks the environment about
+  directly: `dlopen` and `dlsym`, which `libc.so` defines, are read
+  under both spellings (`dynSpellings`). No test or statement path of
+  Theorem 2D looks a qualified name up by its original spelling. An
+  application that adds a premise on another contract by name reads it
+  through `dynSpellings` the same way.
+* **The startup bridge (the loader's contract and the image checks),
+  acceptance item:** the relation from process entry to the open trace
+  compares each boundary before the handoff with the evolving modelled
+  state, not one initial snapshot. musl's stage 2b (`__dls2b`) stores
+  `libc.tls_size` and then calls `__copy_tls` on the loader's
+  `builtin_tls`, which reads it, so a fully relocated initial `.bss`
+  and the state at that call differ. The item specifies how the adapter
+  chooses the stack boundary and represents or announces the kernel's
+  `argv`, `envp` and auxiliary vector (C17 5.1.2.2.1p2 for the hosted
+  argument strings): the startup memory has no block for them
+  (`ImageMem`), and an announcement inside the executable's modelled
+  stack interval breaks the footprint premise. It adds a first-call
+  fixture that reaches checked code with neither an environment
+  violation nor source undefined behaviour.
 
 Trusted tooling:
 
@@ -980,7 +1190,12 @@ Trusted facts (`docs/TRUST.md`):
     in the lookup order, weak definitions included; a local symbol binds
     without a global search; a `JUMP_SLOT` needs a definition; a copy
     relocation's references bind to the copy; `dlsym` searches the
-    scope its handle gives. The admitted images have no unresolved weak
+    scope its handle gives. With `RTLD_DEFAULT` that is the same global
+    search order as the eligible startup relocations of the admitted
+    profile (`do_dlsym` calls `find_sym2(head, s, 0, 0)`), without
+    relocation's local-symbol binding, its `JUMP_SLOT` definition
+    requirement or its large-file spelling fallback; Theorem 2D promises
+    no `dlsym` result. The admitted images have no unresolved weak
     reference (which musl binds to zero, not a callable target), no
     canonical undefined entries used as definitions, and do not use the
     large-file spelling fallback; the image check refuses those shapes.

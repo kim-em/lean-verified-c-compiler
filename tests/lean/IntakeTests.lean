@@ -2142,8 +2142,9 @@ theorem stmt_expr_stmt_refused : True := by
 -- `asm` statement.
 #guard has "slice.asm" "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
 -- An update of a `volatile` pointer to a VLA, one volatile read-modify-write
--- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a `volatile` type.
-#guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
+-- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a volatile pointer
+-- object (`Slice.volObjTy`).
+#guard has "slice.volatile" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
 -- At `p`'s own declaration (line 3), not only at the VLA, `t` or the
 -- initializer (line 4).
 #guard (elab? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] =\n    a;\n  (void)((p++, 0) + *t); return 0; }").map
@@ -2753,15 +2754,19 @@ theorem may_alias_member_fn_rejected :
   (·.contains "slice.may-alias") == some true
 
 /-- The qualifiers slice (milestone 4): `const` and `restrict` at any
-level are in, `volatile` at any level is not (`Slice.sliceQuals`). -/
+level are in (`Slice.sliceQuals`); a `volatile` integer object is
+checked as a volatile object (`Slice.volObjTy`, c-2c), and a pointer to
+volatile is in (`Slice.volPtrTy`, #1190 (a)), though it has no strict
+slice type (`slice?`, whose qualifiers `sliceQuals` refuse `volatile`). -/
 theorem qualified_types :
     (idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { const := true } none) with align := 4 },
         { mkGlob "p" (.mk (.pointer (.mk (.int .char) { const := true } none)) { restrict := true } none)
           with align := 8 }] #[])),
       idsOf (check (unitG #[{ mkGlob "v" (.mk (.int .int) { volatile := true } none) with align := 4 }] #[])),
       idsOf (check (unitG #[{ mkGlob "w" (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)
-          with align := 8 }] #[]))) =
-      ([], [], ["slice.type"]) := by
+          with align := 8 }] #[])),
+      (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)).isNone) =
+      ([], [], [], true) := by
   decide +kernel
 
 -- From C source: a `const` parameter, a pointer to `const` and the
@@ -2770,8 +2775,9 @@ theorem qualified_types :
 #guard ids? "static int len(const char *s) { int n = 0; while (*s) { s++; n++; } return n; }
   int f(char *q, int *restrict r, const int k) { const int z = 3; char *const w = q; *r = z; return len(q) + len(w) + k; }" ==
   some []
--- `volatile` stays outside, and so does a structure with a `const` member.
-#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.volatile"]
+-- A pointer to volatile is in (#1190 (a)); a structure with a `const`
+-- member stays outside.
+#guard ids? "int f(volatile int *p) { return *p; }" == some []
 #guard (ids? "struct s { const int a; int b; }; int f(struct s *p) { return p->b; }").map (·.contains "slice.member") ==
   some true
 -- The slice forgets qualifiers, so the qualifier constraints are the
@@ -4755,6 +4761,26 @@ theorem unproto_param_merge_checked :
     (["slice.function"], []) := by
   decide +kernel
 
+/-- `mergedFn` with its function type's parameter `m`. -/
+private def mergedFnAt (m q : QualType) : FunctionDecl :=
+  { mergedFn q with type := .mk (.mk .void {} none) [m] false true }
+
+/-- `void (*)(volatile int *)`. -/
+private def vfpVolQ : QualType :=
+  .mk (.pointer (.mk (.function (.mk (.mk .void {} none)
+    [.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none] false true)) {} none)) {} none
+
+/-- **The same at the volatile-aware view** (#1190 (a)): a definition's
+parameter `void (*cb)()` against a merged `void (*)(volatile int *)`,
+which has no strict slice type, so that a strict comparison would exempt
+the pair, is refused (`Slice.checkProtoParams` compares `sliceV?`); the
+agreeing pair is not. -/
+theorem unproto_param_merge_checked_vol :
+    (idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpQ) ((mergedFnAt vfpVolQ vfpQ).body.getD default)).rejections,
+      idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpVolQ) ((mergedFnAt vfpVolQ vfpVolQ).body.getD default)).rejections) =
+    (["slice.function"], []) := by
+  decide +kernel
+
 /-- A declaration of `g` at `t.c`, as `DeclLoc`s count them. -/
 private def dl : DeclLoc := { loc := at_ "t.c", scope := .file, status := .declaration, storage := .none }
 
@@ -5920,13 +5946,13 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
     (·.contains ("slice.expr", "a compound assignment computed in type '__int128', outside integer arithmetic and floating + - * /")) ==
   some true
 
--- An access through a volatile, or nested volatile, conversion of an
--- in-slice object keeps exactly its type checks' refusals (and, since
--- c-2c, a designator of a volatile pointer, which is outside the slice's
--- volatile objects, `Slice.volObjTy`, its `slice.volatile`); and between
--- types of the slice `identityConv` alone decides (`startsTC`), so the
--- const forms stay in.
-#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some ["slice.type"]
+-- An access through a conversion of an in-slice object's address to a
+-- pointer to volatile is in (#1190 (a)); through a nested volatile one it
+-- keeps its type check's refusal (and, since c-2c, a designator of a
+-- volatile pointer, which is outside the slice's volatile objects,
+-- `Slice.volObjTy`, its `slice.volatile`); and between types of the slice
+-- `identityConv` alone decides (`startsTC`), so the const forms stay in.
+#guard ids? "int f(void) { int x = 1; return *(volatile int *)&x; }" == some []
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *volatile *)&p; }" == some ["slice.volatile", "slice.type"]
 #guard ids? "int f(void) { int x = 1; int *p = &x; return **(int *const *)&p + **(const int *const *)&p; }" == some []
 

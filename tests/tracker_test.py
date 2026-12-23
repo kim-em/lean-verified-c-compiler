@@ -7798,6 +7798,27 @@ check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked a
                                                 for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
       + ["q"]
       and "| `nauty-dreadnaut-dense` | `[nauty]` |" in rdoc_)
+# The same build and script at WORDSIZE 64, MAXN 0 (no MAXN): its 121-vertex
+# graphs are two setwords a row (m = 2), so nauty refines them with refine,
+# not refine1 (m = 1). The orders are read from the script's graph6 headers
+# (formats.txt's N(n)), so the row cannot lose its multiword graphs unseen.
+def G6_ORDER_(s_):
+    if s_[0] != "~":
+        return ord(s_[0]) - 63
+    if s_[1] != "~":
+        return ((ord(s_[1]) - 63) << 12) | ((ord(s_[2]) - 63) << 6) | (ord(s_[3]) - 63)
+    return None
+dred_orders_ = [G6_ORDER_(re.sub(r"\s", "", g_)) for g_ in re.findall(r"(?m)^\(([^)]*)\)", dred_text_.decode())]
+check("programs.toml: nauty-dreadnaut-dense-w64's script has three 121-vertex graphs, two setwords a row at WORDSIZE 64, then three"
+      " of 16 vertices, one setword",
+      dred_orders_ == [121, 121, 121, 16, 16, 16]
+      and [((n_ - 1) >> 6) + 1 for n_ in dred_orders_] == [2, 2, 2, 1, 1, 1])
+check("programs.toml: nauty-dreadnaut-dense-w64 is nauty-dreadnaut-dense with WORDSIZE 64 and no MAXN, on the same script",
+      {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense-w64"].items() if k_ not in ("name", "title", "defs")}
+      == {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense"].items() if k_ not in ("name", "title", "defs")}
+      and prow_["nauty-dreadnaut-dense-w64"]["defs"] == ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+      and not any(d_.startswith("-DMAXN") for d_ in prow_["nauty-dreadnaut-dense-w64"]["defs"])
+      and "| `nauty-dreadnaut-dense-w64` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -7816,7 +7837,7 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "nauty-dreadnaut-dense-w64", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
                               *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
