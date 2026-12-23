@@ -935,7 +935,7 @@ have no parameter list (`T f();`), the latter lowered as variadic
 theorem decls_protoAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R : Nat → List String} {us : List Lc.Unit} (h : LowersAt fl vo R ps us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type := by
+        Lower.sigOf? ((srcL ps).enums x.1) Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type := by
   intro ds hds d hd hn
   obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
@@ -961,7 +961,7 @@ theorem decls_protoAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R : Nat 
         rcases hp with (hp | hp) | ⟨hp, -⟩
         · simp at hp
         · exact .inl hp
-        · exact .inr hp, hsig, rfl⟩
+        · exact .inr hp, by simp only [C.Linked.enums, srcL, h1]; exact hsig, rfl⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']
@@ -982,7 +982,7 @@ theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit}
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type :=
+        Lower.sigOf? ((srcL ps).enums x.1) Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type :=
   decls_protoAt (fl := true) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) sym
 
 end VerifiedCC.Proof.Lower

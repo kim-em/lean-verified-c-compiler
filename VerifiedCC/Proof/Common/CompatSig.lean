@@ -86,13 +86,13 @@ theorem sigOf?_compat {es : Array EnumInfo} (T : Target) {fl : Bool} {f g : FunT
   subst hf hg
   simp only [C.funCompat, C.qtCompat, Bool.and_eq_true, ite_true, Bool.true_and] at h
   obtain ⟨⟨-, hr⟩, -, hps⟩ := h
-  have hm := mapM_styOf?_compat T (fl := fl) hps
+  have hm := mapM_styOf?_compat (es := es) T (fl := fl) hps
   simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
   rw [hm, map_isFnPtr_compat hps]
   by_cases hv : r = .void
   · subst hv; rw [tyCompat_void_left hr]
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
-    have hs := styOf?_compat T (fl := fl) hr
+    have hs := styOf?_compat (es := es) T (fl := fl) hr
     have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
@@ -128,13 +128,13 @@ theorem sigOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) {f g : Fu
   subst hf hg
   simp only [C.funCompat, C.qtCompat, Bool.and_eq_true, ite_true, Bool.true_and] at h
   obtain ⟨⟨-, hr⟩, -, hps⟩ := h
-  have hm := mapM_styOf?_compatAt T fl hps
+  have hm := mapM_styOf?_compatAt (es := es) T fl hps
   simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
   rw [hm, map_isFnPtr_compat hps]
   by_cases hv : r = .void
   · subst hv; rw [tyCompat_void_left hr]
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
-    have hs := styOf?_compatAt T fl hr
+    have hs := styOf?_compatAt (es := es) T fl hr
     have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
