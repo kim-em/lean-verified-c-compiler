@@ -192,7 +192,9 @@ theorem mem_entrySites {f : Func} {l : Label} {s : ATemp × Label × Option Nat}
   unfold entrySites
   split
   · rename_i h
-    cases hr : f.resParam <;> simp [h, eq_comm]
+    cases hr : f.resParam
+    · simp
+    · simp [h]
   · rename_i h; simp [h]
 
 /-- Every definition site of `f`, with its temporary. -/
