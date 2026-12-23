@@ -4340,14 +4340,20 @@ they extend this section when they do. Theorem 2D keeps its two images.
       that its checks passed and its `execve` did not return. A run whose
       process ends by a signal is recorded as unconfirmed, because the
       signal may have come before the `execve`.
-    - The launch contract is five premises, which the guard does not
+    - The guard refuses on a host whose machine is not `x86_64`
+      (`os.uname`), where an emulator could run the image and resolve
+      its interpreter elsewhere.
+    - The launch contract is six premises, which the guard does not
       establish: procfs is mounted at `/proc`; the run is not cancelled;
       the program leaves no descendant running when its own process
       ends; the host's resolution of `/lib` does not change during the
       run (the overlay is mounted on the directory `/lib` resolved to
       when the helper hashed the interpreter, and the kernel resolves
-      the path again at the `execve`); and the caller makes one attempt
-      at a time per record destination. A run that breaks one is outside
+      the path again at the `execve`); the caller makes one attempt at
+      a time per record destination, whose directory's resolution does
+      not change during the run; and no `binfmt_misc` handler intercepts
+      x86-64 ELF files on the x86-64 host (the kernel then runs the
+      image itself). A run that breaks one is outside
       this section. The guard refuses to run without procfs. It is the
       subreaper of the run's process tree: when the program's process
       ends, it kills each process left running and reaps each left

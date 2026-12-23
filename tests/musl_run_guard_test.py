@@ -42,7 +42,8 @@ Checked:
   argument in the ordinary launch; an argument error replaces an earlier
   record;
 - the environment pins (`pinned_env`), and an environment entry with an
-  empty name refused (`caller_env`);
+  empty name refused (`caller_env`); a host machine other than `x86_64`
+  refused (`check_host`, with the machine given);
 - command mode: the file hashed is the one run under `--cwd`, with
   `TMPDIR` absolute or relative, recorded as no evidence (no namespace
   needed);
@@ -320,6 +321,18 @@ try:
         refused = False
     except g.GuardError as e:
         refused = "empty name" in str(e)
+    try:
+        g.check_host("aarch64")
+        refused = False
+    except g.GuardError as e:
+        refused = "not x86_64" in str(e)
+    check("a host whose machine is not x86_64 is refused (an emulator could run the image there)", refused)
+    try:
+        g.check_host("x86_64")
+        host_ok = True
+    except g.GuardError:
+        host_ok = False
+    check("an x86_64 host is admitted", host_ok)
     check("an environment entry with an empty name is refused by the guard before the launch (Python's mapping cannot hold it)", refused)
     base = {"PATH": "/usr/bin", "LD_PRELOAD": "/x.so", "LD_LIBRARY_PATH": "/y"}
     env = g.pinned_env(None, base)

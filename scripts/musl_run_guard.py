@@ -25,12 +25,16 @@ under that premise the file it runs is the checked image; its reading of
 the ELF file below is a consistency check of that image, not a check of
 an arbitrary file.
 
-The launch contract. The guard's record is evidence only under five
+The guard refuses on a host whose machine (`uname -m`) is not `x86_64`.
+
+The launch contract. The guard's record is evidence only under six
 premises, which it does not establish (docs/TRUST.md, *musl's dynamic
 loader*, *Identity*): procfs is mounted at `/proc`; the run is not
 cancelled; the program leaves no descendant running when its own
 process ends; the host's resolution of `/lib` does not change during the
-run; and the caller makes one attempt at a time per record destination.
+run; the caller makes one attempt at a time per record destination,
+whose directory's resolution does not change during the run; and no
+`binfmt_misc` handler intercepts x86-64 ELF files on the (x86-64) host.
 What the guard does when one of the first three fails is described below
 (it refuses without procfs, and records a cancelled run, or one in whose
 tree it found another process, as no evidence), but that handling is not
@@ -536,7 +540,17 @@ def finish(p, cancelled, old, rec):
     return rc, left
 
 
+def check_host(machine=None):
+    """The host runs x86-64 ELF natively: its machine is `x86_64`. On
+    another (an emulator under binfmt_misc, QEMU's user mode, may run the
+    image, and resolve its interpreter elsewhere) the guard refuses."""
+    machine = os.uname().machine if machine is None else machine
+    if machine != "x86_64":
+        raise GuardError(f"the host's machine is {machine}, not x86_64: the image would not run natively")
+
+
 def run(opts, exe, rec):
+    check_host()
     want = opts["sha256"]
     rec.update({"mode": opts["mode"], "args": exe[1:], "libc_sha256_expected": want,
                 "exe_sha256_expected": opts["exe_sha256"],
