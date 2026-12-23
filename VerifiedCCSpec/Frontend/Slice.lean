@@ -4798,13 +4798,17 @@ def fnAddrName? : Expr → Option String
 
 /-- **A rigid type** of a call through a pointer (#1404): no function
 type and no array type at any depth below it, through pointers and
-atomics, and no enumerated type (compatible with its integer type,
-6.7.2.2p4, and so with another enumerated type's only through it; no
-type of the slice, `slice.type`, refused here too). A structure or
-union counts as rigid: its entries are compared across units, and twins
-are refused (`slice.fnptr-twin`, see `checkIndirectRigid`). The
-parameter and result types of a function type are adjusted (C17
-6.7.6.3p7-p8), so an array or function type there is below a pointer. -/
+atomics, and no enumerated type (an enumerated type is compatible with
+its compatible integer type, C17 6.7.2.2p4, and two enumerated types of
+two units are compatible by 6.2.7p1 only when their members agree, so
+two calls naming different ones could both be compatible with a
+definition through its integer type; enumerated types are no type of
+the slice, `slice.type`, and are refused here too). A structure or union
+counts as rigid: its entries are compared across units, and twins are
+refused (`slice.fnptr-twin`, see `checkIndirectRigid`). A parameter of
+array or function type is adjusted to a pointer (C17 6.7.6.3p7-p8), and
+a result cannot have either type (6.7.6.3p1), so an array or function
+type there is below a pointer. -/
 def rigidTy : CType → Bool
   | .void | .int _ | .float _ | .complex _ | .nullptr | .composite _ => true
   | .enum _ => false
@@ -4832,10 +4836,13 @@ with `t`, so the refusal is of the other calls, unless:
   exceptions too, so `t` may take `void *` where the definition has
   `char *`; with none, `t` lists no parameters, as the definition must);
 * its result and parameter types are rigid (`rigidTy`): no function
-  type or array type at any depth, so a definition compatible with the
-  call's type has that type's shape throughout, and so do each
-  declaration of `sym` and `t`, which are then compatible with the
-  call's type.
+  type, array type or enumerated type at any depth, so the call's type
+  leaves no position open where a definition compatible with it could
+  differ from another such definition, but at a structure or union
+  (below). A definition `t` compatible with the declarations of `sym` and
+  with an earlier call, and the actual definition, compatible with this
+  call, then agree with this call's type at every position it fixes, so
+  `t` is compatible with it.
 
 A structure or union is rigid by the refusal of twins
 (`slice.fnptr-twin`: `checkTwins` in a unit, the link check's
@@ -4843,8 +4850,9 @@ A structure or union is rigid by the refusal of twins
 with an incompatible twin, so `t`'s entry, in its home's table, is
 compatible with the call's (docs/C-SEMANTICS.md, the home of an
 external definition). The calls with arguments without a prototype
-that `unprotoIndirectOk` refuses are left to it, so that the call has
-one refusal. -/
+that `unprotoIndirectOk` refuses are left to it, so that the argument
+reason is not given twice; their result and parameter types are still
+checked here. -/
 def checkIndirectRigid (loc : SrcPos) (fty : FunType) (args : Array Expr) : Result :=
   if (fty.prototyped || args.isEmpty || !unprotoIndirectOk fty args) &&
       rigidTy fty.ret.ty && fty.params.all (fun q => rigidTy q.ty) then ok

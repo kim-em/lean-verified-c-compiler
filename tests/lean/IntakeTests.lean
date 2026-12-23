@@ -4763,6 +4763,10 @@ calls without a prototype, direct calls of such types. -/
 #guard ids? "int (*(*p)())(); int main(void) { return p() != 0; }" == some ["slice.call"]
 #guard ids? "void f(void (*)(void)); static void g(void) { } int main(void) { f(g); return 0; }" == some []
 #guard ids? "int (*p)(int, ...); int main(void) { return p(1, 2.0, &p); }" == some []
+-- A direct call is through a declaration (`C.ExtDefOK` makes each unit's
+-- merged declaration compatible with the bound type), also before a
+-- redeclaration that adds a nested prototype: admitted.
+#guard ids? "void f(void (*)()); static void g(void) { } int main(void) { f(g); return 0; } void f(void (*)(void));" == some []
 
 -- The two shapes Codex round 3 on #1356 found, refused; without the later
 -- declaration, refused only for the call through a pointer to a function

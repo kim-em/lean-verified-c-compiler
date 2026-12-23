@@ -1851,8 +1851,8 @@ before: a synthetic form the checker refuses, which the frontend does not
 produce (it keeps an old-style definition's parameter declarations in
 its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
 identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
-(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
-slice when it passes at most `Slice.maxCallArgs` arguments, each a
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) was in the
+slice, until #1404 (below), when it passes at most `Slice.maxCallArgs` arguments, each a
 pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
 `slice.call`), in addition to the ordinary checks of its expressions
 and their types (a `long double *` argument is still refused for its
@@ -1876,7 +1876,8 @@ defines could go wrong (docs/C-SEMANTICS.md c17-1356-1). The calls
 `unprotoIndirectOk` admits with arguments are thus out of the slice
 until the binding fix lifts the refusal; the lowering's support for
 them stays, as does the rest of this section's account of them. A call
-through `T (*)()` with no argument is unaffected. Two completeness
+through `T (*)()` with no argument is unaffected when its result type is
+rigid (a result that is a pointer to a function is refused). Two completeness
 limits apply:
 
 * integer, floating and function pointer arguments are refused. C17

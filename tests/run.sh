@@ -2518,10 +2518,17 @@ if area separate-link; then
 #     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
 #     six-INTEGER gate. goto.c is seven.c with the direct call jumped
 #     over, so the code does not mention ping: refused all the same.
-#     three.c is one.c through a pointer to a type without a prototype.
+#     three.c is one.c through a pointer to a type without a prototype,
+#     refused by the intake since #1404 (a call with an argument through
+#     `void (*)()`, slice.call; docs/C-SEMANTICS.md c17-1356-1).
 fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
-for n in one seven goto three; do
-  e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
+if "$cc" -c "$fu/three.c" -o "$out/fu/three.o" 2>"$out/fu/three.err"; then
+  fail "foreign-unproto: three.c must be refused (a call with an argument through void (*)(), #1404)"
+elif grep -F -- "[slice.call]" "$out/fu/three.err" | has -F "$fu/three.c:"; then
+  pass "foreign-unproto: three.c's call through void (*)() with an argument is refused (slice.call, #1404)"
+else fail "foreign-unproto: three.c: wrong refusal: $(head -3 "$out/fu/three.err")"; fi
+for n in one seven goto; do
+  e=$n; [ "$n" = goto ] && e=seven
   if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
      && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
     pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
@@ -2540,9 +2547,6 @@ done
 if "$cc" --check-image="$out/fu/one" --c-unit="$fu/one.c" --foreign=ping:1 2>"$out/fu/c.err"; then
   pass "foreign-unproto: --check-image of one with the truthful --foreign=ping:1 passes"
 else fail "foreign-unproto: --check-image of one with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
-if "$cc" --check-image="$out/fu/three" --c-unit="$fu/three.c" --foreign=ping:1 2>"$out/fu/c.err"; then
-  pass "foreign-unproto: --check-image of three with the truthful --foreign=ping:1 passes"
-else fail "foreign-unproto: --check-image of three with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
 if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2>"$out/fu/c.err"; then
   fail "foreign-unproto: --check-image of seven with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
 elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
