@@ -492,7 +492,8 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
-  | ptrToInt hdst _ hp hr =>
+  | ptrToBool hdst => cases hdst
+  | ptrToInt hdst _ _ hp hr =>
     cases hdst
     cases hp with
     | blk hb _ he =>

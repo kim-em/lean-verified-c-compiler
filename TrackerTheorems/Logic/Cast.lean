@@ -32,7 +32,6 @@ theorem red_cast_op {k : RExpr} {k₁ k₂ : IntKind} (hk : ∀ st r, k ≠ .pen
     cases hc with
     | int _ h₁ h₂ => rw [ht] at h₂; cases h₂; exact ⟨_, _, rfl, rfl, rfl⟩
     | _ => simp_all
-  | convEnumFlt => simp_all [enumFltConvTys]
   | pendLift _ hi =>
     rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩
     simp at hlt; subst hlt
@@ -63,7 +62,7 @@ theorem inert_cast_op {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨hd, -⟩ := hs
       cases k with
-      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inr rfl)))) he ht)⟩
+      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inr rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
       | loc p fp => exact (hl p fp rfl).elim
       | _ => simp [RExpr.done] at hd
     intro h
@@ -71,13 +70,12 @@ theorem inert_cast_op {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (
     | placed _ hs hn => exact hn (hred _ hs)
     | picked _ _ _ hs hn => exact hn (hred _ hs)
     | bitField _ hbf => cases hbf
-    | enumFlt _ h => simp [enumFltConvTys, he, ht] at h
     | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
     obtain ⟨hd, -⟩ := hs
     cases k with
-    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inr rfl)))) he ht)⟩
+    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inr rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
     | loc p fp => exact (hl p fp rfl).elim
     | _ => simp [RExpr.done] at hd
 

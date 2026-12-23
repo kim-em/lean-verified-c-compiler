@@ -551,7 +551,7 @@ theorem overflow_after_seq_settles (E : EnvSpec) :
     (.overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 4) rfl rfl rfl
       ?_
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (Nat.dvd_refl 4) (Nat.dvd_refl 4))) rfl (by writable_bytes) rfl)),
-    .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .conv (.int (.inl rfl) rfl rfl), ?_⟩
+    .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .conv (.int (k₂ := .int) (.inl rfl) rfl rfl), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with
     | 0, hf | 1, hf | 2, hf => cases hf; cases hx

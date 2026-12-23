@@ -152,6 +152,7 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     ¬ Conv T P m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
   intro h
   cases h with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | fltToFlt _ _ _ hd => cases hd
   | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
   | fltToWide _ hs hf hd _ hr =>
@@ -167,6 +168,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       ¬ Conv T P m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
     | fltToWide _ hs hf hd _ hr =>
@@ -175,6 +177,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
     | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   · cases h with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
     | fltToWide _ hs hf hd _ hr =>
@@ -261,6 +264,7 @@ theorem fcompound_int128_range_ub :
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_x_det hl
     rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
     cases hc₁ with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
     | wideToFlt _ hs _ hd hf hr =>
       cases hs; cases hd
@@ -274,6 +278,7 @@ theorem fcompound_int128_range_ub :
         rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
         subst hp
         cases hc₂ with
+        | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
         | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
         | fltToWide _ hs hf hd _ hr =>
           cases hs; cases hd

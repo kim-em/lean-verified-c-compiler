@@ -551,6 +551,7 @@ theorem rmw_signed_overflow_ub :
           cases hn with
           | arith hc₁ hk har _ =>
             cases hc₁ with
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
             | int _ _ hdst =>
               cases hdst
               simp [arithIntOf] at hk; obtain ⟨rfl, rfl⟩ := hk
@@ -613,6 +614,7 @@ theorem rmw_indet_ub :
         | indet =>
           cases hn' with
           | arith hc => cases hc with
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
             | fltToInt _ hs => cases hs | fltToFlt _ hs => cases hs | fltToWide _ hs => cases hs | fltToCplx _ h => cases h | cplxToCplx _ h => cases h | cplxToFlt _ h => cases h | cplxToInt _ h => cases h | cplxToWide _ h => cases h
           | farith hk => cases hk
 
@@ -666,7 +668,7 @@ address 1 (7.17.7.5p3). -/
 theorem rmw_ptr_address :
     AtomicRMWNew T P (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
       (aMem 5 0).bumpAmb (.ptr (.addr 1)) :=
-  .ptrAddr (.ptrToInt rfl trivial .addr (by decide))
+  .ptrAddr (.ptrToInt rfl (by decide) trivial .addr (by decide))
     (.intToPtr rfl (fun _ h => by cases h) (.none (by
       rintro b blk a ⟨hb, -, -, -, ha, -⟩
       simp only [aMem] at hb
@@ -1287,6 +1289,7 @@ theorem rmw_one_no_ubsome :
     subst hv hm
     cases ha
     cases hc with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | intToFlt _ hs _ hd hff hr =>
       cases hs; cases hd; cases hff; subst hr
       cases hf with

@@ -466,12 +466,14 @@ def truth (m : Mem) : Val → Option Bool
 
 /-! ### Conversions (C11 6.3) -/
 
-/-- A scalar type of the slice: an integer type, a pointer type, a
-floating type with values (`float`, `double`; not `long double`), or a
+/-- A scalar type of the slice: an integer type, a complete enumerated
+type, a pointer type, a floating type with values (`float`, `double`;
+`long double` only where `fltFmt` gives it one, not x87), or a
 complex type with values (C11 6.2.5p21: the arithmetic types are scalar
 types). -/
-def IsScalar (T : Target) : CType → Prop
+def IsScalar (T : Target) (es : Array EnumInfo) : CType → Prop
   | .int _ | .pointer _ => True
+  | .enum e => (enumKind es e).isSome
   | .float k => (fltFmt T k).isSome
   | .complex k => (cplxFmt T k).isSome
   | _ => False
@@ -543,9 +545,13 @@ Lvalue conversion and the decays are not value conversions; the
 expression rules handle them. -/
 inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CType → Val → Mem → Val → Prop
   /-- Integer to integer (promotions, usual arithmetic conversions,
-  default argument promotions, conversion as if by assignment, casts). -/
+  default argument promotions, conversion as if by assignment, casts).
+  An enumerated type is an integer type (C17 6.2.5p17) whose values are
+  its compatible integer type's (6.7.2.2p4, `intKindIn`), so this covers
+  enum to integer, integer to enum and enum to enum (6.3.1.3), and an
+  enum's promotions (6.3.1.1p2). -/
   | int {k src dst k₁ k₂ v} : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨
-      k = .assign ∨ k = .cast → src = .int k₁ → dst = .int k₂ →
+      k = .assign ∨ k = .cast → intKindIn P.enums src = some k₁ → intKindIn P.enums dst = some k₂ →
       Conv T P m k src dst (.int v) m (.int (convInt T k₂ v))
   /-- A scalar to `_Bool` (C11 6.3.1.2): 0 if it compares equal to 0. -/
   | toBool {src dst v t} : truth m v = some t → Conv T P m .toBool src dst v m (.int (if t then 1 else 0))
@@ -555,9 +561,17 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   /-- Pointer to integer (C11 6.3.2.3p6), exposing the provenance (TS
   6010). A result that is not representable in the integer type is
   undefined (6.3.2.3p6), so there is no rule for it; neither is there one
-  for a pointer to a dead object (6.2.4p2). -/
-  | ptrToInt {src dst k p m' a} : dst = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+  for a pointer to a dead object (6.2.4p2). A `bool` destination is
+  `ptrToBool`'s. -/
+  | ptrToInt {src dst k p m' a} : intKindIn P.enums dst = some k → k ≠ .bool → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       InRange T k a.toNat → Conv T P m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
+  /-- A pointer converted to an enumerated type with the C23 fixed underlying type
+  `bool` (`(enum B)p`, an extension beyond C17; docs/C-SEMANTICS.md,
+  *Conversions*, `c17-1351-1`), or to `_Bool` (which the frontend tags
+  `toBool`): the truth value, as the conversion to `_Bool` (6.3.1.2) and
+  as GCC gives. Nothing is exposed. -/
+  | ptrToBool {src dst p t r} : intKindIn P.enums dst = some .bool → truth m (.ptr p) = some t →
+      (if t then 1 else 0) = r → Conv T P m .pointerToInt src dst (.ptr p) m (.int r)
   /-- Integer to pointer to an object type (C11 6.3.2.3p5,
   implementation-defined; TS 6010 PNVI-ae-udi): the integer's 64-bit
   pattern, with the provenance `Mem.IntToPtr` gives it. -/
@@ -579,7 +593,7 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   /-- An integer of at most 64 bits to a floating type (C11 6.3.1.4p2,
   `intToFlt`): always defined. (The result is named by an equation, so
   that `cases` on a conversion to a given value can unify it.) -/
-  | intToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+  | intToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → intKindIn P.enums src = some k₁ →
       T.intWidth k₁ ≤ 64 → dst = .float fk → fltFmt T fk = some f → intToFlt T k₁ f v = r →
       Conv T P m k src dst (.int v) m r
   /-- A floating value to an integer type of at most 64 bits other than
@@ -589,7 +603,7 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
 values; C11 4p2), so there is no rule for those.
   Conversion to `_Bool` is `toBool` (6.3.1.2). -/
   | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
-      dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
+      intKindIn P.enums dst = some k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
       Conv T P m k src dst v m (.int r)
   /-- Between the floating types (C11 6.3.1.5, `FltConv`): any result the
   C view permits; never undefined. -/
@@ -604,7 +618,7 @@ values; C11 4p2), so there is no rule for those.
   /-- An integer of at most 64 bits to a complex type (C11 6.3.1.7p1): the
   real part is the integer converted to the corresponding real type
   (`intToFlt`), the imaginary part `+0`. -/
-  | intToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+  | intToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → intKindIn P.enums src = some k₁ →
       T.intWidth k₁ ≤ 64 → dst = .complex fk → cplxFmt T fk = some f → intToFlt T k₁ f v = re →
       cplxOfParts re (f.val f.zero) = some r → Conv T P m k src dst (.int v) m r
   /-- A real floating value to a complex type (C11 6.3.1.7p1): the real
@@ -631,20 +645,20 @@ values; C11 4p2), so there is no rule for those.
   the real part converted (`fltToInt`), undefined where that is. To
   `_Bool` the conversion is `toBool` (6.3.1.2: either part nonzero). -/
   | cplxToInt {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
-      cplxFmt T fk = some f → dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → cplxRe v = some re →
+      cplxFmt T fk = some f → intKindIn P.enums dst = some k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → cplxRe v = some re →
       fltToInt T k₂ f re = some r → Conv T P m k src dst v m (.int r)
   /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`)
   to a complex type (C11 6.3.1.7p1): the real part is the integer
   converted to the corresponding real type (`wideIntToFlt`, as
   `wideToFlt`), the imaginary part `+0`. -/
-  | wideToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+  | wideToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → intKindIn P.enums src = some k₁ →
       64 < T.intWidth k₁ → dst = .complex fk → cplxFmt T fk = some f → wideIntToFlt f v = re →
       cplxOfParts re (f.val f.zero) = some r → Conv T P m k src dst (.int v) m r
   /-- A complex value to an integer type of more than 64 bits (C11
   6.3.1.7p2, 6.3.1.4p1): the imaginary part is discarded and the real
   part converted (`fltToInt`, as `fltToWide`), undefined where that is. -/
   | cplxToWide {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
-      cplxFmt T fk = some f → dst = .int k₂ → 64 < T.intWidth k₂ → cplxRe v = some re →
+      cplxFmt T fk = some f → intKindIn P.enums dst = some k₂ → 64 < T.intWidth k₂ → cplxRe v = some re →
       fltToInt T k₂ f re = some r → Conv T P m k src dst v m (.int r)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): identity
   -- casts, and the integer types wider than 64 bits to and from the
@@ -664,7 +678,7 @@ values; C11 4p2), so there is no rule for those.
   undefined (F.3: a value that rounds beyond `float`'s range, from
   `2^128 - 2^103` up, becomes an infinity; one between the largest
   finite `float` and that bound rounds to it). -/
-  | wideToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+  | wideToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → intKindIn P.enums src = some k₁ →
       64 < T.intWidth k₁ → dst = .float fk → fltFmt T fk = some f → wideIntToFlt f v = r →
       Conv T P m k src dst (.int v) m r
   /-- A floating value to an integer type of more than 64 bits (C11
@@ -672,8 +686,18 @@ values; C11 4p2), so there is no rule for those.
   truncated value is out of range, and for a NaN or an infinity (outside
   6.3.1.4p1's finite values; C11 4p2). -/
   | fltToWide {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
-      dst = .int k₂ → 64 < T.intWidth k₂ → fltToInt T k₂ f v = some r →
+      intKindIn P.enums dst = some k₂ → 64 < T.intWidth k₂ → fltToInt T k₂ f v = some r →
       Conv T P m k src dst v m (.int r)
+  /-- A real or complex floating value to an enumerated type with the C23
+  fixed underlying type `bool` (`enum B : bool`, an extension beyond C17;
+  docs/C-SEMANTICS.md, *Conversions*, `c17-1351-1`): the truth value, 0 if
+  the value compares equal to 0 and 1 otherwise, as the conversion to
+  `_Bool` (6.3.1.2) and as GCC gives (`(enum B)0.5` is 1). The frontend
+  tags such a conversion `assign` or `cast`, not `toBool`. (The result
+  is named by an equation, as `intToFlt`'s.) -/
+  | toBoolEnum {k src dst e fk v t r} : (k = .assign ∨ k = .cast) →
+      (src = .float fk ∨ src = .complex fk) → dst = .enum e → enumKind P.enums e = some .bool →
+      truth m v = some t → (if t then 1 else 0) = r → Conv T P m k src dst v m (.int r)
 
 /-- A floating type with values on the target. -/
 def IsFlt (T : Target) : CType → Prop
@@ -686,23 +710,35 @@ def IsCplx (T : Target) : CType → Prop
   | _ => False
 
 /-- An integer type of at most 64 bits (not `__int128`), the integer
-types the floating conversions cover. -/
-def IsInt64 (T : Target) : CType → Prop
-  | .int k => T.intWidth k ≤ 64
-  | _ => False
+types the floating conversions cover; a complete enumerated type of the
+table `es` by its compatible integer type (`intKindIn`). -/
+def IsInt64 (T : Target) (es : Array EnumInfo) (t : CType) : Prop :=
+  match intKindIn es t with
+  | some k => T.intWidth k ≤ 64
+  | none => False
 
-/-- An integer type of more than 64 bits (`__int128`, `unsigned __int128`). -/
-def IsWideInt (T : Target) : CType → Prop
-  | .int k => 64 < T.intWidth k
+/-- An integer type of more than 64 bits (`__int128`, `unsigned __int128`),
+or a complete enumerated type of the table `es` with one as its
+compatible type. -/
+def IsWideInt (T : Target) (es : Array EnumInfo) (t : CType) : Prop :=
+  match intKindIn es t with
+  | some k => 64 < T.intWidth k
+  | none => False
+
+/-- An enumerated type of the table `es` with the C23 fixed underlying
+type `bool` (`Conv.toBoolEnum`). -/
+def IsBoolEnum (es : Array EnumInfo) : CType → Prop
+  | .enum e => enumKind es e = some .bool
   | _ => False
 
 /-- The conversions to, from and between the complex types that the
 slice covers (`Conv.intToCplx`, `fltToCplx`, `cplxToCplx`, `cplxToFlt`,
 `cplxToInt`, `wideToCplx`, `cplxToWide`). -/
-def CplxConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
-  ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ (IsInt64 T src ∨ IsWideInt T src ∨ IsFlt T src ∨ IsCplx T src) ∧
-    IsCplx T dst) ∨
-  ((k = .assign ∨ k = .cast) ∧ IsCplx T src ∧ (IsFlt T dst ∨ (IsInt64 T dst ∧ dst ≠ .int .bool) ∨ IsWideInt T dst))
+def CplxConvInSlice (T : Target) (es : Array EnumInfo) (k : ConvKind) (src dst : CType) : Prop :=
+  ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧
+    (IsInt64 T es src ∨ IsWideInt T es src ∨ IsFlt T src ∨ IsCplx T src) ∧ IsCplx T dst) ∨
+  ((k = .assign ∨ k = .cast) ∧ IsCplx T src ∧
+    (IsFlt T dst ∨ (IsInt64 T es dst ∧ intKindIn es dst ≠ some .bool) ∨ IsWideInt T es dst))
 
 /-- A cast to the operand's own type that is no arithmetic conversion: of
 a pointer (`Conv.castPtr`), or of a structure or union (`Red.castAgg`). -/
@@ -715,21 +751,22 @@ either has a result (`Conv`) or is undefined. -/
 def ConvInSlice (T : Target) (es : Array EnumInfo) (k : ConvKind) (src dst : CType) : Prop :=
   match k with
   | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast =>
-      ((∃ k₁, src = .int k₁) ∧ ∃ k₂, dst = .int k₂) ∨
-      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsInt64 T src ∧ IsFlt T dst) ∨
-      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsInt64 T dst ∧ dst ≠ .int .bool) ∨
+      ((∃ k₁, intKindIn es src = some k₁) ∧ ∃ k₂, intKindIn es dst = some k₂) ∨
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsInt64 T es src ∧ IsFlt T dst) ∨
+      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsInt64 T es dst ∧ intKindIn es dst ≠ some .bool) ∨
       ((k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) ∧ IsFlt T src ∧ IsFlt T dst) ∨
-      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsWideInt T src ∧ IsFlt T dst) ∨
-      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsWideInt T dst) ∨
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsWideInt T es src ∧ IsFlt T dst) ∨
+      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsWideInt T es dst) ∨
+      ((k = .assign ∨ k = .cast) ∧ (IsFlt T src ∨ IsCplx T src) ∧ IsBoolEnum es dst) ∨
       (k = .cast ∧ CastSame src dst) ∨
-      CplxConvInSlice T k src dst
+      CplxConvInSlice T es k src dst
   -- C23 6.3.1.2, 6.3.2.4: `nullptr_t` converts to `_Bool` (false) and a
   -- null pointer constant to `nullptr_t` (`nullptr`); a missing value
   -- (`.void`) has no conversion, so using it is undefined (6.9.1p12).
-  | .toBool => IsScalar T src ∨ src = .nullptr
+  | .toBool => IsScalar T es src ∨ src = .nullptr
   | .nullToPointer => (∃ q, dst = .pointer q) ∨ dst = .nullptr
-  | .pointerToInt => (∃ q, src = .pointer q) ∧ ∃ k, dst = .int k
-  | .intToPointer => (∃ k, src = .int k) ∧ ∃ q, dst = .pointer q
+  | .pointerToInt => (∃ q, src = .pointer q) ∧ ∃ k, intKindIn es dst = some k
+  | .intToPointer => (∃ k, intKindIn es src = some k) ∧ ∃ q, dst = .pointer q
   | .pointerToPointer => (∃ q, src = .pointer q) ∧ ∃ q, dst = .pointer q
   | .toVoid => True
   | _ => False

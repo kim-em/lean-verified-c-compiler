@@ -672,13 +672,11 @@ theorem vp_src_operand :
     | conv hc =>
       cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
     | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
-    | convEnumFlt hk => simp at hk
   · intro r m' h
     cases h with
     | conv hc =>
       cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
     | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
-    | convEnumFlt hk => simp at hk
     | convQualImplicit _ => exact ⟨rfl, rfl⟩
 
 theorem noConflict_vp : NoConflict [[], fpVp, []] := by

@@ -542,7 +542,7 @@ theorem bf_compound_wraps :
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [248]) (v := .int 31) (a := 31) (z := 32) (z' := 32) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [248] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide)⟩
 
@@ -561,7 +561,7 @@ theorem bf_compound_shl_sign :
   ⟨Red.bfCompound (bty := uintTy) (blk := blkB [11]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
     (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl (by bf_writable)
     ⟨noConflict_nil, by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inl rfl) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
    bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
@@ -576,13 +576,13 @@ def thirtyTwoPt5 : BitVec 64 := 0x4040400000000000 -- 32.5
 def bfFC : ExprNode :=
   .compoundAssign .add .double (fE 0 1 uintTy) (ex (.intConst 1) dblTy) dblTy .usualArith .assign false
 
-theorem uint_int64 : IsInt64 T (.int .uint) := by unfold IsInt64; decide
+theorem uint_int64 : IsInt64 T #[] (.int .uint) := by show T.intWidth .uint ≤ 64; decide
 theorem dbl_flt : IsFlt T (.float .double) := by unfold IsFlt; decide
 
 /-- The node is of the slice, so a bit-field redex (`BFRedex.fcompound`). -/
 theorem bf_fcompound_inSlice : FltCompoundInSlice T #[] .add .double (.int .uint) (.float .double) .usualArith .assign :=
   ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, uint_int64, dbl_flt⟩),
-    .inr (.inr (.inl ⟨.inl rfl, dbl_flt, uint_int64, fun h => by cases h⟩))⟩
+    .inr (.inr (.inl ⟨.inl rfl, dbl_flt, uint_int64, by decide⟩))⟩
 
 /-- The frontend's `struct W` is `wComp`. -/
 theorem frontend_w_layout : True := by
@@ -601,8 +601,8 @@ and from `double` are of the slice (`Conv.wideToFlt`, `Conv.fltToWide`),
 so the node is a bit-field redex. -/
 theorem bf_fcompound_int128_inSlice :
     FltCompoundInSlice T #[] .add .double (.int .uint128) (.float .double) .usualArith .assign :=
-  ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, by unfold IsWideInt; decide, dbl_flt⟩)))),
-    .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, dbl_flt, by unfold IsWideInt; decide⟩)))))⟩
+  ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, by show 64 < T.intWidth .uint128; decide, dbl_flt⟩)))),
+    .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, dbl_flt, by show 64 < T.intWidth .uint128; decide⟩)))))⟩
 
 /-- `s.b += 1.5` for `struct W`'s `unsigned __int128 b:5`. -/
 def bfFCW : ExprNode :=
@@ -660,6 +660,7 @@ theorem bf_fcompound_range_ub :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | toBoolEnum _ _ hd => cases hd
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 theorem exposeFrags_ints_det {m m' : Mem} : ∀ bs : List AByte, allInts bs = true → Mem.ExposeFrags m bs m' → m' = m
@@ -716,12 +717,14 @@ theorem bf_fcompound_range_no_step :
           exact absurd hw (by decide)
         | fltToFlt _ _ _ hd => cases hd
         | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+        | toBoolEnum _ _ hd => cases hd
         | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToInt _ hs => cases hs
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw' => cases hs; exact absurd hw' (by decide)
     | fltToWide _ hs => cases hs
+    | toBoolEnum _ h => rcases h with h | h <;> cases h
     | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h
     | cplxToWide _ h => cases h
 
@@ -798,6 +801,7 @@ theorem bf_fcompound_snan :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | toBoolEnum _ _ hd => cases hd
   | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `s.a = <r>` with `r` the conversion of a `double` to `unsigned`. -/
@@ -859,7 +863,7 @@ theorem bf_compound_call_ok :
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
      by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)
 
 /-- `_, _`. -/
@@ -894,7 +898,7 @@ theorem bf_compound_comma_call_ok (E : EnvSpec) (log : List Event) :
       intro i j f g hij hf hg ⟨x, hx, y, hy, _⟩
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hf hg hij <;> subst hf hg <;> simp at hx hy,
      by decide⟩
-    (bfRead_ints rfl rfl (by decide)) (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (bfRead_ints rfl rfl (by decide)) (.int (k₂ := .int) (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (k₂ := .uint) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)
 
 /-- The bit-field nodes unfold to their structure operand (`kidsOf`). -/

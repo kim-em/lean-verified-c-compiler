@@ -857,15 +857,6 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
     unfold Expr.loadOf?; split
     · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq; exact absurd heq.1.1 h1
     · rfl
-  case convEnumFlt hk _ _ =>
-    obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
-    simp only [VT]
-    refine valOk_plainV (fun _ _ _ _ _ _ h => by cases h) ?_ (fun _ _ _ _ _ _ _ h => by
-      cases h; rcases hk with h | h | h <;> cases h)
-    unfold Expr.loadOf?; split
-    · rename_i heq; simp only [Expr.mk.injEq, ExprNode.conv.injEq] at heq
-      rcases hk with h | h | h <;> rw [h] at heq <;> cases heq.1.1
-    · rfl
   case memberVal | memberValAgg =>
     obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
     simp only [VT]

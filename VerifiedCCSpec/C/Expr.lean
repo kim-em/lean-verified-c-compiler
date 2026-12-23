@@ -11,7 +11,6 @@ import LeanCFrontend.Check.WellTyped
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
 import VerifiedCCSpec.C.EvalOrder
-import VerifiedCCSpec.C.EnumFloat
 
 /-!
 # Expressions
@@ -2666,21 +2665,6 @@ has a volatile member. -/
   `compoundRead` needs no call ready, so the two do not alternate. -/
   | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l → CallReadyIn r →
       Red X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m
-  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
-  -- *Enumerated types and the floating types*).
-  /-- A conversion between an enumerated type and a floating type (C17
-  6.3.1.4; an enumerated type is an integer type, 6.2.5p17): the
-  conversion between the enumerated type's compatible
-  integer type (6.7.2.2p4, `enumCompat`) and the floating type, by
-  `Conv` (`intToFlt`, `fltToInt`, `wideToFlt`, `fltToWide`): from the
-  enumerated type rounded to nearest, ties to even, as GCC; to it
-  truncated toward zero, undefined when the truncated value is not in the
-  compatible type's range, and for a NaN or an infinity (no result;
-  `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
-  `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
-  | convEnumFlt {k e cst fe ty v fp m m' v' s d rp} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →
-      Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m (.val v' fp) m'
 
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
   -- length arrays and `alloca`*).
@@ -3655,7 +3639,7 @@ constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   /-- The range check of a pointer-to-integer conversion (see
   `Mem.PtrToInt`; C11 6.3.2.3p6). -/
-  | ptrToIntRange {e cst fe ty p fp m k m' a rp} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+  | ptrToIntRange {e cst fe ty p fp m k m' a rp} : intKindIn (X.L.enums X.act.unit) ty.ty = some k → k ≠ .bool → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe rp) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
   revealed are fixed (`Mem.RevealMore`) is undefined: the placement is
@@ -3784,21 +3768,6 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → NodeInSlice X.L.target (X.L.enums X.act.unit) n ty → r.done = none →
       r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
       RedUB X (.op n ty [.loc p f₁, r]) m
-  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
-  -- *Enumerated types and the floating types*).
-  /-- A conversion between an enumerated type and a floating type
-  (`Red.convEnumFlt`) whose conversion on the compatible integer type is
-  of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
-  has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
-  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1; a NaN has no
-  integral part that can be represented). Other kinds and
-  types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
-  floating type is `toBool`'s), are outside the slice: stuck. The kinds
-  are `Red.convEnumFlt`'s. -/
-  | enumFlt {k e cst fe ty v fp m s d rp} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) →
-      ConvInSlice X.L.target (X.L.enums X.act.unit) k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m r' m') →
-      RedUB X (.op (.conv k e cst fe rp) ty [.val v fp]) m
   -- Compound literals (docs/C-SEMANTICS.md, *Compound literals*).
   /-- The held value of a compound literal's first pending step, a store,
   that cannot be stored into its subobject (`Red.litStore`: the missing

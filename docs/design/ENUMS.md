@@ -110,7 +110,9 @@ What is missing (#416's survey, still accurate):
 7. **The lowering maps enums to integers** (`styOf? T es`). The proof
    uses transport lemmas in `VerifiedCC/` (untrusted). Section 6.
 8. **No frontend request is needed.** Section 7.
-9. **No new C-SEMANTICS row is added.** `c17-168` is retired. The
+9. **One new C-SEMANTICS row, `c17-1351-1`** (E2b, coordinator ruling):
+   a C23 `bool`-backed enumeration from a floating value or a pointer is
+   the truth value. `c17-168` is retired. The
    row `c17-147` is not widened to enums: #574 has lifted it, so a
    wide integer read (`Chunk.wide`) of a block that is not
    `register`-like picks a byte for each stored `.undef` one
@@ -286,7 +288,9 @@ does, even though the intake refuses volatile globals today.
   conversion (6.3.1.2; GCC 14 gives `(enum B)0.5 == 1` and
   `(enum B)2 == 1`) from integer, real and complex sources, keeping the
   direct `_Bool` path's behaviour, or else keeps it refused; E2b says
-  which.
+  which. (E2b: the truth conversion, from a floating or complex value,
+  `Conv.toBoolEnum`, and from a pointer, `Conv.ptrToBool`; row
+  `c17-1351-1`.)
 - Pointer casts. `(enum E)p` and `(void *)e`, for an enum wide enough,
   are `Conv.ptrToInt` and `Conv.intToPtr`/`intToFunPtr`, with their
   domain arms and `RedUB.ptrToIntRange`, which test `.int` separately.
@@ -554,7 +558,8 @@ session through the coordinator.
 
 ## 8. C-SEMANTICS, TRUST and PLAN
 
-- No new row. The C17 enum behaviours follow C17, with GCC's choice of
+- One new row, `c17-1351-1` (E2b): the C23 `bool`-backed enumeration's
+  truth conversion, an extension. The C17 enum behaviours follow C17, with GCC's choice of
   compatible type (6.7.2.2p4, implementation-defined, already recorded
   as the frontend's `EnumInfo.compatible`). The departures are existing
   ones: `c17-3` (6.5p7) covers enum lvalues as it does any lvalue;
@@ -632,6 +637,27 @@ exercises the path:
   built, and the image interface's size for the same symbol).
 - E4: `LaidOut` and `PadStore` constructed for a structure with an enum
   member, with distinct enum, byte-member and padding contents.
+
+Test depth deferred from the train-5 port's review (E1a merge of main
+357b606df, focused round), each pair using one composite table with a
+complete and an incomplete (or missing) enum entry, so that it fails if
+a site passes another table:
+
+- E4: `Mem.argViewAt`/`argViewsAt` on `struct e` (an enum member, a
+  `char`, padding): a resolvable dead-pointer fragment at byte 4 (the
+  `char`) becomes its integer byte with the complete entry and stays a
+  fragment with the incomplete one.
+- E4: `argFragsAt` on `struct e`: with the complete entry it drops a
+  fragment at padding byte 5 and keeps one at byte 4; with the
+  incomplete entry it keeps both.
+- E4: `Mem.argViewsFill` on `struct e` with a completion asking 0 at
+  byte 4: the complete entry keeps the stored `char` value 7, the
+  incomplete one may give 0 (`ExtPreOK`, `ExtPreSome`).
+- E2a: `Slice.compInitStep`'s re-check without the volatile qualifier
+  (mutation `c2c-slice-volrest-init`) on an automatic
+  `volatile enum E a[2] = { A };` with `E` complete: the omitted
+  element's zero step is found and sized (no spurious `slice.init`),
+  which fails if the re-check reads `#[]`.
 
 E1a is the collision risk. It is prepared now and lands in one go
 right after #782 and #1141 merge: rebased then, with the coordinator told

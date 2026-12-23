@@ -107,7 +107,7 @@ theorem cellVal_update_setBytes {m : Mem} {b : BlockId} {blk : Block} {n : Nat} 
 theorem conv_int_inv {T : Target} {P : Program} {m : Mem} {k : ConvKind} {k₁ k₂ : IntKind} {v : Int} {m' : Mem}
     {v' : Val} (hk : intConvKind k = true) (h : Conv T P m k (.int k₁) (.int k₂) (.int v) m' v') :
     m' = m ∧ v' = .int (convInt T k₂ v) := by
-  cases h <;> simp_all [intConvKind]
+  cases h <;> simp_all [intConvKind, intKindIn]
 
 theorem conv_int {T : Target} {P : Program} {m : Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : intConvKind k = true)
     (v : Int) : Conv T P m k (.int k₁) (.int k₂) (.int v) m (.int (convInt T k₂ v)) :=

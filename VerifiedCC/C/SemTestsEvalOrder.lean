@@ -300,7 +300,7 @@ theorem cN_held_inner :
   .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
-    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.int (k₂ := .int) (.inl rfl) rfl rfl) rfl rfl (.int (k₂ := .char) (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 

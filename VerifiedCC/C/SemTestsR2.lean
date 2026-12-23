@@ -509,7 +509,7 @@ consistent, and gives an address `int` cannot represent (C11 6.3.2.3p6),
 so the conversion may be undefined. -/
 theorem ptrToInt_high_placement_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step L2 E log (.expr (.op ptrToIntNode intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k actA stk intObj) none .wrong := by
-  refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl ⟨_, rfl, rfl⟩
+  refine .exprUBSome (r' := .hole []) (e' := .hole []) .here (.ptrToIntRange (k := .int) rfl (by decide) ⟨_, rfl, rfl⟩
     (.blk (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide, fun b' _ _ hne hb _ _ => ?_,
         ⟨_, placement_one _ 4294967296 (by decide) (by decide) (by decide) (by simp [blk0]), rfl⟩⟩) rfl))

@@ -395,22 +395,12 @@ theorem cu_deref {sb : Bool} {e ty k p} (hn : C.NodeInSlice L.target (L.enums a.
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => exact ⟨rfl, _, _, rfl, hv.1⟩
 
-/-- No enumerated-floating conversion (`C.Red.convEnumFlt`) is to an
-integer or a pointer type. -/
-theorem enumFltConvTys_int {es : Array EnumInfo} {s : CType} {k : IntKind} : C.enumFltConvTys es s (.int k) = none := by
-  cases s <;> rfl
-
-theorem enumFltConvTys_ptr {es : Array EnumInfo} {s : CType} {q : QualType} :
-    C.enumFltConvTys es s (.pointer q) = none := by
-  cases s <;> rfl
-
 theorem cu_toVoid {cf fe : Bool} {rp} {e ty k r₁} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .toVoid e cf fe rp) ty)
     (hk : CU L a G ρ k m r₁) : CU L a G ρ (.op (.conv .toVoid e cf fe rp) ty [k]) m none :=
   CU.node1 hn hk fun _ _ _ _ _ hr => by
     cases hr with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc => cases hc <;> first | exact ⟨rfl, _, _, rfl, .inl rfl⟩ | simp_all
-    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_nullPtr {cf fe : Bool} {rp} {e ty k r₁} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .nullToPointer e cf fe rp) ty)
     (hk : CU L a G ρ k m r₁) (hr₁ : ∀ p, r₁ ≠ some ⟨.ptr, p⟩) :
@@ -430,7 +420,6 @@ theorem cu_nullPtr {cf fe : Bool} {rp} {e ty k r₁} (hn : C.NodeInSlice L.targe
     | nullInt => exact ⟨rfl, _, _, rfl, rfl, fun z h => by cases h⟩
     | nullPtr => exact absurd rfl (hnp _ hv _)
     | _ => simp_all
-  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_nullKeep {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .nullToPointer e cf fe rp) ty)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
@@ -443,7 +432,6 @@ theorem cu_nullKeep {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target 
       | nullInt => exact absurd rfl (hv.2 0)
       | nullPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
-    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_ptrPtr {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .pointerToPointer e cf fe rp) ty)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) :
@@ -456,7 +444,6 @@ theorem cu_ptrPtr {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (L
       | ptrToPtr => exact ⟨rfl, _, _, rfl, hv⟩
       | _ => simp_all
     | convQualImplicit => exact ⟨rfl, _, _, rfl, hv⟩
-    | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 theorem cu_comma {x y ty k r₁ r} (hk : CU L a G ρ k m r₁) (hy : CU L a G ρ (.src y) m r) :
     CU L a G ρ (.op (.comma x y) ty [k]) m r :=
@@ -474,7 +461,7 @@ theorem convPtr_cast {cf fe : Bool} {rp} {ck e ty} {T : Target}
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty) (hs : styOf? T ty.ty = some .ptr) : ck = .cast := by
   obtain ⟨q, hq⟩ := ptr_of_styOf hs
   rcases hck with rfl | rfl | rfl | rfl | rfl <;>
-    simp [C.NodeInSlice, C.ConvInSlice, C.CplxConvInSlice, C.IsCplx, C.IsFlt, C.IsInt64, C.IsWideInt, C.CastSame, hq] at hn ⊢
+    simp [C.NodeInSlice, C.ConvInSlice, C.CplxConvInSlice, C.IsCplx, C.IsFlt, C.IsInt64, C.IsWideInt, C.IsBoolEnum, C.intKindIn, C.CastSame, hq] at hn ⊢
 
 /-- A cast of a pointer to its own type keeps the value (`C.Conv.castPtr`). -/
 theorem cu_castPtr {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .cast e cf fe rp) ty)
@@ -487,9 +474,8 @@ theorem cu_castPtr {cf fe : Bool} {rp} {e ty k p} (hn : C.NodeInSlice L.target (
     | conv hc =>
       cases hc with
       | castPtr => exact ⟨rfl, _, _, rfl, hv⟩
-      | _ => simp_all
+      | _ => simp_all [C.intKindIn]
     | castAgg _ hty => rw [hq] at hty; cases hty
-    | convEnumFlt _ hs => rw [hq, enumFltConvTys_ptr] at hs; cases hs
 
 /-! ### Inversions -/
 
@@ -790,6 +776,9 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
         | int _ _ hdst =>
           refine ⟨rfl, _, _, rfl, ?_⟩
           simp only [QualType.ty] at hdst
+          obtain ⟨k', rfl⟩ : ∃ k', t = .int k' := by
+            cases t <;> simp [Frontend.Slice.CType.slice?, C.intKindIn] at hct hdst ⊢
+          simp only [C.intKindIn, Option.some.injEq] at hdst
           subst hdst
           have hk₂ : _ = some (Frontend.Slice.Ty.int IntKind.ulong) := hct
           simp only [Frontend.Slice.CType.slice?] at hk₂
@@ -810,13 +799,10 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
           simp only [QualType.ty] at hdst; subst hdst; simp [Frontend.Slice.CType.slice?] at hct
         | cplxToCplx _ _ _ _ _ hre | cplxToFlt _ _ _ _ _ hre | cplxToInt _ _ _ _ _ _ hre
         | cplxToWide _ _ _ _ _ hre => simp [C.cplxRe] at hre
+        | toBoolEnum _ _ hd =>
+          simp only [QualType.ty] at hd; subst hd; simp [Frontend.Slice.CType.slice?] at hct
         | _ => rcases hkk with h | h <;> cases h
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-      | convEnumFlt _ hs =>
-        cases t with
-        | int k₂ => rw [show (QualType.mk (CType.int k₂) qs wr).ty = .int k₂ from rfl, enumFltConvTys_int] at hs; cases hs
-        | pointer q => rw [show (QualType.mk (CType.pointer q) qs wr).ty = .pointer q from rfl, enumFltConvTys_ptr] at hs; cases hs
-        | _ => simp [Frontend.Slice.CType.slice?] at hct
       | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/

@@ -211,8 +211,7 @@ theorem step_itof {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualT
             rw [intToFlt_S hsg] at hred'
             exact CUm.red hred' (valR_set (tyOK_intToFltS _ _ _))
           | wideToFlt _ hsrc hw => cases hsrc; exact absurd (show L.target.intWidth k₁ > 64 from hw) (by omega)
-          | _ => simp_all
-        | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
+          | _ => simp_all [C.intKindIn]
       · exact CUm.wrong (inSlice1 rfl hn) hc
     | _ => simp [Expr.eval, h₁, IR.asInt] at hev
 
@@ -235,7 +234,6 @@ theorem step_itof_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     rintro ⟨r', m'', hred⟩
     cases hred with
     | conv hc => rw [he, hfk] at hc; cases hc <;> simp_all
-    | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
@@ -278,7 +276,6 @@ theorem step_ftoi {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualT
           cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
         | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
       | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-      | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
       | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -315,7 +312,6 @@ theorem step_ftoi_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
       cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
     | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
   | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-  | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
   | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
 
 /-- **Between floating formats**: the lowered `fconv`'s result is one
@@ -345,15 +341,8 @@ theorem step_fconv {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
           cases fmt_eq hv.2 (fltConv_src hfc')
           rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
           exact CUm.red (.conv (.fltToFlt hk' hsrc hf₁ hfk hff hfc)) (valR_set (tyOK_fltConv hfc))
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all [C.intKindIn]
       | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-      | convEnumFlt _ hen hc =>
-        rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
-        split at hen
-        · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
-          obtain ⟨_, -, rfl, rfl⟩ := hen
-          cases hc <;> first | exact (hv.2.2.1 _ rfl).elim | simp_all
-        all_goals first | simp_all | simp at hen
       | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -378,15 +367,8 @@ theorem step_fconv_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty 
       cases fmt_eq hv.2 (fltConv_src hfc')
       rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
       exact h ⟨_, _, .fconv hv.1 hfc'⟩
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all [C.intKindIn]
   | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
-  | convEnumFlt _ hen hc =>
-    rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
-    split at hen
-    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
-      obtain ⟨_, -, rfl, rfl⟩ := hen
-      cases hc <;> first | exact hv.2.2.1 _ rfl | simp_all
-    all_goals first | simp_all | simp at hen
   | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
 
 /-! ### The operand types of the floating conversions -/

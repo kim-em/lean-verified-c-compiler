@@ -147,7 +147,7 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
         (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T #[] .cast atomicPtr atomicPtr :=
   ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
     .castPtr rfl (by decide +kernel), by decide +kernel,
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩))))))⟩
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))))⟩
 
 /-- No value conversion casts a structure to its own type: GNU's cast of
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
@@ -155,15 +155,15 @@ its footprint the mark of a temporary when it has an array part. -/
 theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
     ¬ Conv T P m .cast (.composite 0) (.composite 0) v m' v' := by
   intro h
-  cases h <;> simp_all
+  cases h <;> simp_all [intKindIn]
 
 /-- Both casts are in the slice; a cast of a pointer to an incompatible
 pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
     ConvInSlice T #[] .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T #[] .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
-  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩)))))),
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩)))))), ?_⟩
+  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩))))))),
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩))))))), ?_⟩
   rintro (⟨q, hq, hc⟩ | ⟨c, hc, -⟩)
   · cases hq; exact absurd hc (by decide)
   · cases hc
@@ -192,6 +192,7 @@ theorem flt_toWide (m m' : Mem) (r : Val) :
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel), fun h => ?_⟩
   cases h with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
   | fltToWide _ hs hf hd _ hr =>
     cases hs; cases hd
@@ -530,7 +531,7 @@ theorem intPtrAdd_long :
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
-    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
@@ -575,7 +576,7 @@ theorem intPtrAdd_char_pick :
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
   · exact .blk (blk := cBlk0) rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1 .whole)) cObj0' (.int 17)
-    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl ?_ ?_ ?_
+    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
     · decide
@@ -658,7 +659,7 @@ theorem intPtrAdd_after_call :
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
-    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
@@ -764,7 +765,9 @@ theorem intPtrAdd_int_high_ub :
           | blk hb₁ =>
             simp only [hObj, mem1, Mem.commit] at hb₁; cases hb₁
             cases hc with
-            | ptrToInt hdst _ hpi hrange =>
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
+            | ptrToBool hdst => cases hdst
+            | ptrToInt hdst _ _ hpi hrange =>
               cases hdst
               cases hpi with
               | blk hb₂ _ he =>
@@ -853,7 +856,7 @@ theorem partL_step :
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
-    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide

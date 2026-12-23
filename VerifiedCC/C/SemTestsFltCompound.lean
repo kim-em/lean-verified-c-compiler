@@ -330,14 +330,14 @@ theorem fincDec_float :
 
 /-! ### The slice -/
 
-theorem int64_int : IsInt64 T (.int .int) := by unfold IsInt64; decide
+theorem int64_int : IsInt64 T #[] (.int .int) := by show T.intWidth .int ≤ 64; decide
 theorem flt_dbl : IsFlt T (.float .double) := by unfold IsFlt; decide
 
 theorem conv_int_dbl : ConvInSlice T #[] .usualArith (.int .int) (.float .double) :=
   .inr (.inl ⟨.inl rfl, int64_int, flt_dbl⟩)
 
 theorem conv_dbl_int : ConvInSlice T #[] .assign (.float .double) (.int .int) :=
-  .inr (.inr (.inl ⟨.inl rfl, flt_dbl, int64_int, fun h => by cases h⟩))
+  .inr (.inr (.inl ⟨.inl rfl, flt_dbl, int64_int, by decide⟩))
 
 theorem conv_dbl_dbl (k : ConvKind) (hk : k = .usualArith ∨ k = .assign) :
     ConvInSlice T #[] k (.float .double) (.float .double) := by
@@ -364,12 +364,13 @@ theorem fcompound_back_out : ¬ NodeInSlice T #[] (caN .add .double intTy dQT .u
   rintro ⟨-, -, ⟨-, -, kc, hkc⟩ | ⟨-, -, -, hfc⟩⟩
   · cases hkc
   · simp only [fltBack, caN, lvx, intTy, ConvInSlice] at hfc
-    rcases hfc with ⟨⟨_, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
-    · cases h
+    rcases hfc with ⟨⟨_, h⟩, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    · revert h; simp [intKindIn, dQT, lvx, intTy, QualType.ty]
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
     · rcases h with h | h | h | h <;> cases h
     · rcases h with h | h | h <;> cases h
+    · rcases h with h | h <;> cases h
     · rcases h with h | h <;> cases h
     · cases h
     · revert h; decide
@@ -382,12 +383,13 @@ theorem fcompound_tc_out : ¬ NodeInSlice T #[] (caN .add .double intTy dQT .int
   rintro ⟨-, -, ⟨-, -, kc, hkc⟩ | ⟨-, -, htc, -⟩⟩
   · cases hkc
   · simp only [ConvInSlice] at htc
-    rcases htc with ⟨-, _, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
-    · cases h
+    rcases htc with ⟨-, _, h⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    · revert h; simp [intKindIn, dQT, QualType.ty]
     · rcases h with h | h | h <;> cases h
     · rcases h with h | h <;> cases h
     · rcases h with h | h | h | h <;> cases h
     · rcases h with h | h | h <;> cases h
+    · rcases h with h | h <;> cases h
     · rcases h with h | h <;> cases h
     · cases h
     · revert h; decide
@@ -400,7 +402,7 @@ theorem fcompound_bool_step :
     NodeInSlice T #[] (caN .add .double bQT dQT) bQT ∧
       ∃ m', Red ctxA (.op (caN .add .double bQT dQT) bQT [.loc (.blk 0 0 .whole) [], .val (.f64 0x3FE0000000000000) []]) dObj
         (.val (.int 1) ([] ++ [] ++ [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩])) m' := by
-  have hb : IsInt64 T (.int .bool) := by unfold IsInt64; decide
+  have hb : IsInt64 T #[] (.int .bool) := by show T.intWidth .bool ≤ 64; decide
   have hs : ConvInSlice T #[] .toBool (.float .double) (.int .bool) := by
     exact .inl (by unfold IsScalar; decide)
   refine ⟨⟨rfl, rfl, .inr ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, hb, flt_dbl⟩), hs⟩⟩, ?_⟩
@@ -416,7 +418,7 @@ theorem fcompound_bool_step :
 from the floating types (`Conv.wideToFlt`, `Conv.fltToWide`; *Small
 constructs*), so such a node with no step is undefined. -/
 theorem fcompound_int128_inSlice : NodeInSlice T #[] (caN .add .double i128QT dQT) i128QT := by
-  have hw : IsWideInt T (.int .int128) := by unfold IsWideInt; decide
+  have hw : IsWideInt T #[] (.int .int128) := by show 64 < T.intWidth .int128; decide
   exact ⟨rfl, rfl, .inr ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inr (.inl ⟨.inl rfl, hw, flt_dbl⟩)))),
     .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl rfl, flt_dbl, hw⟩)))))⟩⟩
 
@@ -446,6 +448,7 @@ theorem fcompound_int_parts {y : BitVec 64} {r' : RExpr} {m' : Mem}
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_i_det hl
     rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
     cases hc₁ with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | intToFlt _ hs _ hd hf hr =>
       cases hs; cases hd
       rw [show fltFmt ctxA.L.target .double = some .f64 from rfl] at hf; cases hf; subst hr
@@ -478,6 +481,7 @@ theorem fcompound_int_range_ub :
     rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
     subst hp
     cases hc with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToInt _ hs hf hd _ _ hr =>
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
@@ -502,6 +506,7 @@ theorem fcompound_int_inf_ub :
     rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
     subst hp
     cases hc with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToInt _ hs hf hd _ _ hr =>
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
@@ -683,6 +688,7 @@ theorem qnan_no_int (m m₃ : Mem) (z' : Val) :
     ¬ Conv T P m .assign (.float .double) (.int .int) (.f64 qnan64') m₃ z' := by
   intro hc
   cases hc with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | fltToInt _ hs hf hd _ _ hr =>
     cases hs; cases hd
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
@@ -707,7 +713,7 @@ theorem fcompound_snan_ub :
     rfl rfl (ldv (by intro _ h; cases h) load_i) (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (fun ⟨m₃, z', hc⟩ => qnan_no_int _ _ _ hc)
 
-theorem uchar_int64 : IsInt64 T (.int .uchar) := by unfold IsInt64; decide
+theorem uchar_int64 : IsInt64 T #[] (.int .uchar) := by show T.intWidth .uchar ≤ 64; decide
 
 theorem qnan_no_uchar (m m₃ : Mem) (z' : Val) :
     ¬ Conv T P m .assign (.float .double) (.int .uchar) (.f64 qnan64') m₃ z' := by
@@ -731,7 +737,7 @@ theorem fcompound_pick_snan_ub :
     RedUB ctxA (.op (caN .add .double ucQT dQT) ucQT [.loc (.blk 0 0 .whole) [], .val (.f64 snan64') []]) ucObj :=
   .fcompoundBack (a := .f64 0) (z := .f64 qnan64')
     ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, .inr (.inl ⟨.inl rfl, uchar_int64, flt_dbl⟩),
-      .inr (.inr (.inl ⟨.inl rfl, flt_dbl, uchar_int64, fun h => by cases h⟩))⟩
+      .inr (.inr (.inl ⟨.inl rfl, flt_dbl, uchar_int64, by decide⟩))⟩
     rfl rfl
     (.char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl))
@@ -824,6 +830,7 @@ theorem fcompound_placement_ub :
               rw [SemTestsR3.frag_bytes]; rfl
             rw [this] at hi; cases hi
             cases hc₁ with
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
             | intToFlt _ hs _ hd hf hr =>
               cases hs; cases hd
               rw [show fltFmt ctxA.L.target .double = some .f64 from rfl] at hf; cases hf; subst hr
@@ -837,6 +844,7 @@ theorem fcompound_placement_ub :
                 rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
                 subst hp
                 cases hc₂ with
+                | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
                 | fltToInt _ hs hf hd _ _ hr =>
                   cases hs; cases hd
                   rw [show fltFmt ctxA.L.target .double = some .f64 from rfl] at hf; cases hf

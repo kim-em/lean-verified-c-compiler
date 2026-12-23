@@ -612,7 +612,7 @@ theorem red_TR {fl vo : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m'
       rcases hx with rfl | rfl
       · exact .loc
       · exact .val)
-  | convEnumFlt | convQualImplicit => exact .val
+  | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- A redex step of a typed redex never leaves an unevaluated
