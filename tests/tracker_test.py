@@ -2906,15 +2906,18 @@ try:
             tpm_.row_verdicts(tpr_, dict(run=False)),
             tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
             tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
-            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True))]
-    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, and a libc"
-          " listing a function with no contract in this revision (a draft too) are a FAIL of both statements;"
-          " a bench workload is linked",
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["getchar"]), dict(run=True, link=True)),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", "free"], world="TrackerTheorems/G/World.lean"),
+                              dict(run=True, link=True))]
+    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, a libc"
+          " listing a function with no contract in this revision (a draft too), and one listing free without"
+          " malloc, are a FAIL of both statements; a bench workload is linked",
           all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
           and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
           and "memset, with no contract" in tpo_[3][0][3] and "getchar, with no contract" in tpo_[4][0][3]
+          and "free without malloc" in tpo_[5][0][3]
           and tpm_.runnable(dict(run=True, bench=["fib"])))
-    # Each output function this revision gives a contract is registered, not
+    # Each function this revision gives a contract is registered, not
     # only absent from the refusal's wording: a draft (no proofs) listing it,
     # with a world (as the row loader asks of a libc other than putchar's) and
     # Lean's pair probe accepting the row (stubbed), is a SKIP of both
@@ -2924,13 +2927,14 @@ try:
     tpm_.run_probe = lambda text_: ("", None)
     tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
     try:
-        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", f_], world="TrackerTheorems/G/World.lean"),
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", *f_.split()],
+                                           world="TrackerTheorems/G/World.lean"),
                                      dict(run=True, link=True))
-                for f_ in ("printf", "puts", "fputs")}
+                for f_ in ("printf", "puts", "fputs", "malloc", "malloc free")}
     finally:
         tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
-    check("theorem-proofs: a draft listing printf, puts or fputs (each with putchar) is a SKIP of both statements,"
-          " not a refusal for a function with no contract",
+    check("theorem-proofs: a draft listing printf, puts, fputs or malloc, or malloc and free (each with putchar),"
+          " is a SKIP of both statements, not a refusal for a function with no contract",
           all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
     # A bench row is linked only if it resolves to one bench workload:
     # `bench = []`, two workloads or an unknown one builds no linked

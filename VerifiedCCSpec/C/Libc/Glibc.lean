@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Libc
 import VerifiedCCSpec.C.Libc.Stdio
+import VerifiedCCSpec.C.Libc.Alloc
 import VerifiedCCSpec.C.Libc.Library
 import VerifiedCCSpec.C.Libc.Glibc.Headers
 
@@ -23,6 +24,12 @@ Its entries:
 
 * `putchar`, the contract `Libc.putchar` (`VerifiedCCSpec/C/Libc.lean`),
   whose type `int putchar(int)` names no structure type.
+* `malloc` and `free`, the contracts `Libc.malloc` and `Libc.free`
+  (`VerifiedCCSpec/C/Libc/Alloc.lean`), whose types `void *malloc(size_t)`
+  and `void free(void *)` name no structure type. What C17 asks of
+  their calls (7.22.3.3p2, 7.22.3.4) the contracts check themselves
+  (`free`'s provenance and liveness check is its `pre`), so, unlike the
+  stdio functions below, they need no condition outside the contract.
 The stdio functions `printf`, `puts` and `fputs` are not entries.
 Their contracts (`VerifiedCCSpec/C/Libc/Stdio.lean`) judge the bytes a
 call passes but not the types of its arguments, the volatility of its
@@ -38,9 +45,9 @@ header like an entry's, and `fputs`'s is rebased like one
 (`Library.rebase`); the tracker's sample theorems install the contracts
 themselves (docs/design/TRACKER-THEOREMS.md section 3.1).
 
-The further entries of #238 (`malloc`, `calloc`, `free`, `memset`,
-`strlen`, `exit`; docs/design/TRACKER-THEOREMS.md sections 4.6 to 4.8)
-are added by the PRs that state them.
+The further entries of #238 (`calloc`, `memset`, `strlen`, `exit`;
+docs/design/TRACKER-THEOREMS.md sections 4.6 to 4.8) are added by the
+PRs that state them.
 -/
 
 namespace VerifiedCC.C.Libc.Glibc
@@ -50,7 +57,9 @@ open LeanCFrontend LeanCFrontend.Ast
 /-- **The glibc contract library** (module documentation). -/
 def lib : Library where
   header := header
-  entries := [{ sym := "putchar", ty := putcharTy, contract := { Libc.putchar with type := none } }]
+  entries := [{ sym := "putchar", ty := putcharTy, contract := { Libc.putchar with type := none } },
+    { sym := "malloc", ty := mallocTy, contract := { Libc.malloc with type := none } },
+    { sym := "free", ty := freeTy, contract := { Libc.free with type := none } }]
 
 /-- **`printf`'s type as an entry** (module documentation): no contract. -/
 def printfEntry : Entry := { sym := "printf", ty := printfTy, contract := {} }
