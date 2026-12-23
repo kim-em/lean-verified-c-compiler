@@ -2723,7 +2723,7 @@ try:
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 4 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 6 and "json.dumps(v)}" not in runsh_)
     # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
     # section 3.6): world, libc, math and fact.
     def with_(**kv_):
@@ -2753,6 +2753,62 @@ try:
           " math with fact are optional; no module is named twice over the table (theoremrows)",
           all(r_ is None for r_ in good_rows_)
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_rows_))
+    # A general row (kind = "general"): one or two statements, none of a
+    # sample row's proofs, world, libc, math and fact; not on the page.
+    # The rows are selected by program and kind, not by position.
+    gsrc_ = next(r_ for r_ in trows0_ if r_.get("kind", "sample") == "sample")
+    gprog_ = gsrc_["program"]
+    gen0_ = {k_: v_ for k_, v_ in gsrc_.items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
+    def with_gen_(**kv_):
+        return [dict(dict(gen0_, kind="general"), **kv_) if r_ is gsrc_ else r_ for r_ in trows0_]
+    good_gen_ = [trows_(with_gen_(**kv_)) for kv_ in ({}, dict(statements=gsrc_["statements"][:1]))]
+    bad_gen_ = [(trows_(with_gen_(**kv_))[0], want_) for kv_, want_ in (
+        (dict(kind="sample"), "kind, if given, is 'general'"), (dict(kind=1), "kind, if given"),
+        (dict(proofs=gsrc_["statements"]), "a general row has no proofs"),
+        (dict(world="TrackerTheorems/Fib/World.lean"), "a general row has no world"),
+        (dict(libc=["putchar"]), "a general row has no libc"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"), "a general row has no math, fact"),
+        (dict(math="TrackerTheorems/Probe/Math.lean"), "a general row has no math ("),
+        (dict(fact="fact"), "a general row has no fact ("),
+        (dict(statements=[]), "1 or 2 distinct Lean names"), (dict(statements=["A", "B", "C"]), "1 or 2 distinct"),
+        (dict(statements=["1x"]), "1 or 2 distinct"), (dict(statements=["A", "A"]), "1 or 2 distinct"))]
+    # A sample row and a general row of the same program, beside each
+    # other: refused (theoremrows: no two rows share a program).
+    mix_ = trows_(trows0_ + [dict(gen0_, kind="general", namespace="TrackerTheorems.MixGeneral",
+                                  ast="TrackerTheorems/MixGeneral/Program.lean",
+                                  file="TrackerTheorems/MixGeneral/Spec.lean")])[0]
+    gp_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work), "theorems.toml")
+    with open(gp_, "w", encoding="utf-8") as f:
+        f.write(ttoml_(with_gen_()))
+    gl_ = theoremrows.load(gp_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    glg_ = [r_ for r_ in gl_ if r_["program"] == gprog_]
+    gls_ = [r_ for r_ in gl_ if r_["program"] != gprog_]
+    gpage_ = gen.load_theorems(gp_)
+    check("theorems.toml: a general row (kind \"general\") has one or two distinct statements and none of proofs, world, libc,"
+          " math and fact, and any other kind is refused (theoremrows); generate.py shows no general row",
+          all(r_ == (None, None) for r_ in good_gen_)
+          and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
+          and mix_ is not None and "two rows share a program" in mix_
+          and len(glg_) == 1 and glg_[0]["kind"] == "general" and glg_[0]["libc"] == []
+          and gls_ and all(r_["kind"] == "sample" for r_ in gls_)
+          and gprog_ not in gpage_ and all(r_["program"] in gpage_ for r_ in gls_))
+    # The statement lists' one grammar (scripts/list_grammar.py, through
+    # externalrows.read_list, which theorem-proofs.py reads them with): fields separated by spaces and
+    # tabs; a CRLF line end or a non-breaking space refused.
+    import externalrows
+    def rl_(text_):
+        p_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-list-", dir=work), "list.txt")
+        with open(p_, "w", encoding="utf-8", newline="") as f:
+            f.write(text_)
+        try:
+            return externalrows.read_list(p_)
+        except ValueError as e:
+            return str(e)
+    check("statement lists: fields separated by spaces and tabs are read; a CRLF line end, a non-breaking space or a"
+          " name listed twice is refused (list_grammar.py through externalrows.read_list, theorem-proofs.py's reader)",
+          rl_("# c\nM  N\n\tM2\tN2") == [("M", "N"), ("M2", "N2")]
+          and "the lists' grammar refuses" in rl_("M N\r\n") and "the lists' grammar refuses" in rl_("M\u00a0N\n")
+          and "listed twice" in rl_("M N\nM2 N\n"))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
           sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
@@ -2850,8 +2906,9 @@ try:
         if gen.theorem_of(att_thms_, ae_) is None:
             att_miss_.append(n_)
     check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
-          len(att_thms_) == len(theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
-                                                 os.path.join(ROOT, "scripts", "tracker", "programs.toml")))
+          len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
+                                                               os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+                                 if r_["kind"] != theoremrows.GENERAL])
           and len(att_thms_) > 0 and not att_miss_)
     if att_miss_:
         print(f"  not attached: {att_miss_}")
@@ -4966,7 +5023,7 @@ try:
           and "unless us.length == 6 do" in mu_seen_[0] and 'getString! == "program"' not in mu_seen_[0]
           and [v_[0] for v_ in mu_vbad_] == ["FAIL", "FAIL"] and "not a define" in mu_vbad_[0][3])
     # theorem-ast.py on a row of several units, with lean-cc: a driver of
-    # this repository (tests/fixtures/tracker-units/driver.c) including a
+    # this repository (tests/tracker-units/driver.c) including a
     # header of a stand-in fetched record (lib.h, beside lib.c and util.c,
     # copied into a scratch bench cache) and one of its repo_incs, compiled
     # with the row's define. Written, then checked (PASS); then broken one
@@ -4981,10 +5038,10 @@ try:
         os.makedirs(mu_rec_)
         os.makedirs(os.path.join(mu_cache_, "other"))
         for n_ in ("lib.c", "lib.h", "util.c"):
-            shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", n_), mu_rec_)
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", n_), mu_rec_)
         mu_prog_ = ('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
-                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/fixtures/tracker-units/driver.c"]\n'
-                    'incs = ["."]\nrepo_incs = ["tests/fixtures/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/tracker-units/driver.c"]\n'
+                    'incs = ["."]\nrepo_incs = ["tests/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
                     'link = true\nrun = true\ndriver_calls = "lib_scale once"\n')
         mu_thm_ = ('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
                    'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
@@ -5075,9 +5132,9 @@ try:
         # has them.
         mu_base_keys_ = {k_ for k_ in childenv.INHERITED if k_ in os.environ} | {"LC_ALL"}
         for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
-                                   "repo/tests/fixtures/tracker-units/driver.c"]):
+                                   "repo/tests/tracker-units/driver.c"]):
             rj_ = os.path.join(mu_dir_, f"own{k_}.json")
-            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/fixtures/tracker-units/include",
+            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/tracker-units/include",
                                        "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
                                        os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], 600,
                                       cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_, env=mu_clean_)
@@ -5112,12 +5169,12 @@ try:
               and mu_lits_ == mu_docs_ and len(set(mu_docs_)) == 3
               and "cache/fx/src/lib.h" in mu_docs_[2] and "FROM_ENV" not in "".join(mu_docs_)
               and len(mu_w_reads_) == 3 and not any("envinc" in x_ for l_ in mu_w_reads_ for x_ in l_)
-              and "repo/tests/fixtures/tracker-units/include/cfg.h" in mu_w_reads_[2]
+              and "repo/tests/tracker-units/include/cfg.h" in mu_w_reads_[2]
               and any(x_.endswith("stddef.h") for x_ in mu_w_reads_[2])
               and re.findall(r"^Source: [0-9a-f]{64}  (.*)$", mu_text_, re.M)
-              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/fixtures/tracker-units/driver.c"]
-              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/fixtures/tracker-units/include -Icache/fx/src -DSCALE=3"
-              " -c -x c repo/tests/fixtures/tracker-units/driver.c" in mu_text_)
+              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/tracker-units/driver.c"]
+              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/tracker-units/include -Icache/fx/src -DSCALE=3"
+              " -c -x c repo/tests/tracker-units/driver.c" in mu_text_)
         # The row's defines, its order of units or its units changed: the
         # module is not the row's, a FAIL before anything is compiled; and
         # rewritten, the documents differ (another define, another unit).
@@ -5154,7 +5211,7 @@ try:
         with open(os.path.join(mu_rec_, "util.c"), "a") as f:
             f.write("/* changed */\n")
         mu_chg_ = mu_run_(["--check"])
-        shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", "util.c"), mu_rec_)
+        shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "util.c"), mu_rec_)
         # The record missing (another, empty, bench cache): a SKIP, and under
         # --gate a FAIL as a missing prerequisite; a record bench/fetch.sh
         # does not verify is a FAIL.
@@ -5198,7 +5255,7 @@ try:
             mu_refresh_ = mu_run_(["--check"], verify_=mu_vref_)
         finally:
             tam_.record_of = mu_ro_saved_
-            shutil.copy(os.path.join(ROOT, "tests", "fixtures", "tracker-units", "record", "lib.h"), mu_rec_)
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "lib.h"), mu_rec_)
         # Reads the row may not depend on, reported by real compiles through
         # --check (a module of the row otherwise, its documents empty): an
         # absolute include of a host file outside the system directories
@@ -5557,7 +5614,7 @@ try:
             def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_):
                 return tam_.units_reads_ok(rr_, {"source": {"reads": reads_}}, mu_cwd_, sd_, mu_fe_)
             mu_rd_ = [mu_ok_(rd_) for rd_ in
-                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/fixtures/tracker-units/include/cfg.h",
+                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/tracker-units/include/cfg.h",
                         os.path.join(mu_fe_inc_, "math.h")],
                        ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"],
                        [os.path.join(mu_cache_, "fx", "src", "lib.h")], [os.path.join(ROOT, "tests", "run.sh")],
