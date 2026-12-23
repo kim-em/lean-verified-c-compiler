@@ -7793,6 +7793,11 @@ check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked a
                                                 for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
       + ["q"]
       and "| `nauty-dreadnaut-dense` | `[nauty]` |" in rdoc_)
+# nauty's canonical-labelling driver's graphs: canon16.h is what
+# canon16.py writes from dreadnaut-dense.dre (it checks the graphs too).
+c16_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "canon16.py")
+c16_gen_ = subprocess.run([sys.executable, "-I", c16_, "--check"], capture_output=True, text=True)
+check("packages: canon16.h is what canon16.py writes from dreadnaut-dense.dre", c16_gen_.returncode == 0)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
