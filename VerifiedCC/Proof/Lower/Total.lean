@@ -360,9 +360,9 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
     binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
-    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩
+    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩, rfl⟩
   · -- No dynamic slot, and the body is static (`SOk`).
     simp only [Lc.Func.dynDeclsOk, List.map_nil, List.append_nil, Bool.and_eq_true, decide_eq_true_eq,
       List.all_eq_true]
@@ -399,6 +399,7 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
       exact ⟨Nat.zero_le _, by simpa using findIdx?_lt hi⟩
   · have h2 := congrArg (List.map Prod.snd) hpm
     simp only [List.map_map, List.map_id] at h2
+    simp only [Lc.Func.paramTys, resTys_none, List.nil_append]
     rw [h2]
     have hp := sigOf?_params hsig
     rw [params_mapM (b.params.toList.map (·.var.type)) (Slice.defType f b).params
@@ -591,9 +592,9 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     binders_setPaths, labels_setPaths, check_setPaths]
   simp only [Lc.Stmt.binders, Lc.Stmt.labels, Lc.Stmt.check, List.nil_append, Bool.and_eq_true]
   have hlab := hbody.2.2.1
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ⟨rfl, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ⟨rfl, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
-    by simp [hlab, List.mem_range'_1]⟩, hgB⟩
+    by simp [hlab, List.mem_range'_1]⟩, hgB⟩, rfl⟩
   · -- No dynamic slot, and the body is static (`SOk`).
     simp only [Lc.Func.dynDeclsOk, List.map_nil, List.append_nil, Bool.and_eq_true, decide_eq_true_eq,
       List.all_eq_true]
@@ -643,7 +644,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
   · -- The pointer to the result object, then the parameters' types.
     have h2 := congrArg (List.map Prod.snd) hpm
     simp only [List.map_map, List.map_id] at h2
-    simp only [List.map_cons]
+    simp only [Lc.Func.paramTys, resTys_none, List.nil_append, List.map_cons]
     rw [h2]
     have hp := sigOf?_params hsig
     have hE : (entryType Target.x86_64_linux P.view f b).params = C.resSlotTy f :: (Slice.defType f b).params := by

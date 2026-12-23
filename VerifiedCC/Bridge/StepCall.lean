@@ -94,8 +94,10 @@ theorem room_of_ext {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} (ha : ActRel 
   rw [hr] at hr'; cases hr'
   rw [← hwf.outCalls h]; exact h2
 
-/-- **An internal call**: the flat machine stores the arguments in the
-callee's frame, and the source's step to the callee is related. -/
+/-- **An internal call**: the flat machine stores the arguments after the
+temp entry parameter's (`Func.slotArgs`) in the callee's frame, and
+starts the temp entry parameter with the first (`FTemps.start`), and the
+source's step to the callee is related. -/
 theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
     {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}
@@ -104,15 +106,15 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     {vs : List Val} {u : Nat} {fn : Func} {σ : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hsig : fn.sig = sig)
-    (hbp : BindParams fn u (fun _ => none) m fn.params vs σ m' bs) (hent : fn.block fn.entry = some eb)
+    (hbp : BindParams fn u (fun _ => none) m fn.params (fn.slotArgs vs) σ m' bs) (hent : fn.block fn.entry = some eb)
     (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
-      (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m'))
+      (.run eb.body eb.term (Act.start u fn σ bs vs) (.internal dst body term ca :: stk) m'))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
-    ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params fvs = some f' ∧
-      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
+    ∃ f', bindParams (slotAddrAt fl (frameBase fa.sp)) f fn.params (fn.slotArgs fvs) = some f' ∧
+      ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
           (.internal { fa with vaOut := 0 } dst body term :: fstk) f')
-        (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') (log ++ []) := by
+        (.run eb.body eb.term (Act.start u fn σ bs vs) (.internal dst body term ca :: stk) m') (log ++ []) := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom, hva⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
   have hmem := findDef_mem hfd
@@ -128,9 +130,11 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   obtain ⟨fvs', hfev', hlr, hlen⟩ := evalList_rel (ha.addrSym hsr) ha.slots ha.temps args hev
   have hfev'' : fa.evalList FL args = some fvs' := hfev'
   rw [hfev] at hfev''; cases hfev''
-  have htys : args.map (·.1) = fn.params.map (·.2) := by
+  have htys : args.map (·.1) = fn.paramTys := by
     rw [call_typed hok hcode, hfok.sig, hsig]
   rw [htys] at hlr
+  -- The temp entry parameter's argument, and the slot parameters'.
+  obtain ⟨hlr, htr⟩ := argRel_split (r := fn.resParam) (ps := fn.params.map (·.2)) hlr
   -- The callee's frame is free.
   have hocc : Occ fn fl (frameBase fa.sp) ta m [] := by
     intro b blk x hb hal hx
@@ -143,10 +147,9 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       hfok.paramsNodup hlr (fun _ _ h => by cases h) (fun x h1 h2 => hmapped x (by omega) (by omega))
   refine ⟨f', hbind, ta', ?_⟩
   -- The new state.
-  have hact : ActRel FL ta' m' (Act.start u fn σ bs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ :=
+  have hact : ActRel FL ta' m' (Act.start u fn σ bs vs) ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ :=
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
-      temps := fun t x => ⟨trivial, (fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h),
-        (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, FltOk]⟩,
+      temps := htr.ext hext,
       slots := fun g b h => by
         simpa [FAct.slotAddr, FAct.isDynSlot, (hok.static u fn hmem).1] using haddr' g b h
       live := fun b hb => .inl (hL b hb).2, liveNodup := hnd
@@ -162,13 +165,13 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va⟩
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal { fa with vaOut := 0 } dst body term :: fstk) :=
     .internal ha₀ (stackRel_adds hext hold hs)
-  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
+  have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
       (stkSp FL (.internal { fa with vaOut := 0 } dst body term :: fstk)) :=
     ⟨⟨rfl, rfl⟩, frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
   have hnest' : Nested FL (.internal { fa with vaOut := 0 } dst body term :: fstk) :=
     ⟨⟨hfits.sp, hfits.base16, hfits.lo, hfits.caller, hfits.hi⟩, hnest⟩
-  have hvaN : VaOutAt m' (Act.start u fn σ bs)
-      ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
+  have hvaN : VaOutAt m' (Act.start u fn σ bs vs)
+      ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
       (.internal { fa with vaOut := 0 } dst body term :: fstk) ∧
       VaOutStk m' (.internal dst body term ca :: stk) (.internal { fa with vaOut := 0 } dst body term :: fstk) :=
     ⟨VaOutAt.of_none rfl, VaOutAt.congr rfl rfl (VaOutAt.adds hold hva.1), VaOutStk.adds hold hva.2⟩
@@ -179,7 +182,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
     obtain ⟨-, -, -, -, -, x, hx, h1, h2⟩ := hN b blk hb hm
     rw [hx] at hta; cases hta
     omega
-  have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs).live ++ stkLive (.internal dst body term ca :: stk))
+  have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs vs).live ++ stkLive (.internal dst body term ca :: stk))
       (callsOf FL none fa.base fstk) := by
     intro b blk x hb hal hx
     cases hm : m.blocks b with
@@ -238,7 +241,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
-        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
@@ -336,13 +339,14 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     {eb : Cfg.Block} {sym : C.Sym} {fl : FrameLayout} {fvs : List FVal} {gp fp o : Nat}
     {bvf : Option VaFrame} {bva : List BlockId} {m'' : Mem}
     (hev : evalList instrSem (ca.ctx gs) ca.temps args = some vs) (hvo : fn.va = some (gp, fp, o))
+    (hrn : fn.resParam = none)
     (hsig : SigFits fn.va fn.sig sig)
     (hbp : BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs)
     (hva : VaEntry LeanCFrontend.Target.x86_64_linux ca.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs
       bvf bva m'')
     (hent : fn.block fn.entry = some eb)
     (hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
-      (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m''))
+      (.run eb.body eb.term { Act.start u fn σ bva vs with va := bvf } (.internal dst body term ca :: stk) m''))
     (hfd : findDef gs sym = some (u, fn)) (hfr : FL.frame (symOfRef u fn.name) = some fl)
     (hfit : FL.stackLo + fl.size ≤ frameBase fa.sp) (hfev : fa.evalList FL args = some fvs) :
     (fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow →
@@ -354,7 +358,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       ∃ ta', Inv gs E FL m₀ ta' (.run ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap,
           frameBase fa.sp - fl.size, [], 0⟩ eb.body eb.term
           (.internal { fa with vaOut := fvaSize fn.va (fvs.drop fn.params.length) } dst body term :: fstk) f₂)
-        (.run eb.body eb.term { Act.start u fn σ bva with va := bvf } (.internal dst body term ca :: stk) m'')
+        (.run eb.body eb.term { Act.start u fn σ bva vs with va := bvf } (.internal dst body term ca :: stk) m'')
         (log ++ []) := by
   obtain ⟨⟨tr, hreach⟩, hrel, ⟨hfits, hnest⟩, hown, hfun, ⟨hcode, hstkc⟩, hmapped, hheap, hcalls, hroom, hvaI⟩ := hI
   obtain ⟨-, -, hM, hsr, ha, hs, hfi⟩ := hrel
@@ -387,7 +391,8 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   have htys : args.map (·.1) = sig.params := call_typed hok hcode
   rw [htys] at hlr
   have hn : (fn.params.map (·.2)).length = fn.params.length := List.length_map ..
-  have hpre : fn.params.map (·.2) <+: sig.params := by rw [hfok.sig]; exact hsig.params
+  have hpt : fn.paramTys = fn.params.map (·.2) := by simp [Func.paramTys, hrn]
+  have hpre : fn.params.map (·.2) <+: sig.params := by rw [← hpt, hfok.sig]; exact hsig.params
   have hslen : sig.params.length = vs.length := by rw [← htys, List.length_map, hlen]
   obtain ⟨hlr₁, hlr₂⟩ := LRel.zip_take_drop fn.params.length hlr hslen
   have htake : sig.params.take fn.params.length = fn.params.map (·.2) := by
@@ -473,7 +478,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   | @va _ _ _ _ _ _ _ lay osz hlay hpl =>
   -- The trailing arguments' layouts agree.
   have hvt := hsig.vaTys (by rw [hvo]; rfl)
-  have hsn : fn.sig.params.length = fn.params.length := by rw [← hfok.sig, List.length_map]
+  have hsn : fn.sig.params.length = fn.params.length := by rw [← hfok.sig, hpt, List.length_map]
   rw [hsn] at hvt
   have hlr₂' := hlr₂.imp (fun _ _ h => ArgRel.ext hext h)
   obtain ⟨hosz, hlay'⟩ := vaLayout_rel (u := ca.unit) hvt hlr₂' (by simp [List.length_drop, hslen]) hlay
@@ -604,12 +609,13 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     · cases h
     · exact hbsN b hb
   -- The callee's activation.
-  have hact : ActRel FL ta'' M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+  have hact : ActRel FL ta'' M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) vs with
         va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ }
       ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩ :=
     { unit := rfl, fn := rfl, frame := ⟨hfr, hflwf⟩,
-      temps := fun t x => ⟨trivial, (fun i h => by simp [Cfg.Act.start, Cfg.Temps.init] at h),
-        (fun p h => by simp [Cfg.Act.start, Cfg.Temps.init] at h), by simp [Cfg.Act.start, Cfg.Temps.init, FltOk]⟩,
+      temps := fun t x => by
+        show TRel _ _ t (Cfg.Temps.start fn.resParam vs ⟨t, x⟩) _
+        rw [hrn]; exact trel_undef _ _ t _,
       slots := fun g b h => by
         simpa [FAct.slotAddr, FAct.isDynSlot, (hok.static u fn hmem).1] using (haddr'.ext he₂) g b h
       live := fun b hb => by
@@ -656,7 +662,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     ⟨⟨rfl, rfl⟩, frameBase_mod _, hfit, frameBase_le _, Nat.le_refl _⟩
   have hnest' : Nested FL (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) :=
     ⟨⟨hfits.sp, hfits.base16, hfits.lo, hfits.caller, hfits.hi⟩, hnest⟩
-  have hvaN : VaOutAt M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+  have hvaN : VaOutAt M { Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) vs with
         va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ }
       ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
       (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) ∧
@@ -667,7 +673,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
     · show frameBase fa.sp + max osz 1 ≤ fa.base; omega
     · show frameBase fa.sp + max osz 1 ≤ fa.sp + fa.fl.outArea; omega
   have hown' : StackOwn FL ta'' M
-      ((({ Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) with
+      ((({ Act.start u fn σ (bs ++ [(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2]) vs with
         va := some ⟨(vaAlloc m' osz).2.1, (vaAlloc m' osz).2.2, gp, fp, o⟩ } : Cfg.Act)).live ++
         stkLive (.internal dst body term ca :: stk)) (callsOf FL none fa.base fstk) := by
     intro b blk x hb hal hx
@@ -776,8 +782,13 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           have hfev' : fa.evalList FL args = some fvs := hfev
           obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
           have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
-              (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term ca :: stk) m'') :=
+              (.run eb.body eb.term { Act.start u fn σ bva vs with va } (.internal dst body term ca :: stk) m'') :=
             Step.call (CallStep.internal hc hev hn hb hal hk hfi' hsig hind hbp hva hent)
+          -- A variadic callee has no temp entry parameter (`Cfg.FuncOk.resVa`).
+          have hrn : fn.resParam = none :=
+            (funcOk_of_mem hok (findDef_mem hfd)).resVa.resolve_right (by rw [hpl]; simp)
+          have hsl : ∀ {α : Type} (xs : List α), fn.slotArgs xs = xs := fun xs => by simp [Func.slotArgs, hrn]
+          rw [hsl] at hbp hva
           have hent' : fn.blocks.lookup fn.entry = some eb := hent
           cases hst with
           | call hcall =>
@@ -788,7 +799,9 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
               rw [hfr] at h5; cases h5
               rw [hfev'] at h4; cases h4
               rw [hent'] at h10; cases h10
-              obtain ⟨-, hsim⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr h6 hfev'
+              rw [hsl] at h7 h8 h9
+              simp only [hsl, hrn, FTemps.start_none]
+              obtain ⟨-, hsim⟩ := enter_va_sim hwf hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr h6 hfev'
               obtain ⟨ta', hinv⟩ := hsim _ _ h8 h9 h7
               exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
             | fault h1 h2 h3 h4 h5 h6 =>
@@ -799,11 +812,12 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | callWrong hno =>
             exfalso
             by_cases hfit : FL.stackLo + fl.size ≤ frameBase fa.sp
-            · obtain ⟨hex, -⟩ := enter_va_sim hwf hok hI hev hpl hsig hbp hva hent hstep hfd hfr hfit hfev'
+            · obtain ⟨hex, -⟩ := enter_va_sim hwf hok hI hev hpl hrn hsig hbp hva hent hstep hfd hfr hfit hfev'
               by_cases hw : fvaSize fn.va (fvs.drop fn.params.length) ≤ argWindow
               · obtain ⟨f₁, f₂, hfe, hbind⟩ := hex hw
-                exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit hw hfe hbind hent'⟩
-              · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inr (by omega))⟩
+                exact hno ⟨_, _, .internal hres hfd hsig hfev' hfr hfit (by rw [hsl]; exact hw) (by rw [hsl]; exact hfe)
+                  (by rw [hsl]; exact hbind) hent'⟩
+              · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inr (by rw [hsl]; omega))⟩
             · exact hno ⟨_, _, .fault hres hfd hsig hfev' hfr (.inl (by omega))⟩
           | instr h => simp [FAct.instr] at h
           | instrWrong h _ => exact absurd rfl (h _ _ _ _)
@@ -821,7 +835,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         have hfev' : fa.evalList FL args = some fvs := hfev
         obtain ⟨fl, hfr, -⟩ := hwf.frame u fn (findDef_mem hfd)
         have hstep : Step instrSem gs E log (.run (.op (.call dst g sig args) :: body) term ca stk m) none
-            (.run eb.body eb.term (Act.start u fn σ bs) (.internal dst body term ca :: stk) m') :=
+            (.run eb.body eb.term (Act.start u fn σ bs vs) (.internal dst body term ca :: stk) m') :=
           Step.call (CallStep.internal hc hev hn hb hal hk hfi' (by rw [hpl, sigFits_none]; exact hsig) hind
             (by rw [hpl, namedArgs_none]; exact hbp) (by rw [hpl]; exact .plain) hent)
         have hent' : fn.blocks.lookup fn.entry = some eb := hent
@@ -838,7 +852,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
             rw [hpl, namedArgs_none] at h9
             obtain ⟨f', hbind, ta', hinv⟩ := enter_sim hwf hok hI hev hsig hbp hent hstep hfd hfr h6 hfev'
             rw [hbind] at h9; cases h9
-            rw [show fvaSize fn.va (fvs.drop fn.params.length) = 0 by rw [hpl]; rfl]
+            rw [show fvaSize fn.va ((fn.slotArgs fvs).drop fn.params.length) = 0 by rw [hpl]; rfl]
             exact .inr ⟨_, .inr (.inr ⟨ta', hinv⟩), plus1 hstep⟩
           | fault h1 h2 h3 h4 h5 h6 =>
             exact .inr ⟨_, .inr (.inl rfl), plus1 hstep⟩

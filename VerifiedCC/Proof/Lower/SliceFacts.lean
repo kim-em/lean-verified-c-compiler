@@ -634,7 +634,7 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     (hnv : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type) :
     DefOKAt fl P d body fn := by
   have hlen := params_length hf hm
-  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv⟩
+  refine ⟨?_, ⟨?_, ?_⟩, ?_, hcov, ?_, Frontend.Slice.defType_ret d body ▸ Frontend.Slice.namedType_ret _ ▸ (Progress.funType_noAbiAt hs.fnTy).2, hnv, func_resParam hf⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -718,7 +718,7 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     have := abiTys_map_isFnPtr (cs := body.params.toList.map (·.incoming.ty)) (ts := fn.params.map (·.2))
       (by simp [hlen])
     rw [List.map_map] at this
-    rw [hm]; exact this
+    rw [hm, Lc.Func.paramTys, func_resParam hf, resTys_none, List.nil_append]; exact this
 
 /-! ### Definitions whose result is returned in memory -/
 
@@ -878,6 +878,7 @@ theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : 
         ((C.resSlotTy d).ty :: body.params.toList.map (·.incoming.ty)).map isFnPtr := by
       show isFnPtr (C.resSlotTy d).ty :: fnMarks _ = _
       rw [hmk, List.map_cons, List.map_map]; rfl
+    rw [Lc.Func.paramTys, func_resParam hf, resTys_none, List.nil_append]
     rw [hfm, hps, abiTys_map_isFnPtr (by rw [hps] at hlen; simpa using hlen.symm)]
     simp only [List.map_cons, List.tail_cons]
     show abiOf (C.resSlotTy d).ty .ptr :: _ = _

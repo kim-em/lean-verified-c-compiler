@@ -4168,10 +4168,18 @@ private def tCompBits : Composite :=
   let m : Member := { name := some "a", type := intQ, offset := 0, bitField := some bf }
   { tComp none [("a", 0)] 4 with members := #[m] }
 
+/-- An untagged entry of one bit-field `a` of width `w`, its storage unit
+at `uo` of size `us`, at bit `bp`, and an entry of size `sz`. -/
+private def tCompBitsAt (w uo us bp sz : Nat) : Composite :=
+  let bf : BitFieldLayout := { unitOffset := uo, unitSize := us, bitPos := bp, width := w, signed := true }
+  let m : Member := { name := some "a", type := intQ, offset := uo, bitField := some bf }
+  { tComp none [("a", 0)] sz with members := #[m] }
+
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
-of the same member names, offsets and bit-field layouts, member types aside (an `ldiv_t`- and
-`lldiv_t`-shaped pair) and sizes aside (a flexible array member against
-`char d[8]`), not of other names or offsets. -/
+of the same member names and bit-field widths, member types aside (an `ldiv_t`- and
+`lldiv_t`-shaped pair), sizes aside (a flexible array member against
+`char d[8]`) and offsets aside (a packed layout, #1404), not of other
+names; structures in declaration order, unions as a multiset. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
@@ -4181,6 +4189,15 @@ theorem fnptr_twin_comp :
       compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true),
       compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)) =
       (true, false, true, false, false, true, true) := by
+  decide +kernel
+
+/-- Untagged twins without offsets (#1404): `{ char c; int i; }` and its
+`__attribute__((packed))` copy, `i` at offsets 4 and 1, are twins; other
+names still are not. -/
+theorem fnptr_twin_offsets :
+    (compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5),
+      compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("j", 1)] 5)) =
+      (true, false) := by
   decide +kernel
 
 private def twinUnit (cs : Array Composite) : Program :=
@@ -4227,10 +4244,13 @@ theorem fnptr_twin_vla :
 #guard compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "T") [("a", 0)] 4)
--- Untagged: the same member names, offsets and bit-field layouts; the member types are not
--- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; other
--- names or offsets are not; a union's members in any order.
+-- Untagged: the same member names and bit-field widths; the member types are not
+-- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; nor are
+-- offsets (since #1404: GNU layout attributes change them between
+-- compatible types), so a packed layout is a twin; other names or
+-- another order are not; a union's members in any order.
 #guard compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4)
+#guard compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("b", 0)] 4)
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
@@ -4238,12 +4258,18 @@ theorem fnptr_twin_vla :
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
 -- Unions of as many members, of other names: not twins.
 #guard !compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("a", 0), ("c", 0)] 4 true)
--- Each checked key alone: one name and order, another offset; one
--- member, one with a bit-field layout; and what is not compared: the size
--- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
--- though `C.CompMatch` asks for one size) and the alignment.
-#guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
+-- Each checked key alone: one name and order; one member, one a
+-- bit-field (of width 3); and what is not compared: the offset (since
+-- #1404), the size (`struct { int n; char d[]; }` against `char d[8]`,
+-- compatible in C17 though `C.CompMatch` asks for one size) and the
+-- alignment.
+#guard compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
 #guard !compTwin (tComp none [("a", 0)] 4) tCompBits
+-- Two bit-fields: of widths 3 and 4 at one place, no twins; of one
+-- width in other storage units (a packed or aligned layout), twins.
+#guard !compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 4 0 4 0 4)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 0 1 0 1)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 8 8 5 16)
 #guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
 #guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }
 #guard ids? "typedef struct { long quot; long rem; } L; typedef struct { long long quot; long long rem; } LL; int (*p)(L *); int h(void) { return 0; }" == some ["slice.fnptr-twin"]
@@ -4263,11 +4289,13 @@ theorem fnptr_twin_vla :
 #guard ids? "struct S { int a; }; void f(struct S *); void g(void) { struct S { long b; } t = {0}; ({ if (1) (void)t.b; }); }" == some []
 -- A call through a pointer to a function type without a prototype
 -- (fn-ptr F3e, `callTwin?`) passing a block-scope twin: its type names
--- no entry, the arguments' types do; with no twin, admitted.
-#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.fnptr-twin"]
+-- no entry, the arguments' types do; with no twin, refused only as a
+-- call with arguments through such a pointer (`Slice.checkIndirectRigid`,
+-- #1404).
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.call", "slice.fnptr-twin"]
 #guard anyMsg? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S { long b; } t = {0}; void (*p)() = getp(); p(&t); }"
   "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types" == some true
-#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some []
+#guard ids? "struct S { int a; }; void (*getp(void))(); void g(void) { struct S t = {0}; void (*p)() = getp(); p(&t); }" == some ["slice.call"]
 -- Untagged twins: the converted pointer's type, an object's type.
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { return ((int (*)(B *))get)(b); }" == some ["slice.fnptr-twin"]
 #guard ids? "typedef struct { int a; } A; typedef struct { int a; } B; int get(A *p); int use(B *b) { int (*g)(B *) = 0; (void)g; return 0; }" == some ["slice.fnptr-twin", "slice.fnptr-twin", "slice.fnptr-twin"]
@@ -4397,7 +4425,10 @@ declaration), says so. -/
   (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "long double") == some true
 #guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
   (fun ms => ms.any fun m => holds m "a call without a prototype through a pointer" && holds m "an integer or floating argument") == some true
-#guard ids? "int (*p)(); int main(void) { void *v = 0; return p() + p(v, &v); }" == some []
+-- With pointer arguments, refused since #1404 (`Slice.checkIndirectRigid`);
+-- with none, admitted.
+#guard ids? "int (*p)(); int main(void) { void *v = 0; return p() + p(v, &v); }" == some ["slice.call"]
+#guard ids? "int (*p)(); int main(void) { return p(); }" == some []
 -- (Since fn-ptr F3b-i, `CType.fnTyOut`: the volatile declaration's
 -- message is the generic one, naming the qualifier, not the function
 -- type.)
@@ -4589,6 +4620,38 @@ theorem unproto_indirect_checked :
     [true, true, true, true, false, false, false, false, true] := by
   decide +kernel
 
+/-- **A call through a pointer, its type rigid** (`Slice.checkIndirectRigid`,
+#1404): with a prototype and flat or structure pointer types, or without
+one and with no argument, it passes; without a prototype and with a
+pointer argument that `unprotoIndirectOk` takes, with a pointer to a
+function or to an array as a parameter, or with a pointer to a function
+as the result (also under a pointer, or atomic), it is refused. A call
+`unprotoIndirectOk` refuses (an `int` argument) is left to it. -/
+theorem indirect_rigid_checked :
+    [(checkIndirectRigid (at_ "t.c") (.mk intQ [vpQ, sPtrQ] false true) #[argOf vpQ, argOf sPtrQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[argOf vpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") unprotoTy #[i0]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [fpQ] false true) #[argOf fpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [fppQ] false true) #[argOf fppQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk intQ [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none] false true)
+        #[argOf vpQ]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk fpQ [] false true) #[]).rejections.isEmpty,
+      (checkIndirectRigid (at_ "t.c") (.mk (.mk (.atomic (.pointer (.mk (.function unprotoTy) {} none)) 8 8) {} none) [] false true)
+        #[]).rejections.isEmpty] =
+    [true, true, false, true, false, false, false, false, false] := by
+  decide +kernel
+
+/-- `compNode` asks `checkIndirectRigid` of a call through a pointer
+(#1404): `p(&a)` through `int (*)()` with a `void *` argument, which
+`unprotoCallOk` takes, is refused (`slice.call`); with no argument it is
+not. -/
+theorem indirect_rigid_wired :
+    (idsOf (compExpr #[] #[] #[] (.mk (.call pE #[argOf vpQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
+      idsOf (compExpr #[] #[] #[] (.mk (.call pE #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
+    (["slice.call"], []) := by
+  decide +kernel
+
 /-- **The twin walk of a call through `int (*)()`** (`Slice.callTwin?`):
 with a `struct S *` argument (entry 0), the call's type at its
 arguments (`callType`) names entry 0, which the callee's type does not;
@@ -4635,7 +4698,7 @@ theorem unproto_callee_walked :
 -- of a declaration whose merged type has a prototype.
 #guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))ping; return 0; }" == some ["slice.function"]
 #guard ids? "void ping(); void (*fp)(void); int main(void) { fp = (void (*)(void))&ping; return 0; }" == some ["slice.function"]
-#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function"]
+#guard ids? "void ping(); int main(void) { void (*gp)() = ping; int x = 5; gp(&x); return 0; }" == some ["slice.function", "slice.call"]
 #guard ids? "void ping(); static void (*gp)() = ping; int main(void) { return gp != 0; }" == some ["slice.function"]
 -- Callee wrappers are not direct calls: `(&ping)()`, `(*ping)()`,
 -- `(&*ping)()`, and comma and conditional callees take the address;
@@ -4749,13 +4812,34 @@ theorem redecl_shape_checked :
     (["slice.function"], [], ["slice.function"], []) := by
   decide +kernel
 
+/-! `Slice.checkIndirectRigid` (#1404, docs/C-SEMANTICS.md c17-1356-1):
+a call through a pointer is refused unless its type has a prototype or
+it passes no argument, and no function or array type is inside its
+parameter or result types; structures and unions are rigid (twins are
+refused by `slice.fnptr-twin`). The issue's witness; arrays; results;
+controls: flat types, struct pointers, `void *`, zero-argument
+calls without a prototype, direct calls of such types. -/
+#guard ids? "void f(void (*)(void)); void (*getf(void))(void); static void g(void) { } static void h(int x) { (void)x; } int main(void) { f(g); ((void (*)(void (*)(int)))getf())(h); return 0; }" == some ["slice.call"]
+#guard ids? "int (*mp)(int (*)[3]); int main(void) { int m[2][3]; return mp(m); }" == some ["slice.call"]
+#guard ids? "int (*(*pk)(void))(int); int main(void) { return pk()(1); }" == some ["slice.call"]
+#guard ids? "struct S { int a; }; int (*p)(struct S *, void *, const char **, long); int main(void) { struct S s = {0}; return p(&s, 0, 0, 1); }" == some []
+#guard ids? "int (*(*p)())(); int main(void) { return p() != 0; }" == some ["slice.call"]
+#guard ids? "void f(void (*)(void)); static void g(void) { } int main(void) { f(g); return 0; }" == some []
+#guard ids? "int (*p)(int, ...); int main(void) { return p(1, 2.0, &p); }" == some []
+-- A direct call is through a declaration (`C.ExtDefOK` makes each unit's
+-- merged declaration compatible with the bound type), also before a
+-- redeclaration that adds a nested prototype: admitted.
+#guard ids? "void f(void (*)()); static void g(void) { } int main(void) { f(g); return 0; } void f(void (*)(void));" == some []
+
 -- The two shapes Codex round 3 on #1356 found, refused; without the later
--- declaration, admitted; a prototype before the definition with the same
--- nested prototypes, admitted.
-#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; } static void f(void (**p)(void));" == some ["slice.function"]
-#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; }" == some []
-#guard ids? "typedef int (*U)(); typedef int (*Z)(void); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; } static Z f(void);" == some ["slice.function"]
-#guard ids? "typedef int (*U)(); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; }" == some []
+-- declaration, refused only for the call through a pointer to a function
+-- type with a function type inside (`Slice.checkIndirectRigid`, #1404);
+-- a prototype before the definition with the same nested prototypes,
+-- admitted.
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; } static void f(void (**p)(void));" == some ["slice.call", "slice.function"]
+#guard ids? "static void f(void (**p)()) { (void)p; } int main(void) { void (*q)(void (**)(int)) = f; void (*x)(int) = 0; q(&x); return 0; }" == some ["slice.call"]
+#guard ids? "typedef int (*U)(); typedef int (*Z)(void); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; } static Z f(void);" == some ["slice.call", "slice.function"]
+#guard ids? "typedef int (*U)(); typedef int (*I)(int); static U f(void) { return 0; } int main(void) { I (*p)() = f; p(); return 0; }" == some ["slice.call"]
 #guard ids? "static void f(void (*cb)(int)); static void f(void (*cb)(int)) { (void)cb; } int main(void) { f(0); return 0; }" == some []
 
 -- A parameter declared with a type outside the slice for another reason
@@ -6039,8 +6123,11 @@ by the call's own check as by `Bounds`. -/
 #guard (idsAt? false "typedef int (*F)(double); int h(F f) { return f(0); }").map (·.contains "slice.type") == some true
 -- Without the flag a floating type deeper than the immediate pointee is
 -- admitted where no call passes it: a pointer to a function taking such
--- a pointer, called with one.
-#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g(f); }" == some []
+-- a pointer, called with one, is refused since #1404 only as a call
+-- through a pointer to a function type with a function type inside
+-- (`Slice.checkIndirectRigid`); held, admitted.
+#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g(f); }" == some ["slice.call"]
+#guard idsAt? false "typedef float (*F)(float); int run(int (*g)(F), F f) { return g == 0 && f == 0; }" == some []
 #guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
 #guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
   "with 9 parameters of class SSE; the slice passes at most 8" == some true

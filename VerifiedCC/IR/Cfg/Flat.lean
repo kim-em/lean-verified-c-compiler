@@ -407,6 +407,16 @@ def _root_.VerifiedCC.IR.FTemps.setAll (env : FTemps) : List ATemp → List FVal
   | ⟨t, x⟩ :: ps, ⟨t', v⟩ :: vs => if h : t' = t then (env.set x (h ▸ v)).setAll ps vs else none
   | _, _ => none
 
+/-- The temporaries at a function's entry, given its arguments `vs` (as
+`Cfg.Temps.start`): zero, but the temp entry parameter `r`
+(`Func.resParam`), which holds the first argument when it has the
+parameter's type. -/
+def _root_.VerifiedCC.IR.FTemps.start : Option ATemp → List FVal → FTemps
+  | some ⟨t, x⟩, ⟨t', v⟩ :: _ => if h : t' = t then FTemps.zero.set x (h ▸ v) else FTemps.zero
+  | _, _ => FTemps.zero
+
+@[simp] theorem _root_.VerifiedCC.IR.FTemps.start_none (vs : List FVal) : FTemps.start none vs = FTemps.zero := rfl
+
 /-- Deliver a call's result to its destination (a result without a
 destination is discarded). -/
 def setDst (env : FTemps) : Option ATemp → Option FVal → Option FTemps
@@ -818,20 +828,22 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
   with its parameters and fits the trailing types): for a variadic
   callee the variadic entry (`FVaEntry`), whose overflow area must fit
   in the caller's argument window, then the named parameters bound in
-  the callee's frame (`IR.namedArgs`), in the machine's order (the
+  the callee's frame (`IR.namedArgs`), of the arguments after the temp
+  entry parameter's (`Func.slotArgs`; the first argument initialises
+  that temporary, `FTemps.start`), in the machine's order (the
   caller's arguments and the callee's register spills, then its
   parameter stores); the caller records the area's size
   (`FAct.vaOut`). -/
   | internal {a dst f sig args rest term stk m s u fn fl vs m' m'' blk} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → SigFits fn.va fn.sig sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
-      FL.stackLo + fl.size ≤ frameBase a.sp → fvaSize fn.va (vs.drop fn.params.length) ≤ argWindow →
-      FVaEntry fl (frameBase a.sp) fn.va (vs.drop fn.params.length) m m' →
-      bindParams (slotAddrAt fl (frameBase a.sp)) m' fn.params (namedArgs fn.va fn.params.length vs) = some m'' →
+      FL.stackLo + fl.size ≤ frameBase a.sp → fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) ≤ argWindow →
+      FVaEntry fl (frameBase a.sp) fn.va ((fn.slotArgs vs).drop fn.params.length) m m' →
+      bindParams (slotAddrAt fl (frameBase a.sp)) m' fn.params (namedArgs fn.va fn.params.length (fn.slotArgs vs)) = some m'' →
       fn.blocks.lookup fn.entry = some blk →
       FCallStep a dst f sig args rest term stk m none
-        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.zero, a.heap, frameBase a.sp - fl.size, [], 0⟩ blk.body blk.term
-          (.internal { a with vaOut := fvaSize fn.va (vs.drop fn.params.length) } dst rest term :: stk) m'')
+        (.run ⟨u, fn, fl, frameBase a.sp, a.sp, FTemps.start fn.resParam vs, a.heap, frameBase a.sp - fl.size, [], 0⟩ blk.body blk.term
+          (.internal { a with vaOut := fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) } dst rest term :: stk) m'')
   /-- The callee's frame would reach the guard, or a variadic callee's
   overflow area would not fit in the caller's argument window (an
   outgoing-area limit: the emitted code never makes such a call,
@@ -839,7 +851,7 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
   | fault {a dst f sig args rest term stk m s u fn fl vs} :
       resolveCallee gs FL a f = some s → findDef gs s = some (u, fn) → SigFits fn.va fn.sig sig →
       a.evalList FL args = some vs → FL.frame (symOfRef u fn.name) = some fl →
-      frameBase a.sp < FL.stackLo + fl.size ∨ argWindow < fvaSize fn.va (vs.drop fn.params.length) →
+      frameBase a.sp < FL.stackLo + fl.size ∨ argWindow < fvaSize fn.va ((fn.slotArgs vs).drop fn.params.length) →
       FCallStep a dst f sig args rest term stk m none .fault
   | external {a dst f sig args rest term stk m s vs} :
       resolveCallee gs FL a f = some s → findDef gs s = none → s.unit = none →
@@ -853,7 +865,7 @@ function the environment may call is (none, or a variadic one, as
 shapes. -/
 def FCallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
   findByAddr gs FL fa = none ∨ (∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ fn.va.isSome) ∨
-    ∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ fn.va = none ∧ ArgsFit (fn.params.map (·.2)) args
+    ∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ fn.va = none ∧ ArgsFit fn.paramTys args
 
 /-- The environment breaks its contract: a return to a pending external
 call, or a call in outside an internal call, whose first impermissible
@@ -875,7 +887,7 @@ def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → 
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
         (∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧ fn.va.isSome) ∨
         ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
-          ofAbiList (fn.params.map (·.2)) args = none)
+          ofAbiList fn.paramTys args = none)
   | .exit _ ops | .abort ops => EnvRespBad gs FL stk sp m h ops
   | .envStep ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
       EnvRespBad gs FL stk sp m h ops
@@ -1023,15 +1035,15 @@ inductive FStep : FState → Option C.Event → FState → Prop
   violation, `C.Mem.EnvMeets`). -/
   | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → fn.va = none → EnvResp gs FL stk sp m h ops m₁ →
-      ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
+      ofAbiList fn.paramTys args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
-      bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
+      bindParams (slotAddrAt fl sp') m₁ fn.params (fn.slotArgs vs) = some m' → fn.blocks.lookup fn.entry = some blk →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size, [], 0⟩ blk.body blk.term stk m')
+        (.run ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter h ops), sp' - fl.size, [], 0⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → fn.va = none → EnvResp gs FL stk sp m h ops m₁ →
-      ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
+      ofAbiList fn.paramTys args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp')) .fault
   /-- The environment terminates the process, after its operations. -/

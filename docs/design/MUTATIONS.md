@@ -5732,12 +5732,26 @@ merge policy runs mutations weekly on the hosted runner, never on the
 merge path), so for them each "Killed by" entry is the test the mutant
 is meant to fail, not a verified kill.
 
+#1404 added the `indirect-rigid-*` and `twin-untagged-offsets` rows and
+rebased `unproto-callee-unwalked`'s hunk onto the new `compNode` call
+case; the five `indirect-rigid-*` mutants and the rebased
+`unproto-callee-unwalked` were run on that PR (`-j 4`, without the
+artifact cache) and killed by their named tests, as were
+`twin-untagged-offsets` and the rebased `indirect-rigid-args`,
+`-params` and `-ret` after round 2.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
 | `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `indirect-rigid-args` | Frontend/Slice | checkIndirectRigid: a call through a pointer to a type without a prototype may pass arguments | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-fn` | Frontend/Slice | rigidTy: a function or array type below a call's parameter or result types is rigid | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-params` | Frontend/Slice | checkIndirectRigid: a call's parameter types are not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-ret` | Frontend/Slice | checkIndirectRigid: a call's result type is not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-unwired` | Frontend/Slice | compNode: a call through a pointer is not checked for a rigid type | tests/lean/IntakeTests `indirect_rigid_wired` | not measured |
+| `twin-untagged-offsets` | Frontend/Slice | compKeys: untagged twin candidates are compared by member offsets, so an `__attribute__((packed))` copy is no twin (#1404) | tests/lean/IntakeTests `fnptr_twin_offsets` | not measured |
 | `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
 | `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |

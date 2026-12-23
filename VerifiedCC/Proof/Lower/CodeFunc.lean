@@ -188,6 +188,28 @@ theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : Function
   · rw [func_eq_mem hm] at h
     exact (funcMem_inv h).choose_spec.choose_spec.choose_spec.choose_spec.choose_spec.2.2.2.2.2.2.2.2.2.2.2.1
 
+/-- A lowered function has no temp entry parameter (Quake Q5 PR R0: the
+lowering does not use one yet, `funcScalar` nor `funcMem`). -/
+theorem func_resParam {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) : fn.resParam = none := by
+  cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
+  · rw [func_eq_scalar hm] at h; unfold funcScalar at h
+    obtain ⟨slots, -, h⟩ := bind_ok h
+    obtain ⟨params, -, h⟩ := bind_ok h
+    obtain ⟨sig, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨b, -, h⟩ := bind_ok h
+    cases h; rfl
+  · rw [func_eq_mem hm] at h; unfold Lower.funcMem at h
+    obtain ⟨slots, -, h⟩ := bind_ok h
+    obtain ⟨params, -, h⟩ := bind_ok h
+    obtain ⟨sig, -, h⟩ := bind_ok h
+    split at h
+    · cases h
+    obtain ⟨rs, -, h⟩ := bind_ok h
+    obtain ⟨bd, -, h⟩ := bind_ok h
+    cases h; rfl
+
 /-- A lowered function's object tables are its unit's. -/
 theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P.view f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by

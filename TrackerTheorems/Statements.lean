@@ -210,6 +210,7 @@ def LibFn.libTy : LibFn → Option Ast.FunType
   | .printf => some Libc.printfTy
   | .puts => some Libc.putsTy
   | .fputs => some Libc.Glibc.fputsTy
+  | .getchar => some Libc.getcharTy
   | _ => none
 
 /-- **The call's argument types agree with the library's own
@@ -236,7 +237,7 @@ contract cannot see** (section 4.10): for `printf`, `PrintfOK`; for
 `puts`, that the string is no volatile object (`StrNonVol`); for
 `fputs`, that too, and its argument types against the library's
 definition (`ArgTysAgree`). `putchar`'s argument is a value its
-contract checks. -/
+contract checks, and `getchar` has none. -/
 def LibFn.callClause (fn : LibFn) (_W : World) (S : C.Linked) (_syms : String → Nat) (cs : CallSite) : Prop :=
   match fn with
   | .printf => PrintfOK S cs
