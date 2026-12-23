@@ -227,7 +227,6 @@ theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} 
 `vo` has that type's alignment**: an object type of the first slice's
 (`checkAlign`'s `object?` arm), or, at `true`, a pointer to volatile or
 to a function over one (`sliceP?`'s arm, #1190 (a)). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem sliceAt_local_align {fl vo : Bool} {fn : String} {v : LocalVar}
     (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : v.align = τ.size := by

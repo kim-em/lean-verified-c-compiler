@@ -150,7 +150,6 @@ theorem fltAlign_ok {k : FloatKind} (hk : k ≠ .longDouble) : 0 < Slice.fltAlig
 
 /-- The facts of a local object the slice admits (`Slice.checkLocal`,
 `Slice.checkCompObj`), at the invariant's object types. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
     (h1 : (Slice.checkLocal fn v true).rejections.isEmpty = true)
     (h2 : (Slice.checkCompObj cs loc what v.type v.align).rejections.isEmpty = true) :

@@ -565,7 +565,6 @@ theorem sliceP_of_scalV {q : QualType} (h : ScalV q) : Lower.slicePG q = Slice.Q
 
 /-- What `checkObjTy` admits, at `floats`: an object type of the slice,
 or a scalar of `ScalV`. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q ∨ ScalV q := by
   by_cases hp : (Slice.QualType.sliceP? q).isSome = true
@@ -725,7 +724,6 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
 
 /-- `Slice.checkObjTyV` (with `floats`) admits an object type of the
 slice, a volatile object of the slice (c-2c), or a scalar of `ScalV`. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTyV loc w q true).rejections.isEmpty = true) :
     ObjTy q ∨ (C.hasVolatile q = true ∧ volObjTy q = true) ∨ ScalV q := by
@@ -761,7 +759,6 @@ its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
 designator, an object type of the slice, or (c-2c) a volatile object of the slice
 or a volatile array's decay (`Slice.volDecay`). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
@@ -1278,7 +1275,6 @@ theorem qual_sliceV_erase : ∀ q : QualType, Slice.QualType.sliceV? q.erase = S
     simp only [QualType.erase, Slice.QualType.sliceV?, volOkTy_erase]
     rw [ctype_sliceV_erase t]
 
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem fn_ptr_sliceV_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
     Slice.CType.sliceV? (.pointer (.mk (.function f.erase) q none)) =
       Slice.CType.sliceV? (.pointer (.mk (.function f) q w))

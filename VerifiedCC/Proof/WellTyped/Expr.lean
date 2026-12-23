@@ -55,7 +55,6 @@ theorem Res.lv {e : Expr} (hc : e.cat = .lvalue) (h : Typed.lvalue X e true fals
 
 /-- Pointer arithmetic the slice admits is not on a pointer to a function
 (`Slice.checkNoVoidArith`). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem noVoidArith_nf {loc : SrcPos} {p : Expr} (h : (Slice.checkNoVoidArith loc p).rejections.isEmpty = true) :
     ∀ r ps, Slice.QualType.sliceV? p.ty ≠ some (.ptr (.fn r ps)) := by
   intro r ps hq
@@ -64,7 +63,6 @@ theorem noVoidArith_nf {loc : SrcPos} {p : Expr} (h : (Slice.checkNoVoidArith lo
 
 /-- A comparison of pointers to functions the slice admits is `==` or
 `!=` (`Slice.checkFnCmp`). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem fnCmp_eq {loc : SrcPos} {op : CmpOp} {a : Expr} (h : (Slice.checkFnCmp loc op a).rejections.isEmpty = true)
     {r : Ty} {ps : Slice.TyList} (hq : Slice.QualType.sliceV? a.ty = some (.ptr (.fn r ps))) :
     (op == .eq) = true ∨ (op == .ne) = true := by
@@ -426,7 +424,6 @@ theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c
 
 /-- **The address of a function designator** the slice admits is a
 pointer to the function's type, at `sliceV?` (C17 6.5.3.2p3). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem addrOf_fn_sigV {loc : SrcPos} {ty : QualType} {x : Expr} {f : FunType} (hx : x.ty.ty = .function f)
     (h : (checkNode loc ty (.addrOf x) true).rejections.isEmpty = true) :
     ∃ r ps, Slice.QualType.sliceV? ty = some (.ptr (.fn r ps)) ∧
@@ -444,7 +441,6 @@ theorem addrOf_fn_sigV {loc : SrcPos} {ty : QualType} {x : Expr} {f : FunType} (
 
 /-- **A function designator's decay** the slice admits is a pointer to
 the function's type, at `sliceV?` (C17 6.3.2.1p4). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem fnDecay_sigV {loc : SrcPos} {src dst : QualType} {fl n : Bool}
     (h : (Slice.checkConv loc .functionDecay src dst fl (nullSrc := n)).rejections.isEmpty = true) :
     ∃ r ps, Slice.QualType.sliceV? dst = some (.ptr (.fn r ps)) ∧
@@ -2855,7 +2851,6 @@ theorem variadicProto_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb
 
 /-- **A trailing argument's type `Slice.checkVaArgTy` admits** at
 `floats`: one of `Typed.sigTyOk` at `vol := true`, or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkVaArgTy_sig {loc : SrcPos} {name : String} {q : QualType}
     (h : (Slice.checkVaArgTy loc name q true).rejections.isEmpty = true) :
     Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
@@ -3249,7 +3244,6 @@ theorem fnPtrTo_of {fn : Expr} {fty : FunType} {r : Ty} {ps : Slice.TyList}
 /-- The callee of a call the slice admits (`Slice.checkCallee`): a named
 function's decay, or, not one (`Slice.calleeDirect`), an expression of a
 pointer to a function type of the slice, at `sliceV?`. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkCallee loc fn fty args true).rejections.isEmpty = true) :
     (∃ f xt xc xl fc fe rp ft fcat floc,
@@ -3711,7 +3705,6 @@ theorem vaPtr_not_scalV {x : Expr} (hp : Check.isVaPtr x = true) : ¬ ScalV x.ty
 
 /-- The result pointer of an overflow builtin the slice admits points to
 no volatile object. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem ovf_res_volPointee {X : Typed.Ctx} {op : OverflowOp} {x y z : Expr} {nm : String} {fe : Bool}
     {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hs : SOk X (.mk (.builtin (.overflow op) ⟨[x, y, z]⟩ nm fe) ty c loc)) : Slice.volPointee z.ty = false := by

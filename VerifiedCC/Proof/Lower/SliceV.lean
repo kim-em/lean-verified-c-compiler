@@ -220,7 +220,6 @@ theorem slicePG_eq (q : QualType) : slicePG q = Slice.QualType.sliceP? q := by
 
 /-- **The pointers to functions of `CType.sliceV?`**: their result and
 parameters are of the views with the pointers to volatile. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem ctype_sliceV_fn {r : QualType} {ps : List QualType} {v p : Bool} {q : Quals} {w : Option String} {τ : Ty}
     (h : Slice.CType.sliceV? (.pointer (.mk (.function (.mk r ps v p)) q w)) = some τ) :
     Slice.plainQuals q = true ∧ (p || (ps.isEmpty && !v)) = true ∧

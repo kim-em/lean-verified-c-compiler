@@ -271,7 +271,6 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-- A checked parameter or result type is one of `Typed.sigTyOk` at `vol
 := true` (with its pointers to volatile, #1190 (a)). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q true = true := by
   unfold checkTy at h
@@ -281,7 +280,6 @@ theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
 
 /-- A checked parameter or result type of the floats slice is one of
 `Typed.sigTyOk` or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
@@ -325,7 +323,6 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
 /-- A checked parameter or result type of the floats slice, as the proofs
 have it (`Lower.slicePG`, with its pointers to volatile and the pointers
 to functions over them), or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
