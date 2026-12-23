@@ -102,7 +102,10 @@ def skip(name, why):
 for v in ("EXPECT_ARGV0", "FORK_CHILD", "SELF_KILL", "SLEEP", "EXIT_WITH", "LD_PRELOAD", "LD_LIBRARY_PATH"):
     os.environ.pop(v, None)
 C_ENV = dict(os.environ, LC_ALL="C")
-work = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard-test.", dir=os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")))
+_tmp = os.environ.get("TMPDIR") or "/var/tmp"
+if not os.path.isdir(_tmp):  # as the kernel resolves it: `missing/..` fails
+    sys.exit(f"musl-run-guard-test: TMPDIR {_tmp} is not a directory")
+work = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard-test.", dir=os.path.realpath(_tmp)))
 
 FAKE_LD = r"""
 static long sys(long n, long a, long b, long c, long d) {
@@ -326,8 +329,8 @@ try:
         g.check_host("aarch64")
         refused = False
     except g.GuardError as e:
-        refused = "not x86_64" in str(e)
-    check("a host whose machine is not x86_64 is refused (an emulator could run the image there)", refused)
+        refused = "the guard requires x86_64" in str(e)
+    check("a host whose machine (uname) is not x86_64 is refused", refused)
     try:
         g.check_host("x86_64")
         host_ok = True
@@ -391,6 +394,26 @@ try:
     r, left = run_guard(f"--libc={path('libc-victim')}", hh, f"--record={path('libc-victim')}", "--", path("ok"))
     check("refused before the run: a record naming the libc, which is left intact",
           r.returncode == 2 and "is the run's input" in r.stderr and g.sha256(path("libc-victim")) == h and left == [], (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, f"--record={path('absent-exe')}", "--", path("absent-exe"))
+    check("refused before the run: a record naming the executable's path while it is absent", r.returncode == 2
+          and "is the run's input" in r.stderr and not os.path.exists(path("absent-exe")), (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--record=/lib/musl-run-guard-test.json", "--", path("ok"))
+    check("refused before the run: a record in the host's /lib", r.returncode == 2 and "which the guard never writes" in r.stderr
+          and not os.path.exists("/lib/musl-run-guard-test.json"), (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--", path("ok"), tmpdir=path("missing") + "/..")
+    check("refused before the run: a TMPDIR spelled through a missing directory (missing/..)", r.returncode == 2
+          and "is not a directory" in r.stderr, (r.returncode, r.stderr))
+    # Standard error a full device: the failure record is still written,
+    # and the status is still 2.
+    with open(rec, "w") as f:
+        json.dump({"launched": True, "evidence": True, "status": 0}, f)
+    with open("/dev/full", "w") as full:
+        r = subprocess.run([sys.executable, "-I", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
+                            f"--record={rec}", "--", path("ok")], env=dict(os.environ, TMPDIR=path("tmp")),
+                           stdout=subprocess.DEVNULL, stderr=full)
+    data = record(rec)
+    check("standard error unwritable: the failure record is written and the status is 2", r.returncode == 2
+          and data.get("evidence") is False and "has SHA-256" in data.get("error", ""), (r.returncode, data))
     for opt, want in [("--record=", "--record= names no file"), ("--cwd=", "--cwd= names no directory")]:
         r, left = run_guard(libc, hh, opt, "--", path("ok"))
         check(f"refused before the run: an empty {opt}", r.returncode == 2 and want in r.stderr and left == [], (r.returncode, r.stderr))

@@ -165,6 +165,24 @@ class GuardError(Exception):
     pass
 
 
+def say(msg):
+    """A diagnostic on standard error, best-effort: a failed write (a
+    full or closed stream) changes neither the record nor the status."""
+    try:
+        sys.stderr.write(f"musl_run_guard: {msg}\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def outside_lib(path, what):
+    """Refuse PATH (resolved) inside the host's /lib tree, which the guard
+    never modifies."""
+    lib = os.path.realpath("/lib")
+    if os.path.commonpath([lib, path]) == lib:
+        raise GuardError(f"{what} {path} is inside {lib}, which the guard never writes")
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -407,12 +425,19 @@ def prescan(args):
     if not record:
         raise GuardError("--record= names no file")
     target = record_target(record)
+    outside_lib(os.path.dirname(target), f"the record {record}: its directory")
     for p in (libc, exe):
+        if not p:
+            continue
+        # By name too, for an input absent now that a build could install
+        # before the record is written.
+        q = os.path.join(os.path.realpath(os.path.dirname(p) or "."), os.path.basename(p))
         try:
-            if p and os.path.exists(target) and os.path.samefile(target, p):
-                raise GuardError(f"the record {record} is the run's input {p}")
+            same = q == target or (os.path.exists(target) and os.path.samefile(target, p))
         except OSError:
-            pass
+            same = False
+        if same:
+            raise GuardError(f"the record {record} is the run's input {p}")
     return target
 
 
@@ -546,7 +571,7 @@ def check_host(machine=None):
     image, and resolve its interpreter elsewhere) the guard refuses."""
     machine = os.uname().machine if machine is None else machine
     if machine != "x86_64":
-        raise GuardError(f"the host's machine is {machine}, not x86_64: the image would not run natively")
+        raise GuardError(f"the host's machine (uname) is {machine}: the guard requires x86_64")
 
 
 def run(opts, exe, rec):
@@ -570,7 +595,11 @@ def run(opts, exe, rec):
     helper_env = pinned_env(None)
     # Resolved in the filesystem's order before mkdtemp, which would
     # normalize `link/..` lexically.
-    base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
+    spelled = os.environ.get("TMPDIR") or "/var/tmp"
+    if not os.path.isdir(spelled):  # as the kernel resolves it: `missing/..` fails
+        raise GuardError(f"the scratch parent {spelled} (TMPDIR) is not a directory")
+    base = os.path.realpath(spelled)
+    outside_lib(base, "the scratch parent")
     try:
         scratch = os.path.realpath(tempfile.mkdtemp(prefix="musl-run-guard.", dir=base))
     except OSError as e:
@@ -652,7 +681,7 @@ def run(opts, exe, rec):
             shutil.rmtree(scratch)
         except OSError as e:
             rec["cleanup_error"] = f"{scratch}: {e.strerror}"
-            sys.stderr.write(f"musl_run_guard: the scratch directory {scratch} cannot be removed: {e.strerror}\n")
+            say(f"the scratch directory {scratch} cannot be removed: {e.strerror}")
 
 
 def main(argv):
@@ -676,23 +705,33 @@ def main(argv):
         rec = run(opts, exe, rec)
     except (GuardError, OSError) as e:
         msg = str(e) if isinstance(e, GuardError) else f"{e.filename or ''}: {e.strerror}"
-        sys.stderr.write(f"musl_run_guard: {msg}\n")
+        # The record first, then the diagnostic.
         if target:
             rec.update({"launched": False, "evidence": False, "status": None, "error": msg})
             try:
                 publish(target, rec)
             except OSError as e2:
-                sys.stderr.write(f"musl_run_guard: the record {target} cannot be written: {e2.strerror}\n")
+                say(msg)
+                say(f"the record {target} cannot be written: {e2.strerror}")
+                return 2
+        say(msg)
         return 2
     if target:
         try:
             publish(target, rec)
         except OSError as e:
-            sys.stderr.write(f"musl_run_guard: the record {target} cannot be written ({e.strerror}); "
-                             f"the program's status was {rec['status']}\n")
+            say(f"the record {target} cannot be written ({e.strerror}); the program's status was {rec['status']}")
             return 2
     return rec["status"]
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    rc = main(sys.argv[1:])
+    # The exit status is the guard's, even when a stream's last flush
+    # fails (Python would exit 120): the diagnostics are best-effort.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+    os._exit(rc)
