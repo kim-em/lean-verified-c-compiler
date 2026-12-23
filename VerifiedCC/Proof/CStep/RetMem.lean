@@ -35,9 +35,11 @@ theorem comp_of_retInMem {T : Target} {cs : Array Composite} {t : CType} (h : re
   cases t <;> simp [retInMem] at h
   exact ⟨_, rfl⟩
 
-/-- **A result returned in memory is more than 16 bytes**: `retInMem`
-asks the structure's size to exceed 16 (psABI §3.2.3), and its object
-size is that size (`objSize`, `compSize`). -/
+/-- **A result the model returns in memory is more than 16 bytes**:
+`retInMem` asks the structure's size to exceed 16, and its object size
+is that size (`objSize`, `compSize`). This is the model's narrower rule:
+psABI §3.2.3 puts more in memory, such as a structure with unaligned
+members, which `retInMem` does not cover. -/
 theorem objSize_gt16_of_retInMem {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
     (h : retInMem T cs t = true) (hn : objSize T cs t = some n) : 16 < n := by
   obtain ⟨c, rfl⟩ := comp_of_retInMem h

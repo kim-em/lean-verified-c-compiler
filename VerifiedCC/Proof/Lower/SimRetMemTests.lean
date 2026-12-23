@@ -22,10 +22,13 @@ re-establishment of `InvAt`.
 
 * `lc_retOut`: `Lc` has a return to the environment there, converting
   the address, completing the closure and resolving the shared byte.
-* `retMem_lastWindow`: every step of `Lc` there is matched by C
-  (`retMemRet_step`): a refusal by a refusal, a return to the
-  environment by C's `retOutMem` with the same event and memories equal
-  up to the external definitions.
+* `retMem_lastWindow`: every step of `Lc` there is classified by
+  `retMemRet_step`: either a silent refusal of the target, with no C
+  step (the simulation matches it by `reach_refused`, leaving C where it
+  is; on `mB` it does not occur, since `lc_toAbiRet`, `lc_closure` and
+  `lc_reveal` give the resolution that `Lc.Step.retOutRefused` denies),
+  or a return to the environment matched by C's `retOutMem` with the
+  same event and memories equal up to the external definitions.
 * `retMem_lastWindow_retOut`: so `Lc`'s return to the environment and
   C's `retOutMem`, with the same event.
 -/
@@ -47,8 +50,8 @@ theorem lc_toAbiRet : Cfg.ToAbiRet mS (some .ptr) (.ptr pRes) (mS.update 1 { buf
   cases toAbi_at (q := aS.fn.type.ret) (stored_blocks1 mB) rfl rfl with
   | ptr h1 h2 => exact .val (.ptr h1 h2)
 
-/-- Every block there is shared: `Lc`'s closure, rooted at the address,
-is done. -/
+/-- Every reachable (so alive) block there is already shared: `Lc`'s
+closure, rooted at the address, is done. -/
 theorem lc_closure : ((mS.update 1 { bufStored with exposed := true }).freeAll Lc.Cont.stop.scopes).ExposeClosure
     [.ptr pRes] (mS.update 1 { bufStored with exposed := true }) :=
   likeR_expose_done (likeR_stored likeR_mB) rfl _
@@ -73,9 +76,10 @@ theorem lc_retOut {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' :
     ∃ r s t', Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) (some (.retOut r s)) t' :=
   ⟨_, _, _, .retOut (fun _ _ _ _ h => nomatch h) (by rw [hsig]; exact lc_toAbiRet) lc_closure lc_reveal lc_snap⟩
 
-/-- **Every step of `Lc` at the last window of the return is matched by
-C**, from `mB` before the store: a refusal by a refusal, a return to the
-environment by C's step with the same label. -/
+/-- **Every step of `Lc` at the last window of the return is classified**,
+from `mB` before the store: either a silent refusal of the target (no C
+step is claimed), or a return to the environment, matched by a C step
+with the same label. -/
 theorem retMem_lastWindow {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
     {l : Option C.Event} {t' : Lc.State} (hsig : a'.fn.sig.ret = some .ptr)
     (h : Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) l t') :
