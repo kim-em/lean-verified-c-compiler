@@ -6131,3 +6131,122 @@ by the call's own check as by `Bounds`. -/
 #guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
 #guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
   "with 9 parameters of class SSE; the slice passes at most 8" == some true
+
+/-! ### Enumerated objects (docs/design/ENUMS.md E3-i): the intake's sites
+
+Named tests for the `ei-*` mutants (scripts/mutation_check.py): each
+pins one site of the enumerated types' admission or of a refusal that
+stays until E3-ii, E3b or E5. -/
+
+open Lean Elab Tactic in
+/-- Fail the tactic unless `a == b`. -/
+private def expectEqI {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+/-- Entry 0 a complete `enum E { A }` compatible with `kind`. -/
+private def esK (kind : IntKind) : Array EnumInfo :=
+  #[{ tag := some "E", compatible := kind, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+private def eQ : QualType := .mk (.enum 0) {} none
+
+/-- Enumerated scalars, arrays and their loads and stores are in the
+slice (`CType.slice?`'s enumerated arm). -/
+theorem ei_enum_object_admitted : True := by
+  run_tac expectEqI (ids? "enum e { A, B }; enum e g = B; int f(void) { enum e a[2] = { A, B }; g = a[1]; return g; }") (some [])
+  trivial
+
+/-- An enumerated object beside a volatile access, typed at the volatile
+views (`CType.sliceV?`'s enumerated arm), is in the slice. -/
+theorem ei_enum_beside_volatile_admitted : True := by
+  run_tac expectEqI (ids? "enum e { A }; volatile int v; int f(void) { enum e x = A; v = 1; return x; }") (some [])
+  trivial
+
+/-- A one-byte (`packed`) enumerated object stays out (no access until
+E5; `enumSliceKind?`'s size test). -/
+theorem ei_onebyte_refused : True := by
+  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
+  trivial
+
+/-- An enumeration whose constants have the enumerated type without a
+fixed underlying type (a GNU enumerator outside `int`) stays out until
+E3b (`gnuWideEnum`). -/
+theorem ei_gnuwide_refused : True := by
+  run_tac expectEqI ((ids? "enum w { N = 1, WIDE = 4294967296UL }; enum w g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
+  trivial
+
+/-- Parameters of a type holding an enumerated type, through a pointer
+or a pointer to an array, stay out until E3-ii (`CType.enumHeld`,
+`enumSigReject`). -/
+theorem ei_enum_ptr_param_refused : True := by
+  run_tac expectEqI ((ids? "enum e { A }; int f(enum e *p) { return 0; }").map (·.contains "slice.type")) (some true)
+  trivial
+theorem ei_enum_arr_ptr_param_refused : True := by
+  run_tac expectEqI ((ids? "enum e { A }; int f(enum e (*p)[2]) { return 0; }").map (·.contains "slice.type")) (some true)
+  trivial
+
+/-- An enumerated parameter: refused at the function type and at the
+parameter object (`enumSigReject` in `checkFunType` and `checkFunction`). -/
+theorem ei_enum_param_refused : True := by
+  run_tac expectEqI ((ids? "enum e { A }; int f(enum e x) { return 0; }").map (fun l => (l.filter (· == "slice.type")).length)) (some 2)
+  trivial
+
+/-- A pointer to a function taking an enumerated parameter is no slice
+type (`sigPart?`). -/
+theorem ei_fnptr_enum_refused : True := by
+  run_tac expectEqI ((ids? "enum e { A }; int (*fp)(enum e); int f(void) { return fp != 0; }").map (·.contains "slice.type")) (some true)
+  trivial
+
+/-- The default argument promotion of an enumerated argument, to a
+variadic function, is refused (`checkConv`). -/
+theorem ei_enum_vararg_refused : True := by
+  run_tac expectEqI ((ids? "enum e { A, B }; int g(int n, ...); int f(void) { enum e x = B; return g(1, x); }").map (·.contains "slice.conv")) (some true)
+  trivial
+
+/-- An enumerated member outside the slice (a one-byte one) is refused
+(`memberEnumOk`); one of the slice is in. -/
+theorem ei_member_onebyte_refused : True := by
+  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; struct s { enum P k; int x; }; struct s g; int f(void) { return g.x; }").map (·.contains "slice.type")) (some true)
+  run_tac expectEqI (ids? "enum e { A }; struct s { enum e k; int x; }; struct s g; int f(void) { g.k = A; return g.k; }") (some [])
+  trivial
+
+/-- A static structure holding an enumerated array initialised from a
+wide string is refused (`checkGlobalEnumStr`; c17-139). -/
+theorem ei_static_enum_wstr_refused : True := by
+  run_tac expectEqI (ids? "enum E { A = 0 }; struct S { enum E m[3]; int x; }; struct S s = { U\"ab\", 1 };") (some ["slice.init"])
+  run_tac expectEqI (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";") (some ["slice.init"])
+  trivial
+
+/-- `Typed` refuses an enumerated parameter type (`sigTyOk`). -/
+theorem ei_typed_enum_param_refused : True := by
+  run_tac expectEqI ((elab? "enum e { A }; int f(enum e x) { return 0; }").map (VerifiedCC.Frontend.Typed.checkAt false)) (some false)
+  trivial
+
+/-- `Typed` refuses an argument of enumerated type passed to an `int`
+parameter without its conversion (`argList`). -/
+private def callArgE : Program :=
+  { unit #[{ fnSym "g" with type := .mk intQ [intQ] false true, body := none, definition := .none },
+      mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
+        (.mk (.var (.global "g")) intQ .lvalue (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c"))
+        #[ex (.intConst 0) eQ] (.mk intQ [intQ] false true) false) intQ .rvalue (at_ "t.c")))])] with
+    enums := esK .int }
+theorem ei_typed_enum_arg_refused : VerifiedCC.Frontend.Typed.check callArgE = false := by
+  decide +kernel
+
+/-- `Typed` refuses a compound assignment and an increment computed in
+an enumerated type (`node'`; the frontend computes in a promoted type,
+C17 6.3.1.8), and takes them computed in `int`. -/
+private def withPE (ss : Array Stmt) : Program := { withP ss with enums := esK .int }
+theorem ei_typed_enum_compute_refused :
+    (VerifiedCC.Frontend.Typed.check (withPE #[.expr (ex (.compoundAssign .add (.signed 32) derefP i0 eQ .usualArith .assign false) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withPE #[.expr (ex (.compoundAssign .add (.signed 32) derefP i0 intQ .usualArith .assign false) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withPE #[.expr (ex (.incDec false true derefP (.signed 32) eQ false) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withPE #[.expr (ex (.incDec false true derefP (.signed 32) intQ false) intQ)])) =
+      (false, true, false, true) := by
+  decide +kernel
+
+/-- A pointer subtraction of an enumerated type (compatible with `long`)
+is refused by the intake and by `Typed` (`Red.ptrDiff` needs `.int k`). -/
+private def withPL (ss : Array Stmt) : Program := { withP ss with enums := esK .long }
+theorem ei_ptr_diff_enum_refused :
+    (idsOf (check (withPL #[.expr (ex (.ptrDiff pV pV 4) eQ)])),
+      VerifiedCC.Frontend.Typed.check (withPL #[.expr (ex (.ptrDiff pV pV 4) eQ)])) = (["slice.type"], false) := by
+  decide +kernel
