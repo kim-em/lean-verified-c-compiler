@@ -288,8 +288,12 @@ def rwBlocks (c : Cert) (bs : List (Label × Block)) : List (Label × Block) :=
 
 /-! ### The entry block -/
 
-/-- One more than the largest index of a temporary of `f`. -/
-def modulus (f : Func) : Nat := f.vars.foldl (fun n x => max n (x.2.idx + 1)) 1
+/-- One more than the largest index of a temporary of `f`: of its blocks
+(`Func.vars`) and of its temp entry parameter (`Func.resParam`), which
+the body may not mention, so that no renamed definition lands on the
+entry temporary's index. -/
+def modulus (f : Func) : Nat :=
+  f.vars.foldl (fun n x => max n (x.2.idx + 1)) (max 1 (f.resParam.elim 0 fun x => x.2.idx + 1))
 
 def maxLabel (f : Func) : Label := (f.blocks.map (·.1)).foldl max 0
 

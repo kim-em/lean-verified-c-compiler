@@ -9,11 +9,12 @@ import VerifiedCC.IR.Cfg.Live
 
 docs/design/SSA.md, section 2. `Cfg.Ssa f` is stated in terms of the
 function's paths: `f` is well formed (edge arity and types), every
-temporary has at most one definition site (a parameter of one block, or
-the destination of one instruction), and every use in a block reachable
+temporary has at most one definition site (a parameter of one block, the
+function's temp entry parameter, bound at the entry when the activation
+starts, or the destination of one instruction), and every use in a block reachable
 from the entry is dominated by its temporary's definition site, if it has
-one: a definition earlier in the same block (a parameter is before every
-instruction), or a definition in another block that every path from the
+one: a definition earlier in the same block (a parameter, and the temp
+entry parameter, is before every instruction), or a definition in another block that every path from the
 entry to the use's block passes (`Dominates`). The use site of an edge
 argument is the end of its source block. A temporary with no definition
 site is defined at the entry, with the indeterminate value.
@@ -54,9 +55,11 @@ def Reachable (f : Func) (l : Label) : Prop := ∃ ls, Path f f.entry ls l
 def Dominates (f : Func) (d l : Label) : Prop := ∀ ls, Path f f.entry ls l → d ∈ ls
 
 /-- A definition site of `x`: a parameter of block `l` (`none`), or the
-destination of the instruction at position `i` of its body (`some i`). -/
+function's temp entry parameter (`Func.resParam`), bound when the
+activation starts, at the entry block (`none`); or the destination of
+the instruction at position `i` of its body (`some i`). -/
 def DefAt (f : Func) (x : ATemp) (l : Label) : Option Nat → Prop
-  | none => ∃ b, f.block l = some b ∧ x ∈ b.params
+  | none => ∃ b, f.block l = some b ∧ (x ∈ b.params ∨ (l = f.entry ∧ f.resParam = some x))
   | some i => ∃ b, f.block l = some b ∧ ∃ ins, b.body[i]? = some ins ∧ x ∈ ins.defs
 
 /-- A use of `x` at position `i` of block `l`: by the instruction there,
@@ -180,10 +183,22 @@ def doms (f : Func) (r : List Label) : Std.HashMap Label (List Label) :=
     let R : Std.HashSet Label := .ofList (reachAvoid f all (labelSet_mem f) sc (some d))
     r.foldl (fun m b => if b != d && !R.contains b then m.insert b (d :: m.getD b []) else m) m) D0
 
+/-- The temp entry parameter's site, at block `l` if it is the entry. -/
+def entrySites (f : Func) (l : Label) : List (ATemp × Label × Option Nat) :=
+  if l = f.entry then f.resParam.toList.map fun x => (x, l, none) else []
+
+theorem mem_entrySites {f : Func} {l : Label} {s : ATemp × Label × Option Nat} :
+    s ∈ entrySites f l ↔ ∃ x, l = f.entry ∧ f.resParam = some x ∧ s = (x, l, none) := by
+  unfold entrySites
+  split
+  · rename_i h
+    cases hr : f.resParam <;> simp [h, eq_comm]
+  · rename_i h; simp [h]
+
 /-- Every definition site of `f`, with its temporary. -/
 def defSites (f : Func) : List (ATemp × Label × Option Nat) :=
   f.blocks.flatMap fun lb =>
-    lb.2.params.map (fun x => (x, lb.1, none)) ++
+    lb.2.params.map (fun x => (x, lb.1, none)) ++ entrySites f lb.1 ++
       lb.2.body.zipIdx.flatMap fun (ins, i) => ins.defs.map fun x => (x, lb.1, some i)
 
 /-- The first definition site of each temporary. -/
@@ -301,8 +316,9 @@ theorem mem_defSites {x : ATemp} {l : Label} {pos : Option Nat} (h : DefAt f x l
   simp only [defSites, List.mem_flatMap, List.mem_append, List.mem_map]
   cases pos with
   | none =>
-    obtain ⟨b, hb, hx⟩ := h
-    exact ⟨(l, b), Func.block_mem hb, .inl ⟨x, hx, rfl⟩⟩
+    obtain ⟨b, hb, hx | ⟨rfl, hx⟩⟩ := h
+    · exact ⟨(l, b), Func.block_mem hb, .inl (.inl ⟨x, hx, rfl⟩)⟩
+    · exact ⟨(f.entry, b), Func.block_mem hb, .inl (.inr (mem_entrySites.2 ⟨x, rfl, hx, rfl⟩))⟩
   | some i =>
     obtain ⟨b, hb, ins, hi, hx⟩ := h
     exact ⟨(l, b), Func.block_mem hb, .inr ⟨(ins, i), List.mk_mem_zipIdx_iff_getElem?.2 hi, x, hx, rfl⟩⟩
@@ -312,10 +328,14 @@ theorem defAt_of_mem (hl : (f.blocks.map (·.1)).Nodup) {x : ATemp} {l : Label} 
   simp only [defSites, List.mem_flatMap, List.mem_append, List.mem_map] at h
   obtain ⟨⟨l', b⟩, hb, h⟩ := h
   have hb' := Func.block_of_mem hl hb
-  rcases h with ⟨y, hy, e⟩ | ⟨⟨ins, i⟩, hi, y, hy, e⟩
+  rcases h with (⟨y, hy, e⟩ | he) | ⟨⟨ins, i⟩, hi, y, hy, e⟩
   · simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
-    exact ⟨b, hb', hy⟩
+    exact ⟨b, hb', .inl hy⟩
+  · obtain ⟨y, rfl, hy, e⟩ := mem_entrySites.1 he
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨b, hb', .inr ⟨rfl, hy⟩⟩
   · simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
     exact ⟨b, hb', ins, List.mk_mem_zipIdx_iff_getElem?.1 hi, hy⟩
@@ -335,7 +355,7 @@ theorem params_sub {l : Label} {b : Block} (hb : (l, b) ∈ f.blocks) :
     List.Sublist (b.params.map fun x => (x, l, (none : Option Nat))) (defSites f) := by
   unfold defSites
   rw [List.flatMap_def]
-  exact (List.sublist_append_left _ _).trans (List.sublist_flatten_of_mem (List.mem_map.2 ⟨(l, b), hb, rfl⟩))
+  exact ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _)).trans (List.sublist_flatten_of_mem (List.mem_map.2 ⟨(l, b), hb, rfl⟩))
 
 /-- The membership test `check` uses: a hash set per dominator set. -/
 theorem inD_sound (D : Std.HashMap Label (List Label)) (p d : Label)

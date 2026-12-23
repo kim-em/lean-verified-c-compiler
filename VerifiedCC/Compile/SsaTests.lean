@@ -507,6 +507,52 @@ def paramTys (g : Cfg.Unit) : List Sty :=
   | .error _ => false
 
 
+/-! ### The temp entry parameter (`Func.resParam`)
+
+The temp entry parameter is defined at the entry, before every
+instruction: the modulus reserves its index even when the body never
+mentions it, so no renamed definition lands on it; and `Ssa.check`
+counts its binding as a definition site, so a body that assigns it again
+fails, for a floating temporary (which construction does not rename)
+too. -/
+
+/-- A function whose temp entry parameter is `r`, at the start of its
+ABI parameter list. -/
+def resFn (r : ATemp) (ret : Sty) (blocks : List (IR.Label × Block)) : Func :=
+  { fn 0 blocks with resParam := some r, sig := { params := [r.1], ret := some ret } }
+
+def p0 : Temp .ptr := ⟨0⟩
+
+/-- `resParam := ptr#2`; `ptr#0 := null; return ptr#0`. -/
+def resUnused : Func :=
+  resFn ⟨.ptr, ⟨2⟩⟩ .ptr [(0, blk [] [.op (.set p0 .null)] (.ret (some ⟨.ptr, .temp p0⟩)))]
+
+#guard Cfg.checkFunc resUnused && Ssa.check resUnused
+#guard modOf resUnused == 3
+#guard Ssa.check (ssaOf resUnused)
+#guard match (ssaOf resUnused).block 0 with
+  | some { body := [.op (.set d .null)], term := .ret (some ⟨_, .temp t⟩), .. } => d.idx == t.idx && d.idx != 2
+  | _ => false
+
+def rf : Temp (.flt .f64) := ⟨0⟩
+
+/-- `resParam := f64#0`; `f64#0 := 0.0; return f64#0`. -/
+def resOverF : Func :=
+  resFn ⟨.flt .f64, rf⟩ (.flt .f64) [(0, blk [] [.op (.set rf (.fconst 0))] (.ret (some ⟨.flt .f64, .temp rf⟩)))]
+
+#guard Cfg.checkFunc resOverF
+#guard siteCount resOverF ⟨.flt .f64, rf⟩ == 2 && !Ssa.check resOverF
+#guard !Ssa.check (ssaOf resOverF)
+-- Without the entry binding, the same body is in SSA form.
+#guard Ssa.check { resOverF with resParam := none, sig := { params := [], ret := some (.flt .f64) } }
+
+/-- `resParam := int#0`; `x := 1; return x`: construction renames the
+assignment, away from the entry binding. -/
+def resOverI : Func :=
+  resFn ax .cint [(0, blk [] [.op (.set x (c 1))] (.ret (some ⟨.cint, tx⟩)))]
+
+#guard Cfg.checkFunc resOverI && !Ssa.check resOverI && Ssa.check (ssaOf resOverI)
+
 /-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
 
 The passes that rebuild a return keep its `first` list exactly, in
