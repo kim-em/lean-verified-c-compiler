@@ -2987,6 +2987,27 @@ try:
                                                                               "theorem-ast.py"))
     tam_ = importlib.util.module_from_spec(tas_)
     tas_.loader.exec_module(tam_)
+    # The record reader refuses what lean-cc's JSON reader refuses, and reads
+    # a number as lean-cc's form checks do (load_record).
+    def lr_(t_):
+        try:
+            return tam_.load_record(io.StringIO(t_))
+        except RuntimeError as e:
+            return "refused: " + str(e)
+    lr_bad_ = [lr_(t_) for t_ in ('{"a":1,"a":1}', '{"source":{"reads":[],"reads":[]}}',
+                                  '{"l":[{"name":"x","name":"x"}]}', '{"s":"\\udc80"}', '{"\\ud800":1}',
+                                  '{"l":["\\udfff"]}', '{"n":NaN}', '{"n":-Infinity}', '{"n":' + "1" * 1001 + '}',
+                                  '{"n":1e' + "1" * 1001 + '}')]
+    lr_ok_ = [lr_(t_) for t_ in ('{"n":0e0}', '{"n":-0}', '{"n":1.0e1}', '{"n":7E+0}', '{"n":10e-1}', '{"n":0.0}',
+                                 '{"n":' + "1" * 1000 + '}', '{"s":"\\ud83d\\ude00"}')]
+    check("theorem-ast load_record: a repeated member (at any depth), a lone surrogate (in a value or a member"
+          " name), NaN, Infinity and a number past the reader's digit limit are refused",
+          all(isinstance(x_, str) and x_.startswith("refused: ") for x_ in lr_bad_))
+    check("theorem-ast load_record: a number is lean-cc's .num, an integer when its exponent less its fraction's"
+          " length is 0; a surrogate pair is one character",
+          lr_ok_[:4] == [{"n": 0}, {"n": 0}, {"n": 10}, {"n": 7}] and all(type(x_["n"]) is int for x_ in lr_ok_[:4])
+          and type(lr_ok_[4]["n"]) is float and type(lr_ok_[5]["n"]) is float and lr_ok_[6] == {"n": int("1" * 1000)}
+          and lr_ok_[7] == {"s": "\U0001F600"})
     real_sha_ = tam_.sha256_file
     tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
     try:
@@ -5473,7 +5494,9 @@ try:
                           mu_ok_([], lookups_=[mu_lk_(os.path.join(mu_dir_, "host", "sdk.h"), op_="__has_embed")]),
                           mu_ok_([], lookups_=[mu_lk_(os.path.join(ROOT, "tests", "run.sh"), op_="__has_include_next")]),
                           mu_ok_([], lookups_=[mu_lk_("other/x.h")]),
-                          mu_ok_([], rr_=mu_repo_rr_, lookups_=[mu_lk_("cache/fx/src/lib.h")])]
+                          mu_ok_([], rr_=mu_repo_rr_, lookups_=[mu_lk_("cache/fx/src/lib.h")]),
+                          # A NUL in a path: refused, before any filesystem call raises on it.
+                          mu_ok_([], lookups_=[mu_lk_("repo/a\0b.h")])]
             # The accepted list in the canonical order (sorted by compact
             # JSON text, as lean-cc writes it).
             mu_lk_ok_list_ = sorted([

@@ -312,7 +312,7 @@ def record_of(lean_cc, args, src, cwd, d, xdg=None):
         transcript(p.stdout)
         raise RuntimeError("lean-cc exited 0 but wrote no object, or an empty one (its output is on stderr)")
     with open(rec, encoding="utf-8") as f:
-        r = json.load(f)
+        r = load_record(f)
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
@@ -417,6 +417,77 @@ def fetched_reads(r):
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
     return sorted({x for x in reads if fetched(x)})
+
+
+def record_object(pairs):
+    """The JSON object of the member `pairs`, as json.load's
+    object_pairs_hook: RuntimeError if two members share a name, which
+    lean-cc's `--check-ast-record` refuses (`AstRecord.producerOf`) and
+    json.load alone resolves silently to the last."""
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        raise RuntimeError("the record repeats a member name (an object with two members of one name)")
+    return d
+
+
+# The longest number, in digits, the frontend's JSON reader accepts
+# (LeanCFrontend.Json.Limits.maxNumberDigits; its exponent's too).
+JSON_NUMBER_DIGITS = 1000
+JSON_NUMBER = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\Z")
+
+
+def record_number(t):
+    """The number JSON text `t` is, as lean-cc's reader takes it: the
+    frontend's `.num m e` (m the digits, e the exponent less the
+    fraction's length), so an integer when e is 0 (`1e0` and `1.0e1` as
+    `1` and `10`), which lean-cc's form checks compare equal to the
+    integer (`AstRecord.lookupsCanonical`), and otherwise a float, which
+    no member read as a natural number is. RuntimeError for a number
+    longer than the reader's limit, which lean-cc refuses."""
+    m = JSON_NUMBER.match(t)
+    if not m:
+        raise RuntimeError(f"the record has a number lean-cc does not read: {t[:40]}")
+    sign, whole, frac, exp = m.group(1), m.group(2), m.group(3) or "", m.group(4)
+    if len(whole) + len(frac) > JSON_NUMBER_DIGITS or (exp is not None and len(exp.lstrip("+-")) > JSON_NUMBER_DIGITS):
+        raise RuntimeError(f"the record has a number longer than lean-cc reads ({JSON_NUMBER_DIGITS} digits)")
+    e = (int(exp) if exp is not None else 0) - len(frac)
+    if e == 0:
+        v = int(whole + frac)
+        return -v if sign else v
+    return float(t)
+
+
+def record_constant(t):
+    """json.load's parse_constant: lean-cc's reader has no NaN or Infinity."""
+    raise RuntimeError(f"the record has a JSON value lean-cc does not read: {t}")
+
+
+def record_scalar_text(v):
+    """RuntimeError if a string of the JSON value `v` (a member name
+    included) is not Unicode scalar text: json.load accepts an escaped
+    lone surrogate (`\\udc80`), which lean-cc's reader refuses."""
+    stack = [v]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            stack.extend(x)
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in x):
+            raise RuntimeError("the record has a string with a lone surrogate, which lean-cc does not read")
+
+
+def load_record(f):
+    """The AST record JSON in the open file `f`, read as lean-cc's
+    `--check-ast-record` reads it where json.load would differ: a repeated
+    member name, a lone surrogate, NaN or Infinity, and a number past the
+    reader's digit limit refused; a number read as the frontend's
+    `.num` (record_number)."""
+    r = json.load(f, object_pairs_hook=record_object, parse_int=record_number, parse_float=record_number,
+                  parse_constant=record_constant)
+    record_scalar_text(r)
+    return r
 
 
 LOOKUP_KEYS = ["op", "name", "quoted", "dir", "start", "found"]
@@ -852,11 +923,12 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     repo_tops = {os.path.abspath(REPO), repo_real}
 
     def ok_file(x):
+        # Before any filesystem call, which raises on an embedded NUL.
+        if "\0" in x:
+            return False
         a = os.path.join(d, x)
         real = os.path.realpath(a)
         first = x.split("/", 1)[0]
-        if "\0" in x:
-            return False
         if os.path.isabs(x):
             fe = spelled_under(x, frontend_root)
             if fe is not None:

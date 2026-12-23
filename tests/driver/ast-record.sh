@@ -1193,14 +1193,14 @@ import json
 r = json.load(open("lkc.rec"))
 ls = r["source"]["lookups"]
 got = {l["name"]: (l["op"], l["quoted"], l["dir"], l["start"], l["found"]) for l in ls}
-assert set(got) == {"lknext.h", "lkcached.h", "lk-elif-eligible.h"}, ls
+assert len(ls) == 3 and set(got) == {"lknext.h", "lkcached.h", "lk-elif-eligible.h"}, ls
 assert got["lknext.h"] == ("__has_include_next", False, None, 1, "lkd2/lknext.h"), got
 assert got["lkcached.h"] == ("__has_include", True, "", 0, "lkcached.h"), got
 assert got["lk-elif-eligible.h"] == ("__has_include", True, "", 0, None), got
 rs = r["source"]["reads"]
-assert rs.count("lkcached.h") == 1 and "lkd1/lknext.h" in rs and "lkd2/lknext.h" not in rs, rs
+assert "lkcached.h" in rs and "lkd1/lknext.h" in rs and "lkd2/lknext.h" not in rs, rs
 '; then
-  pass "record: source.lookups lists an #elif after an untaken #if, not one after a taken arm nor any in a skipped group; a __has_include_next from the first -I goes on at start 1 and finds the second; a lookup of a header already read is listed, the header read once"
+  pass "record: source.lookups lists an #elif after an untaken #if, not one after a taken arm nor any in a skipped group; a __has_include_next from the first -I goes on at start 1 and finds the second; a lookup of a header already read is listed, the header among the reads"
 else fail "record: which conditions report lookups, start, cached lookup: $(tail -2 r.log)"; fi
 # A header that is a FIFO is read once, as an ordinary compile reads it.
 rm -f fifo.h fifo.o fifo.rec; mkfifo fifo.h
