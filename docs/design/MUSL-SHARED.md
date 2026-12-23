@@ -1107,7 +1107,9 @@ Obligations the statement leaves to other steps (from its reviews):
   check is what keeps the loader's `mprotect` of RELRO away from every
   byte a checked store may reach.
 * **The application of Theorem 2D (MUSL-SH-5, MUSL-SH-6), acceptance
-  item:** the application uses the authenticated loader occurrences
+  item (the loader identity obligation):** `ldso` is the caller's
+  choice in the statement, so the application must fix it: it uses the
+  authenticated loader occurrences
   among `libc.so`'s foreign components as `ldso`, never all of
   `lib.foreign`, which would make `OnlyLoaderNames` vacuous for the
   library. `OnlyLoaderNames` is checked over the authenticated foreign
@@ -1123,6 +1125,18 @@ Obligations the statement leaves to other steps (from its reviews):
   is foreign, the call of `main` is an ABI call in from the environment.
   Either route carries the hosted startup adapter of section 4.3, with a
   test for each supported `main` form.
+* **Contract names under the joint spelling (Theorem 2D):** the
+  environment's contracts (`C.EnvSpec.contract`) are keyed by the name
+  an external call names. The joint link qualifies only names an image
+  defines and does not export (`s$i`), and resolution binds those inside
+  the image, so no call to a qualified name reaches the environment and
+  a contract table keyed by the names as written needs no translation.
+  The exception is a name the statement asks the environment about
+  directly: `dlopen` and `dlsym`, which `libc.so` defines, are read
+  under both spellings (`dynSpellings`). No test or statement path of
+  Theorem 2D looks a qualified name up by its original spelling. An
+  application that adds a premise on another contract by name reads it
+  through `dynSpellings` the same way.
 * **The startup bridge (the loader's contract and the image checks),
   acceptance item:** the relation from process entry to the open trace
   compares each boundary before the handoff with the evolving modelled
