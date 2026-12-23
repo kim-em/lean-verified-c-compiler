@@ -5728,7 +5728,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 Without a contract type each call chooses the definition's type again,
 and it must match every earlier call, which `Mem.extCalls` records
 (`ExtDefAgrees`, docs/C-SEMANTICS.md c17-1356-1). Registered on the PR:
-`scripts/mutation_check_test.py` checks that each hunk applies exactly
+`tests/mutation_check_test.py` checks that each hunk applies exactly
 once.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -5736,6 +5736,7 @@ once.
 | `ext-recheck-home-only` | C/Step | ExtDefAgrees: only the home is kept, the earlier calls are not checked against the definition | C/SemTestsR4 `ext_def_fixed` | not measured |
 | `ext-record-latest-only` | C/Step | Mem.recordExt: a call replaces the earlier calls, so only the latest is checked | C/SemTestsExtDef `ext_later_incompatible` | not measured |
 | `ext-recheck-no-exc` | C/Step | ExtDefAgrees: an earlier call without a prototype is re-checked without 6.5.2.2p6's exceptions | C/SemTestsExtDef `ext_unproto_arg_both` | not measured |
+| `ext-recheck-knr-only` | C/Step | ExtDefAgrees: an earlier call is re-checked with the chosen definition's `knr` alone, not the exceptions every call without a contract type takes | C/SemTestsExtDef `ext_unproto_arg_both` | not measured |
 
 ## Function pointers to types without a prototype (fn-ptr F3e, #1356)
 

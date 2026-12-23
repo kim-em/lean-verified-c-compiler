@@ -582,16 +582,17 @@ def charFn : FunType := .mk intTy [ptrQ charQ] false true
 `int (*)(char *)`**, with only `int f();` declared: the old-style
 definition `int f(s) char *s;` matches both, the first by 6.5.2.2p6's
 exception for pointers to character types and `void` (C17 6.5.2.2p6,
-p9). -/
-theorem ext_unproto_arg_both (v₁ v₂ : Val) :
+p9). Without a contract type the earlier call is re-checked with
+6.5.2.2p6's exceptions whatever `knr` the definition is given. -/
+theorem ext_unproto_arg_both (v₁ v₂ : Val) (knr : Bool) :
     ExtCallOK (LD "f" noProto) EnvSpec.any
       (Mem.empty.recordExt "f" 0 ⟨0, noProto, [(ptrQ voidQ).ty], [v₁]⟩) 0 "f"
-      charFn [(ptrQ charQ).ty] [v₂] 0 charFn true := by
+      charFn [(ptrQ charQ).ty] [v₂] 0 charFn knr := by
   refine ⟨⟨by decide, rfl, by decide, by simp [EnvSpec.any, Contract.any], fun d hd => ?_⟩, fun r hr => ?_, ?_⟩
   · rw [ld_decls, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
   · simp [Mem.recordExt] at hr; subst hr
     refine ⟨rfl, fun c hc => ?_⟩; simp [Mem.empty] at hc; subst hc; dsimp only
-    exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inr ⟨rfl, .inr ⟨rfl, rfl⟩⟩) .nil⟩
+    exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inr ⟨by cases knr <;> rfl, .inr ⟨rfl, rfl⟩⟩) .nil⟩
   · exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inl (Linked.compatTy_none (by decide))) .nil⟩
 
 /-- The calls `f()` and then `f(5)` through `int f();`, home 0. -/
