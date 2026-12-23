@@ -4446,9 +4446,11 @@ theorem unit_records : True := by
       -- Days no month of that year has, a year with a leading zero, and
       -- second 60, none of which the frontend emits.
       ("\"Feb 31 2026\"", "\"21:15:00\""), ("\"Feb 29 2026\"", "\"21:15:00\""), ("\"Feb 29 1900\"", "\"21:15:00\""),
-      ("\"Apr 31 2026\"", "\"21:15:00\""), ("\"Dec 22 02026\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"21:15:60\"")].map fun (d, t) =>
+      ("\"Apr 31 2026\"", "\"21:15:00\""), ("\"Dec 22 02026\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"21:15:60\""),
+      -- Minute 60, and days that are not digits (refused, not a panic).
+      ("\"Dec 22 2026\"", "\"21:60:00\""), ("\"Jan 1x 2026\"", "\"21:15:00\""), ("\"Jan  X 2026\"", "\"21:15:00\"")].map fun (d, t) =>
     (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isNone)
-    (List.replicate 18 true))
+    (List.replicate 21 true))
   -- `namesTranslationTime`: either name, anywhere in the bytes.
   run_tac (expectEq (["__DATE__", "x__TIME__y", "__DATE", "__TIME_", "", "#define D __DA ## TE__"].map
     (fun t => namesTranslationTime t.toUTF8)) [true, true, false, false, false, false])

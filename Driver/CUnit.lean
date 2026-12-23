@@ -403,7 +403,7 @@ the debug sections name (`compDir`, `debugCompDir`: the physical working
 directory under the maps, so that value depends on the directory only
 as the maps leave it); at level 0 both are empty. `transTime` is the
 date and time of translation the intake had, when the unit may have
-used them (`Intake.transTime`: a file it read or a `-D` body names
+used them (`Intake.transTime`: a file it read or a `-D` operand (the whole definition, name and value) names
 `__DATE__` or `__TIME__`, or the preprocessed output holds an
 expansion's text, as a name formed by token pasting leaves it), which the
 replay expands them with (`compileRecorded`). -/

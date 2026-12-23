@@ -1026,7 +1026,8 @@ structure Intake where
   /-- The expansions of `__DATE__` and `__TIME__` the built-in
   preprocessor had (as it spells them, quotes included: `Env.date`,
   `Env.time`), when the translation may have used them: a file it read,
-  the main file among them, or a `-D` body names either macro
+  the main file among them, or a `-D` operand (the whole definition,
+  name and value, as bytes) names either macro
   (`namesTranslationTime`), or the preprocessed output holds the text of
   either expansion (`expandsTranslationTime`, which finds a name formed by
   token pasting, and also a literal that only looks like an expansion);
@@ -1130,7 +1131,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
   -- Whether a file the built-in preprocessor read names `__DATE__` or
-  -- `__TIME__` (`namesTranslationTime`), and the pair it expanded them to.
+  -- `__TIME__` (`namesTranslationTime`), and the date and time pair it
+  -- was configured with (what the two macros would expand to; a name in
+  -- a skipped group sets the flag though neither expands).
   let timeNamedRef ← IO.mkRef false
   let pairRef ← IO.mkRef (none : Option (String × String))
   -- The feature queries the preprocessor makes, which `Host.query?`
@@ -1155,7 +1158,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
           | some (date, time) => { env with date, time }
           | none => env
         pairRef.set (some (env.date, env.time))
-        -- A `-D` body naming either macro (`-DBUILT=__DATE__`).
+        -- A `-D` operand naming either macro, anywhere in its bytes, name
+        -- or value (`-DBUILT=__DATE__`; `-DAPP__DATE__=1` too).
         if fo'.macros.any (fun | .define a => namesTranslationTime a.toUTF8 | .undef _ => false) then
           timeNamedRef.set true
         -- With the frontend's disk guard (`intakeCppHost`).

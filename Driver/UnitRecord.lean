@@ -39,7 +39,7 @@ PIC levels), the optimisation level, whether the compile was under
 the level is above 0 decides whether the assembly carries line rows;
 the version is an assembler option), the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the date and time of translation when the unit may
-have used them (a file it read or a `-D` body names `__DATE__` or
+have used them (a file it read or a `-D` operand names `__DATE__` or
 `__TIME__`, or the preprocessed output holds an expansion's text), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
@@ -52,8 +52,9 @@ empty for the default) and the stack-clash setting (`stack-clash` under
 `-fstack-clash-protection`, or empty), the debug setting (`debugWord`:
 `g1:4`, say, or empty at level 0), the compilation directory (empty at
 level 0; above it, empty only when a map gives it that spelling), then `CPATH` and `C_INCLUDE_PATH`, then the
-expansions of `__DATE__` and `__TIME__` (both empty when the unit does not
-name them), then the count
+expansions of `__DATE__` and `__TIME__` (both empty when both scans
+miss: no file read or `-D` operand names either, and the output holds
+neither expansion's text), then the count
 of the preprocessor arguments (a decimal) and the arguments, then the
 count of the debug prefix maps (a decimal) and each map's old and new
 prefixes, each field NUL-terminated. The hash is a mandatory
@@ -170,7 +171,8 @@ structure Record where
   cIncludePath : String := ""
   /-- The expansions of `__DATE__` and `__TIME__` at the compile, as the
   built-in preprocessor spells them (quotes included: `"Dec 22 2026"`,
-  `"21:15:00"`), when a file it read or a `-D` body names either macro
+  `"21:15:00"`), when a file it read or a `-D` operand (name and value)
+  names either macro
   (`namesTranslationTime`) or the preprocessed output holds an
   expansion's text (`expandsTranslationTime`; `Intake.transTime`); both
   empty otherwise. The
@@ -203,7 +205,8 @@ def dateWordOk (d : String) : Bool :=
   match d.toList with
   | '"' :: m1 :: m2 :: m3 :: ' ' :: d1 :: d2 :: ' ' :: rest =>
     let mon := String.ofList [m1, m2, m3]
-    let day := (String.ofList (if d1 == ' ' then [d2] else [d1, d2])).toNat!
+    -- `toNat?`: a day that is not digits (refused below) is no panic.
+    let day := ((String.ofList (if d1 == ' ' then [d2] else [d1, d2])).toNat?).getD 0
     monthNames.contains mon && (d1 == ' ' || d1.isDigit) && d2.isDigit &&
       !(d1 == ' ' && d2 == '0') && d1 != '0' &&
       (match rest.reverse with

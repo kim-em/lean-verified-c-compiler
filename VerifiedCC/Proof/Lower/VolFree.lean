@@ -506,9 +506,11 @@ def RetainedOK (L : C.Linked) : Prop :=
     (WellTyped.Good P.composites g.type ∨ C.hasVolatile g.type = true) ∧
       (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) g.type.ty = some n)
 
-/-- **The retained declarations have `Good` types**: `RetainedOK`'s first
-case for each, which is how a retained declaration without a volatile
-part meets it (`RetainedGood.ok`). -/
+/-- **The retained declarations have `Good` types**: `Good` supplies
+`RetainedOK`'s first disjunct for each and makes its premise about a
+volatile part's size vacuous (`RetainedGood.ok`). A retained declaration
+of an incomplete structure type, which C17 6.2.5p22 permits, is not
+`Good`, volatile part or not. -/
 def RetainedGood (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
     WellTyped.Good P.composites g.type
