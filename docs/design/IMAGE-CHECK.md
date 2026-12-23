@@ -192,15 +192,23 @@ full lift, of which `toImage` needs only the snapshot part.
   the common bases `commons` and the foreign components `foreign`, and
   the statements read the source those components resolve, `srcAt T
   units foreign` (VerifiedCCSpec/Correctness.lean; docs/design/COMMONS.md,
-  section 3; with no common of ours it is `srcOf`). The delivered
-  handoff is the opaque path: `Main.Handoff.linkedFrom_of_check` takes a
+  section 3; with no common of ours it is `srcOf`). Two handoffs are
+  delivered. The opaque path: `Main.Handoff.linkedFrom_of_check` takes a
   passing `checkFile` to a `Link.linkWith []` witness `L'` at the default
   `.exe` profile, for a checked shared object too (so it does not
   discharge a premise at the `.lib` profile; `docs/TRUST.md`, *Shared
   objects*), with no common bases (`ImageOpaque.checkFile_nil_linkWith`, PR 2, #1068). The
-  bridge from a commons-aware verdict (`checkFileCommons`, its replay)
-  to `LinkedFrom` with common bases is follow-up work (COMMONS.md,
-  section 8);
+  commons path (#1167): `Main.Handoff.linkedFrom_of_checkCommons` takes
+  units that `compileObj` compiles to objects, named by at least one name
+  each, and a passing `checkFileCommons` of the checker's units of those
+  objects, to everything `checkFileCommons_nil` gives of the one model `M`
+  the check accepted, and makes `M`'s link `L`, the trusted `Link.linkWith`
+  of its common bases and `ours ++ foreign` at the default `.exe`
+  profile, a `LinkedFrom` witness with those common bases and foreign
+  components (by `ImageCommonsFacts`' two facts of the model: its foreign
+  components are foreign, and no placed section of our units misses its
+  alignment). It is at the link addresses only: the half at a load bias
+  is #1179;
 - footprint coverage, exactly as `SafeStatement` states it:
   `∀ x, Open.footprint L st F x → E.imageArea x`, with `F` the
   interface `Open.ifaceOf (srcAt T units foreign) tags` (see
