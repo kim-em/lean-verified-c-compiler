@@ -8798,6 +8798,7 @@ Registered and run once on the PR.
 | `va-arg-unchecked` | Slice | vaExpr: va_arg's checks are not run | LowerTests `va_arg_at` | not measured |
 | `va-arg-typed-ty` | Typed | node': a va_arg of any integer type of the slice is typed | LowerTests `va_arg_typed` | not measured |
 | `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-operand-unchecked` | Slice | checkNode: va_arg's operand is not checked as an expression | LowerTests `va_arg_operand_checked` | not measured |
 | `va-arg-scoped` | Scoped | scN: the operand of a va_arg is not scoped | ScopeTests `scN_vaArg` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq

@@ -2889,6 +2889,16 @@ theorem va_arg_at :
       ["slice.expr"] := by
   decide +kernel
 
+open VerifiedCC.Frontend.Slice (checkExpr) in
+/-- `checkExpr` checks `va_arg`'s operand as an expression: a bit-field
+read (outside the slice) on the left of a comma in it is refused, and
+the plain operand is not. -/
+theorem va_arg_operand_checked :
+    ((checkExpr (.mk (.vaArg (.mk (.comma (.mk (.bitField readP 0 0) intTy .rvalue pos0) (apQ {}))
+        (ptrQ compQ) .rvalue pos0)) intTy .rvalue pos0)).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((checkExpr (.mk (.vaArg (apQ {})) intTy .rvalue pos0)).rejections.map (·.id)).toList = [] := by
+  decide +kernel
+
 /-- `Typed`'s `vaArg` arms: an integer or pointer type `Slice.vaArgTyOk`
 admits, off the floats slice; `double`, not `float`, with it. -/
 theorem va_arg_typed :
