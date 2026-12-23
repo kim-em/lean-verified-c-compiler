@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCC.Frontend.TypedFacts
@@ -99,12 +100,11 @@ theorem vlaExit_ne (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) 
 /-- A structure or union, or an array of them, has no scalar size. -/
 theorem compObject_sizeOf {q : QualType} {c n : Nat} (h : QualType.compObject? q = some (c, n)) :
     C.sizeOf Target.x86_64_linux q.ty = none := by
-  obtain ⟨t, qs, w⟩ := q
-  unfold QualType.compObject? at h
-  split at h
-  · rename_i heq; cases heq; rfl
-  · rename_i heq; cases heq; rfl
-  · cases h
+  rcases compObject_cases h with ⟨h1, -, -⟩ | ⟨e, k, m, h1, -, -, he, -⟩
+  · rw [h1]; rfl
+  · rw [h1]
+    obtain ⟨et, eq, ew⟩ := e
+    rcases compObject_ty he with h2 | ⟨_, _, h2⟩ <;> simp only [QualType.ty] at h2 <;> subst h2 <;> rfl
 
 /-- **No incomplete entry with members** in a unit the intake accepts
 (`Slice.checkIncomplete`): an incomplete structure or union of its table
@@ -112,7 +112,7 @@ lists no members. -/
 theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  have hi := h.1.1.2
+  have hi := h.1.1.1.2
   intro e he hc
   simp only [checkIncomplete, rej_append, isEmpty_append] at hi
   have hi := hi.1
@@ -130,7 +130,7 @@ of its composite types are compatible by `Compatible.linkedTag`. -/
 theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.linkedForward = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  have hi := h.1.1.2
+  have hi := h.1.1.1.2
   intro e he
   simp only [checkIncomplete, rej_append, isEmpty_append] at hi
   have hi := hi.2
@@ -146,7 +146,7 @@ theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
     (checkFunction f fl ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
     (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
@@ -175,7 +175,7 @@ theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) {e : Expr}
     (he : e ∈ stmtMems b.body) : (volMemberRoot p e).rejections.isEmpty = true := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  have hv := h.2
+  have hv := h.1.2
   unfold checkVolMembers at hv
   have hfs := (foldl_empty _ (fun f => match f.body with
       | some b => ((stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) ok).rejections
@@ -201,7 +201,7 @@ theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
     revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
   unfold checkTy at h
   rw [h1] at h
-  cases fl <;> simp [h2, h3, typeReject, reject] at h
+  cases fl <;> simp [h2, h3, typeReject_ne, reject] at h
 
 /-- A function type the intake checks (`checkFunType`) has a result that
 is no structure or union. -/

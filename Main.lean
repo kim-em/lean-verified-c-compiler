@@ -8,10 +8,12 @@ import Main.DataImage
 import Main.StartBlocks
 import Main.LinkOk
 import Main.Links
+import Main.OneStrong
 import Main.Total
 import Main.Theorems
 import Main.Hardening
 import Main.Handoff
+import Main.HandoffCommons
 import Main.PinConsistent
 import Main.ImageSafe
 import Main.ToImage

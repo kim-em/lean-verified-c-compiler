@@ -1131,12 +1131,24 @@ theorem res_cond (_hS : Setting Γ X) {x a b : Expr} {ty : QualType} {c : ValueC
         simp only [hfk, hfa, hfb, Option.isSome_some, beq_self_eq_true, Bool.and_self, Bool.or_true]
 
 /-- An element type of the slice (`Slice.QualType.elem?`: a slice type,
-or an array of a positive length of them, to any depth) has a positive
-size in the frontend's layout, where it has one. -/
+or an array of a positive length of them, to any depth, or since the
+arrays-of-structures unblocker an array of structures or unions) has a
+positive size in the frontend's layout, where it has one, if the
+structure or union it holds does (`checkPtrComp`'s `compOk`). -/
 theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Slice.QualType.elem? q = some τ →
+    (∀ c s, Slice.QualType.heldComp? q = some c → sizeOfTy Target.x86_64_linux P (.composite c) = some s → 0 < s) →
     sizeOfTy Target.x86_64_linux P q.ty = some s → 0 < s
-  | .mk (.array e (.fixed n)) qs w, τ, s, h, hs => by
-    simp only [Slice.QualType.elem?] at h
+  | .mk (.array e (.fixed n)) qs w, τ, s, h, hcs, hs => by
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · rw [Slice.elem_arr_comp] at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        simp only [QualType.ty, sizeOfTy] at hs
+        obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
+        exact Nat.mul_pos hc.1.2 (hcs c s' (by simp [Slice.QualType.heldComp?, Slice.CType.heldComp?]) hs')
+      · cases h
+    rw [Slice.elem_arr hnc] at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
@@ -1144,25 +1156,26 @@ theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Sl
       obtain ⟨et, eq, ew⟩ := e
       simp only [QualType.ty, sizeOfTy] at hs
       obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
-      exact Nat.mul_pos hc.2 (elem_size_pos (q := .mk et eq ew) he hs')
+      refine Nat.mul_pos hc.2 (elem_size_pos (q := .mk et eq ew) he (fun c s hh => hcs c s ?_) hs')
+      simpa [Slice.QualType.heldComp?, Slice.CType.heldComp?] using hh
     · cases h
-  | .mk (.array _ .incomplete) _ _, _, _, h, _ | .mk (.array _ (.variable _)) _ _, _, _, h, _
-  | .mk (.array _ .unspecified) _ _, _, _, h, _ => by
+  | .mk (.array _ .incomplete) _ _, _, _, h, _, _ | .mk (.array _ (.variable _)) _ _, _, _, h, _, _
+  | .mk (.array _ .unspecified) _ _, _, _, h, _, _ => by
     simp [Slice.QualType.elem?, Slice.CType.slice?] at h
-  | .mk (.int k) _ _, _, _, h, hs => by
+  | .mk (.int k) _ _, _, _, h, _, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs
     cases k <;> first | decide | simp_all [Slice.QualType.elem?, Slice.CType.slice?, Slice.intKindOk]
-  | .mk (.pointer _) _ _, _, _, _, hs => by
+  | .mk (.pointer _) _ _, _, _, _, _, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; decide
   -- `float` and `double` (#869).
-  | .mk (.float k) _ _, _, _, _, hs => by
+  | .mk (.float k) _ _, _, _, _, _, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; cases k <;> decide
-  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _
-  | .mk (.complex _) _ _, _, _, h, _ | .mk (.function _) _ _, _, _, h, _
-  | .mk (.composite _) _ _, _, _, h, _ | .mk .nullptr _ _, _, _, h, _ | .mk (.atomic ..) _ _, _, _, h, _ => by
+  | .mk .void _ _, _, _, h, _, _ | .mk (.enum _) _ _, _, _, h, _, _
+  | .mk (.complex _) _ _, _, _, h, _, _ | .mk (.function _) _ _, _, _, h, _, _
+  | .mk (.composite _) _ _, _, _, h, _, _ | .mk .nullptr _ _, _, _, h, _, _ | .mk (.atomic ..) _ _, _, _, h, _, _ => by
     simp [Slice.QualType.elem?, Slice.CType.slice?] at h
 
 theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos}
@@ -1209,7 +1222,14 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
     simp only [Slice.CType.slice?, Option.map_eq_some_iff, Ty.ptr.injEq] at ht
     obtain ⟨τ', hτ', -⟩ := ht
     simp only [ptrElemSize, QualType.ty] at hs
-    exact elem_size_pos (q := .mk (.array e n) pq pw) hτ' hs
+    refine elem_size_pos (q := .mk (.array e n) pq pw) hτ' (fun c s hh hs' => ?_) hs
+    simp only [Slice.QualType.heldComp?, Slice.CType.heldComp?] at hh
+    simp only [hh] at hc
+    have hok : Slice.compOk P.composites c = true := ite_ok hc
+    obtain ⟨s'', hsz, hpos⟩ := compOk_size hok
+    simp only [sizeOfTy] at hs'
+    unfold C.compSize at hsz
+    cases h : P.composites[c]? <;> rw [h] at hs' hsz <;> simp_all
   all_goals simp_all [Slice.QualType.slice?, Slice.QualType.elem?, Slice.CType.slice?]
 
 theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat}
@@ -2243,12 +2263,21 @@ theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
   | array e n =>
     cases n with
     | fixed n =>
-      simp only [Slice.QualType.elemV?] at h ⊢
+      rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+      · rw [Slice.elemV_arr_comp] at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          refine ⟨hc.1.1.1, .inr (.inr (.inr (.inr (.inl ?_))))⟩
+          rw [Slice.elemV_arr_comp]
+          simp [hc.1.1.2, hc.1.2, hc.2, sliceQualsAt_of sliceQuals_empty]
+        · cases h
+      rw [Slice.elemV_arr hnc] at h
       split at h
       · rename_i hc
         simp only [Bool.and_eq_true] at hc
         refine ⟨hc.1, .inr (.inr (.inr (.inr (.inl ?_))))⟩
-        simp only [Slice.QualType.elemV?]
+        rw [Slice.elemV_arr hnc]
         rw [ite_eq_left (by simp only [Bool.and_eq_true]; exact ⟨rfl, hc.2⟩)]
         exact h
       · cases h
@@ -2270,7 +2299,14 @@ theorem sigTy_elem_of_array {e : QualType} {n : ArrayLen}
     (∃ k, n = .fixed k) ∧ Slice.sliceQualsAt true e.quals = true ∧ SigTy e.ty := by
   cases n with
   | fixed k =>
-    simp only [Slice.QualType.elemV?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · rw [Slice.elemV_arr_comp] at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        exact ⟨⟨k, rfl⟩, sliceQualsAt_of hc.1.1.2, .inr (.inr (.inl ⟨c, rfl⟩))⟩
+      · cases h
+    rw [Slice.elemV_arr hnc] at h
     split at h
     · obtain ⟨et, eq, ew⟩ := e
       have := sigTy_of_elem (t := et) (q := eq) (w := ew) (by simpa using h)

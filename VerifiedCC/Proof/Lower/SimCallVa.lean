@@ -82,7 +82,9 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
 theorem snapLens_elem (a : C.Act) (m : C.Mem) :
     ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elem? q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
-    simp only [Slice.QualType.elem?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [C.snapLens, QualType.ty]
+    rw [Slice.elem_arr hnc] at h
     split at h
     · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
       have he := snapLens_elem a m e hτ'
@@ -155,7 +157,9 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
 theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
     ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
-    simp only [Slice.QualType.elemV?] at h
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [C.snapLens, QualType.ty]
+    rw [Slice.elemV_arr hnc] at h
     split at h
     · obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
       have he := snapLens_elemV a m e hτ'
@@ -413,7 +417,7 @@ starts with the call type's prototype's, the definition's
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
@@ -476,7 +480,7 @@ call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
 theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
@@ -525,7 +529,7 @@ theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
 /-- A variadic definition's lowering records the offsets C computes past
 its named parameters (`Lower.vaOf`, `C.vaFixed`). -/
 theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    {x : Nat × Nat × Nat} (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (hdv : d.type.variadic = true)
+    {x : Nat × Nat × Nat} (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hdv : d.type.variadic = true)
     (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some x) :
     fn.va = some x := by
   have h := func_va hf

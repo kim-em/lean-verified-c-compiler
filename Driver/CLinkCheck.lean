@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.Frontend.Slice
 -- Proved `@[csimp]` lemmas: the compiled calls of `Linked.syms` and `Linked.resolve` here run `SymsFast`'s.
 import VerifiedCC.C.SymsFast
@@ -1250,7 +1251,12 @@ def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC
     let tw := VerifiedCC.Frontend.Slice.twinned P.composites
     let defs := VerifiedCC.Frontend.Slice.defsCheck true P
     let bad (c : Nat) : Bool := tw.getD c false || xs.any (·.1 == c)
-    (VerifiedCC.Frontend.Slice.twinHits bad P (defs.refs.contains ·))[0]?.map fun h =>
+    -- A retained declaration (a common definition the common rule made a
+    -- declaration, `C.Linked.dropShadowedCommons`) is walked as a used
+    -- one: the unit defined it, so its type is a site as it was before
+    -- the rewrite.
+    let ret := L.retained u
+    (VerifiedCC.Frontend.Slice.twinHits bad P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
       (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
 
 /-- No unit of the link has a site whose type holds a function type
@@ -1441,14 +1447,21 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked)
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 
-/-- The linked program of the units `units`, each a program with its
-profile, for x86-64 Linux, as `Main.srcOf` links them (a unit index
-past the list has `Profile.base`); the profiles in an array, so that a
-unit's is found without a walk of the list. -/
+/-- **The units `units` linked as the totality statement reads them**,
+each a program with its profile: `Main.srcJ`'s linked source for x86-64
+Linux (a unit index past the list has `Profile.base`; the profiles in an
+array, so that a unit's is found without a walk of the list): the units,
+with each common definition of a name some unit defines by an external
+object definition that is not common, under ordinary binding, made a
+retained declaration (`C.Linked.dropShadowedCommons`). A function of the
+name does not shadow it: that kind conflict is refused apart
+(`C.Linked.WF`'s `oneKind`). -/
 def linkedOf (units : List (Profile × Program)) : Linked :=
   let ps := (units.map (·.1)).toArray
-  { target := Target.x86_64_linux, units := units.map (·.2),
-    profile := fun u => ps[u]?.getD Profile.base }
+  let L : Linked :=
+    { target := Target.x86_64_linux, units := units.map (·.2),
+      profile := fun u => ps[u]?.getD Profile.base }
+  L.dropShadowedCommons
 
 /-- Why the units `units` (`linkedOf`) do
 not pass the link check (`wfCheck`), if they do not: they do not link

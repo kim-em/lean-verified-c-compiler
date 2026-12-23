@@ -12,14 +12,16 @@ import LeanCFrontend.Frontend
 (arrays of arrays of the slice's scalar types, to any depth, flattened to
 their scalar elements), the pointee types `Slice.QualType.elem?` admits
 (`Slice.Ty.arr`), the decay of an array of arrays to a pointer to its row
-(`Slice.checkConv`), conversions to pointers to arrays, and what stays outside (arrays of arrays of
-structures, pointers to arrays of unknown length or of structures,
-automatic initialisers of an array of arrays, `Slice.rowsOnPath`). The
-three type-level theorems (`object_multidim`, `ptr_to_array_types`,
-`decay_row`) are the named tests of mutations of
+(`Slice.checkConv`), conversions to pointers to arrays, since the
+arrays-of-structures unblocker pointers to arrays of structures and
+unions, since its PR 2 arrays of arrays of structures and unions as
+objects and their decay, and what stays outside (pointers to arrays of
+unknown length or to `va_list` objects, automatic initialisers of an
+array of arrays, `Slice.rowsOnPath`). The
+type-level theorems (`object_multidim`, `ptr_to_array_types`,
+`decay_row`, `comp_rows`) and `multidim_outside` are the named tests of mutations of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md); the rest
-(`backcast_array`, `multidim_programs`, `multidim_outside`) are
-regressions. This module imports no proof, so that a
+(`backcast_array`, `multidim_programs`) are regressions. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
 namespace VerifiedCC.MultidimTests
@@ -84,9 +86,13 @@ theorem object_multidim : True := by
   trivial
 
 /-- **Pointers to arrays** (`Slice.QualType.elem?`, `Slice.Ty.arr`):
-`int (*)[3]` and `int (*)[2][3]` are slice types, `const` elements too;
-not a pointer to an array of unknown length, of length 0, of structures
-or of volatile elements, and an array is still no value's type. -/
+`int (*)[3]` and `int (*)[2][3]` are slice types, `const` elements too,
+and since the arrays-of-structures unblocker `struct S (*)[2]` and
+`struct S (*)[3][2]` (entry 1; entry 0 is the frontend's built-in
+`va_list` structure, whose rows stay out: `Slice.vaEntry`); not a
+pointer to an array of unknown length, of length 0, of volatile
+elements or of volatile structures, and an array is still no value's
+type. -/
 theorem ptr_to_array_types : True := by
   run_tac expectEq (Slice.QualType.slice? (ptrQ row3)) (some (.ptr (.arr (.int .int) 3)))
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 1))) (some (.ptr (.arr (.int .int) 1)))
@@ -95,6 +101,22 @@ theorem ptr_to_array_types : True := by
   run_tac expectEq (Slice.QualType.slice? (ptrQ (.mk (.array intQ .incomplete) {} none))) none
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 0))) none
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 0) {} none) 2))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) {} none) 2))) (some (.ptr (.arr (.comp 1) 2)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (arrQ (.mk (.composite 1) {} none) 2) 3))) (some (.ptr (.arr (.arr (.comp 1) 2) 3)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) { const := true } none) 2))) (some (.ptr (.arr (.comp 1) 2)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) { volatile := true } none) 2))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) {} none) 0))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (arrQ (.mk (.composite 0) {} none) 1) 2))) none
+  -- The views at `vol := true` and with variable lengths, each on its own.
+  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 2 { volatile := true })) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) { volatile := true } none) 2)) none
+  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 0) {} none) 1)) none
+  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 0)) none
+  run_tac expectEq (Slice.QualType.vmElem? (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.vmElem? (arrQ (.mk (.composite 0) {} none) 1)) none
+  run_tac expectEq (Slice.QualType.vmElem? (.mk (.array (arrQ (.mk (.composite 1) {} none) 3) (.variable "n")) {} none)) (some (.vla (.arr (.comp 1) 3)))
+  run_tac expectEq (Slice.QualType.vmElem? (.mk (.array (arrQ (.mk (.composite 0) {} none) 1) (.variable "n")) {} none)) none
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { volatile := true }) 3))) none
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 3 { volatile := true }))) none
   run_tac expectEq (Slice.QualType.slice? mat) none
@@ -115,6 +137,48 @@ theorem decay_row : True := by
   run_tac expectEq (decayOk mat (ptrQ (arrQ intQ 2))) false
   run_tac expectEq (decayOk cube (ptrQ row3)) false
   run_tac expectEq (decayOk intQ (ptrQ intQ)) false
+  trivial
+
+/-- `struct S`, of entry 1 of a table (entry 0 is the built-in `va_list`
+structure), and arrays of it. -/
+def s1 (q : Quals := {}) : QualType := .mk (.composite 1) q none
+def s0 : QualType := .mk (.composite 0) {} none
+
+/-- **Arrays of arrays of structures and unions as objects** (the
+arrays-of-structures unblocker's PR 2, `Slice.QualType.compObject?`): the
+entry and the number of structures in all dimensions, the slice's
+qualifiers on every array and on the structure, fixed positive lengths;
+the decay of such an array to a pointer to its row (`Slice.checkConv`,
+`struct S [2][3]` to `struct S (*)[3]`, not to `struct S *`), and none
+of an array of `va_list` objects to a pointer to one (`Slice.vaEntry`). -/
+theorem comp_rows : True := by
+  run_tac expectEq (Slice.QualType.compObject? (s1)) (some (1, 1))
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (s1) 3)) (some (1, 3))
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3) 2)) (some (1, 6))
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (arrQ (s1) 4) 3) 2)) (some (1, 24))
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1 { const := true }) 3) 2)) (some (1, 6))
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3) 0)) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 0) 2)) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1 { volatile := true }) 3) 2)) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3 { volatile := true }) 2)) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3) 2 { volatile := true })) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (.mk (.array (s1) .incomplete) {} none) 2)) none
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ intQ 3) 2)) none
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ (arrQ (s1) 3))) true
+  run_tac expectEq (decayOk (arrQ (arrQ (arrQ (s1) 4) 3) 2) (ptrQ (arrQ (arrQ (s1) 4) 3))) true
+  run_tac expectEq (decayOk (arrQ (s1) 3) (ptrQ (s1))) true
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ (s1))) false
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ (arrQ (s1) 2))) false
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ (arrQ (.mk (.composite 2) {} none) 3))) false
+  run_tac expectEq (decayOk (arrQ (arrQ s0 1) 2) (ptrQ (arrQ s0 1))) false
+  run_tac expectEq (decayOk (arrQ (arrQ s0 1) 2) (ptrQ s0)) false
+  -- A `const` inner array: counted, and its decay to a pointer to the
+  -- row; a one-dimensional array of structures does not decay to a row
+  -- pointer, nor an array of arrays of them to a scalar pointer.
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3 { const := true }) 2)) (some (1, 6))
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3 { const := true }) 2) (ptrQ (arrQ (s1) 3))) true
+  run_tac expectEq (decayOk (arrQ (s1) 3) (ptrQ (arrQ (s1) 3))) false
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ intQ)) false
   trivial
 
 /-- **Conversions to pointers to arrays**: the intake refuses none
@@ -161,6 +225,55 @@ theorem multidim_programs : True := by
   run_tac expectEq (rejections "struct S { int m[2][3]; }; struct T { struct S s; int x; };
     int f(void) { struct T t = {.x = 1}; return t.x; }") []
   run_tac expectEq (rejections "int a[2][3]; void *f(void) { int (*p)[2][3] = &a; return p; }") []
+  -- Pointers to arrays of structures and unions (the arrays-of-structures
+  -- unblocker): parameters, `&a` of a one-dimensional array, row
+  -- arithmetic, a difference and comparisons, members through rows.
+  -- (`f`'s caller passes a pointer into an array of at least two rows.)
+  run_tac expectEq (rejections "struct S { int x; long y; }; struct S r[2];
+    long f(struct S (*p)[2], struct S (*q)[2]) { return p[1][0].x + (*q)[1].y + (q - p) + (p < q); }
+    long g(struct S (*p)[2]) { return f(p, p + 1); } long h(void) { struct S (*p)[2] = &r; return (*p)[1].x; }") []
+  -- A `va_list` held by value in a row's structure is ordinary bytes,
+  -- as through `struct W *` (docs/design/SLICES.md, *Calls of variadic
+  -- functions*).
+  run_tac expectEq (rejections "typedef __builtin_va_list V; struct W { V a; int k; };
+    unsigned f(struct W (*p)[2]) { return (*p)[1].a[0].gp_offset + (*p)[0].k; }") []
+  -- Rows of rows: the type and its arithmetic are in (PR 1); the decay
+  -- of `*p`, an array of arrays of structures, since PR 2 (below).
+  run_tac expectEq (rejections "struct S { int x; }; long f(struct S (*p)[2][3]) { return (p + 1) - p; }") []
+  -- Arrays of arrays of structures and unions as objects (PR 2): static
+  -- and automatic, the rows' decay, a row passed as a pointer to its
+  -- first structure, a structure assigned into a row, a difference of
+  -- element pointers (WinQuake's r_aclip.c and r_draw.c), `*p` of a
+  -- pointer to such an array, `&*p` and `&p[0]`, a member of that type,
+  -- a static initialiser, and a union case.
+  run_tac expectEq (rejections "typedef struct { int v[3]; int flags; } fv_t; static fv_t fv[2][8];
+    static int clip(fv_t *in, fv_t *out, int n) { int i; for (i = 0; i < n; i++) out[i] = in[i]; return n; }
+    long f(int pp) { fv[0][1].flags = 3; clip(fv[pp], fv[pp ^ 1], 3); return (&fv[1][2] - &fv[0][0]) + fv[pp][0].v[2]; }") []
+  run_tac expectEq (rejections "struct M { int p[3]; }; int f(struct M *b, int n) { struct M verts[2][100]; int i;
+    for (i = 0; i < n; i++) verts[0][i] = b[i]; verts[1][0] = verts[0][n - 1]; return verts[1][0].p[2]; }") []
+  run_tac expectEq (rejections "struct S { int x; }; int f(struct S (*p)[2][3]) { return (*p)[0][0].x + (&*p == p) + (&p[0] == p); }") []
+  run_tac expectEq (rejections "struct Leaf { int v; }; struct S { struct Leaf m[2][3]; int n; };
+    struct S g = {.n = 3}; int f(void) { return g.m[1][0].v; }") []
+  run_tac expectEq (rejections "struct P { int a; long b; }; static struct P t[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}}};
+    long f(void) { return t[1][0].b + t[0][1].a; }") []
+  -- Three dimensions, directly and through a typedef of the row, and
+  -- `const` rows (the frontend puts the qualifier on the elements).
+  run_tac expectEq (rejections "struct S { int x; char c; }; typedef struct S R[3][4]; static R a[2]; static struct S b[2][3][4];
+    long f(struct S (*p)[3][4], R *q) { return p[1][2][3].x + (q + 1 - q) + (long)sizeof *p + (long)sizeof a; }
+    long g(void) { return f(b, a) + f(a, b); }") []
+  run_tac expectEq (rejections "struct S { int x; }; typedef struct S R[3]; const R a[2] = {{{1}}};
+    int f(void) { const struct S (*p)[3] = a; return p[0][0].x; }") []
+  -- An array of arrays of 16 bytes of structures of alignment 4, global
+  -- and local (its alignment 16, `checkCompObj`).
+  run_tac expectEq (rejections "struct S { int x; }; struct S a[2][2];
+    int f(void) { struct S l[2][2]; l[1][1].x = 1; return l[1][1].x + a[1][1].x; }") []
+  -- A `va_list` held by value in rows of structures, assigned whole.
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; struct T { va_list ap; int k; } g[2][2];
+    int f(void) { g[1][1] = g[0][0]; return g[1][1].k; }") []
+  run_tac expectEq (rejections "union U { int i; unsigned u; }; union U r[2][3];
+    unsigned f(void) { union U (*p)[3] = r; p[1][2].i = 3; return r[1][2].u; }") []
+  run_tac expectEq (rejections "union U { int i; unsigned u; }; union U r[2];
+    int f(void) { union U (*p)[2] = &r; (*p)[1].i = 3; return (int)(*p)[1].u; }") []
   run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
   -- Through `void *`, by a row-pointer variable; the same read through a
   -- cast in place is in since #361 P1 (an `int` access, `Slice.wideChunk`),
@@ -171,15 +284,48 @@ theorem multidim_programs : True := by
   run_tac expectEq ((rejections "static unsigned char m[2][3] = {{7}}; void *v = m; int f(void) { return (*(unsigned char (*)[3])v)[0]; }").contains "slice.pun") true
   trivial
 
-/-- **What stays outside**: an array of arrays of structures (`slice.type`),
-a pointer to an array of structures or of unknown length, and an
+/-- **What stays outside**: an automatic array of arrays of structures
+with an initialiser (`slice.init`), volatile or packed rows of
+structures, an array of `va_list` objects used through its decay, a pointer to a `va_list` object (`slice.va-list-ptr`, in each spelling)
+or to an array of unknown length, a structure shaped as the built-in
+`va_list` one at another table entry (`slice.va-list-entry`), arithmetic
+on a pointer to an array of structures outside the slice
+(`checkPtrComp`), a row pointer to volatile integers, and an
 automatic array of arrays with an initialiser (`Slice.rowsOnPath`,
 `slice.init`), also a string literal's row. -/
 theorem multidim_outside : True := by
-  run_tac expectEq (rejections "struct S { int x; }; struct S a[2][2];") ["slice.type"]
-  -- The parameter's and the function type's refusals.
-  run_tac expectEq (rejections "struct S { int x; }; int f(struct S (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  -- An automatic array of arrays of structures with an initialiser
+  -- (`Slice.rowsOnPath`), a volatile row, an array of arrays of packed
+  -- structures, and an array of `va_list` objects used as a pointer.
+  run_tac expectEq ((rejections "struct S { int x; }; int f(void) { struct S a[2][2] = {{{1}}}; return a[0][0].x; }").contains "slice.init") true
+  run_tac expectEq (rejections "struct S { int x; }; volatile struct S a[2][2];") ["slice.volatile", "bounds.volatile"]
+  run_tac expectEq (rejections "struct __attribute__((packed)) S { char c; int x; }; struct S a[2][2];") ["slice.type"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(int n, ...) { va_list aps[2]; __builtin_va_start(aps[1], n); __builtin_va_end(aps[1]); return n; }") ["slice.va-list-ptr", "slice.va-list-ptr", "slice.expr", "slice.expr"]
+  -- A pointer to a `va_list` object (`&ap`, `va_list *`), its own
+  -- refusal (`slice.va-list-ptr`), the parameter's and the function type's.
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(va_list *p) { return 0; }") ["slice.va-list-ptr", "slice.va-list-ptr"]
+  run_tac expectEq ((rejections "typedef __builtin_va_list va_list;
+    int f(int n, ...) { va_list ap; void *v = &ap; return n + (v != 0); }").contains "slice.va-list-ptr") true
+  -- Its other spellings: qualified, behind a further pointer, an array of
+  -- them, a cast, a member, a `typeof` of the row structure.
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(const va_list *p) { return 0; }") ["slice.va-list-ptr", "slice.va-list-ptr"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(va_list **p) { return 0; }") ["slice.va-list-ptr", "slice.va-list-ptr"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; va_list *a[2];") ["slice.va-list-ptr"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(void *v) { return (va_list *)v != 0; }") ["slice.va-list-ptr", "slice.va-list-ptr"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; struct T { va_list *pp; } t; int f(void) { return t.pp != 0; }") ["slice.va-list-ptr", "slice.va-list-ptr"]
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; int f(int n, ...) { va_list ap; __typeof__(ap[0]) (*p)[1] = &ap; return n + (p != 0); }") ["slice.va-list-ptr", "slice.va-list-ptr", "slice.va-list-ptr", "slice.va-list-ptr"]
   run_tac expectEq (rejections "int f(int (*p)[]) { return 0; }") ["slice.type", "slice.type"]
+  -- A structure shaped as the built-in `va_list` structure beside it
+  -- (`Slice.checkVaTag`), and a table renumbered so that the built-in is
+  -- not at entry 0; a structure of the tag with other members is ordinary.
+  run_tac expectEq (rejections "struct __va_list_tag { unsigned gp_offset, fp_offset; void *overflow_arg_area, *reg_save_area; } s; unsigned f(void) { return s.gp_offset; }") ["slice.va-list-entry"]
+  run_tac expectEq (rejections "struct __va_list_tag { int x; } s; int f(void) { return s.x; }") []
+  run_tac expectEq (match parse "typedef __builtin_va_list V; struct S { int a; } s;" with
+    | .ok p => (Slice.checkVaTag { p with composites := #[p.composites[1]!, p.composites[0]!] }).rejections.map (·.id)
+    | .error e => #[e]) #["slice.va-list-entry"]
+  -- Pointer arithmetic on a row pointer whose structure is outside the
+  -- slice (packed: `Slice.compOk`), `Slice.checkPtrComp`.
+  run_tac expectEq (rejections "struct __attribute__((packed)) S { char c; int x; }; long f(struct S (*p)[2], struct S (*q)[2]) { return q - p; }") ["slice.type", "slice.type"]
   run_tac expectEq ((rejections "int f(void) { int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }").contains "slice.init") true
   run_tac expectEq ((rejections "int f(void) { char a[2][3] = {\"ab\", \"cd\"}; return a[1][0]; }").contains "slice.init") true
   -- A pointer to a volatile array is a pointer to volatile (#1190 (a)).

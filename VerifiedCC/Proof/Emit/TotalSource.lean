@@ -357,7 +357,7 @@ symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
 theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
   have htf := typed_func' ht hf hb

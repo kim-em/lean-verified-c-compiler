@@ -723,6 +723,7 @@ removal of unused header definitions. -/
 
 private def at_ (f : String) : SrcPos := { file := f, line := 1, col := 1 }
 private def intQ : QualType := .mk (.int .int) {} none
+private def constIntQ : QualType := .mk (.int .int) { const := true } none
 private def dblQ : QualType := .mk (.float .double) {} none
 private def fltQ' : QualType := .mk (.float .float) {} none
 
@@ -2443,8 +2444,16 @@ theorem conv_ptr_int_edges :
   decide
 -- An aligned typedef (`Quals.align`).
 #guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
--- A common symbol, and a thread-local object.
-#guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some ["slice.global"]
+-- A common symbol is admitted, a const common definition refused; and
+-- a thread-local object.
+#guard ids? "int g __attribute__((common)); int f(void) { return g; }" == some []
+#guard ids? "const int g __attribute__((common)); int f(void) { return g; }" == some ["slice.const-common"]
+#guard ids? "const int g __attribute__((common)) = 1; int f(void) { return g; }" == some []
+-- The qualifier boundary (`C.constObj`): an array of `const` elements and
+-- a `const` pointer are `const` objects; a pointer to `const` is not.
+#guard ids? "const int g[2] __attribute__((common)); int f(void) { return g[0]; }" == some ["slice.const-common"]
+#guard ids? "int * const g __attribute__((common)); int f(void) { return g != 0; }" == some ["slice.const-common"]
+#guard ids? "const int *g __attribute__((common)); int f(void) { return g != 0; }" == some []
 #guard ids? "_Thread_local int g; int f(void) { return g; }" == some ["slice.global"]
 -- An initialiser whose folding has a floating result C does not fix
 -- (`GlobalInit.freeFloat`); one whose results are fixed is accepted.
@@ -2654,9 +2663,30 @@ theorem static_ptrToInt_rejected :
       (["slice.init"], []) := by
   decide +kernel
 
-theorem common_rejected :
+/-- A common definition is admitted; one of a `const` type is refused
+(`slice.const-common`), and so is no `const` non-common one. -/
+theorem const_common_rejected :
     (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),
-      idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4 }] #[]))) = (["slice.global"], []) := by
+      idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true }] #[])),
+      idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4 }] #[]))) = ([], ["slice.const-common"], []) := by
+  decide +kernel
+
+/-- The refusal reads `GlobalVar.isCommonDef`, not the raw `common` bit:
+hand-built `const` entries with the bit set that are not common
+definitions (an initialised definition, a declaration, an internal
+tentative definition) are not refused by it. These are the slice's and
+the lowering's behaviour on raw entries the frontend does not produce
+(its elaboration sets the bit only on eligible entries, and its
+`WellTyped` check refuses these); the C link gate still reads the raw
+bit. The declaration is given
+to `checkGlobal` itself: in a unit, an unused declaration is not
+checked. -/
+theorem const_common_bit_only :
+    (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
+        with align := 4, common := true }] #[])),
+      idsOf (VerifiedCC.Frontend.Slice.checkGlobal { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
+      idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
+      ([], [], []) := by
   decide +kernel
 
 theorem freeFloat_rejected :
@@ -3085,7 +3115,7 @@ theorem range_float_op_rejected : True := by
 #guard [true, false].all fun fl =>
   match elab? "typedef double ad __attribute__((aligned(16))); int f(ad *p) { ad *q = p; return q != 0; }" with
   | some p => let ms := ((checkAt fl p).toList.filter (·.id == "slice.type")).map (·.message)
-      ms.any (·.contains "one-dimensional arrays of them") && ms.any (!·.contains "one-dimensional arrays of them")
+      ms.any (·.contains "to any depth, of them") && ms.any (!·.contains "to any depth, of them")
   | none => false
 -- An aligned structure type (the attribute on its tag, kept in its
 -- layout) and an aligned typedef of the natural alignment (dropped) are
@@ -3106,7 +3136,7 @@ theorem range_float_op_rejected : True := by
   let o := (checkObjTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
   !t.isEmpty && !o.isEmpty &&
     (t ++ o).all (·.endsWith "not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)") &&
-    t.all (!·.contains "one-dimensional arrays of them") && o.all (·.contains "one-dimensional arrays of them")
+    t.all (!·.contains "to any depth, of them") && o.all (·.contains "to any depth, of them")
 -- Off the floats slice, qualified floating arrays and pointees are
 -- storage and addresses as the unqualified ones are (#869's Q1), and a
 -- floating element's designator is refused even under `&`.
