@@ -128,10 +128,13 @@ this interpreter happened, the process tree ended with the program, and
 the run was not cancelled; the run's other premises, docs/TRUST.md, need
 their own evidence, and musl can still exit with 127 before the
 executable's entry). Its destination is read from the arguments before
-any other check, and it must not be an input of the run; a failure
-record is written there before anything else (an argument error
-included), and replaced atomically by the final one: so a record of an
-earlier run does not survive an attempt whose first write succeeds (if
+any other check, and it must not be an input of the run (by name, by
+the file a symbolic link input leads to, or by identity) nor inside the
+host's `/lib`; a pending record (`launched: null`, `error`: the run has
+not finished, `evidence: false`) is written there before anything else
+(an argument error included), and replaced atomically by the final one,
+or, if that write fails, left as it is: so a record of an earlier run
+does not survive an attempt whose first write succeeds (if
 that write fails, the guard exits 2 and says so, and the earlier record
 may remain). With one attempt at a time per destination (a premise),
 the record there after the guard exits is that attempt's. An empty
@@ -174,7 +177,7 @@ def say(msg):
     try:
         sys.stderr.write(f"musl_run_guard: {msg}\n")
         sys.stderr.flush()
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):  # AttributeError: no stream (fd 2 closed at start)
         pass
 
 
@@ -385,8 +388,9 @@ def inside(argv):
 
     try:
         libdir = os.path.realpath("/lib")
-        for m in (["mount", "--make-rprivate", "/"],
-                  ["mount", "-t", "overlay", "overlay", "-o", f"lowerdir={libdir},upperdir={upper},workdir={work}", libdir]):
+        # --no-mtab: no write to a shared /etc/mtab.
+        for m in (["mount", "--no-mtab", "--make-rprivate", "/"],
+                  ["mount", "--no-mtab", "-t", "overlay", "overlay", "-o", f"lowerdir={libdir},upperdir={upper},workdir={work}", libdir]):
             r = subprocess.run(m, capture_output=True, text=True)
             if r.returncode != 0:
                 raise GuardError(f"{' '.join(m[:2])} failed: {r.stderr.strip()}")
@@ -429,6 +433,9 @@ def prescan(args):
         raise GuardError("--record= names no file")
     target = record_target(record)
     outside_lib(os.path.dirname(target), f"the record {record}: its directory")
+    # The entry itself too: a record named /lib (a symbolic link to
+    # usr/lib on a merged-/usr host) resolves into the tree.
+    outside_lib(os.path.realpath(target), f"the record {record}")
     for p in (libc, exe):
         if not p:
             continue
@@ -436,7 +443,10 @@ def prescan(args):
         # before the record is written.
         q = os.path.join(os.path.realpath(os.path.dirname(p) or "."), os.path.basename(p))
         try:
-            same = q == target or (os.path.exists(target) and os.path.samefile(target, p))
+            # The entry's name, the file a symbolic link leads to (absent or
+            # not), and the file itself.
+            same = target in (q, os.path.realpath(p)) or os.path.realpath(target) == os.path.realpath(p) \
+                or (os.path.exists(target) and os.path.samefile(target, p))
         except OSError:
             same = False
         if same:
@@ -696,7 +706,8 @@ def main(argv):
     if argv[:1] == ["--_inside"]:
         inside(argv[1:])
         return 2
-    rec = {"launched": False, "evidence": False, "status": None, "error": "the run has not finished"}
+    # Pending: whether the program is launched is not yet known (null).
+    rec = {"launched": None, "evidence": False, "status": None, "error": "the run has not finished"}
     target = None
     try:
         record = prescan(argv)
@@ -737,6 +748,6 @@ if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             pass
     os._exit(rc)

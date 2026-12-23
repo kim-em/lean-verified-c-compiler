@@ -397,6 +397,14 @@ try:
     r, left = run_guard(libc, hh, f"--record={path('absent-exe')}", "--", path("absent-exe"))
     check("refused before the run: a record naming the executable's path while it is absent", r.returncode == 2
           and "is the run's input" in r.stderr and not os.path.exists(path("absent-exe")), (r.returncode, r.stderr))
+    os.makedirs(path("build"))
+    os.symlink(path("build/app"), path("app-link"))
+    r, left = run_guard(libc, hh, f"--record={path('build')}/app", "--", path("app-link"))
+    check("refused before the run: a record at the absent file a symbolic link input leads to", r.returncode == 2
+          and "is the run's input" in r.stderr and not os.path.exists(path("build/app")), (r.returncode, r.stderr))
+    r, left = run_guard(libc, hh, "--record=/lib", "--", path("ok"))
+    check("refused before the run: a record named /lib itself", r.returncode == 2 and "which the guard never writes" in r.stderr
+          and os.path.isdir("/lib"), (r.returncode, r.stderr))
     r, left = run_guard(libc, hh, "--record=/lib/musl-run-guard-test.json", "--", path("ok"))
     check("refused before the run: a record in the host's /lib", r.returncode == 2 and "which the guard never writes" in r.stderr
           and not os.path.exists("/lib/musl-run-guard-test.json"), (r.returncode, r.stderr))
@@ -412,6 +420,12 @@ try:
                             f"--record={rec}", "--", path("ok")], env=dict(os.environ, TMPDIR=path("tmp")),
                            stdout=subprocess.DEVNULL, stderr=full)
     data = record(rec)
+    r2 = subprocess.run([sys.executable, "-I", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
+                         f"--record={rec}2", "--", path("ok")], env=dict(os.environ, TMPDIR=path("tmp")),
+                        stdout=subprocess.DEVNULL, preexec_fn=lambda: os.close(2))
+    data2 = record(rec + "2")
+    check("standard error closed at the start: the failure record is written and the status is 2", r2.returncode == 2
+          and data2.get("evidence") is False and "has SHA-256" in data2.get("error", ""), (r2.returncode, data2))
     check("standard error unwritable: the failure record is written and the status is 2", r.returncode == 2
           and data.get("evidence") is False and "has SHA-256" in data.get("error", ""), (r.returncode, data))
     for opt, want in [("--record=", "--record= names no file"), ("--cwd=", "--cwd= names no directory")]:
@@ -450,7 +464,7 @@ try:
     for d in ("lower", "upper", "work", "merged"):
         os.makedirs(os.path.join(ov, d))
     have_unshare = runs(["unshare", "-rm", "true"])
-    ovprobe = have_unshare and runs(["unshare", "-rm", "mount", "-t", "overlay", "overlay", "-o",
+    ovprobe = have_unshare and runs(["unshare", "-rm", "mount", "--no-mtab", "-t", "overlay", "overlay", "-o",
                                      f"lowerdir={ov}/lower,upperdir={ov}/upper,workdir={ov}/work", f"{ov}/merged"])
     ns_cases = ["the ordinary launch", "the record", "--library-path", "the host's /lib", "a failed chdir", "a failed execve",
                 "a failed attempt replaces the record", "the executable resolved by the kernel's rules",
