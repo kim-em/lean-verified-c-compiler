@@ -56,7 +56,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 /-- **The objects of the units' definitions have positive sizes** (a fact
 of the first slice): the parameters and automatic objects of every
 definition. -/
-def ObjsPos (es : Array EnumInfo) (ps : List Program) [Profiles ps] : Prop :=
+def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) v.type.ty = some n → 0 < n
@@ -74,14 +74,14 @@ structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List 
   lower : LowersAt fl vo (Profiles.retained ps) ps us
   units : Progress.UnitsAt fl vo (srcL ps)
   defs : DefsOKAt fl ps
-  rets : RetsOKAt es fl ps
-  objs : ObjsPos es ps
+  rets : RetsOKAt fl ps
+  objs : ObjsPos ps
   wf : (srcL ps).WF
   /-- The objects of the definitions have no volatile part (`objsNoVol_of_lower`). -/
   novol : ObjsNoVol ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting (es : Array EnumInfo) := SettingAt false false
+abbrev Setting := SettingAt false false
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
@@ -121,9 +121,9 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? es X.E.T sty.ty fl = some t →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty fl = some t →
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl sty = true →
+      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl sty = true →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
@@ -254,7 +254,7 @@ def CallReadyAt (es : Array EnumInfo) (fl : Bool) (EM : EMatch) (ps : List Progr
 abbrev CallReady (es : Array EnumInfo) := CallReadyAt es false
 
 /-- A statement other than a call instruction. -/
-def NotCall (es : Array EnumInfo) (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
+def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
 /-- **What the assembly takes of the expression match**, of the lowering
 at the flag `fl` (`SettingAt fl vo`, `MSAt`, `InvAt fl vo`, at the setting's `vo`). -/
@@ -270,7 +270,7 @@ structure ExprFactsAt (fl : Bool) where
   /-- **The expression-step theorem.** -/
   step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
-    NotCall es S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
+    NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- The first statement of the code an expression match runs, if
@@ -283,7 +283,7 @@ structure ExprFactsAt (fl : Bool) where
   continuation's and C hands off to the statements. -/
   call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt es fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 /-- `ExprFactsAt` without the floats slice. -/
