@@ -46,7 +46,7 @@ theorem abiTyRAt_cases {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType
     · exact .inl ⟨by rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact hs, hn⟩
 
 /-- `ofAbi_lc` at the flag. -/
-theorem ofAbiAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt es fl T c t) {m m' : C.Mem} {a v}
+theorem ofAbiAt_lc {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt te fl T c t) {m m' : C.Mem} {a v}
     (h : Cfg.OfAbi m (abiOf c t) a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact ofAbi_lc ht h
@@ -55,7 +55,7 @@ theorem ofAbiAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType} {t
     | f64 => exact .inl (.f64 hk)
 
 /-- `ofAbi_c` at the flag. -/
-theorem ofAbiAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt es fl T c t) {m m' : C.Mem} {a v}
+theorem ofAbiAt_c {fl : Bool} {T : Target} {c : CType} {t : Sty} (ht : AbiTyRAt te fl T c t) {m m' : C.Mem} {a v}
     (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m (abiOf c t) a m' v := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact ofAbi_c ht h
@@ -63,8 +63,8 @@ theorem ofAbiAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} {c : CType} {t 
     | f32 h => rw [hk] at h; cases h; exact .f32
     | f64 h => rw [hk] at h; cases h; exact .f64
 
-theorem ofAbiListAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
+theorem ofAbiListAt_lc {fl : Bool} {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt te fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
       Cfg.OfAbiList m (abiOfs cs ts) as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .inl .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
@@ -76,8 +76,8 @@ theorem ofAbiListAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} :
         · exact .inr (.inr h2')
       · exact .inr (.inl h1')
 
-theorem ofAbiListAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
+theorem ofAbiListAt_c {fl : Bool} {T : Target} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt te fl T) cs ts → ∀ {m m' : C.Mem} {as vs},
       C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m (abiOfs cs ts) as m' vs
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
@@ -85,8 +85,8 @@ theorem ofAbiListAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} :
     | cons h1 h2 => exact .cons (ofAbiAt_c ht h1) (ofAbiListAt_c hts h2)
 
 /-- `ofAbiRet_lc` at the flag. -/
-theorem ofAbiRetAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty}
-    (ht : RetTyRAt es fl T rt rt') {m m' : C.Mem} {r v} (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
+theorem ofAbiRetAt_lc {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty}
+    (ht : RetTyRAt te fl T rt rt') {m m' : C.Mem} {r v} (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
     C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -100,8 +100,8 @@ theorem ofAbiRetAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {ps} {pf : 
         | val h₂ => exact h' _ _ _ _ _ _ h₂
 
 /-- `ofAbiRet_c` at the flag. -/
-theorem ofAbiRetAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty}
-    (ht : RetTyRAt es fl T rt rt') {m m' : C.Mem} {r v}
+theorem ofAbiRetAt_c {fl : Bool} {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty}
+    (ht : RetTyRAt te fl T rt rt') {m m' : C.Mem} {r v}
     (h : C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -114,7 +114,7 @@ theorem ofAbiRetAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} {ps} {pf : N
     | val h => exact .val (ofAbiAt_c ht h)
 
 /-- `toAbi_lc` at the flag. -/
-theorem toAbiAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyRAt es fl T c t)
+theorem toAbiAt_lc {fl : Bool} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyRAt te fl T c t)
     {m m' : C.Mem} {v a} (h : Cfg.ToAbi m t v m' a) : C.ToAbi T tb te m c v m' a := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact toAbi_lc ht h
@@ -123,7 +123,7 @@ theorem toAbiAt_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Co
     | f64 => exact .f64 hk
 
 /-- `toAbi_c` at the flag. -/
-theorem toAbiAt_c {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyRAt es fl T c t)
+theorem toAbiAt_c {fl : Bool} {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht : AbiTyRAt te fl T c t)
     {m m' : C.Mem} {v a} (h : C.ToAbi T tb te m c v m' a) : Cfg.ToAbi m t v m' a := by
   rcases abiTyRAt_cases ht with ht | ⟨k, f, rfl, rfl, hk⟩
   · exact toAbi_c ht h
@@ -137,8 +137,8 @@ theorem fFmt_bits_bytes (f : C.FFmt) : f.bits = 8 * f.bytes := by cases f <;> rf
 value is any bit pattern of its result format's width (an SSE value of
 that width, `missingFlt`) on both sides; a caller's use of the missing
 value is undefined (C17 6.9.1p12). -/
-theorem toAbiRetAt_lc {es : Array EnumInfo} {fl : Bool} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty}
-    (ht : RetTyRAt es fl Target.x86_64_linux rt rt') {m m' : C.Mem} {v r} (h : Cfg.ToAbiRet m rt' v m' r) :
+theorem toAbiRetAt_lc {fl : Bool} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty}
+    (ht : RetTyRAt te fl Target.x86_64_linux rt rt') {m m' : C.Mem} {v r} (h : Cfg.ToAbiRet m rt' v m' r) :
     C.ToAbiRet (srcL ps) tb te m rt.ty v m' r := by
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · exact toAbiRet_lc (Or.inl ⟨h1, rfl⟩) h
@@ -155,8 +155,8 @@ theorem toAbiRetAt_lc {es : Array EnumInfo} {fl : Bool} {ps} [Profiles ps] {rt :
       exact .missingFlt hf
 
 /-- `toAbiRet_c` at the flag. -/
-theorem toAbiRetAt_c {es : Array EnumInfo} {fl : Bool} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty}
-    (ht : RetTyRAt es fl Target.x86_64_linux rt rt') {m m' : C.Mem} {v r} (h : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r) :
+theorem toAbiRetAt_c {fl : Bool} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty}
+    (ht : RetTyRAt te fl Target.x86_64_linux rt rt') {m m' : C.Mem} {v r} (h : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r) :
     Cfg.ToAbiRet m rt' v m' r := by
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · exact toAbiRet_c (Or.inl ⟨h1, rfl⟩) h
