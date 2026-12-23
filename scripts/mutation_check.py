@@ -25321,6 +25321,18 @@ MUTATIONS += [
                  "      BindParams L (Act.start a.unit d body) m body.params.toList vs a' m' bs →\n"
                  "      CallStep log e c k a stk m none (.stmt body.body")],
          test=(C_TESTS_EP, "collide_call_binds")),
+    dict(id="ep-callin-table",
+         what="Step.callIn: the callback's coverage is judged in unit 0's enum table, not the callee's unit's",
+         file=C_STEP,
+         hunks=[("CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
+                 "      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →\n"
+                 "      hasVolParam body = false →",
+                 "CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums 0) d.type body = true →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
+                 "      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →\n"
+                 "      hasVolParam body = false →")],
+         test=(C_TESTS_EP, "callIn_collide_binds")),
 ]
 
 if __name__ == "__main__":

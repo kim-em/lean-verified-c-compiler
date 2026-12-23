@@ -671,11 +671,11 @@ theorem cb_cross_unit_not_ub (E : EnvSpec) {m args kids p fps b blk}
       exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
   exact ⟨hx, int_enum_param_not_ub log L2c E hx⟩
 
-/-- **`cb`'s `enum u` and `cbk`'s, wider than a byte, are bound** (by
-`BindParams`, at their compatible type's chunk): no call into `cb` or
-`cbk` is outside the domain (`IntEnumCall` fails, as `EnumParams` does),
-so `((void (*)())cb)(1u)` and `((void (*)(unsigned))cbk)(1u)` step, and
-are undefined where they cannot (`Step.callUB`). -/
+/-- **`cb`'s `enum u` and `cbk`'s, wider than a byte, have a chunk**
+(`BindParams` binds them at their compatible type's): neither `cb` nor
+`cbk` has a parameter no rule binds (`EnumParams` fails), so no call
+into either is in `IntEnumCall`, and `Step.callUB`'s guard does not
+exempt them. -/
 theorem cb_cbk_not_enumCall {u₀ m args fty kids} :
     ¬ EnumParams T enums cbBody ∧ ¬ EnumParams T enums cbkBody ∧
       ∀ p vs fps b s blk sym d body, valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b s .whole →

@@ -6105,8 +6105,11 @@ each killed by its named test. Each mutant below was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
 killed by the named test (`ep-collide` was first rejected elsewhere, by
 `SemTestsVolatile`'s use of `CallStep.internal`, which the test file
-imported through `SemTestsEnumAccess`; it now imports
-`SemTestsEnumConv` only, and is killed). `ea-intenumcall-argtype`'s
+imported through `SemTestsEnumAccess`, and `ep-callin-table` by
+`SemTestsFloat`'s uses of `Step.callIn`, imported through
+`SemTestsEnumConv`; the file now restates `SemTestsEnumConv`'s
+enumerations and imports `VerifiedCCSpec.C.Step` only, and both are
+killed). `ea-intenumcall-argtype`'s
 test `cb_noproto_double_ub` calls `cb`, whose `enum u` now has a chunk, so
 `EnumParams` fails before the argument check matters; it now names
 `cbkx_noproto_double_ub`, an unprototyped call into the old-style
@@ -6122,6 +6125,7 @@ compiler's proofs were not run against the mutants.
 | `ep-intenumcall-table` | C/Step | IntEnumCall: the callee's parameters are judged in the caller's enum table | C/SemTestsEnumParams `collide_not_enumCall` | not measured |
 | `ep-defcov-enum` | C/AbiDomain | DefCovered: a definition with any enumerated parameter is not covered | C/SemTestsEnumParams `defCovered_enum` | not measured |
 | `ep-collide` | C/Step | CallStep.internal: the callee's parameters are bound in the caller's unit | C/SemTestsEnumParams `collide_call_binds` | not measured |
+| `ep-callin-table` | C/Step | Step.callIn: the callback's coverage is judged in unit 0's enum table, not the callee's unit's | C/SemTestsEnumParams `callIn_collide_binds` | not measured |
 
 ## Enumerated types at the boundary
 
@@ -7899,7 +7903,8 @@ target; where none does, `CallAdmits` holds either way
 premise: `admits_uncovered` takes a call in to `void cbc(enum c x)` (`enum c` packed, one byte, so uncovered), with
 a decoding of its argument as the predicate quantifies over it (the
 `callInUncovered` event itself decodes none), in a memory with no
-placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
+placement (`uc_decodes_no_bind`: no binding exists, both because `enum
+c` has no chunk and because the memory has no placement). Such a call is
 the environment's violation as `EnvViolation`'s `callInUncovered` arm
 judges it: with an outcome of the whole operation list, the definition
 an uncovered target in that outcome; with a violation, an uncovered

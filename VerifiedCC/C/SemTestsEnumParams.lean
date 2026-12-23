@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTestsEnumConv
+import VerifiedCCSpec.C.Step
 
 /-!
 # Parameters of enumerated type (docs/design/ENUMS.md, E2c)
@@ -14,16 +14,21 @@ initialises it (C17 6.9.1p10), with its argument converted as if by
 assignment to the enumerated type (`entryVal`, 6.5.16.1p2, 6.7.2.2p4),
 all in the enum table of the callee's unit. The parameters no rule binds
 (`EnumParams`) are the atomic ones and those without a chunk (one byte
-wide, bit-precise or incomplete): a call into a definition with one is
-outside the domain (`IntEnumCall`, `DefCovered`), not undefined.
+wide, bit-precise or incomplete): a call into a definition with one
+that could be valid (`IntEnumCall`), or a call in by the environment
+(`DefCovered`), is outside the domain, not undefined.
 
-The unit is `SemTestsEnumConv.unitE` (entry 0 `enum U`, compatible with
+The unit is a copy of `SemTestsEnumConv.unitE` (entry 0 `enum U`, compatible with
 `unsigned int`; 1 `S`, `int`; 2 the packed `P`, `unsigned char`; 3 the
 incomplete `F`; 5 `W`, `__int128`) with entry 7 added, the packed
-`enum H`, compatible with `unsigned short`. These import only the
-definitions, and `scripts/mutation_check.py` checks that each rejects
-its mutation (docs/design/MUTATIONS.md, *Enumerated types: parameters
-(ENUMS.md E2c)*):
+`enum H`, compatible with `unsigned short`. The file restates those
+fixtures and imports the semantics only, so that the mutations are
+judged here and not first by another test file. The `ep-*` mutations of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md, *Enumerated
+types: parameters (ENUMS.md E2c)*) name `entry_vals`,
+`enumParams_narrowed`, `intEnumCall_u_none`, `defCovered_enum`,
+`collide_call_binds`, `collide_not_enumCall` and `callIn_collide_binds`; the other tests pin
+the bindings, their bytes and the refusals:
 
 * binding (`BindParams.cons`): `bind_enum_u` (`void f(enum U e)` bound to
   7: four bytes, `07 00 00 00`), `bind_enum_w` (a 128-bit `enum W`
@@ -32,7 +37,8 @@ its mutation (docs/design/MUTATIONS.md, *Enumerated types: parameters
   to 65537: two bytes, `01 00`);
 * the conversion at entry (`entryVal`): `entry_vals` (an `int` -1 into
   `enum U` is 4294967295, 65537 into `enum H` is 1, -5 into `enum S`
-  stays, and an incomplete `enum F` has no conversion);
+  stays, and an incomplete `enum F` has no conversion), `entry_vals_signed`
+  (32768 into the packed `enum K`, `short`, is -32768, -32769 is 32767);
 * the parameters no rule binds (`EnumParams`, `IntEnumCall`):
   `enumParams_narrowed` (atomic, packed and incomplete ones are, `enum
   U`, `enum W` and the K&R `enum S` are not), `intEnumCall_atomic` (a
@@ -50,13 +56,15 @@ its mutation (docs/design/MUTATIONS.md, *Enumerated types: parameters
   1, whose enum 0 is the packed `P`, a call of unit 0's `void g(enum U e)`
   through `void (unsigned)` with 256 steps into `g`, `e` four bytes
   holding `00 01 00 00`, `CallStep.internal`), `collide_not_enumCall`
-  (nor is that call outside the domain, `IntEnumCall`).
+  (nor is that call outside the domain, `IntEnumCall`),
+  `callIn_collide_binds` (a call in to unit 1's `void cb(enum U e)`,
+  unit 0's enum 0 being the packed `P`, is covered and binds `e` in unit
+  1's table).
 -/
 
 namespace VerifiedCC.C.SemTestsEnumParams
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTestsEnumConv (unitE eP)
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -65,6 +73,34 @@ theorem noConflict_nil : NoConflict [[], []] := by
   rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
 
 /-! ### The fixtures -/
+
+/-- `SemTestsEnumConv`'s enumerations (not imported, so that this file
+depends on the semantics only): `enum U` (`unsigned int`) is entry 0, `S`
+(`int`) 1, `P` (packed, `unsigned char`) 2, `F` (incomplete) 3, `B`
+(`bool`) 4, `W` (`__int128`) 5, `C` (`signed char`) 6. -/
+def eU : EnumInfo :=
+  { tag := some "U", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)], complete := true }
+def eS : EnumInfo :=
+  { tag := some "S", compatible := .int, fixedUnderlying := false, enumerators := #[("M", -1), ("N", 0)], complete := true }
+def eP : EnumInfo :=
+  { tag := some "P", compatible := .uchar, fixedUnderlying := false, enumerators := #[("PA", 0)], complete := true }
+def eF : EnumInfo :=
+  { tag := some "F", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }
+def eB : EnumInfo :=
+  { tag := some "B", compatible := .bool, fixedUnderlying := true, enumerators := #[("BF", 0), ("BT", 1)], complete := true }
+def eW : EnumInfo :=
+  { tag := some "W", compatible := .int128, fixedUnderlying := true, enumerators := #[("X", 0)], complete := true }
+def eC : EnumInfo :=
+  { tag := some "C", compatible := .schar, fixedUnderlying := false, enumerators := #[("CM", -1)], complete := true }
+
+def unitE : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[eU, eS, eP, eF, eB, eW, eC]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
 
 /-- `enum __attribute__((packed)) H { H0 = 300 }`: GCC's compatible type
 `unsigned short`, two bytes. -/
@@ -197,12 +233,29 @@ theorem entry_vals :
       entryVal T enums7 intQ.ty (qe 3).ty (.int (-1)) = .int (-1) := by
   decide
 
+/-- `enum __attribute__((packed)) K { K0 = -300 }`: GCC's compatible type
+`short`, two bytes, signed. -/
+def eK : EnumInfo :=
+  { tag := some "K", compatible := .short, fixedUnderlying := false, enumerators := #[("K0", -300)], complete := true }
+
+/-- `enums7` with `enum K` as entry 8. -/
+def enums8 : Array EnumInfo := enums7.push eK
+
+/-- **An out-of-range `int` into a signed enumerated parameter wraps**
+(C17 6.9.1p10, 6.5.16.1p2 to `enum K`'s compatible `short`; 6.3.1.3p3,
+implementation-defined, GCC reduces modulo 2^16): the K&R `f(k) enum K
+k;` called with 32768 holds -32768, with -32769 holds 32767. -/
+theorem entry_vals_signed :
+    entryVal T enums8 intQ.ty (qe 8).ty (.int 32768) = .int (-32768) ∧
+      entryVal T enums8 intQ.ty (qe 8).ty (.int (-32769)) = .int 32767 := by
+  decide
+
 /-! ### The parameters no rule binds -/
 
-/-- **`EnumParams` is the atomic, one-byte and incomplete enumerated
-parameters only**: `_Atomic enum U`, the packed `enum P` and the
-incomplete `enum F` have no chunk, so no rule binds them; `enum U`,
-`enum W` and the K&R `enum S` have their compatible type's. -/
+/-- **`EnumParams` is the enumerated parameters with no chunk only**,
+for example `_Atomic enum U`, the packed `enum P` and the incomplete
+`enum F` (a bit-precise one has none either), so no rule binds them;
+`enum U`, `enum W` and the K&R `enum S` have their compatible type's. -/
 theorem enumParams_narrowed :
     EnumParams T enums7 bA ∧ EnumParams T enums7 bP ∧ EnumParams T enums7 bF ∧
       ¬ EnumParams T enums7 bU ∧ ¬ EnumParams T enums7 bW ∧ ¬ EnumParams T enums7 bS := by
@@ -433,5 +486,34 @@ theorem collide_not_enumCall (m : Mem) (kids : List RExpr) {p vs fps b s blk}
   rw [hk] at hk'; cases hk'
   rw [show LX.funDefIn 0 "g" = some (gFd, bU) from rfl] at hd'; cases hd'
   exact enumParams_narrowed.2.2.2.1 he
+
+/-- `void cb(enum U e)` in unit 1, whose enum 0 is `enum U`; unit 0's
+enum 0 is the packed `P`, which has no chunk. -/
+def LY : Linked := { LP with units := [unitQ, { unitP with functions := #[cbFd] }] }
+
+/-- `cb`'s block, of unit 1, at 64, visible to the environment. -/
+def cbBlk1 : Block := { cbBlk with kind := .function (some 1) "cb" }
+
+def mC1 : Mem := memWith cbBlk1
+
+/-- **A call in to unit 1's `cb` reads and binds `e` in unit 1's table**
+(`Step.callIn`): `DefCovered` holds there (`enum U` has a chunk), though
+in unit 0's table, where enum 0 is the packed `P`, it fails; the 32 bits
+are read as `unsigned int` (`InArgs`, `OfAbi.enum`) and `e` holds `ff ff
+ff ff`. -/
+theorem callIn_collide_binds :
+    DefCovered T #[] (LY.enums 0) cbFd.type bU = false ∧
+      ∃ a' m', Step LY EnvSpec.any [] (.wait [] mC1) (some cbCall)
+        (.stmt bU.body (.endBlock ([] ++ [1]) .stop) a' (recordEv [] cbCall) m') ∧
+      bytesAt m' 1 4 = some (ints [255, 255, 255, 255]) := by
+  have hc := two_consistent (n := 4) (al := 4) (ty := LY.declTy 1 (qe 0)) cbBlk1 64
+    ⟨rfl, by decide, by decide, fun a ha => by cases ha; rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)
+  refine ⟨by decide, _, _, Step.callIn (rs := []) (u := 1) (d := cbFd) (body := bU) trivial
+    ⟨0, _, "cb", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil
+    (.scalar rfl (.cons (OfAbi.enum rfl rfl (OfAbi.int (n := 4) (v := 4294967295) (by decide) rfl rfl)) .nil))
+    .none rfl
+    (.cons (v := .int 4294967295) rfl rfl ⟨_, hc⟩
+      (.mk (.blk rfl rfl rfl (by decide) (fun pl hc' => (hc'.1.1 1 _ rfl).1)) rfl rfl) .nil)
+    (Mem.not_envMeets_zero _ _), by decide⟩
 
 end VerifiedCC.C.SemTestsEnumParams

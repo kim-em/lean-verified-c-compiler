@@ -652,8 +652,9 @@ frontend records it since lean-c-frontend#143, `_Atomic int` (the base
 promoted, the qualifier kept). A parameter of a complete enumerated type
 of the callee's unit's enum table `es` converts to its compatible integer
 type (C17 6.7.2.2p4, `enumKind`), from the promoted integer type a K&R
-definition receives (`void f(e) enum U e;`, `enum U` compatible with
-`unsigned int`, called with -1 holds 4294967295) or from the enumerated
+definition receives (`void f(e) enum H e;`, `enum H` a packed
+enumeration compatible with `unsigned short`, called with 65537 holds 1)
+or from the enumerated
 type itself (a prototyped definition, whose argument is already of that
 type, unchanged). An atomic enumerated parameter has no access
 (`chunkOf`), so no rule binds it (`EnumParams`), and needs no case here. -/
@@ -1208,11 +1209,12 @@ compatible type is one byte wide (a GCC `packed` enumeration compatible
 with a character type, a C23 `enum E : bool`), bit-precise, or unknown
 (an incomplete enumeration). No rule binds it (`accessOf` has none, so
 `BindParams` cannot store the argument; docs/design/ENUMS.md, ruling
-5). A complete enumerated parameter wider than a byte has its
-compatible type's chunk, and `BindParams` binds it. A call into one, by
-the units (`IntEnumCall`) or by the environment (which `DefCovered`
-refuses: `Event.callInUncovered`), is outside the domain, not
-undefined: a value of enumerated type can be passed (`ToAbi.enum`,
+5). A complete enumerated parameter wider than a byte whose compatible
+type is not bit-precise has that type's chunk, and `BindParams` binds
+it. A call into a definition with a parameter no rule binds, by the
+units that could be valid (`IntEnumCall`) or by the environment (which
+`DefCovered` refuses: `Event.callInUncovered`), is outside the domain,
+not undefined: a value of enumerated type can be passed (`ToAbi.enum`,
 `OfAbi.enum`), and C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (T : Target) (es : Array EnumInfo) (body : FunctionBody) : Prop :=
   ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e ∧ chunkOf T es q.var.type.ty = none
@@ -1256,9 +1258,12 @@ rule binds (`IntEnumCall`: an atomic, one-byte, bit-precise or
 incomplete one, `EnumParams`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
 with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
-not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, the
-wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
-to pass) stays undefined. -/
+not be valid (an incompatible type, `((void (*)(double))cbc)(1.0)` for
+`void cbc(enum c x)`, `enum c` packed; the wrong number of arguments,
+`((void (*)())cbkx)()` for the old-style `cbkx`; or an argument undefined
+to pass) stays undefined. A call into a definition whose enumerated
+parameters all have a chunk is none of these: it steps, or is undefined,
+as any call. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (L.enums u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧

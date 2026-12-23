@@ -1321,9 +1321,10 @@ theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 
 
 open SemTestsEnumAbi in
 /-- In `ucMem`, the argument 7 decodes as `cbc`'s parameter, but no
-binding of it exists: allocating the parameter's object needs a
-placement, and none exists. A call in there would be undefined, were
-`cbc` covered (`Step.callInUB`). -/
+binding of it exists, for two independent reasons: `cbc`'s parameter, of
+the packed `enum c`, has no chunk, so no rule binds it in any memory
+(`SemTestsEnumParams.unbound_packed`); and allocating any parameter's
+object in `ucMem` needs a placement, and none exists. -/
 theorem uc_decodes_no_bind :
     OfAbiList LUc.target (LUc.comps 0) (LUc.enums 0) ucMem
         (cbcBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 8 7] ucMem [.int 7] ∧
