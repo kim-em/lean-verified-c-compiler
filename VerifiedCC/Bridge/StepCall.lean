@@ -94,8 +94,10 @@ theorem room_of_ext {ta : TA} {m : Mem} {ca : Cfg.Act} {fa : FAct} (ha : ActRel 
   rw [hr] at hr'; cases hr'
   rw [← hwf.outCalls h]; exact h2
 
-/-- **An internal call**: the flat machine stores the arguments in the
-callee's frame, and the source's step to the callee is related. -/
+/-- **An internal call**: the flat machine stores the arguments after the
+temp entry parameter's (`Func.slotArgs`) in the callee's frame, and
+starts the temp entry parameter with the first (`FTemps.start`), and the
+source's step to the callee is related. -/
 theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     {g : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {fstk : List FFrame}
     {f : FMem} {ca : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {log : List Event}

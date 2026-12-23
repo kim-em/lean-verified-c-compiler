@@ -607,13 +607,17 @@ def Func.dynDeclsOk (f : Func) : Bool :=
   (f.slots.map (·.id) ++ f.dyns.map (·.id)).Nodup && f.body.dynSlots.all (· ∈ f.dyns.map (·.id))
 
 /-- The checks of one function: its slot declarations are aligned
-(`Func.dynDeclsOk` makes them distinct), its parameters and its scopes' slots are declared slots, each
-bound once, the parameters have the signature's types, and its body
-passes `Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
+(`Func.dynDeclsOk` makes them distinct); its slot parameters and its
+scopes' slots are declared slots, each bound once; its ABI parameter
+list (`Func.paramTys`: the temp entry parameter's type, if it has one,
+then the slot parameters') is the signature's; its body passes
+`Stmt.check`; its labels are `0`, ..., `n - 1`, each once (the
 linearised code's blocks of the labelled statements), and every `goto`
 passes `Stmt.gotosOk`; its dynamic slots have the declaration facts of
-`Func.dynDeclsOk`; a variadic function has no temp entry parameter
-(`Func.resParam`: the environment calls in to no variadic definition). (Temporaries are identified with their types,
+`Func.dynDeclsOk`; and a variadic function has no temp entry parameter
+(`Func.resParam`): the combination this IR supports so far, which the
+passes and the back end are proved for (the gate that refuses a call in
+to a variadic definition, `CallInTarget`, is a separate one). (Temporaries are identified with their types,
 `ATemp`, so a number used at two types is two temporaries; and a slot
 that is not declared has no instance, so naming one is undefined
 behaviour of the instruction, not an ill-formed function. Neither is

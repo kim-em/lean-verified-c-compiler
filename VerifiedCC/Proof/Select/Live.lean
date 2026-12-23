@@ -898,9 +898,11 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     cases hS with
     | wait hk => exact ⟨_, .envWrong (hk.envWrong he), .envWrong⟩
 
-/-- A new activation that holds zero in the temporaries live at the
-entry (`entryTemps`) and anything in the others is related to the flat
-semantics' new activation, its temporaries `env` (`FTemps.start`). -/
+/-- A new activation whose temporaries agree with `env` on those live at
+the entry (`entryTemps`) and hold the registers' values `ρ` elsewhere
+(`mergeT`) is related to the flat semantics' new activation, whose
+temporaries are `env` (`FTemps.start`: zero but for the temp entry
+parameter, which holds the first argument). -/
 theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp sp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
     (hblk : fn.blocks.lookup fn.entry = some blk) (env : FTemps) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
     SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) env ρ, hp, sp, [], 0⟩ blk.body blk.term stk m)

@@ -26,7 +26,8 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   target-independent part of `Bridge.ProgOk`, and the slot discipline
   (`SlotDisc`, section 2.2, `Compile/Opt/Slots.lean`), which gives
   `Bridge.FreshAllocs'` (`Proof/Opt/Slots.lean`).
-* `Header`: a function's name, signature, slots, object tables, parameters, temp entry parameter and variadic record (F7),
+* `Header`: a function's name, signature, slots, dynamic slots, object
+  tables, parameters, temp entry parameter and variadic record (F7),
   which a pass keeps.
 * `Refs` and `Foreign`: the references a unit's blocks make, which a pass
   may not add to (emission's totality reads them), and the foreign

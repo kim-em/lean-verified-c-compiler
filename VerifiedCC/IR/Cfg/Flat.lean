@@ -828,7 +828,9 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
   with its parameters and fits the trailing types): for a variadic
   callee the variadic entry (`FVaEntry`), whose overflow area must fit
   in the caller's argument window, then the named parameters bound in
-  the callee's frame (`IR.namedArgs`), in the machine's order (the
+  the callee's frame (`IR.namedArgs`), of the arguments after the temp
+  entry parameter's (`Func.slotArgs`; the first argument initialises
+  that temporary, `FTemps.start`), in the machine's order (the
   caller's arguments and the callee's register spills, then its
   parameter stores); the caller records the area's size
   (`FAct.vaOut`). -/

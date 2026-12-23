@@ -52,12 +52,16 @@ SSA.md 5.4 and S3). The function's arguments arrive in parameter registers
 
 **Functions.** A new entry block (label one above every label of the
 function) zeroes the register of every temporary live at the start of
-the function's entry block (`entryTemps`, the least solution of `Cfg`
-liveness: the temporaries some path reads before writing; the flat
-`Cfg` semantics' temporaries start at zero, and a temporary not live
-there is written before it is read on every path), stores each
-argument into its parameter slot (the flat `Cfg` semantics' entry: the
-parameter slots hold the arguments) and jumps to `Cfg`'s entry.
+the function's entry block but the temp entry parameter
+(`Cfg.Func.resParam`, if the function has one) (`entryTemps`, the least
+solution of `Cfg` liveness: the temporaries some path reads before
+writing; the flat `Cfg` semantics' temporaries start at zero but for
+the temp entry parameter, and a temporary not live there is written
+before it is read on every path), moves the first argument's register
+into the temp entry parameter's (`resMov`), stores each other argument
+into its parameter slot (the flat `Cfg` semantics' entry: the
+parameter slots hold the arguments after the temp entry parameter's)
+and jumps to `Cfg`'s entry.
 
 Owner: lane D.
 -/
@@ -551,7 +555,8 @@ instruction of a `Cfg` instruction's tile has that instruction's
 position, and the instructions and terminator of a terminator's tile the
 terminator's. The tiles are those of `selBlocks`: the same rules, from
 the same scratch index (`selPosBody_length`, `selPosBlocks_shape`). The new entry block (the
-prologue: `zeroTemps`, `paramStores`) has no position. -/
+prologue: `zeroTemps`, which leaves out the temp entry parameter,
+`resMov` and `paramStores`) has no position. -/
 
 /-- The positions of `selBody opt va is k`, from the positions `ps` of `is`. -/
 def selPosBody (opt : List Rule) (va : VaOffs) : List Cfg.Inst → List (Option LinePos) → Nat → List (Option LinePos) × Nat

@@ -514,8 +514,10 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   /-- A call to a function defined by one of the units (C11
   6.5.2.2p4–10): its signature must be the call's (6.5.2.2p9; the slice
   asks for identical types), no argument indeterminate (the C
-  semantics' explicit restriction), the parameters allocated and
-  assigned; the callee starts at its entry block. -/
+  semantics' explicit restriction), the first argument initialising the
+  temp entry parameter (`Func.resParam`, `Act.start`), if the callee has
+  one, and the slot parameters allocated and assigned the arguments
+  after it (`Func.slotArgs`); the callee starts at its entry block. -/
   | internal {p vs b blk u sym fn σ m' bs eb va bva m''} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →

@@ -1114,8 +1114,9 @@ def unitR : Lc.Unit := { unitF with funcs := [fnR] }
 
 /-- **A call in to a temp entry parameter**: the environment calls `f` at
 100 with a pointer; `f`'s body starts with the pointer in temporary 0, no
-slot bound and no block allocated (the memory is the pointer's read's,
-`OfAbi.ptr`). -/
+slot bound and no block allocated: the memory is exactly the result of
+reading the pointer (`OfAbi.ptr`, which advances the ambiguity counter,
+`Mem.bumpAmb`), with `next` unchanged. -/
 theorem lc_callIn_resParam (a : BitVec 64) (p : C.Ptr) (h : memF.IntToPtr a p) :
     Step [unitR] EnvSpec.any [] (.wait [] memF) (some (.callIn 100 [.mk 64 a] [] 0 0))
       (.stmt fnR.body (.scope [] .stop) { Act.start 0 fnR [.ptr p] with slots := fun _ => none } [] memF.bumpAmb) ∧

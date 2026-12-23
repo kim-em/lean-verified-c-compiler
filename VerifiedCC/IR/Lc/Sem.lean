@@ -275,8 +275,10 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   the call's signature must fit the definition's (`IR.SigFits`: be it,
   6.5.2.2p9, the slice asking for identical types; for a variadic
   definition, start with it); no argument may be indeterminate (an
-  explicit restriction); the named parameters are allocated and assigned,
-  and, for a variadic definition, the rest laid out as
+  explicit restriction); the first argument initialises the temp entry
+  parameter (`Func.resParam`, `Act.start`), if the definition has one; of
+  the arguments after it (`Func.slotArgs`), the named parameters' are
+  allocated and assigned, and, for a variadic definition, the rest laid out as
   `C.CallStep.internalVa` lays them out (`IR.VaEntry`, whose blocks the
   activation's outermost scope holds after the parameters'). -/
   | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs va bva m''} :

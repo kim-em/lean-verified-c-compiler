@@ -1672,8 +1672,9 @@ def unitRes : Unit := { unitStale with funcs := [resG] }
 
 /-- **A call in to a temp entry parameter**: the environment calls `g` at
 32 with a pointer; `g` starts with the pointer in temporary 0, no slot
-bound, no block allocated, the memory the pointer's read's
-(`OfAbi.ptr`). -/
+bound and no block allocated: the memory is exactly the result of
+reading the pointer (`OfAbi.ptr`, which advances the ambiguity counter,
+`Mem.bumpAmb`), with `next` unchanged. -/
 theorem callIn_resParam (a : BitVec 64) (p : C.Ptr) (h : memS.IntToPtr a p) :
     Step R [unitRes] EnvSpec.any [] (.wait [] memS) (some (.callIn 32 [.mk 64 a] [] 0 0))
       (.run [] (.ret none) (Act.start 0 resG (fun _ => none) [] [.ptr p]) [] memS.bumpAmb) ∧
