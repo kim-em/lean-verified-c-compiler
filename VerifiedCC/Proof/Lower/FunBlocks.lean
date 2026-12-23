@@ -426,6 +426,13 @@ theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _)))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initAgg hin (funBlocks_alloc hp (notFn_object _)))
 
+/-- The result slot is an object, not a function's block. -/
+theorem funBlocks_bindRes {a : Act} {m m' : Mem} {dest : Option Ptr} {rs : List BlockId}
+    (h : BindRes L a m dest m' rs) (hp : FunBlocks L m) : FunBlocks L m' := by
+  rcases h with _ | ⟨_, _, _, hin⟩
+  · exact hp
+  · exact funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _))
+
 theorem funBlocks_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by

@@ -472,6 +472,12 @@ theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs}
     have ih := ih hA
     apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps, hA.enums, hA.declTy]) <;> assumption
 
+theorem bindRes_agree {a : Act} (hA : AgreeAt L L' a.unit) {m p m' rs} (h : BindRes L a m p m' rs) :
+    BindRes L' a m p m' rs := by
+  cases h with
+  | none => exact .none
+  | _ => apply_case_ctor BindRes <;> (try simp only [hA.target, hA.comps, hA.declTy]) <;> assumption
+
 theorem toAbiRet_agree (hT : L'.target = L.target) {cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) :
     ToAbiRet L' cs es m t v m' a := by
   cases h <;> apply_case_ctor ToAbiRet <;> (try simp only [hT]) <;> assumption

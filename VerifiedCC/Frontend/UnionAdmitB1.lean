@@ -112,9 +112,9 @@ ambiguous pointer, or a non-pointer) constrains nothing. Asked of every step of 
 `pb`, it says the run's block-pointer reads of each such root agree. -/
 def PtrStable (addr : List String) (e : Expr) (pb : String → Option (C.BlockId × Nat))
     (x y : C.RExpr) : Prop :=
-  ∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
+  ∀ x' lty lcat lloc cst fe rp ty ks v fp b o s,
     x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-    ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o .whole) →
+    ptrRootOk addr (Expr.writtenLocals e) x' = true → y = .val v fp → v = .ptr (.blk b o s) →
     pb x' = some (b, o)
 
 /-- The condition `b1` asks of every step of the run: both debts. -/
@@ -145,14 +145,14 @@ def Fixes (B : DRoot → Option (C.BlockId × Nat)) (σ : DVal) : Prop :=
 /-- The pointer `p` is the address the root and path `rp` give under
 `σ`. -/
 def PtrAt (cs : Array Composite) (σ : DVal) (rp : DRoot × List DStep) (p : C.Ptr) : Prop :=
-  ∃ b off o k, p = .blk b off .whole ∧ σ.base rp.1 = some (b, o) ∧ pathOff cs σ rp.2 = some k ∧
+  ∃ b off s o k, p = .blk b off s ∧ σ.base rp.1 = some (b, o) ∧ pathOff cs σ rp.2 = some k ∧
     (off : Int) = o + k
 
 /-- Where `p` has a block, some valuation that fixes `B` decomposes it
 along `rp`. -/
 def DecOk (cs : Array Composite) (B : DRoot → Option (C.BlockId × Nat)) (rp : DRoot × List DStep)
     (p : C.Ptr) : Prop :=
-  ∀ b off, p = .blk b off .whole → ∃ σ, Fixes B σ ∧ PtrAt cs σ rp p
+  ∀ b off s, p = .blk b off s → ∃ σ, Fixes B σ ∧ PtrAt cs σ rp p
 
 /-- A finished state of the source node `k`: where its designator is a
 block pointer and `k` has an extracted designation path, the designator
@@ -312,10 +312,10 @@ variable {cs : Array Composite} {B : DRoot → Option (C.BlockId × Nat)} {addr 
 
 /-- An opaque root takes any pointer with a block as its base. -/
 theorem decOk_opaque {pos : List Nat} {p : C.Ptr} : DecOk cs B (.opaque pos, []) p := by
-  intro b off hp
+  intro b off s hp
   refine ⟨⟨fun r => if r = .opaque pos then some (b, off) else B r, fun _ => 0⟩, fun r hr => ?_, ?_⟩
   · simp only [hr pos, ite_false]
-  · exact ⟨b, off, off, 0, hp, by simp, rfl, by simp⟩
+  · exact ⟨b, off, s, off, 0, hp, by simp, rfl, by simp⟩
 
 theorem norm_notAmb {m : C.Mem} {p : C.Ptr} (h : NotAmb p) : m.norm p = p := by
   cases p with
@@ -326,20 +326,20 @@ theorem norm_notAmb {m : C.Mem} {p : C.Ptr} (h : NotAmb p) : m.norm p = p := by
 theorem valOk_localVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint} (hx : X.act.locals x = some b) :
     ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.local x)) ty cat loc) (.loc (.blk b 0 .whole) f) := by
-  intro pos rp h b' off hp
+  intro pos rp h b' off s hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
-  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
+  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, _, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
 
 /-- A global's designator is its symbol's block. -/
 theorem valOk_globalVar {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x : String} {b : C.BlockId}
     {nm : Option String} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {f : C.Footprint}
     (hx : X.L.resolve X.act.unit x = some b) :
     ValOk cs (rootBase X addr pb) addr ws (.mk (.var (.global x nm)) ty cat loc) (.loc (.blk b 0 .whole) f) := by
-  intro pos rp h b' off hp
+  intro pos rp h b' off s hp
   simp only [Expr.desigPath, Option.some.injEq] at h; subst h
   cases hp
-  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
+  exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, 0, _, 0, 0, rfl, by simp [rootBase, hx], rfl, by simp⟩
 
 /-- `*q` designates what `q` points to. -/
 theorem valOk_deref {q : Expr} {sb : Bool} {ty : QualType} {cat : ValueCat} {loc : SrcPos} {p : C.Ptr}
@@ -355,16 +355,16 @@ theorem valOk_member {m : C.Mem} {e : Expr} {c : CompositeId} {i : Nat} {ty : Qu
     {loc : SrcPos} {p p' : C.Ptr} {f f' : C.Footprint} {mb : Member} (he : ValOk cs B addr ws e (.loc p f))
     (hn : NotAmb p) (hm : C.memberOf cs c i = some mb) (ha : m.PtrAdd (m.norm p) mb.offset p') :
     ValOk cs B addr ws (.mk (.member e c i) ty cat loc) (.loc p' f') := by
-  intro pos rp h b' off' hp'
+  intro pos rp h b' off' s' hp'
   simp only [Expr.desigPath, Option.map_eq_some_iff] at h
   obtain ⟨⟨r, pa⟩, hpa, rfl⟩ := h
   rw [norm_notAmb hn] at ha
   generalize hko : (mb.offset : Int) = ko at ha
   cases ha with
-  | @blk b off k blk _ _ _ _ h0 _ =>
-    obtain ⟨σ, hf, b₁, off₁, o, k₁, hp, hb, hk, ho⟩ := he pos _ hpa b off rfl
+  | @blk b off s k blk _ _ _ _ h0 _ =>
+    obtain ⟨σ, hf, b₁, off₁, s₁, o, k₁, hp, hb, hk, ho⟩ := he pos _ hpa b off s rfl
     cases hp; cases hp'
-    refine ⟨σ, hf, _, _, o, k₁ + mb.offset, rfl, hb, pathOff_snoc_mem hm hk, ?_⟩
+    refine ⟨σ, hf, _, _, _, o, k₁ + mb.offset, rfl, hb, pathOff_snoc_mem hm hk, ?_⟩
     omega
   | ambZero => exact absurd hn id
   | ambUp => exact absurd hn id
@@ -409,10 +409,10 @@ from a block pointer and stays in its block. The model bounds it by the
 block, not by C17's array (6.5.6p7–8): `s.a + 2` for `struct S { int
 a[1]; int b, c; } s` is formed within `s`'s block. -/
 theorem ptrAdd_blk {m : C.Mem} {p p' : C.Ptr} {k : Int} (hn : NotAmb p) (ha : m.PtrAdd (m.norm p) k p') :
-    ∃ b off, p = .blk b off .whole ∧ p' = .blk b ((off : Int) + k).toNat .whole ∧ 0 ≤ (off : Int) + k := by
+    ∃ b off s, p = .blk b off s ∧ p' = .blk b ((off : Int) + k).toNat s ∧ 0 ≤ (off : Int) + k := by
   rw [norm_notAmb hn] at ha
   cases ha with
-  | blk _ _ _ _ h0 _ => exact ⟨_, _, rfl, rfl, h0⟩
+  | blk _ _ _ _ h0 _ => exact ⟨_, _, _, rfl, rfl, h0⟩
   | ambZero => exact absurd hn id
   | ambUp => exact absurd hn id
   | ambDown => exact absurd hn id
@@ -445,7 +445,7 @@ theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : Qual
     exact decOk_opaque
   case false =>
   simp only [Bool.false_eq_true, ite_false] at ha
-  obtain ⟨b₀, off₀, rfl, rfl, h0⟩ := ptrAdd_blk hn ha
+  obtain ⟨b₀, off₀, s₀, rfl, rfl, h0⟩ := ptrAdd_blk hn ha
   -- The new slot is past every slot of the array's path.
   have hset : ∀ (σ : DVal) (pa : List DStep) (j : Nat), (∀ s l sl, DStep.elem s l sl ∈ pa → sl.2 < j) →
       pathOff cs { σ with idx := fun sl => if sl = (pos, j) then n else σ.idx sl } pa = pathOff cs σ pa := by
@@ -459,11 +459,11 @@ theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : Qual
     rw [ptrDesig_decay]
     split
     · rename_i r pa hpa
-      intro b' off' hp'
+      intro b' off' s' hp'
       cases hp'
-      obtain ⟨σ, hf, _, _, o, k, hp, hbase, hk, ho⟩ := hb.2 a c fe rp t₁ c₁ l₁ rfl pos _ hpa b₀ off₀ rfl
+      obtain ⟨σ, hf, _, _, _, o, k, hp, hbase, hk, ho⟩ := hb.2 a c fe rp t₁ c₁ l₁ rfl pos _ hpa b₀ off₀ s₀ rfl
       cases hp
-      refine ⟨{ σ with idx := fun sl => if sl = (pos, pa.length) then n else σ.idx sl }, hf, _, _, o,
+      refine ⟨{ σ with idx := fun sl => if sl = (pos, pa.length) then n else σ.idx sl }, hf, _, _, _, o,
         k + sz * n, rfl, hbase, ?_, ?_⟩
       · have := pathOff_snoc_elem (cs := cs) (s := sz) (l := arrLen a.ty) (sl := (pos, pa.length))
           (σ := { σ with idx := fun sl => if sl = (pos, pa.length) then n else σ.idx sl })
@@ -477,17 +477,17 @@ theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : Qual
     · rename_i x hx
       split
       · rename_i hok
-        intro b' off' hp'
+        intro b' off' s' hp'
         cases hp'
         have hq : Expr.ptrDesig addr ws pos b = (.ptr x, []) := by
           rw [ptrDesig_other (fun _ _ _ _ _ _ h => by subst h; simp [Expr.loadOf?] at hx), hx]
           simp [hok]
-        have := hb.1 pos b₀ off₀ rfl
+        have := hb.1 pos b₀ off₀ s₀ rfl
         rw [hq] at this
-        obtain ⟨σ, hf, _, _, o, k, hp, hbase, hk, ho⟩ := this
+        obtain ⟨σ, hf, _, _, _, o, k, hp, hbase, hk, ho⟩ := this
         cases hp
         simp only [pathOff, Option.some.injEq] at hk; subst hk
-        refine ⟨{ σ with idx := fun sl => if sl = (pos, 0) then n else σ.idx sl }, hf, _, _, o,
+        refine ⟨{ σ with idx := fun sl => if sl = (pos, 0) then n else σ.idx sl }, hf, _, _, _, o,
           sz * n, rfl, hbase, by simp [pathOff], ?_⟩
         rw [Int.toNat_of_nonneg h0]; rw [Int.mul_comm]; omega
       · exact decOk_opaque
@@ -497,8 +497,8 @@ theorem valOk_ptrAdd {m : C.Mem} {b i : Expr} {sz : Nat} {sub : Bool} {ty : Qual
 (`PtrStable`); otherwise an opaque root. -/
 theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualType} {cat : ValueCat}
     {loc : SrcPos} {v : C.Val} {f : C.Footprint} {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)}
-    (hs : ∀ x lty lcat lloc b o, l = .mk (.var (.local x)) lty lcat lloc → ptrRootOk addr ws x = true →
-      v = .ptr (.blk b o .whole) → pb x = some (b, o)) :
+    (hs : ∀ x lty lcat lloc b o s, l = .mk (.var (.local x)) lty lcat lloc → ptrRootOk addr ws x = true →
+      v = .ptr (.blk b o s) → pb x = some (b, o)) :
     ValOk cs (rootBase X addr pb) addr ws (.mk (.conv .lvalue l cst fe rp) ty cat loc) (.val v f) := by
   cases v with
   | ptr p =>
@@ -508,7 +508,7 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
     · rename_i x hx
       split
       · rename_i hok
-        intro b off hp
+        intro b off s hp
         subst hp
         have hl : ∃ lty lcat lloc, l = .mk (.var (.local x)) lty lcat lloc := by
           unfold Expr.loadOf? at hx
@@ -519,8 +519,8 @@ theorem valOk_load {l : Expr} {cst fe : Bool} {rp : List ConvKind} {ty : QualTyp
             exact ⟨_, _, _, heq.1.2.1⟩
           · cases hx
         obtain ⟨lty, lcat, lloc, rfl⟩ := hl
-        exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, off, off, 0, rfl,
-          by simp [rootBase, hs x lty lcat lloc b off rfl hok rfl], rfl, by simp⟩
+        exact ⟨⟨rootBase X addr pb, fun _ => 0⟩, fun _ _ => rfl, b, off, s, off, 0, rfl,
+          by simp [rootBase, hs x lty lcat lloc b off s rfl hok rfl], rfl, by simp⟩
       · exact decOk_opaque
     · exact decOk_opaque
   | _ => trivial
@@ -735,9 +735,9 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
     (h : C.Red X x m y m') :
     ∀ (k : Expr), Expr.covered k = true →
       (∀ n ty ks, x = .op n ty ks → ∀ r ∈ ks, NotAmbR r) →
-      (∀ x' lty lcat lloc cst fe rp ty ks v fp b o,
+      (∀ x' lty lcat lloc cst fe rp ty ks v fp b o s,
         x = .op (.conv .lvalue (.mk (.var (.local x')) lty lcat lloc) cst fe rp) ty ks →
-        ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o .whole) → pb x' = some (b, o)) →
+        ptrRootOk addr ws x' = true → y = .val v fp → v = .ptr (.blk b o s) → pb x' = some (b, o)) →
       VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k x →
       VT (X.L.comps X.act.unit) (rootBase X addr pb) addr ws k y := by
   induction h
@@ -783,8 +783,8 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
   case load =>
     obtain ⟨⟨_, _, _, rfl⟩, _⟩ := vt_op.mp hs
     simp only [VT]
-    exact valOk_load fun x lty lcat lloc b o hl hok hv => by
-      subst hl; exact hps x lty lcat lloc _ _ _ _ _ _ _ b o rfl hok rfl hv
+    exact valOk_load fun x lty lcat lloc b o s hl hok hv => by
+      subst hl; exact hps x lty lcat lloc _ _ _ _ _ _ _ b o s rfl hok rfl hv
   case loadAgg | loadNullptr | logR => simp only [VT, ValOk]
   case bfLoad =>
     obtain ⟨⟨_, _, _, rfl⟩, hks⟩ := vt_op.mp hs
@@ -831,7 +831,7 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
     simp only [VT]
     exact (vt_op (ty := ty)).mpr ⟨hk', vtL_set hks hi⟩
   case defer hsl _ _ _ _ _ _ _ ih =>
-    have := ih k hc hamb (fun x' lty lcat lloc cst fe rp ty ks v fp b o hx => by
+    have := ih k hc hamb (fun x' lty lcat lloc cst fe rp ty ks v fp b o s hx => by
       cases hx; exact absurd rfl (storeLhs_conv hsl _ _ _ _ _)) hs
     simp only [VT]; exact this
   case compoundRead hl _ _ _ _ _ _ _ _ _ =>
@@ -844,7 +844,7 @@ theorem VT.red {X : C.Ctx} {pb : String → Option (C.BlockId × Nat)} {x y : C.
       simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hr
       subst hr; unfold KidVT; rw [compoundLhs_kids2 hl]; rfl
   case compoundHeld hl _ _ _ _ ih =>
-    refine ih k hc (fun n ty ks hx r hr => ?_) (fun x' lty lcat lloc cst fe rp ty ks v fp b o hx => by
+    refine ih k hc (fun n ty ks hx r hr => ?_) (fun x' lty lcat lloc cst fe rp ty ks v fp b o s hx => by
       cases hx; exact absurd rfl (compoundLhs_storeLhs hl _ _ _ _ _)) (vt_op_dropLast (ks := [_, _]) hs)
     cases hx
     exact hamb _ _ _ rfl r (List.mem_append_left _ hr)

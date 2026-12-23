@@ -203,9 +203,9 @@ section
 variable {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {sz b al : Nat} {q q' : Ptr}
 
 theorem PInc.blk (h : PInc X m lhs inc sz b al q q') :
-    ∃ bq oq, q = .blk bq oq .whole ∧ q' = .blk bq (((oq : Int) + incBy inc sz).toNat) .whole := by
-  obtain ⟨bq, oq, blk, rfl, -, -, -, -, -, -, rfl⟩ := addPtr_some h.add
-  exact ⟨bq, oq, rfl, rfl⟩
+    ∃ bq oq s, q = .blk bq oq s ∧ q' = .blk bq (((oq : Int) + incBy inc sz).toNat) s := by
+  obtain ⟨bq, oq, s, blk, rfl, -, -, -, -, -, -, rfl⟩ := addPtr_some h.add
+  exact ⟨bq, oq, s, rfl, rfl⟩
 
 /-- **The step of the node with its operand evaluated that makes a
 value**: the read, the arithmetic and the store. -/
@@ -215,7 +215,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     v' = .ptr (if pre then q' else q) ∧ m' = storePtrMem m b 0 q' ∧
       fp'.getLast? = some (ptrIncTouch lhs b) ∧ Reads fp'.dropLast := by
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
-  obtain ⟨bq, oq, rfl, rfl⟩ := h.blk
+  obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
   cases hred
   case ptrIncDec =>
     have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
@@ -228,7 +228,7 @@ theorem PInc.red_val (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qual
     rw [hb] at hb''; cases hb''; cases hkk
     obtain ⟨rfl, rfl, rfl, hx⟩ := loadV_ptrCellAt_inv h.cell hload
     cases hx
-    have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq .whole) _ _ from hpa)
+    have hq := ptrAdd_blk_inv (show Mem.PtrAdd _ (.blk bq oq _) _ _ from hpa)
     subst hq
     rw [commitAdd_blk] at hst
     obtain ⟨-, -, rfl⟩ := store_ptrCell_inv h.slot hst
@@ -246,7 +246,7 @@ theorem PInc.red_exists (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Q
     (hs : SlotAt m₁ b 0 8 al) (hadd : addPtr m₁ q (incBy inc sz) = some q') :
     ∃ r' m', Red X (.op (.ptrIncDec pre inc lhs sz) ty [kk]) m₁ r' m' := by
   obtain ⟨rr, t, l, rfl, hb, hdv, htv, ha⟩ := h.var
-  obtain ⟨bq, oq, rfl, rfl⟩ := h.blk
+  obtain ⟨bq, oq, _, rfl, rfl⟩ := h.blk
   obtain ⟨b', hb', rfl⟩ := hl.var_done hd
   rw [hb] at hb'; cases hb'
   have hpa := ptrAdd_of_addPtr (m₁ := m₁) rfl hadd
@@ -262,7 +262,7 @@ theorem PInc.not_redUB (h : PInc X m lhs inc sz b al q q') {pre : Bool} {ty : Qu
   intro hu
   cases hu with
   | placed hrm hs hn =>
-    obtain ⟨bq, oq, rfl, -⟩ := h.blk
+    obtain ⟨bq, oq, _, rfl, -⟩ := h.blk
     refine hn (h.red_exists hl (hs.1 _ (by simp)) (by rw [ptrCellAt_revealMore hrm]; exact hcell)
       (slotAt_revealMore hrm h.slot) ?_)
     rw [addPtr_congr (shapeOf_revealMore hrm bq)]; exact h.add

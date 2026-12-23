@@ -121,20 +121,20 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
   | internal hp hv _ hn hb' _ hk =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | internalVol hp hv _ hn hb' _ hk =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | internalVa hp hv _ hn hb' _ hk =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | external hp hv _ hn hb' _ hk hx _ _ hpre hta _ hxc hrs =>
     rcases readyV_plug hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
     · cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, rfl, hx, by simpa using hta, hxc, hrs, by simpa using hpre, rfl⟩
     · cases he
   | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
@@ -249,20 +249,20 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
   | internal hp hv _ hn hb' _ hk =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | internalVol hp hv _ hn hb' _ hk =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | internalVa hp hv _ hn hb' _ hk =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
-    simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+    simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
   | external hp hv _ hn hb' _ hk hx _ _ hpre hta _ hxc hrs =>
     rcases readyN_plug hav hp with ⟨he, rfl⟩ | ⟨w, fp, he⟩
     · cases he
       simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
-      simp [Mem.norm] at hn; subst hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
+      simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
       exact .inr ⟨_, _, _, _, _, _, _, _, _, rfl, by simpa [hvk] using hp, hx, hta, hxc, hrs, hpre, rfl⟩
     · cases he
   | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>

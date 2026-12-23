@@ -55,8 +55,8 @@ theorem typedSize_of_objSize {T : Target} {cs : Array Composite} {es : Array Enu
 of a path is a `Sub` subobject at the whole path. -/
 theorem sub_of_subobject {O : ObjType} {n : Nat} :
     (rest : List SubobjectStep) → {p : List SubobjectStep} → {o₀ : Nat} → {ty : QualType} →
-    {q₀ : Quals} → {o : Nat} → {t : QualType} → Sub O n p o₀ ty q₀ →
-    subobject O.target O.comps O.enums ty rest = some (o, t) → ∃ q, Sub O n (p ++ rest) (o₀ + o) t q
+    {q₀ : Quals} → {o : Nat} → {t : QualType} → Sub .empty O n p o₀ ty q₀ →
+    subobject O.target O.comps O.enums ty rest = some (o, t) → ∃ q, Sub .empty O n (p ++ rest) (o₀ + o) t q
   | [], p, o₀, ty, q₀, o, t, hs, h => by
       simp only [subobject, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -69,7 +69,7 @@ theorem sub_of_subobject {O : ObjType} {n : Nat} :
         · rename_i sz o' t' hsz hr
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          have he := Sub.elem hs hi (typedSize_of_objSize _ hsz)
+          have he := Sub.elem hs hi (typedSize_of_objSize _ hsz) nofun
           obtain ⟨q, hq⟩ := sub_of_subobject rest he hr
           refine ⟨q, ?_⟩
           simpa [List.append_assoc, Nat.add_assoc] using hq
@@ -126,7 +126,7 @@ declared type is the `Sub` subobject at that path, at the same offset and
 of the same type. -/
 theorem sub_of_subobject_root {O : ObjType} {n : Nat} {path : List SubobjectStep} {o : Nat}
     {t : QualType} (h : subobject O.target O.comps O.enums O.type path = some (o, t)) :
-    ∃ q, Sub O n path o t q := by
+    ∃ q, Sub .empty O n path o t q := by
   simpa using sub_of_subobject path Sub.self h
 
 /-- Below a `Sub` subobject, the bit-field `bfSubobject` finds at the rest
@@ -134,10 +134,10 @@ of a path is a bit-field member of a `Sub` structure or union subobject,
 with the layout `bfSubobject` gives. -/
 theorem sub_of_bfSubobject {O : ObjType} {n : Nat} :
     (rest : List SubobjectStep) → {p : List SubobjectStep} → {o₀ : Nat} → {ty : QualType} →
-    {q₀ : Quals} → {o : Nat} → {bf : BitFieldLayout} → Sub O n p o₀ ty q₀ →
+    {q₀ : Quals} → {o : Nat} → {bf : BitFieldLayout} → Sub .empty O n p o₀ ty q₀ →
     bfSubobject O.target O.comps O.enums ty rest = some (o, bf) →
     ∃ p' c i qc w q d mb, p ++ rest = p' ++ [.member c i] ∧
-      Sub O n p' (o₀ + o) (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
+      Sub .empty O n p' (o₀ + o) (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
       d.members[i]? = some mb ∧ mb.bitField = some bf
   | [], _, _, ty, _, _, _, _, h => by
       rcases ty with ⟨t, _, _⟩; cases t <;> simp [bfSubobject] at h
@@ -167,7 +167,7 @@ theorem sub_of_bfSubobject {O : ObjType} {n : Nat} :
         · rename_i sz o' bf' hsz hr
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          have he := Sub.elem hs hi.1 (typedSize_of_objSize _ hsz)
+          have he := Sub.elem hs hi.1 (typedSize_of_objSize _ hsz) nofun
           obtain ⟨p', c, i', qc, w', q, d, mb, hp, hsub, hd, hmb, hbf⟩ := sub_of_bfSubobject rest he hr
           refine ⟨p', c, i', qc, w', q, d, mb, by simpa [List.append_assoc] using hp, ?_, hd, hmb, hbf⟩
           simpa [Nat.add_assoc] using hsub
@@ -227,7 +227,7 @@ union subobject at the path's prefix, at the offset and with the layout
 theorem sub_of_bfSubobject_root {O : ObjType} {n : Nat} {path : List SubobjectStep} {o : Nat}
     {bf : BitFieldLayout} (h : bfSubobject O.target O.comps O.enums O.type path = some (o, bf)) :
     ∃ p' c i qc w q d mb, path = p' ++ [.member c i] ∧
-      Sub O n p' o (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
+      Sub .empty O n p' o (.mk (.composite c) qc w) q ∧ O.comps[c]? = some d ∧
       d.members[i]? = some mb ∧ mb.bitField = some bf := by
   simpa using sub_of_bfSubobject path Sub.self h
 
