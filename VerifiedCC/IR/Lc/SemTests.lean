@@ -1452,7 +1452,7 @@ theorem bytes_volatileAt (v : Nat → Bool) {blk : Block} (hty : blk.ty = .decla
     (hs : blk.size = 16) {j k : Nat} (hj : j < 16) (hk : k < 8) : blk.VolatileAt j k ↔ v j = true := by
   unfold Block.VolatileAt
   rw [hty, hs]
-  show j < 16 ∧ VolatileAt (bytesObj v) 16 j k ↔ v j = true
+  show j < 16 ∧ VolatileAt .empty (bytesObj v) 16 j k ↔ v j = true
   have hm : ∀ i, (bytesComp v).members[i]? = if i < 16 then some
       ({ name := none, type := .mk (.int .char) { volatile := v i } none, offset := i } : Ast.Member) else none := by
     intro i; simp [bytesComp]; split <;> simp_all

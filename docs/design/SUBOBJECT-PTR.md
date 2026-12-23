@@ -286,7 +286,7 @@ enforced), an unbounded fresh root, or a sticky one. A second untrusted
 invariant, `PtrSub.EvCoherent`, constrains evidence: when `ev = some
 e`, `e.des = some d'` and `⟨some e.bound, e.des, none⟩` is `Coherent` at the
 pointer's block and offset (for `.amb`, at its upper interpretation),
-and `bound = none`; and no stored fragment carries `ev`. S2a proves
+and `bound = none`; and no stored fragment carries `ev`. S2b proves
 these invariants preserved by every rule that builds or moves a
 `PtrSub` (the constructors, the value moves of section 3.5, stores,
 which drop `ev`, and restoration), on reachable states, in C and in the IR, so the
@@ -1018,8 +1018,9 @@ separately. Both routes are in S2b's obligations and corpus list.
   3. a fresh `d`: `bound' = d.top`, the base's bound (section 3);
   4. otherwise `bound' = Des.extentOf d R`, the witnessed array's own
      extent: `R`'s own range as an array, `n` elements,
-  or for an incomplete or flexible-like array the elements that fit
-  below `Des.flexEnd d R.path`. This is not `Des.boundOf d R`, which for
+  or for a flexible-like array the elements that fit below
+  `Des.flexEnd d R.path`, and for an incomplete one off the policy those
+  below its containing structure's end (`Des.memberEnd`). This is not `Des.boundOf d R`, which for
   an array element gives the enclosing array's range (the arithmetic
   range of a pointer designating the element): the decay of the row
   `a[0]` of `int a[2][3]` is bounded by `[0, 12)`, so `a[0][3]` (N2) and
@@ -1071,9 +1072,19 @@ separately. Both routes are in S2b's obligations and corpus list.
     takes conversion case 4, which finds no `int[3]`, widens and keeps
     the designation, the model's choice (6.3.2.3p7 gives the conversion's
     alignment condition and the round trip's equality);
-  - a captured pointer to `int[3]` reaching `int (*p)[n]` with `n == 4`,
-    a mismatch C17 leaves undefined (6.7.6.2p6), takes the same case
-    (a).
+  - a captured pointer to `int[3]` reaching `int (*p)[n]` with `n == 4`
+    takes the same case (a). Where it arrives by an operation that
+    requires the two array types to be compatible, an assignment or
+    initialisation from an `int (*)[3]` (6.5.16.1p1, 6.7.9p11), the
+    unequal evaluated lengths make that operation undefined (6.7.6.2p6).
+    Where it arrives by an explicit cast, which imposes only its
+    alignment requirement (6.3.2.3p7), or through `void *`
+    (`void *v = &a; int (*p)[n] = v;`, the `void` alternative of
+    6.5.16.1p1 with 6.7.9p11, which compares no lengths), any later
+    undefined behaviour is that of evaluating `*p` where it designates
+    no object of type `int[n]` (6.3.2.1p1, as section 4.3 reads it), of
+    an access through `p`, or of arithmetic on it past its array
+    (6.5.6p7 to p9).
 
   So for `int a[2] = {7, 8}; int (*p)[] = &a;`, `(*(int (*)[3])p)[0]`
   returns 7, as do `int (*q)[3]; (*(q = p))[0]` and `(*(int
@@ -2176,7 +2187,9 @@ item 2, and the zero-size precedence).
   array at the block's end (section 3.2).
 - **Flexible array members** (6.7.2.1p18): the member's bound runs from
   its offset to its flexible endpoint (`Des.flexEnd`: the innermost
-  enclosing union's end, or the root's `lim`), in whole elements. For a structure in
+  enclosing union's end, or the root's `lim`), in whole elements; off
+  the policy, a nested one's runs to its containing structure's end
+  (`Des.memberEnd`). For a structure in
   untyped storage (`malloc`), the root is the fresh one made at the first
   member selection, unbounded since `p` is whole, so `p->a[k]` is
   bounded by the allocation as today, also after a conversion back from
@@ -2290,10 +2303,13 @@ item 2, and the zero-size precedence).
   refusals (`0` against `3`) for both routes.
 - **One declared view** *(ruling of 22 Dec on the round-53
   checkpoint)*. Every unit sees a composite's trailing arrays as its own
-  declaration gives them, and intake refuses the programs in which two
-  such views could differ. This is a completeness limit (decision 72);
-  S2a records it in C-SEMANTICS with its checks, and the later lifts
-  keep their entries and tests:
+  declaration gives them, and intake is to refuse the programs in which
+  two such views could differ (the level check refuses those of
+  different levels now; the declaration check lands as below). This is a completeness limit (decision 72);
+  S2a records it in C-SEMANTICS with its checks (the pairwise
+  declaration check `Linked.WF.declView` and its fixtures land in S2a's
+  second PR; the level check `Linked.WF.flexLevel` is S2a-0's), and
+  the later lifts keep their entries and tests:
   - a linked program with a pair of complete declarations of
     corresponding composites, in different units, that the link's
     compatibility relation relates (the pairs `Linked.stepMap`
@@ -4037,14 +4053,50 @@ reassembled with the bound and designation kept and no evidence.
 ## 11. Deferred to the implementing PRs, and open items
 
 Deferred:
-- The exact spelling of `Des.boundOf`, `subAt?` and `Des.Decl`, and
-  whether `Des.ty` and `Ev.ty` are `QualType`s or table indices (section 2.2). An
-  index alone cannot encode a variably modified snapshot (one
-  declaration of `int (*p)[n]` gives several), so an index form carries
-  the evaluated dimension vector beside it.
+- The exact spelling of `subAt?` and `Des.Decl`. (Settled in S2a P1:
+  `Des.ty` and `Ev.ty` are `QualType`s, snapshots included, and
+  `Des.boundOf` is spelled so, section 2.2.)
 - The `Narrow` and `ConvSub` payloads of the IR instructions (S2a).
 - The full fixture list per row of section 4, and the mutants.
 - The instrumented intake pass of the corpus gate (section 10.3).
+- `Sub.famElem` and `Sub.famElemIn` fit by bytes, so for an incomplete
+  array of zero-size rows (GNU `int a[][0]`) they admit any row: a
+  positive stride for inferred rows, with controls for declared ones,
+  when intake admits that layout.
+
+Precondition before any PR makes a non-`whole` `PtrSub` reachable (the
+switch-on PRs of S2a, P5 and P6; coordinator, 22 Dec): every comparison
+and every other representation or observation operation on `Ptr`
+values, which must ignore metadata, must be shown to depend on locations
+only (with every other input, placement, liveness and the memory state,
+fixed, a change to the `PtrSub` alone changes none of their verdicts),
+and every rule that moves a sub must be shown to carry, clear or
+reconcile it as intended. These location-only verdicts are `==` and `!=` (`Mem.PtrEq`,
+`Mem.observe`), relational comparison, pointer-to-integer conversion,
+`memcmp`, the reachability of a stored word (`Mem.WordReach`), the
+held-pointer check (`heldBytes`), and any use of `Ptr`'s derived
+`DecidableEq` or `=` as a structural identity check. The verdicts that
+read bounds (`Mem.PtrAdd`, `Mem.Resolve` and the accesses they check) are
+required instead to read only the bound the rules of section 3 carry,
+and those that read the designation (the access, volatility and
+writability checks of section 5) only the designation they carry.
+The transport is the pointer bytes stored in memory (`AByte.frag`,
+`encode`, which carry the sub, section 3.6), their reading back
+(`wholePtr`, where matching locations and fragment indices decide
+whether reassembly succeeds and the fragments' common metadata
+determines the returned sub, `.whole` where they disagree on it,
+section 3.6, and the object and function decode
+dispatches `Decode.ptrWhole`, `Decode.fnWhole`, `Decode.ptrInts` and
+`Decode.fnInts`, the function pointer's integer-byte route), and the
+reload of section 3.6, which reconciles it. The rules that bring pointers in
+from outside are part of it: the foreign startup fragments (`EnvBytes`,
+which asks for `PtrSub.whole`, and `InitMem.fragsWhole`, which asks it
+of every slot of a function's block and of an environment object past
+its end: `Mem.envView` keeps them, so an `asm` contract sees them), the initialiser relocations, `argv`,
+and the ABI inputs through `Mem.IntToPtr` and `Mem.IntToFunPtr` each
+supply only `.whole` subs. In P1 every
+reachable sub is `.whole`, so `Ptr`'s equality is equality of locations
+there, and the precondition becomes binding with P5.
 
 Open, each a later decision, not part of this design's PRs:
 - Object size and the checking contracts: #1066, with #1049 and the

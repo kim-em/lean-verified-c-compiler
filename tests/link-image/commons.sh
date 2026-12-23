@@ -448,6 +448,15 @@ cli "CLI: a registered unit beside a replayed unit with a common: commonRegister
   --inject=$A -- --check-image=rc --unit=aux --link-map=rc.map
 cli "CLI: injected units with the map: accepted" 0 "" --inject=$A -- --check-image=rc --link-map=rc.map
 cli "CLI: injected units without --link-map: commonNoMap" 1 "has no link map (--link-map)" --inject=$A -- --check-image=rc
+# The loader (--loader=, MUSL-SH-3) reaches the commons route: a PIE
+# naming musl's interpreter with our common passes under --loader=musl
+# and is refused under the default.
+if cc mainxp 'extern int x; int main(void) { return x; }' -fPIE > rmusl.ld.log 2>&1 \
+    && ld -pie -z now -z relro --emit-relocs -Map=rmusl.map --dynamic-linker=/lib/ld-musl-x86_64.so.1 start.o mainxp.o a.o -o rmusl >> rmusl.ld.log 2>&1; then
+  cli "CLI: a musl-interpreter PIE with our common, --loader=musl: accepted" 0 "" --inject=$A -- --check-image=rmusl --link-map=rmusl.map --loader=musl
+  cli "CLI: a musl-interpreter PIE with our common, the default loader: refused" 1 "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+    --inject=$A -- --check-image=rmusl --link-map=rmusl.map
+else fail "CLI: build the musl-interpreter PIE with our common: $(head -c 400 rmusl.ld.log)"; fi
 ck "the tool's no-map entry: commonNoMap" 1 "has no link map (--link-map)" --image=rc --no-map --unit=$A
 # --link-dir: run from another directory, the map's relative paths read against it.
 ( cd elsewhere && "$T" --cli --inject=a+common=x/4/4@../a.s -- --check-image=../rc --link-map=../rc.map --link-dir="$d" ) > ck.out 2>&1

@@ -377,8 +377,8 @@ code_of() {
 # .note.vcc.unit section, of the notes whose owner is VCC and whose type
 # is the unit note's (1, UnitRecord.noteType); it fails unless exactly
 # one such descriptor is of that format, ends with a NUL and has exactly
-# the 18 fields, the arguments the count field 17 declares, and the
-# debug prefix maps' count and maps.
+# 19 fields, the argument count (field 17) and the debug prefix maps'
+# count among them, beside the arguments and the maps those declare.
 note_fields() {
   python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
@@ -616,12 +616,13 @@ else
   else fail "-fstrict-flex-arrays: the unused archive member: $(tail -1 "$out/fxar2.log")"; fi
 fi
 # Two units of one path, compiled in two directories at levels 0 and 3:
-# the diagnosis tells them apart by their tags.
+# the diagnosis names each by its own object's tag (note field 4).
 mkdir -p "$work/fxd1" "$work/fxd2" && cp "$work/fxa.c" "$work/fxd1/unit.c" && cp "$work/fxb.c" "$work/fxd2/unit.c"
 rm -f "$work/fxuu"
 if ! (cd "$work/fxd1" && "$cc" -c unit.c -o ../fxu1.o && cd ../fxd2 && "$cc" -fstrict-flex-arrays=3 -c unit.c -o ../fxu2.o) > "$out/fxuu.log" 2>&1; then fail "-fstrict-flex-arrays: the two unit.c objects: $(tail -1 "$out/fxuu.log")"
 elif (cd "$work" && "$cc" -fvcc-require-image-check fxu1.o fxu2.o -o fxuu) > "$out/fxuu.log" 2>&1; then fail "-fstrict-flex-arrays: two unit.c at levels 0 and 3 linked"
-elif grep -qE -- "-fstrict-flex-arrays\): unit\.c \(tag unit_[0-9a-f]+\) at level 0 and unit\.c \(tag unit_[0-9a-f]+\) at level 3; " "$out/fxuu.log" && [ ! -e "$work/fxuu" ]; then
+elif t1=$(note_field "$work/fxu1.o" 4) && t2=$(note_field "$work/fxu2.o" 4) && [ -n "$t1" ] && [ "$t1" != "$t2" ] \
+    && grep -qF -- "-fstrict-flex-arrays): unit.c (tag $t1) at level 0 and unit.c (tag $t2) at level 3; " "$out/fxuu.log" && [ ! -e "$work/fxuu" ]; then
   pass "-fstrict-flex-arrays: two units of one path at levels 0 and 3 are refused, each named with its tag"
 else fail "-fstrict-flex-arrays: two units of one path: $(tail -1 "$out/fxuu.log")"; fi
 # Not passed to the host preprocessor (GCC 11 has no such flag): -E's
