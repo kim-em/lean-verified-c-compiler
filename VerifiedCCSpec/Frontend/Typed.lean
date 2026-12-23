@@ -648,7 +648,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- result `ptrdiff_t` (`long` on x86-64, the lowering's `Sty.offset`), a
   -- positive element size below `2 ^ 63` (`Slice.ptrDiffScaleOk`, which
   -- selection's `ptrDiff` rule needs).
-  | .ptrDiff a b sz, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo && isPtr X.P.enums a vo && isPtr X.P.enums b vo &&
+  | .ptrDiff a b sz, fl, vl, vo => (ty.ty matches .int _) && expr X a fl vl vo && expr X b fl vl vo && isPtr X.P.enums a vo && isPtr X.P.enums b vo &&
       (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz
   | .logAnd a b, fl, vl, vo | .logOr a b, fl, vl, vo => expr X a fl vl vo && expr X b fl vl vo && isScalar X.P.enums a vo && isScalar X.P.enums b vo && qIsInt X.P.enums ty vo
   -- A `void` conditional has `void` operands (C17 6.5.15p3: a `void`
