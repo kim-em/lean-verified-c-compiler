@@ -799,6 +799,76 @@ theorem vaPtrField_back (hI : MemInv ta m f) {S : List BlockId} {bs : List AByte
     obtain ⟨M'', q'', hd'⟩ := decodePtr_exists_fixA hI he (hS he) hIM
     exact absurd hd' (hn _ _)
 
+theorem resolve_same {m₁ m₂ : Mem} {p : Ptr} {n n' al al' : Nat} {b b' : BlockId} {off off' : Nat}
+    (h : Mem.Resolve m₁ p n al b off) (h' : Mem.Resolve m₂ p n' al' b' off') : b = b' ∧ off = off' := by
+  cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
+
+theorem getBytes_fixBlk (S : List BlockId) (b : BlockId) (blk : Block) (off n : Nat) :
+    Mem.getBytes (fixBlk ta S b blk) off n = Mem.getBytes blk off n := by
+  obtain ⟨a, e⟩ := fixBlk_eq (ta := ta) S b blk; rw [e]; rfl
+
+theorem _root_.VerifiedCC.Bridge.RdExt.eligible {m m' : Mem} (h : RdExt m m') {bs : List AByte} : Eligible m' bs ↔ Eligible m bs := by
+  unfold Eligible; rw [h.resolv]
+
+/-- The blocks `va_arg`'s reading of a `va_list` (its three members at
+`blk`'s offset `off`) reveals, at `m`: those of `gp_offset`'s fragments
+(`fp_offset`'s, at `fo := 4`), and those of each pointer member's if it
+reads through its integer value (`Eligible`). -/
+noncomputable def vaBlocks (m : Mem) (blk : Block) (off fo : Nat) : List BlockId := by
+  classical
+  exact fragBlocks m (Mem.getBytes blk (off + fo) 4) ++
+    (if Eligible m (Mem.getBytes blk (off + 8) 8) then fragBlocks m (Mem.getBytes blk (off + 8) 8) else []) ++
+    (if Eligible m (Mem.getBytes blk (off + 16) 8) then fragBlocks m (Mem.getBytes blk (off + 16) 8) else [])
+
+/-- **The reading of a `va_list`** (gp_offset at `fo = 0`, or fp_offset
+at `fo = 4`) at `fixA ta S m`, for `S` the blocks it reveals, is one
+at `m`, at the same block and offset, of the same values; those blocks
+are then placed. -/
+theorem vaRead_back (hI : MemInv ta m f) {S : List BlockId} {q : Ptr} {b : BlockId} {off fo : Nat} {blk : Block}
+    (hb : m.blocks b = some blk) (hS : ∀ x ∈ vaBlocks (m.commit q true) blk off fo, x ∈ S)
+    {blkM : Block} (hbM : (fixA ta S m).blocks b = some blkM) {M₃ : Mem} {g : Int} {ovf reg : Ptr} {M₁ M₂ : Mem}
+    (hd₁ : Mem.Decode ((fixA ta S m).commit q true) (.int 4 false) (Mem.getBytes blkM (off + fo) 4) M₁ (.int g))
+    (hd₂ : VaPtrField M₁ (Mem.getBytes blkM (off + 8) 8) M₂ ovf)
+    (hd₃ : VaPtrField M₂ (Mem.getBytes blkM (off + 16) 8) M₃ reg) :
+    ∃ m₁ m₂ m₃, Mem.Decode (m.commit q true) (.int 4 false) (Mem.getBytes blk (off + fo) 4) m₁ (.int g) ∧
+      VaPtrField m₁ (Mem.getBytes blk (off + 8) 8) m₂ ovf ∧ VaPtrField m₂ (Mem.getBytes blk (off + 16) 8) m₃ reg ∧
+      MemInv ta m₃ f ∧ RdExt (m.commit q true) m₃ ∧ fixA ta S m₃ = M₃ ∧
+      ∀ x ∈ vaBlocks (m.commit q true) blk off fo, Addressed m₃ x := by
+  classical
+  obtain ⟨blk₀, hb₀, rfl⟩ := fixA_blocks_some hbM
+  rw [hb] at hb₀; cases hb₀
+  simp only [getBytes_fixBlk] at hd₁ hd₂ hd₃
+  rw [← fixA_commit] at hd₁
+  have hIc := hI.commit q true
+  have hS₁ : ∀ x ∈ fragBlocks (m.commit q true) (Mem.getBytes blk (off + fo) 4), x ∈ S :=
+    fun x hx => hS x (by unfold vaBlocks; simp [hx])
+  obtain ⟨m₁, hd₁', hI₁, he₁, rfl, ha₁⟩ := hIc.decodeInt_back hS₁ hd₁
+  have hS₂ : Eligible m₁ (Mem.getBytes blk (off + 8) 8) → ∀ x ∈ fragBlocks m₁ (Mem.getBytes blk (off + 8) 8), x ∈ S := by
+    intro hel x hx
+    rw [he₁.eligible] at hel; rw [he₁.fragBlocks] at hx
+    exact hS x (by unfold vaBlocks; simp [hel, hx])
+  obtain ⟨m₂, hd₂', hI₂, he₂, rfl, ha₂⟩ := hI₁.vaPtrField_back hS₂ (hI₁.revealMore_fixA S).2.1 hd₂
+  have hS₃ : Eligible m₂ (Mem.getBytes blk (off + 16) 8) → ∀ x ∈ fragBlocks m₂ (Mem.getBytes blk (off + 16) 8), x ∈ S := by
+    intro hel x hx
+    rw [he₂.eligible, he₁.eligible] at hel; rw [he₂.fragBlocks, he₁.fragBlocks] at hx
+    exact hS x (by unfold vaBlocks; simp [hel, hx])
+  obtain ⟨m₃, hd₃', hI₃, he₃, rfl, ha₃⟩ := hI₂.vaPtrField_back hS₃ (hI₂.revealMore_fixA S).2.1 hd₃
+  refine ⟨m₁, m₂, m₃, hd₁', hd₂', hd₃', hI₃, he₁.trans (he₂.trans he₃), rfl, fun x hx => ?_⟩
+  unfold vaBlocks at hx
+  simp only [List.mem_append] at hx
+  rcases hx with (hx | hx) | hx
+  · exact he₃.addr x (he₂.addr x (ha₁ x hx))
+  · split at hx
+    · rename_i hel
+      rw [← he₁.eligible] at hel
+      exact he₃.addr x (ha₂ hel x (by rwa [he₁.fragBlocks]))
+    · cases hx
+  · split at hx
+    · rename_i hel
+      rw [← he₁.eligible, ← he₂.eligible] at hel
+      exact ha₃ hel x (by rwa [he₂.fragBlocks, he₁.fragBlocks])
+    · cases hx
+
 end MemInv
 
 end VerifiedCC.Bridge
