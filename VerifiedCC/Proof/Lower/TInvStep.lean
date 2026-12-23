@@ -374,12 +374,12 @@ def SESpecial : C.State → Prop
 
 /-- A function type `Typed.funTypeOk` admits returns no structure or
 union (at either flag and either `vol`). -/
-theorem funTypeOk_notComp {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
+theorem funTypeOk_notComp {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk es f fl vo = true) :
     ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
-  have h1 := sliceAt_comp (vo := vo) hc
-  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? f.ret | true => Slice.QualType.sliceV? f.ret) =
-      Slice.QualType.sliceAt? v f.ret := by intro v; cases v <;> rfl
+  have h1 := sliceAt_comp (es := es) (vo := vo) hc
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? es f.ret | true => Slice.QualType.sliceV? es f.ret) =
+      Slice.QualType.sliceAt? es v f.ret := by intro v; cases v <;> rfl
   have h2 : Slice.QualType.flt? f.ret = none := by
     revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
     intro hc; simp only [QualType.ty] at hc; subst hc; rfl
