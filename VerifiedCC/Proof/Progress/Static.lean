@@ -87,9 +87,11 @@ theorem ctype_sliceVP {t : CType} {τ : Slice.Ty} (h : Slice.CType.sliceV? t = s
   · split at h
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
-  · rcases ctype_slice h with ⟨_, -, h', -⟩ | ⟨_, τ', h', rfl⟩
-    · cases h'
-    · exact .inr ⟨_, τ', h', rfl⟩
+  · split at h
+    · split at h
+      · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+      · cases h
+    · cases h
   · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
     exact .inr ⟨_, σ, rfl, h.symm⟩
   · cases h
@@ -548,16 +550,13 @@ theorem ptr_ty {q : QualType} (h : Typed.qIsPtr q = true) : ∃ q', q.ty = .poin
     · exact ⟨_, rfl⟩
   · cases h
 
-theorem fnPtr_ty {q : QualType} (h : Typed.qIsFnPtr q = true) : ∃ q', q.ty = .pointer q' := by
-  unfold Typed.qIsFnPtr at h
-  cases hq : Slice.QualType.slice? q with
-  | none => rw [hq] at h; cases h
-  | some τ =>
-    rw [hq] at h
-    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hq
-    rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, -⟩
-    · simp [Slice.Ty.isFnPtr] at h
-    · exact ⟨_, rfl⟩
+theorem fnPtr_ty {vo : Bool} {q : QualType} (h : Typed.qIsFnPtr q vo = true) : ∃ q', q.ty = .pointer q' := by
+  have h' : (Slice.QualType.sliceAt? vo q).any Slice.Ty.isFnPtr = true := by cases vo <;> exact h
+  obtain ⟨τ, hτ⟩ := Proof.Lower.fnPtrTy_ptr h'
+  obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP (Proof.Lower.sliceV_of_sliceAt hτ)
+  rcases ctype_sliceVP ht with ⟨_, -, rfl, hx⟩ | ⟨q', τ', rfl, -⟩
+  · cases hx
+  · exact ⟨_, rfl⟩
 
 theorem voidPtr_ty {q : QualType} (h : Typed.qIsVoidPtr q = true) : ∃ q', q.ty = .pointer q' := by
   obtain ⟨t, qs, w⟩ := q
@@ -747,16 +746,16 @@ theorem ge_convInt {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty :
     (h₃ : ∀ s ∈ nodeRefs (.conv k e cf fe rp), s ∈ usedSyms P) : GE L a (.mk (.conv k e cf fe rp) ty c l) := by
   have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl false vo = true ∧
       ((Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧ Typed.qIsBool ty vo = false) ∨
-        Slice.identityPtrCast k e.ty ty = true) := by
-    cases k <;> simp_all [Typed.node', Typed.intConv]
+        (Slice.identityPtrCast k e.ty ty = true ∧ Typed.isPtr e vo = true ∧ Typed.qIsPtr ty vo = true)) := by
+    cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
   simp only [scN, Bool.and_eq_true] at h₂
   have hn' : NodeInSlice L.target (L.enums a.unit) (.conv k e cf fe rp) ty := by
     rcases hn.2.2 with hc' | hid
     · have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
         ⟨intTyAt_ty (q := e.ty) hc'.1, intTyAt_ty hc'.2.1⟩
       cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
-    · obtain ⟨rfl, ⟨τ, hτ⟩, -, hcomp⟩ := identityPtrCast_spec hid
-      obtain ⟨p, hp⟩ := ptrTy_ty hτ
+    · obtain ⟨rfl, -, -, hcomp⟩ := identityPtrCast_spec hid.1
+      obtain ⟨p, hp⟩ := ptrAt_ty (q := e.ty) hid.2.1
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩))))))
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
     fun hv => by cases k <;> simp [VolOK, Typed.intConv] at hv hk

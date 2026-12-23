@@ -208,15 +208,15 @@ theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT :
   -- An identity pointer cast's result is a pointer, not an integer.
   have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
     obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
-    obtain ⟨t, qs, w₀, hq, -, ht⟩ := slice_ty (hd.trans hτ)
+    obtain ⟨t, qs, w₀, hq, ht⟩ := sliceV_ty (hd.trans hτ)
     rw [hq] at hk₂
-    rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
+    rcases ctype_sliceV ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
     · cases h'
     · cases hk₂
   have hA : Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧ Typed.qIsBool ty vo = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hty
-      exact hty.2.resolve_right (hnid _ _)
+      exact hty.2.resolve_right (fun h => hnid _ _ h.1.1)
   have hnb : k₂ ≠ .bool := ne_bool_ofAt hA.2.1 hA.2.2 hk₂
   have he : ∃ k₁, e.ty.ty = .int k₁ := intTy_tyAt (q := e.ty) hA.1
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
@@ -555,13 +555,9 @@ theorem qIsPtr_objAt {ty : QualType} (h : Typed.qIsPtr ty vo = true) :
       refine ⟨q, rfl, fun f hf => ?_⟩
       obtain ⟨qt, qq, qw⟩ := q
       simp only [QualType.ty] at hf; subst hf
-      have hs : Slice.CType.slice? (.pointer (.mk (.function f) qq qw)) = some (.ptr τ) := by
-        simpa [Slice.CType.sliceV?] using ht
-      rcases ptr_slice hs with ⟨_, _, _, h1, -⟩ | ⟨_, _, h1, -⟩ | ⟨_, h1, -⟩ | ⟨_, _, _, r, ps, -, h1⟩
-      · cases h1
-      · cases h1
-      · simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
-      · cases h1; exact hnf r ps rfl
+      obtain ⟨r, ps, v, p⟩ := f
+      obtain ⟨-, -, r', ps', -, -, h1⟩ := ctype_sliceV_fn ht
+      cases h1; exact hnf _ _ rfl
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/

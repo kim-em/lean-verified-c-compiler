@@ -295,17 +295,18 @@ theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e}
   have key : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true) ∨
       ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) ∧ Slice.QualType.sliceAt? vo ty = some (.ptr τ)) := by
     have h' : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧
-        Typed.qIsBool ty vo = false) ∨ Slice.identityPtrCast k e.ty ty = true) := by
+        Typed.qIsBool ty vo = false) ∨ (Slice.identityPtrCast k e.ty ty = true ∧ Typed.isPtr e vo = true ∧
+        Typed.qIsPtr ty vo = true)) := by
       cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
     refine ⟨h'.1, ?_⟩
-    rcases h'.2 with ⟨ha, hb, -⟩ | hid
+    rcases h'.2 with ⟨ha, hb, -⟩ | ⟨hid, hp, hq⟩
     · exact Or.inl ⟨ha, hb⟩
-    · obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
-      have hnf := identityPtrCast_notFn hid
-      have hτf : ∀ r ps, τ ≠ .fn r ps := fun r ps h => hnf r ps (h ▸ hτ)
-      have hp : Typed.isPtr e = true := by cases τ <;> simp_all [Typed.isPtr, Typed.tyOf]
-      obtain ⟨σ, hσ⟩ := ptr_of hp
-      exact Or.inr ⟨σ, sliceAt_of_slice hσ, sliceAt_of_slice (hd.trans hσ)⟩
+    · obtain ⟨-, -, hd, -⟩ := identityPtrCast_spec hid
+      obtain ⟨σ, hσ⟩ := ptrAt_of hp
+      obtain ⟨σ', hσ'⟩ := sliceAt_ptr hq
+      have he := (sliceV_of_sliceAt hσ').symm.trans (hd.trans (sliceV_of_sliceAt hσ))
+      cases he
+      exact Or.inr ⟨σ, hσ, hσ'⟩
   -- With the flag, neither type is floating: the integer conversion, or
   -- the identity pointer cast.
   obtain ⟨he, hint | ⟨τ, hτ, hτ'⟩⟩ := key
