@@ -356,23 +356,23 @@ theorem vaClass_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x
       subst h <;> rfl
 
 /-- A named parameter's received type has its declared type's class
-(`Slice.checkFunction`: the two are the same slice or floating type). -/
-theorem vaClass_incoming {q q' : QualType} {fl : Bool}
-    (hs : Slice.QualType.slice? q = Slice.QualType.slice? q')
+(`Slice.checkFunction`: the two are the same up to typedef names, the
+declared one of a slice type at the flag `vo`, or of one floating type). -/
+theorem vaClass_incoming {q q' : QualType} {fl vo : Bool}
+    (he : q.ty.erase = q'.ty.erase)
     (hf : fl = true → Slice.QualType.flt? q = Slice.QualType.flt? q')
-    (hp : (Slice.QualType.slice? q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true)) :
+    (hp : (Slice.QualType.sliceAt? vo q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true)) :
     C.vaClass Target.x86_64_linux q.ty.nonAtomic = C.vaClass Target.x86_64_linux q'.ty := by
   rcases hp with h | ⟨rfl, h⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-    obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hτ
-    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty (hs.trans hτ)
-    rcases ctype_slice ht' with ⟨k, -, rfl, rfl⟩ | ⟨p', τ', rfl, rfl⟩
-    · rcases ctype_slice ht with ⟨k', -, rfl, he⟩ | ⟨p, τ'', rfl, he⟩
-      · cases he; rfl
-      · cases he
-    · rcases ctype_slice ht with ⟨k', -, rfl, he⟩ | ⟨p, τ'', rfl, he⟩
-      · cases he
-      · rfl
+    obtain ⟨t, qs, w⟩ := q
+    obtain ⟨t', qs', w', rfl, ⟨k, -, rfl, -⟩ | ⟨p', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    · change t.erase = _ at he
+      cases t <;> simp [CType.erase, QualType.ty] at he
+      subst he; rfl
+    · change t.erase = _ at he
+      cases t <;> simp [CType.erase, QualType.ty] at he
+      rfl
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨e', -, -⟩ := Progress.flt?_inv hk
     obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)

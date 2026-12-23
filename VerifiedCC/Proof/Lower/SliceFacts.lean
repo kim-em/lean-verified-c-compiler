@@ -170,41 +170,56 @@ theorem funcVars_param {body : FunctionBody} {i : Nat} {p : Param} (hp : body.pa
 /-! ### Types of the slice -/
 
 open Frontend.Slice (Ty) in
-theorem entryVal_slice {a b : QualType} {τ : Ty} (ha : Slice.QualType.slice? a = some τ)
-    (hb : Slice.QualType.slice? b = some τ) : C.entryVal T a.ty b.ty = C.entryVal T a.ty a.ty := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty ha
-  obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty hb
-  rcases ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
-  · rcases ctype_slice ht' with ⟨k', -, rfl, h⟩ | ⟨q', τ'', rfl, h⟩
-    · cases h; rfl
-    · cases h
-  · rcases ctype_slice ht' with ⟨_, -, rfl, h⟩ | ⟨q', τ'', rfl, -⟩
-    · cases h
-    · funext v; cases v <;> rfl
+theorem sliceAt_size_ty {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ) :
+    C.sizeOf Target.x86_64_linux q.ty = some τ.size := by
+  obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> rfl
 
 open Frontend.Slice (Ty) in
-theorem access_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) (hnb : τ ≠ .int .bool)
-    (hnf : τ.isFnPtr = false) :
+/-- A parameter or object of a slice type at either flag `vo` is accessed
+at its lowered type's chunk (an access depends on the type alone, not on
+its pointee's qualifiers). -/
+theorem access_sliceAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ)
+    (hnb : τ ≠ .int .bool) (hnf : τ.isFnPtr = false) :
     C.accessOf Target.x86_64_linux q = some (Cfg.chunkOf (sty τ), τ.size) := by
-  have hn := (isFnPtr_slice h).trans hnf
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  have hn := (isFnPtr_sliceAt h).trans hnf
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
   · cases k <;> first | exact absurd rfl hnb | rfl | simp [Slice.intKindOk] at hk
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> first | rfl | simp [isFnPtr, QualType.ty] at hn
 
 open Frontend.Slice (Ty) in
-/-- A parameter or object of a pointer to a function type of the slice is
-accessed at C's `fnPtr` chunk, and lowered to `ptr`. -/
-theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ)
+/-- A parameter or object of a pointer to a function type of the slice,
+at either flag `vo`, is accessed at C's `fnPtr` chunk, and lowered to
+`ptr`. -/
+theorem access_sliceFnAt {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceAt? vo q = some τ)
     (hf : τ.isFnPtr = true) :
     C.accessOf Target.x86_64_linux q = some (.fnPtr, τ.size) ∧ sty τ = .ptr := by
-  have hn := (isFnPtr_slice h).trans hf
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  have hn := (isFnPtr_sliceAt h).trans hf
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
   · simp [Slice.Ty.isFnPtr] at hf
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> first | exact ⟨rfl, rfl⟩ | simp [isFnPtr, QualType.ty] at hn
+
+open Frontend.Slice (Ty) in
+/-- **A type the same as a slice type at either flag `vo` up to typedef
+names** (a parameter's received type, `Slice.checkFunction`) lowers as
+it, is a pointer to a function as it is, and is converted at entry as
+itself. -/
+theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} {τ : Ty}
+    (h : Slice.QualType.sliceAt? vo q = some τ) (he : a.erase = q.ty.erase) :
+    styOf? Target.x86_64_linux a fl = some (sty τ) ∧ isFnPtr a = τ.isFnPtr ∧
+      C.entryVal T a q.ty = C.entryVal T a a := by
+  have hs := styOf?_sliceAtFl (fl := fl) h
+  have hf := isFnPtr_sliceAt h
+  obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
+  · simp only [QualType.ty, CType.erase] at he hs hf
+    cases a <;> simp [CType.erase] at he
+    subst he
+    exact ⟨hs, hf, rfl⟩
+  · simp only [QualType.ty, CType.erase] at he hs hf
+    cases a <;> simp [CType.erase] at he
+    refine ⟨by cases fl <;> exact hs, ?_, by funext v; cases v <;> rfl⟩
+    rw [← WellTyped.isFnPtr_erase, CType.erase, he, ← CType.erase, WellTyped.isFnPtr_erase, ← hf]
 
 /-! ### The facts of a definition -/
 
@@ -212,6 +227,7 @@ theorem access_sliceFn {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualTy
 `vo` is of `slice?`'s**: an integer or pointer type passes `checkObjTy`
 only through `slice?` (`QualType.object?`), so a pointer that only
 `sliceV?` types (`volatile int *`) is refused. -/
+-- refusal of pointers to volatile: generalised by #1190 (a)-2
 theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
     (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
     (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : Slice.QualType.slice? v.type = some τ := by
@@ -229,17 +245,28 @@ theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
         Slice.QualType.flt?, reject_ne, QualType.ty] at h1
     all_goals (cases hf : Slice.CType.fnTyOut (CType.pointer q') <;> simp [hf, Slice.reject] at h1)
 
+/-- **A local `Slice.checkLocal` admits of a slice type at either flag
+`vo` has that type's alignment**: an object type of the slice's
+(`checkAlign`'s `object?` arm). -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem sliceAt_local_align {fl vo : Bool} {fn : String} {v : LocalVar}
+    (h : (Slice.checkLocal fn v fl).rejections.isEmpty = true) {τ : Frontend.Slice.Ty}
+    (hτ : Slice.QualType.sliceAt? vo v.type = some τ) : v.align = τ.size := by
+  have hs := slice_of_sliceAt_local h hτ
+  rcases check_align_object h (object_of_slice hs) with h | ⟨⟨h, -⟩, -⟩
+  · exact h
+  · omega
+
 /-- What `Slice.checkAt fl` and `Typed.checkAt fl · false vo` say of a
 definition of a unit that lowers at the flags `fl` and `vo`: each
-parameter is of a slice type, received as it, at that type's alignment,
-or (at `true`) of a floating type, received as it, at its alignment
-(`Slice.fltAlign`). The slice type is `slice?`'s at either flag `vo`:
-`Slice.checkLocal` admits a parameter of a type `sliceAt? vo` gives
-only at that type by `slice?` (`slice_of_sliceAt_local`); a floating
-parameter is the other case. -/
+parameter is of a slice type at the flag `vo` (`sliceAt? vo`, the type
+`Typed.func` gives it), received at that type up to typedef names
+(`Slice.checkFunction`), at that type's alignment
+(`sliceAt_local_align`), or (at `true`) of a floating type, received as
+it, at its alignment (`Slice.fltAlign`). -/
 structure DefSliceAt (fl vo : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop where
-  params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
-    Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
+  params : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.sliceAt? vo p.var.type = some τ ∧
+    p.incoming.ty.erase = p.var.type.ty.erase ∧ p.var.align = τ.size) ∨
     (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
       p.var.align = Slice.fltAlign k)
   objs : ∀ v ∈ funcVars body, ∀ n, C.sizeOf Target.x86_64_linux v.type.ty = some n → 0 < n
@@ -313,39 +340,22 @@ theorem defSlice {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨hsrc, ht, -⟩ := lowerAt_ok hU
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  have hps := checkFunction_paramsAt hb (check_functionAt hc hd (by simp [hb]))
+  have hcf := check_functionAt hc hd (by simp [hb])
+  have hps := checkFunction_paramsAt hb hcf
   have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, Progress.func_funType htf (.inl (noSret_of_check hc d hd body hb)), typedFunc_pmap htf⟩
-  · obtain ⟨hloc, hinc, hfi⟩ := hps p hp
+  · obtain ⟨hloc, -, hfi⟩ := hps p hp
     rcases hpsl p hp with hs | ⟨rfl, hf⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      have hτ := slice_of_sliceAt_local hloc hτ
-      refine .inl ⟨τ, hτ, hinc.trans hτ, ?_⟩
-      rcases check_align_object hloc (object_of_slice hτ) with h | ⟨⟨h, -⟩, -⟩
-      · exact h
-      · omega
+      exact .inl ⟨τ, hτ, checkFunction_paramsErase hb hcf p hp,
+        sliceAt_local_align hloc hτ⟩
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
       exact .inr ⟨rfl, k, hk, (hfi rfl).trans hk, check_align_flt hloc hk⟩
   · have := hsz v hv'
     rw [CStep.objSize_of_sizeOf hn] at this
     simpa using this
-
-/-- At either flag, the received types of the parameters of a
-definition of a unit that lowers slice as the declared ones
-(`Slice.checkFunction`). -/
-theorem defIncomingAt {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody}
-    (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
-    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := by
-  obtain ⟨U, hU⟩ : ∃ U, lowerAt fl P vo = .ok U := by
-    rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
-    · rw [h1] at hP; cases hP
-    · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
-  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
-  have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
-  exact checkFunction_incoming hb (check_functionAt hc hd (by simp [hb]))
 
 /-- At either flag, no definition of a unit that lowers returns its
 result in memory (`C.NoSret`, from `Slice.checkFunction`):
@@ -496,8 +506,9 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     obtain ⟨t, ht', hsty⟩ := func_param hf hp
     rw [ht'] at hst; cases hst
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
-    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
-      exact ⟨styOf?_sliceFl hinc, noAbiTy_of_styOfAt (fl := fl) (styOf?_sliceFl hinc)⟩
+    · rw [styOf?_sliceAtFl hτ] at hsty; cases hsty
+      have hi := (incoming_sliceAt (fl := fl) (T := Target.x86_64_linux) hτ hinc).1
+      exact ⟨hi, noAbiTy_of_styOfAt (fl := fl) hi⟩
     · obtain ⟨-, -, -, -, hvt⟩ := flt_facts hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
       have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
@@ -508,25 +519,28 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
     obtain ⟨dd, hdd, hsz, hdal, hrl, hty⟩ := func_slotDecl hf (funcVars_param hp)
     have hname := findIdx_name hs.names (funcVars_param hp)
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
-    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
-      have hna' : ∀ (q : QualType) τ, Slice.QualType.slice? q = some τ → ∀ e n, q.ty ≠ .array e n := by
-        rintro ⟨t, q, w⟩ τ h e n he
-        simp only [QualType.ty] at he; subst he
-        simp [Slice.QualType.slice?, Slice.CType.slice?] at h
-      rw [CStep.localAlign_of_not_array (hna' _ _ hτ)] at hdal
+    · rw [styOf?_sliceAtFl hτ] at hsty; cases hsty
+      obtain ⟨t, qs, w, hq, hsh⟩ := sliceAt_shape hτ
+      have hna : ∀ e n, p.var.type.ty ≠ .array e n := by
+        intro e n he; rw [hq] at he; simp only [QualType.ty] at he
+        rcases hsh with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> cases he
+      have hnf : ∀ fk, p.var.type.ty.nonAtomic ≠ .float fk := by
+        intro fk he; rw [hq] at he; simp only [QualType.ty] at he
+        rcases hsh with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> simp [CType.nonAtomic] at he
+      rw [CStep.localAlign_of_not_array hna] at hdal
       have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
-        have h1 := SliceCheck.slice_size hτ
+        have h1 := sliceAt_size_ty hτ
         rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
-      refine ⟨hname, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩,
-        fun _ _ _ h => absurd h (Progress.slice_notFltKind (by rw [hτ]; rfl) _)⟩
+      refine ⟨hname, (incoming_sliceAt (fl := fl) hτ hinc).2.2, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩,
+        fun _ _ _ h => absurd h (hnf _)⟩
       · have hnb : τ ≠ .int .bool := by
           rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp)
-          cases vo <;> simp [Typed.qIsBool, hτ, sliceV_of_sliceAt (vo := false) hτ] at this
+          cases vo <;> simp_all [Typed.qIsBool, Slice.QualType.sliceAt?]
         rw [hdal, hal]
         cases hfn : τ.isFnPtr
-        · exact ⟨_, access_slice hτ hnb hfn, .inl rfl⟩
+        · exact ⟨_, access_sliceAt hτ hnb hfn, .inl rfl⟩
         · -- A pointer to a function (fn-ptr F3b-i): C's `fnPtr` chunk.
-          obtain ⟨h1, h2⟩ := access_sliceFn hτ hfn
+          obtain ⟨h1, h2⟩ := access_sliceFnAt hτ hfn
           exact ⟨_, h1, .inr ⟨rfl, h2⟩⟩
       · exact hty
     · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts hk
@@ -558,7 +572,8 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
       rw [h1, ← hs.pmap, List.map_map]
       refine List.map_congr_left fun p hp => ?_
       rcases hs.params p hp with ⟨τ, hτ, hinc, -⟩ | ⟨-, k, hk, hinc, -⟩
-      · simp only [Function.comp, sliceAt_of_slice (vo := vo) hτ, Option.any_some]; exact (isFnPtr_slice hinc).symm
+      · simp only [Function.comp, hτ, Option.any_some]
+        exact (incoming_sliceAt (fl := fl) (T := Target.x86_64_linux) hτ hinc).2.1.symm
       · have hn : Slice.QualType.sliceAt? vo p.var.type = none := by
           cases vo
           · exact flt?_slice hk

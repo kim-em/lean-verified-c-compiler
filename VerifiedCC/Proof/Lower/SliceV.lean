@@ -73,6 +73,139 @@ theorem sliceAt_shape {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.s
   · obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h; exact ⟨t, qs, w, rfl, ctype_slice ht⟩
   · obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h; exact ⟨t, qs, w, rfl, ctype_sliceV ht⟩
 
+/-! ### Pointers to volatile, as the proofs state them (#1190 (a))
+
+Untrusted mirrors of the slice's notions of #1190 (a) (`volPtrG`,
+`sigSelG`, `sliceParamsVG`, `slicePG`): the invariants of the proofs are
+stated over them, and #1190 (a)-2 proves them the slice's. -/
+
+theorem elem_none_of_volObj : ∀ {q : QualType}, Slice.volObjTy q = true → C.hasVolatile q = true →
+    Slice.QualType.elem? q = none
+  | .mk (.array e (.fixed n)) q _, h, hv => by
+    simp only [Slice.volObjTy, Bool.and_eq_true] at h
+    simp only [C.hasVolatile, Bool.or_eq_true] at hv
+    rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
+    · simp [Slice.volObjTy] at h
+    rw [Slice.elem_arr hnc]
+    rcases hv with hv | hv
+    · simp [Slice.sliceQuals, hv]
+    · rw [elem_none_of_volObj h.2 hv]; simp
+  | .mk (.int k) q _, _, hv => by
+    simp only [C.hasVolatile, Bool.or_false] at hv
+    simp [Slice.QualType.elem?, Slice.sliceQuals, hv]
+  | .mk (.array _ .incomplete) _ _, h, _ | .mk (.array _ (.variable _)) _ _, h, _
+  | .mk (.array _ .unspecified) _ _, h, _
+  | .mk .void _ _, h, _ | .mk (.enum _) _ _, h, _ | .mk (.float _) _ _, h, _ | .mk (.complex _) _ _, h, _
+  | .mk (.function _) _ _, h, _ | .mk (.composite _) _ _, h, _ | .mk .nullptr _ _, h, _
+  | .mk (.pointer _) _ _, h, _ | .mk (.atomic ..) _ _, h, _ => by simp [Slice.volObjTy] at h
+
+/-- **A pointer to volatile of the slice** (#1190 (a)), as the proofs
+state it: a pointer, with the slice's qualifiers, to a volatile object of
+the slice (`Slice.volObjTy`, with a volatile part), to `volatile void`, or
+to such a pointer, at any depth (`volatile int **`). -/
+def volPtrG : QualType → Bool
+  | .mk (.pointer (.mk .void pq _)) q _ => Slice.sliceQuals q && Slice.sliceQualsAt true pq && pq.volatile
+  | .mk (.pointer p) q _ => Slice.sliceQuals q && (C.hasVolatile p && Slice.volObjTy p || volPtrG p)
+  | _ => false
+
+theorem slice_none_of_volPtrG : ∀ {q : QualType}, volPtrG q = true → Slice.QualType.slice? q = none
+  | .mk (.pointer (.mk .void pq _)) q _, h => by
+    simp only [volPtrG, Bool.and_eq_true] at h
+    simp [Slice.QualType.slice?, Slice.CType.slice?, Slice.sliceQuals, h.2]
+  | .mk (.pointer (.mk (.composite _) _ _)) _ _, h | .mk (.pointer (.mk (.function _) _ _)) _ _, h => by
+    simp [volPtrG, Slice.volObjTy] at h
+  | .mk (.pointer (.mk (.pointer p) pq pw)) q _, h => by
+    simp only [volPtrG, Slice.volObjTy, Bool.and_false, Bool.false_or, Bool.and_eq_true] at h
+    have := slice_none_of_volPtrG (q := .mk (.pointer p) pq pw) h.2
+    have h2 : Slice.QualType.elem? (.mk (.pointer p) pq pw) = none := by
+      simpa [Slice.QualType.elem?, Slice.QualType.slice?] using this
+    simp [Slice.QualType.slice?, Slice.CType.slice?, h2]
+  | .mk (.pointer (.mk (.int k) pq pw)) q _, h | .mk (.pointer (.mk (.array e n) pq pw)) q _, h => by
+    simp only [volPtrG, Bool.and_eq_true, Bool.or_eq_true] at h
+    rcases h.2 with h' | h'
+    · simp [Slice.QualType.slice?, Slice.CType.slice?, elem_none_of_volObj h'.2 h'.1]
+    · simp at h'
+  | .mk (.pointer (.mk (.float _) _ _)) _ _, h | .mk (.pointer (.mk (.enum _) _ _)) _ _, h
+  | .mk (.pointer (.mk (.complex _) _ _)) _ _, h | .mk (.pointer (.mk .nullptr _ _)) _ _, h
+  | .mk (.pointer (.mk (.atomic ..) _ _)) _ _, h => by
+    simp [volPtrG, Slice.volObjTy, C.hasVolatile] at h
+  | .mk .void _ _, h | .mk (.int _) _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h
+  | .mk (.complex _) _ _, h | .mk (.array ..) _ _, h | .mk (.function _) _ _, h | .mk (.composite _) _ _, h
+  | .mk .nullptr _ _, h | .mk (.atomic ..) _ _, h => by simp [volPtrG] at h
+
+theorem volPtrG_ptr {q : QualType} (h : volPtrG q = true) : ∃ p qs w, q = .mk (.pointer p) qs w := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> first | exact ⟨_, _, _, rfl⟩ | simp [volPtrG] at h
+
+/-- The parameter or result view of a pointer to a function's signature,
+with the pointers to volatile (`volPtrG`, by `sliceV?`). -/
+def sigSelG (q : QualType) : Option Ty :=
+  if volPtrG q then Slice.QualType.sliceV? q else Slice.QualType.slice? q
+
+/-- `QualType.sliceParams?`, with the pointers to volatile (`sigSelG`). -/
+def sliceParamsVG : List QualType → Option Slice.TyList
+  | [] => some .nil
+  | q :: qs => match Slice.sigPart? q (sigSelG q), sliceParamsVG qs with
+    | some t, some ts => if Slice.plainQuals q.quals then some (.cons t ts) else none
+    | _, _ => none
+
+/-- The slice type of a value with the pointers to volatile (`volPtrG`,
+by `sliceV?`) and the pointers to functions over them (`CType.isFnPtr`,
+by `sliceV?`); otherwise `slice?`'s. -/
+def slicePG (q : QualType) : Option Ty :=
+  if volPtrG q || Slice.CType.isFnPtr q.ty then Slice.QualType.sliceV? q else Slice.QualType.slice? q
+
+theorem sigPart_selG {q : QualType} {t : Ty} (h : Slice.sigPart? q (Slice.QualType.slice? q) = some t) :
+    Slice.sigPart? q (sigSelG q) = some t := by
+  unfold sigSelG
+  cases hv : volPtrG q
+  · simpa using h
+  · obtain ⟨p, qs, w, rfl⟩ := volPtrG_ptr hv
+    rw [slice_none_of_volPtrG hv] at h
+    simp [Slice.sigPart?, Slice.QualType.flt?] at h
+
+theorem fnRet_selG {r : QualType} {t : Ty} (h : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r)) = some t) :
+    Slice.fnRet? r (Slice.sigPart? r (sigSelG r)) = some t := by
+  obtain ⟨rt, rq, rw⟩ := r
+  cases rt
+  case void =>
+    have : sigSelG (.mk .void rq rw) = Slice.QualType.slice? (.mk .void rq rw) := by simp [sigSelG, volPtrG]
+    rw [this]; exact h
+  all_goals simp only [Slice.fnRet?] at h ⊢; exact sigPart_selG h
+
+theorem sliceParamsVG_of : ∀ {ps : List QualType} {ts : Slice.TyList},
+    Slice.QualType.sliceParams? ps = some ts → sliceParamsVG ps = some ts
+  | [], _, h => by simpa [Slice.QualType.sliceParams?, sliceParamsVG] using h
+  | q :: qs, ts, h => by
+    simp only [Slice.QualType.sliceParams?] at h
+    simp only [sliceParamsVG]
+    revert h
+    cases hq : Slice.sigPart? q (Slice.QualType.slice? q) with
+    | none => intro h; cases h
+    | some t =>
+      cases hqs : Slice.QualType.sliceParams? qs with
+      | none => intro h; cases h
+      | some ts' => intro h; rw [sigPart_selG hq, sliceParamsVG_of hqs]; exact h
+
+/-- **The pointers to functions of `CType.sliceV?`**: their result and
+parameters are of the views with the pointers to volatile. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem ctype_sliceV_fn {r : QualType} {ps : List QualType} {v p : Bool} {q : Quals} {w : Option String} {τ : Ty}
+    (h : Slice.CType.sliceV? (.pointer (.mk (.function (.mk r ps v p)) q w)) = some τ) :
+    Slice.plainQuals q = true ∧ (p || (ps.isEmpty && !v)) = true ∧
+      ∃ r' ps', Slice.fnRet? r (Slice.sigPart? r (sigSelG r)) = some r' ∧
+      sliceParamsVG ps = some ps' ∧ τ = .ptr (.fn r' (if v then ps'.vaEnd else ps')) := by
+  simp only [Slice.CType.sliceV?, Slice.CType.slice?] at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    revert h
+    cases hr : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? r)) <;>
+      cases hps : Slice.QualType.sliceParams? ps <;> simp only [reduceCtorEq, false_implies]
+    intro h; cases h
+    exact ⟨hc.1, hc.2, _, _, fnRet_selG hr, sliceParamsVG_of hps, rfl⟩
+  · cases h
+
 /-! ### `slice?` is a part of `sliceV?` -/
 
 mutual
@@ -142,6 +275,19 @@ theorem sliceAt_of_slice {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualTyp
   cases vo
   · exact h
   · exact sliceV?_of_slice? h
+
+/-- A value type of `slicePG` is one of `sliceV?`. -/
+theorem sliceV_of_slicePG {q : QualType} {τ : Ty} (h : slicePG q = some τ) :
+    Slice.QualType.sliceV? q = some τ := by
+  unfold slicePG at h
+  split at h
+  · exact h
+  · exact sliceV?_of_slice? h
+
+theorem sliceP_noneG {q : QualType} (h : Slice.QualType.sliceV? q = none) : slicePG q = none := by
+  cases h' : slicePG q with
+  | none => rfl
+  | some τ => rw [sliceV_of_slicePG h'] at h; cases h
 
 /-! ### Facts of the shape -/
 
