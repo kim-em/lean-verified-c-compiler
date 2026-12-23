@@ -906,4 +906,31 @@ def typedV (src : String) : List Bool := match parse src with
 #guard typedV "int f(void) { volatile int a[3] = {1}; return a[2]; }" = [false, false]
 #guard typedV "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }" = [false, false]
 
+/-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
+the innermost element's own qualifier (`leafVol`). -/
+def noArrVol : Ast.QualType → Bool
+  | .mk (.array e _) q _ => !q.volatile && noArrVol e
+  | _ => true
+def leafVol : Ast.QualType → Bool
+  | .mk (.array e _) _ _ => leafVol e
+  | q => q.quals.volatile
+
+/-- For each array local of the source's definitions: `noArrVol` and `leafVol`. -/
+def arrVol (src : String) : List (Bool × Bool) := match parse src with
+  | .ok p => (p.functions.toList.filterMap (·.body)).flatMap fun b => b.locals.toList.filterMap fun v =>
+      match v.type with
+      | .mk (.array _ _) _ _ => some (noArrVol v.type, leafVol v.type)
+      | _ => none
+  | .error _ => []
+
+-- The frontend puts an array's `volatile` on its elements (C17 6.7.3p10),
+-- written on the declaration, through a typedef of the array type, on a
+-- typedef of it, and for an array of arrays: no array type carries it
+-- itself, so C's `initVol` (by the element's qualifier) and the object's
+-- volatile bits agree for these shapes.
+#guard arrVol "int f(void) { volatile int a[2] = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "typedef int A[2]; typedef volatile A B; int f(void) { B a = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "int f(void) { volatile int a[2][2] = {1, 2, 3, 4}; return a[0][0]; }" = [(true, true)]
+
 end VerifiedCC.IR.Lc.LowerTestsVolatile
