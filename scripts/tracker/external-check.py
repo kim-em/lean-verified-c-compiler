@@ -150,7 +150,8 @@ SOURCE_ERROR = re.compile(r"^error: (?:\./)?\S+\.lean:\d+:\d+: |^error: .*could 
 HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
                          r"|Cannot allocate memory|Input/output error|Stale file handle"
                          r"|Resource temporarily unavailable|\(error code: \d+[,)]"
-                         r"|exited with code (?:129|1[3-9]\d|2[0-5]\d)\b|process '[^']*' exited with code"
+                         r"|exited with code (?:129|1[3-9]\d|2[0-5]\d)\b"
+                         r"|(?:process|external command) '[^']*' exited with code"
                          r"|\.lean:\d+:\d+: end of file$", re.I | re.M)
 
 
@@ -231,7 +232,8 @@ def base_env():
         home = os.environ.get("HOME") or os.path.expanduser("~")
         env.setdefault("ELAN_HOME", os.path.join(home, ".elan"))
         if "LAKE_CACHE_DIR" not in env:
-            env.setdefault("XDG_CACHE_HOME", os.path.join(home, ".cache"))
+            env["LAKE_CACHE_DIR"] = os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(home, ".cache"), "lake")
+        env.pop("XDG_CACHE_HOME", None)
         # No system attributes or template either (an empty template
         # directory, for the clone and Lake's dependency clones).
         env.update(HOME=CHILD_HOME, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1",
@@ -660,6 +662,17 @@ def check(entry, a, rec):
         f.write(out + err)
     git("reset", "--quiet", "--hard", sha, cwd=work)
     git("clean", "-ffdxq", "-e", "/.lake/packages/", cwd=work)
+    # ... and each dependency's checkout its pinned commit's again, but its
+    # build directory.
+    try:
+        pins = manifest_packages(our_man)
+    except ValueError as e:
+        raise Refused(f"the manifest does not parse: {one_line(e)}") from e
+    for name, ident in sorted(pins.items()):
+        d = os.path.join(work, PACKAGES_DIR, name)
+        if ident[0] == "git" and is_dir(d):
+            git("reset", "--quiet", "--hard", ident[2], cwd=d)
+            git("clean", "-ffdxq", "-e", "/.lake/build/", cwd=d)
     shutil.rmtree(os.path.join(work, ".lake", "build"), ignore_errors=True)
     if os.path.lexists(os.path.join(work, ".lake", "build")):
         raise Trouble("cannot remove the repository's first build")
@@ -683,7 +696,8 @@ def check(entry, a, rec):
         json.dump(amap, f)
     pout = os.path.join(a.scratch_dir, "probe.out")
     rc, out, err = run([lean, "--run", PROBE, mod, entry["theorem"], entry["statement"], entry["statement_module"],
-                        pdir, os.path.join(work, ".lake", "build"), arts, pout], cwd=work, env=env, check=False)
+                        pdir, os.path.join(work, ".lake", "build"), arts, pout, ":".join(d for d, _, _ in deps)],
+                       cwd=work, env=env, check=False)
     if rc != 0:
         why = [x for x in err.splitlines() if x.startswith("external-probe:")]
         if not why:

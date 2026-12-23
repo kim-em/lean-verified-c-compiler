@@ -101,7 +101,8 @@ scratch directory and only its last 4 MiB kept. In order:
    imports, so a cached artifact of the repository's can be another
    commit's, whose elaboration read a file that has changed since. The
    checkout is then reset to the commit and cleaned (no file of the first
-   build left but the dependencies' checkouts under `.lake/packages`), and
+   build left but the dependencies' checkouts under `.lake/packages`, each
+   reset to its manifest pin and cleaned but its own `.lake/build`), and
    the verdict's build, with a `TMPDIR` and `HOME` of its own, elaborates the
    repository's own modules afresh: its build directory removed, the artifact cache off,
    the dependencies' up to date. A failure counts as the proof's only for
@@ -137,6 +138,11 @@ scratch directory and only its last 4 MiB kept. In order:
      the source or in the Lake configuration, or an artifact restored
      from a build that did); lvcc's own modules are built at Y with lvcc's
      configuration;
+   - every module lvcc's modules import, but the toolchain's, comes from
+     lvcc's checkout or a checkout of one of lvcc's pinned dependencies,
+     not from another package that supplies a module of the same name (a
+     package may supply a module of the toolchain's, `Std.X`, which Lake
+     then resolves lvcc's import to);
    - the theorem's axioms are within `propext`, `Classical.choice` and
      `Quot.sound`.
 6. It runs this checkout's `scripts/StatementDeps.lean` (with no elision:
@@ -267,6 +273,7 @@ of its modules:
   - a definition, not a theorem, and a theorem with universe parameters;
   - a layout key, plain or quoted;
   - a build that edits the repository's tracked files, or commits;
+  - a package supplying a module of the toolchain's that lvcc imports;
   - `restoreAllArtifacts = false`, `enableArtifactCache`, and git
     submodules;
   - a source error, even one quoting a host error's words, a malformed

@@ -11,7 +11,7 @@ it with the external repository's toolchain, after building that
 repository, as
 
   lean --run scripts/ExternalProbe.lean THEOREM_MODULE THEOREM STATEMENT
-    STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT
+    STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT DEP_DIRS
 
 where `ARTS` is a JSON object, module name to artifacts, of the
 artifacts the build resolved for `THEOREM_MODULE` and each module it
@@ -38,6 +38,10 @@ declarations the build made, and checks there that:
   (`debug.skipKernelTC`, in the source or the Lake configuration, or an
   artifact restored from a build that did); this repository's own
   modules, at the pinned commit, are built with its own configuration;
+  each module those imports, if not the toolchain's, must come from
+  `PACKAGE_DIR` or one of `DEP_DIRS` (`:`-separated: the checkouts of this
+  repository's pinned dependencies), not from another package that
+  supplies a module of the same name;
 * the theorem depends on no axioms beyond `propext`, `Classical.choice`
   and `Quot.sound`, the test scripts/CheckAxioms.lean applies.
 
@@ -140,8 +144,8 @@ def ownClosure (env : Environment) (mine : ModuleIdx → Bool) (root : Name) :
 unsafe def main (args : List String) : IO UInt32 := do
   if let "--statement" :: pairs@(_ :: _) := args then
     return ← statementMode pairs
-  let [thmMod, thm, stmt, stmtMod, pkg, buildDir, artsFile, outFile] := args
-    | IO.eprintln "usage: ExternalProbe THEOREM_MODULE THEOREM STATEMENT STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT"
+  let [thmMod, thm, stmt, stmtMod, pkg, buildDir, artsFile, outFile, depDirs] := args
+    | IO.eprintln "usage: ExternalProbe THEOREM_MODULE THEOREM STATEMENT STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT DEP_DIRS"
       return 2
   let thmMod := thmMod.toName; let thmN := thm.toName
   let stmtN := stmt.toName; let stmtMod := stmtMod.toName
@@ -215,11 +219,19 @@ unsafe def main (args : List String) : IO UInt32 := do
     trusted := trusted.set! i true
     for imp in env.header.moduleData[i]!.imports do
       if let some j := idx[imp.module]? then todo := todo.push j
+  let mut allowed := #[pkgDir, ← canonical (← getLibDir (← getBuildDir))]
+  for d in depDirs.splitOn ":" do
+    unless d.isEmpty do allowed := allowed.push (← canonical d)
   for i in [0:names.size] do
     if trusted[i]! then
-      if (← oleanOf names[i]!).any (inside bDir ·) then
-        IO.eprintln s!"external-probe: {names[i]!}, which this repository's modules import, is the repository's build's"
-        return 1
+      if let some o ← oleanOf names[i]! then
+        if inside bDir o then
+          IO.eprintln s!"external-probe: {names[i]!}, which this repository's modules import, is the repository's build's"
+          return 1
+        unless allowed.any (inside · o) do
+          IO.eprintln (s!"external-probe: {names[i]!}, which this repository's modules import, is from {o}, " ++
+            "not from this repository, its pinned dependencies or the toolchain")
+          return 1
   if trusted[idx[thmMod]?.getD 0]! then
     IO.eprintln s!"external-probe: {thmMod} is imported by this repository's modules"; return 1
   let own ← match ownClosure env (fun i => !trusted[i.toNat]!) thmN with

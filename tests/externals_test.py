@@ -333,15 +333,19 @@ check("checker: a Lean child killed by a signal is this side's trouble, whatever
 check("checker: an end of file or a failed helper process, at a source position, is this side's trouble",
       isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: end of file\n"), xc.Trouble)
       and isinstance(xc.classify_failure("b", "error: Proof.lean:4:0: process 'z3' exited with code 1\nstderr:\n"),
-                     xc.Trouble))
+                     xc.Trouble)
+      and isinstance(xc.classify_failure("b", "error: Proof.lean:2:0: x\n"
+                                              "error: external command 'cc' exited with code 1\n"), xc.Trouble))
 _t = tempfile.mkdtemp(dir="/var/tmp", prefix="xc-env.")
 xc.CHILD_HOME = os.path.join(_t, "home")
 os.makedirs(xc.CHILD_HOME)
 os.makedirs(os.path.join(_t, "git-template"))
 _p = subprocess.run(["git", "var", "GIT_ATTR_SYSTEM"], env=xc.base_env(), capture_output=True, text=True)
 _q = subprocess.run(["git", "init", "-q", os.path.join(_t, "r")], env=xc.base_env(), capture_output=True, text=True)
+_r = subprocess.run(["git", "var", "GIT_ATTR_SYSTEM"], capture_output=True, text=True)
 check("checker: git reads no system attributes and copies no template",
-      not _p.stdout.strip() and _q.returncode == 0 and not os.path.exists(os.path.join(_t, "r", ".git", "info")),
+      _r.returncode == 0 and bool(_r.stdout.strip()) and not _p.stdout.strip() and _q.returncode == 0
+      and not os.path.exists(os.path.join(_t, "r", ".git", "info")),
       _p.stdout + _q.stderr)
 xc.CHILD_HOME = None
 shutil.rmtree(_t)
@@ -475,7 +479,7 @@ try:
     write(os.path.join(S, "lakefile.toml"), f'name = "{PKG}"\ndefaultTargets = ["Stmt"]\n\n[[lean_lib]]\nname = "Stmt"\n')
     # The statement's module imports another of lvcc's (below it, Lake's
     # artifact map of a proof module that imports Stmt has nothing).
-    write(os.path.join(S, "Stmt", "Support.lean"), "def Stmt.Base : Prop := True\n")
+    write(os.path.join(S, "Stmt", "Support.lean"), "import Std.Do\ndef Stmt.Base : Prop := True\n")
     write(os.path.join(S, "Stmt.lean"), "import Stmt.Support\ndef Stmt.Main : Prop := Stmt.Base\n"
           "def Stmt.Other : Prop := False\n")
     commit(S, "statement")
@@ -494,6 +498,16 @@ try:
     Z = commit(S, "side")
     sh("git", "checkout", "-q", "main", cwd=S)
     sh("git", "clone", "-q", S, S2, cwd=work)
+    # A package that supplies a module of the toolchain's (Std.Do), which
+    # Lake then resolves lvcc's import of Std.Do to.
+    CMP = os.path.join(work, "compat")
+    os.makedirs(CMP)
+    sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=CMP)
+    write(os.path.join(CMP, "lean-toolchain"), TOOLCHAIN + "\n")
+    write(os.path.join(CMP, ".gitignore"), ".lake\n")
+    write(os.path.join(CMP, "lakefile.toml"), 'name = "compat"\n\n[[lean_lib]]\nname = "Std"\nroots = ["Std.Do"]\n')
+    write(os.path.join(CMP, "Std", "Do.lean"), "def Compat.x : Nat := 1\n")
+    CMP_REV = commit(CMP, "compat")
     os.makedirs(P)
     sh("git", "init", "-q", "--object-format=sha1", "-b", "main", cwd=P)
     ready = True
@@ -505,9 +519,10 @@ if ready and xc.tomllib is None:
     ready = False
 
 
-def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), packages_dir=None):
+def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), packages_dir=None, pkgs=()):
     """A commit of the proof repository: Proof.lean is `proof`; the
-    manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
+    manifest pins lvcc-fx at `url` (S), `rev` (Y), and each other package
+    of `pkgs`, (name, url, rev)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
     for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean", "cert.txt",
               "Data.lean", ".gitattributes"):
@@ -520,11 +535,15 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     write(os.path.join(P, ".gitignore"), ".lake\n")
     write(os.path.join(P, "lakefile.toml"),
           f'name = "proof"\n{extra.pop("lakefile-top", "")}\n[[require]]\nname = "{PKG}"\ngit = "{url}"\n'
-          f'rev = "{rev}"\n\n[[lean_lib]]\nname = "Proof"\n' + extra.pop("lakefile+", ""))
+          f'rev = "{rev}"\n\n[[lean_lib]]\nname = "Proof"\n' + extra.pop("lakefile+", "")
+          + "".join(f'\n[[require]]\nname = "{n}"\ngit = "{u}"\nrev = "{r}"\n' for n, u, r in pkgs))
     man = {"version": "1.3.0", "packagesDir": packages_dir or ".lake/packages",
            "packages": [{"url": url, "type": "git", "subDir": None, "scope": "", "rev": rev, "name": f"«{PKG}»",
                          "manifestFile": "lake-manifest.json", "inputRev": rev, "inherited": False,
-                         "configFile": "lakefile.toml"}],
+                         "configFile": "lakefile.toml"}]
+           + [{"url": u, "type": "git", "subDir": None, "scope": "", "rev": r, "name": n,
+               "manifestFile": "lake-manifest.json", "inputRev": r, "inherited": False,
+               "configFile": "lakefile.toml"} for n, u, r in pkgs],
            "name": "proof", "lakeDir": ".lake", "fixedToolchain": False}
     write(os.path.join(P, "lake-manifest.json"), json.dumps(man, indent=1) + "\n")
     write(os.path.join(P, "Proof.lean"), proof)
@@ -723,6 +742,9 @@ if ready:
                       ' "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty",'
                       ' "-m", "moved"] }\ntheorem Proof.t : Stmt.Main := trivial\n')
         run_check("a build that commits to the repository is refused", sha, 1, "the build moved the repository")
+        sha = variant(GOOD, pkgs=[("compat", CMP, CMP_REV)])
+        run_check("a dependency supplying a module lvcc imports from the toolchain is refused", sha, 1,
+                  "Std.Do, which this repository's modules import, is from")
         sha = variant(GOOD, extra={"lakefile-top": "restoreAllArtifacts = false\n"})
         run_check("a lakefile that keeps its artifacts out of .lake/build is refused", sha, 1,
                   "restoreAllArtifacts = false")
@@ -794,6 +816,7 @@ if ready:
         sha = variant('import Stmt\n#eval IO.FS.createDir "generated"\n#eval IO.FS.createDir ".lake/certificates"\n'
                       '#eval show IO Unit from do IO.FS.createDir ⟨(← IO.getEnv "TMPDIR").getD "" ++ "/cert-gen"⟩\n'
                       '#eval show IO Unit from do IO.FS.createDir ⟨(← IO.getEnv "HOME").getD "" ++ "/state"⟩\n'
+                      f'#eval IO.FS.createDir ".lake/packages/{PKG}/state"\n'
                       'theorem Proof.t : Stmt.Main := trivial\n')
         run_check("a file the first build makes is not left for the fresh build", sha, 0, ": current (")
         # The host's git configuration does not convert the checkout.
