@@ -419,7 +419,9 @@ volatile** (`accessSize`, `compInitStepNV`, through `sliceP?`): a store
 to a `volatile int *` object, or a read of one, unsequenced against an
 `int` access through `int *` is no `slice.call-order` conflict (C17
 6.5p7), while a read of `p` through `volatile int **q`, of the same
-width, is one (6.5.2.2p10: `q` may be `&p`); a structure member of type `volatile int *` or `int (*)(volatile
+width, is one (6.5.2.2p10: `q` may be `&p`); a store to or read of a
+`volatile int`, through a pointer or named, unsequenced against a
+`short` access is none, and against a character access is one; a structure member of type `volatile int *` or `int (*)(volatile
 int *)` is initialised without `slice.init`. -/
 theorem vol_ptr_size_init_admitted : True := by
   run_tac do
@@ -429,6 +431,19 @@ theorem vol_ptr_size_init_admitted : True := by
       "int h(volatile int *p) { return *p; } int f(int x) { struct S { int (*fp)(volatile int *); } s = { h }; return s.fp(&x); }"]
     expectEq (verdict "static int x; static volatile int *p; int g(void) { return 0; } int f(volatile int **q) { return (p = &x, 0) + (g(), *q != 0); }")
       (["slice.call-order"], [], true)
+    -- A volatile scalar has its width too (`accessSize`, of `sliceV?`): a
+    -- `volatile int` reached through a pointer, or named, against a
+    -- `short`, is no conflict; against a character access it is one.
+    let g := "static int g(void) { return 0; } "
+    admitted [g ++ "int store_through(volatile int *p, short *q) { return (*p = 1, 0) + (g(), *q); }",
+      g ++ "int read_through(volatile int *p, short *q) { return (*q = 1, 0) + (g(), *p); }",
+      g ++ "static volatile int v; int f(short *q) { return (v = 1, 0) + (g(), *q); }",
+      g ++ "static volatile int v; int f(short *q) { return (*q = 1, 0) + (g(), v); }"]
+    for src in [g ++ "int f(volatile int *p, short *q) { return (*p = 1, 0) + (g(), *(char *)q); }",
+        g ++ "int f(volatile int *p, char *q) { return (*q = 1, 0) + (g(), *p); }",
+        g ++ "int f(volatile char *p, short *q) { return (*p = 1, 0) + (g(), *q); }"] do
+      expectEq (verdict src) (["slice.call-order"], [], true)
+    expectEq (Slice.accessSize (.mk (.int .int) { volatile := true } none)) (some 4)
     -- The sources `C.SemTestsVolCopyFrontend.elab_vp_call` and `elab_vv_calls` step.
     admitted ["void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }",
       "volatile int s = 1; void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); " ++

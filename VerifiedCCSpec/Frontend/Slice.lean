@@ -5207,7 +5207,7 @@ def Expr.ptrBase? : Expr → Option (Bool × String)
 end
 
 /-- The size of an access of type `t`, when it is a slice scalar. -/
-def accessSize (t : QualType) : Option Nat := (QualType.sliceP? t).map Ty.size
+def accessSize (t : QualType) : Option Nat := (QualType.sliceV? t).map Ty.size
 
 /-- Accesses of these sizes may be to the same object without a type
 mismatch C17 already makes undefined (6.5p7): the same size, a character

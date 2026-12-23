@@ -3533,6 +3533,7 @@ sixth review of PR #142).
 | `c2c-typed-ptrptr-dst` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to a volatile object outside `Slice.volPtrTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
 | `c2c-typed-ptrptr-vo` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to volatile (`Slice.volPtrTy`) is typed with `vol` off | tests/lean/VolFlipTests `vol_ptr_limits_refused` | not measured |
 | `c2c-typed-ptrptr-vla-void` | Frontend/Typed | Typed: under `vla`, a pointerToPointer conversion to a pointer to qualified volatile `void` is typed | tests/lean/VolFlipTests `vol_ptr_limits_refused` | not measured |
+| `c2c-slice-access-size-vol` | Frontend/Slice | Slice: `accessSize` takes the value view (`sliceP?`), so a volatile scalar has no width and is a call-order conflict with any access | tests/lean/VolFlipTests `vol_ptr_size_init_admitted` | not measured |
 | `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-23) |
 | `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part outside `Slice.volObjTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
 | `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
