@@ -1,6 +1,7 @@
 /* Accepted (original work, Apache-2.0); issues #980, #1417 and #1135.
    The former strict witness of driver.alignof-function for an aligned
-   attribute inside a parenthesised declarator, where GCC ignores it: GCC
+   attribute in parentheses around the function's name, where GCC ignores
+   it (elsewhere in a declarator it may apply to another type): GCC
    11 and 14 give 1 for __alignof__(g) and 2 for __alignof__(*g) +
    __alignof__(*&g). The lean-c-frontend at d4fe3bf7 applied the
    attribute and folded them to 32 and 64; the pinned one ignores it, as

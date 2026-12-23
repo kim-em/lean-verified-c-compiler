@@ -1877,8 +1877,8 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 expression that may designate a function declared `aligned` above 1
 (which the frontend at `a467f1b8` folded to 1, where GCC gives the
 function's alignment; the frontend at `d4fe3bf7` applied an `aligned`
-inside a parenthesised declarator, which GCC ignores, #1417, and the
-pinned one ignores it too, lean-c-frontend#543) is refused,
+in parentheses around the function's name, which GCC ignores there,
+#1417, and the pinned one ignores it too, lean-c-frontend#543) is refused,
 through parentheses, `*&`, `*`, a zero offset, `__extension__`,
 `_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
 (`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
@@ -1919,8 +1919,8 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
     "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
     "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
-  -- An `aligned` inside a parenthesised declarator (GCC 14: 1 and 2):
-  -- the pinned frontend ignores it as GCC does (lean-c-frontend#543), so
+  -- An `aligned` in parentheses around the function's name (GCC 14: 1
+  -- and 2): the pinned frontend ignores it as GCC does (lean-c-frontend#543), so
   -- the function is not aligned above 1, the scan admits the queries and
   -- the frontend folds them to GCC's values.
   run_tac expectEq (gnuFoldAll "void (__attribute__((aligned(32))) g)(void);" ["__alignof__(g)",
@@ -2431,6 +2431,7 @@ theorem bool_init_idents : True := by
   -- function declarator, and the cast is refused (GCC 14: "cast
   -- specifies function type"; lean-c-frontend#548).
   run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") ["expr.cast"]
   run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
   -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
   -- spelling ends no value; a function or parenthesised declarator (a
@@ -2444,6 +2445,7 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { A };\nint x = _Generic(0, __int128_t (*)[1]: 1, default: A);") (some [(2, 32)])
   run_tac expectEq (boolInitCols "struct S { int m; };\nint x = (int)((struct S *(*))0);") (some [(2, 26)])
   run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()) *)))0);") (some [(1, 21)])
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int x = (int)((char (*(__attribute__(()))))0);") ["expr.cast"]
   run_tac expectEq (boolInitCols "int f(void) { enum { __builtin_memcpy }; return 0; }\nint x = _Generic(__builtin_memcpy(0, 0, 0), default: 7);") (some [(2, 18)])
   -- Claude stand-in for Codex round 8 on PR #795: `__builtin_va_list`
   -- is a type keyword (a `(` after it, or after its declarator `*`,
