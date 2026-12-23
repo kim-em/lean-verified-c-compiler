@@ -281,7 +281,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (
     | member hmb' hsz hfit hle hpa' =>
       rw [hcs, hmb] at hmb'; cases hmb'
       rw [hcs] at hsz
-      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
+      exact hst.2.of_not_va rfl ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
         (fun _ h => by
           simp only [memberWhole, hsz, Option.filter] at h
           split at h <;> cases h
@@ -450,6 +450,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
   | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
+  | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
 
 /-- The value a volatile load reads has the lowered type (`TyOK`), at
 the read kinds the lowering admits (`volOk`). -/

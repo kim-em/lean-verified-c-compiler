@@ -520,7 +520,7 @@ example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 0 4 .whole) (.blk 1 
     Wrongs L a (cpR (.blk 0 4 .whole) (.blk 1 4 .whole) 4) mem2 :=
   (copy_vals (X := X) (fl := false) (n := 0) (n₁ := 3) (pd := .temp ⟨1⟩) (ps := .temp ⟨2⟩) (G := G)
     (ρ := ρpq (.blk 0 4 .whole) (.blk 1 4 .whole)) (by decide) (by decide) (.temp (by decide)) (by omega) (by decide) (by decide)
-    hva).2 ⟨rfl, by rw [copyLen4]; exact lc_copy_stuck (.inl ⟨rfl, rfl⟩)⟩
+    hva).2 ⟨rfl, by rw [copyLen4]; exact .inl (lc_copy_stuck (.inl ⟨rfl, rfl⟩))⟩
 
 /-- **A copy from the volatile bytes goes wrong** (through the source's
 access). -/
@@ -528,7 +528,7 @@ example (a : Act) (X : ECtx) (hva : VolAccAt L a (cpR (.blk 1 4 .whole) (.blk 0 
     Wrongs L a (cpR (.blk 1 4 .whole) (.blk 0 4 .whole) 4) mem2 :=
   (copy_vals (X := X) (fl := false) (n := 0) (n₁ := 3) (pd := .temp ⟨1⟩) (ps := .temp ⟨2⟩) (G := G)
     (ρ := ρpq (.blk 1 4 .whole) (.blk 0 4 .whole)) (by decide) (by decide) (.temp (by decide)) (by omega) (by decide) (by decide)
-    hva).2 ⟨rfl, by rw [copyLen4]; exact lc_copy_stuck (.inr ⟨rfl, rfl⟩)⟩
+    hva).2 ⟨rfl, by rw [copyLen4]; exact .inl (lc_copy_stuck (.inr ⟨rfl, rfl⟩))⟩
 
 /-- **C's copy has a `Red` step in both directions** (disjoint blocks,
 a writable destination, empty footprints): so where the lowered copy is
@@ -776,7 +776,7 @@ theorem tail : ∃ es, Overflow.sets .add ea eb .b32 true 1 = some es ∧
 /-- The lowered store through `p` is stuck: `v[1]`'s bytes are volatile. -/
 theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
     (.instr (.store ep (.temp (⟨1 + Overflow.rkOff .add⟩ : Temp (.int .b32 true))) 4)) := by
-  refine ⟨rfl, ?_⟩
+  refine ⟨rfl, .inl ?_⟩
   rintro ⟨_, _, h⟩
   cases h with
   | store he _ hs hnv =>
