@@ -97,9 +97,9 @@ crow() { local t; t=$(LC_ALL=C readelf --debug-dump=decodedline "$1" 2>/dev/null
 field12() {
   python3 -I -c 'import sys
 b = open(sys.argv[1], "rb").read()
-assert b.count(b"vcc-unit-9\0") == 1
-fs = b[b.index(b"vcc-unit-9\0"):].split(b"\0")
-assert len(fs) > 17
+assert b.count(b"vcc-unit-10\0") == 1
+fs = b[b.index(b"vcc-unit-10\0"):].split(b"\0")
+assert len(fs) > 19
 print(fs[13].decode())' "$1"
 }
 # gcclevel OBJ: gcc's level for calls.c's object, 1 or 2: level 1 has no
@@ -440,9 +440,9 @@ t = open(sys.argv[1]).read()
 m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 fs = d.split(b"\0")
-n = int(fs[17])
-assert fs[18 + n] == b"1", fs[18 + n:]
-fs[18 + n:-1] = [b"0"]
+n = int(fs[19])
+assert fs[20 + n] == b"1", fs[20 + n:]
+fs[20 + n:-1] = [b"0"]
 # The directory without maps: the working directory, where the record
 # keeps it (a relative CPATH or C_INCLUDE_PATH makes it), else as it was
 # (absolute), so the decode accepts the record and the replay judges it.
@@ -573,14 +573,14 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-9" and fs[-1] == b"" and len(fs) - 1 == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])]), fs[:18]
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"" and len(fs) - 1 == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs[:20]
 fs[13] = sys.argv[3].encode()
 # A consistent record: no compilation directory or maps at level 0, a
-# directory above it (vcc-unit-9: field 14, the maps after the arguments).
-n = int(fs[17])
+# directory above it (vcc-unit-10: field 14, the maps after the arguments).
+n = int(fs[19])
 if not fs[13]:
     fs[14] = b""
-    fs[18 + n:-1] = [b"0"]
+    fs[20 + n:-1] = [b"0"]
 elif not fs[14]:
     fs[14] = fs[3]
 d = b"\0".join(fs)

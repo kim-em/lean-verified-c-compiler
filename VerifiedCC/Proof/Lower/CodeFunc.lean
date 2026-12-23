@@ -26,7 +26,7 @@ def funcVars (body : FunctionBody) : List LocalVar := body.params.toList.map (·
 
 /-- The context `func` lowers a function's body in. -/
 def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
-  { E := { T, P, slotOf := fun x => (funcVars body).findIdx? (·.name == x),
+  { E := { T, P := P.view, slotOf := fun x => (funcVars body).findIdx? (·.name == x),
            lab := fun x => (labs body.body).idxOf? (some x) }, vars := funcVars body }
 
 theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : liftOpt msg o = .ok a) : o = some a := by
@@ -34,7 +34,7 @@ theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : lift
 
 /-- **Functions**: what `func` produced. -/
 theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) :
+    (h : func T P.view f body fl = .ok fn) :
     fn.name = refOf f.symbol f.linkage ∧ sigOf? T (Frontend.Slice.defType f body) fl = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
@@ -62,7 +62,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
 
 /-- A lowered function's variadic record is `Lower.vaOf`'s. -/
 theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) : vaOf f body = .ok fn.va := by
+    (h : func T P.view f body fl = .ok fn) : vaOf f body = .ok fn.va := by
   rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, -, h⟩ := bind_ok h
   obtain ⟨params, -, h⟩ := bind_ok h
@@ -83,7 +83,7 @@ theorem vaOf_none_iff {f : FunctionDecl} {body : FunctionBody} : vaOf f body = .
 /-- A lowered function records no variadic entry exactly when its
 definition is not variadic. -/
 theorem func_va_none {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) : fn.va = none ↔ f.type.variadic = false := by
+    (h : func T P.view f body fl = .ok fn) : fn.va = none ↔ f.type.variadic = false := by
   rw [← vaOf_none_iff, func_va h]
   constructor
   · intro h'; rw [h']
@@ -92,7 +92,7 @@ theorem func_va_none {T : Target} {P : Program} {f : FunctionDecl} {body : Funct
 /-- A lowered function has no dynamic slot (milestone 9: the lowering
 makes no dynamic form yet). -/
 theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) : fn.dyns = [] := by
+    (h : func T P.view f body fl = .ok fn) : fn.dyns = [] := by
   rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, -, h⟩ := bind_ok h
   obtain ⟨params, -, h⟩ := bind_ok h
@@ -103,7 +103,7 @@ theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : Function
 
 /-- A lowered function's object tables are its unit's. -/
 theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by
+    (h : func T P.view f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by
   rw [func_eq_scalar] at h; unfold funcScalar at h
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h

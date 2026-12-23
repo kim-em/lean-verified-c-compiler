@@ -316,7 +316,13 @@ driver avoids a directory dependency there; a relative environment
 include path records the actual working directory, `recordOf`) and
 the `-I` and `-include` operands (`UnitRecord`), which the checked link's
 replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
-preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
+preprocessor at the compile; the unit record keeps the expansions of
+`__DATE__` and `__TIME__` when the unit may have used them (since
+`vcc-unit-10`), and the replay expands the two macros with those. When
+the record keeps neither, the replay's preprocessor reads
+`SOURCE_DATE_EPOCH`, or the clock, as the compile did (the
+initialization still looks the time up either way; docs/DRIVER.md, the
+stale-record entry). `__TIMESTAMP__`
 is the modification time, in local time, of the file that contains the
 expansion (`timestampOf`; an included header's own time when the header
 expands it). Ordinary compilation does not record that value: the
@@ -948,7 +954,7 @@ design note before its first PR*.
   under the flag. 7a (landed, #879) records the effective setting in
   both notes (`UnitRecord.Record.stackClash`, format `vcc-unit-6`, since
   D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`, and in every later
-  format, `vcc-unit-9` today;
+  format, `vcc-unit-10` today;
   `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and in the AST record
   (`config.codegen.stackClashProtection`), and reconstructs it on replay
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
@@ -1564,7 +1570,7 @@ sketched:
   `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
   `debugAsmArgs`; introduced in the unit record's format `vcc-unit-7`
   and the AST record's version 5, D1b3b's `vcc-unit-8` and version 6
-  adding the maps, and carried by every later format, `vcc-unit-9` and
+  adding the maps, and carried by every later format, `vcc-unit-10` and
   version 7 today; tests/debug/run.sh, the `debug` area, and the
   `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
   emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
@@ -1683,7 +1689,7 @@ sketched:
   wins, and it is applied once; GCC maps the compilation directory
   too. The maps are a field of the theorem options
   (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
-  unit's identity, and the unit records (since `vcc-unit-8`; `vcc-unit-9`
+  unit's identity, and the unit records (since `vcc-unit-8`; `vcc-unit-10`
   today) and AST records (since version 6; 7 today) carry them and the mapped compilation directory. Under
   DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
   (a)), before the printed program rather than after the note (with
