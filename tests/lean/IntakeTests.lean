@@ -6253,8 +6253,9 @@ theorem ei_ptr_diff_enum_refused :
 
 /-- A call without a prototype through a pointer to a function passes
 pointers only, and none to an enumerated type until E3-ii
-(`unprotoPtrArg`); a pointer to `int` is passed. -/
+(`unprotoPtrArg`), refused by its own message; a pointer to `int` meets
+it, and is refused only by `checkIndirectRigid` (#1404). -/
 theorem ei_unproto_enum_ptr_arg_refused : True := by
-  run_tac expectEqI (ids? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }") (some ["slice.call"])
-  run_tac expectEqI (ids? "int f(int (*g)()) { int x = 0; return g(&x); }") (some [])
+  run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }" "each a pointer to an object type or to void") (some true)
+  run_tac expectEqI (anyMsg? "int f(int (*g)()) { int x = 0; return g(&x); }" "each a pointer to an object type or to void") (some false)
   trivial
