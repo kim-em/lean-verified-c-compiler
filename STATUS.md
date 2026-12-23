@@ -119,7 +119,7 @@ dense) compile on the page, and their output matches gcc's.
   and PR 4. Estimate 28–30 Dec, low confidence.
 - **Arrays of structures:** PRs 1 and 2 are on main (#1465, #1466); PR 2
   covers `r_aclip.c` and `r_draw.c`.
-- **Enums:** #1280 → #1332 → #1351, in train 7.
+- **Enums:** #1280 → #1332 → #1351, in train 7; they wait on ledger 213.
 
 `net_main.c:953` has known undefined behaviour. It passes one argument
 through `void (*)()` to functions declared `(void)` (C17 6.5.2.2p6). This
@@ -133,8 +133,9 @@ goes in a tracker note; it is not a guarantee item.
   - #1190(a)-2 (pointers to volatile, part 2): local, review done;
   - varargs PR 2 (`va_arg`, ledger 211 a): local, Codex round 3;
   - Quake Q5 2c chain: local, being ported;
-  - lean-c-frontend re-pin: local; waits for a green lean-c-frontend
-    commit with the `__LINE__` fix (lean-c-frontend#569).
+  - lean-c-frontend re-pin to `90bacbb9` (lean-c-frontend#569, the
+    `__LINE__` fix): local, review done. lean-c-frontend's CI on that
+    commit passes.
 - **External-proof mechanism E1:** local, in review; then the nauty
   statements at n > 64.
 - **64-bit nauty tracker row:** local, before its gate.
@@ -181,4 +182,7 @@ environment hands over).
 
 ## Open decisions for Kim
 
-None open: ledgers 209, 210, 211 and 212 are answered.
+- **213:** approve two token insertions in `Correctness.lean` that pass
+  the enum table to `C.objSize` in Q7's commons statement, so a common
+  of enumerated type gets its compatible integer type's size. The Enums
+  PRs in train 7 wait on it.
