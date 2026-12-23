@@ -636,7 +636,7 @@ result taken at `ptrdiff_t` (`long`), which is `Sty.offset`. -/
 theorem node_ptrDiff (hc : Compat X Y) {ty : QualType} {a b sz} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
     (h : Typed.node' Y ty (.ptrDiff a b sz) fl false vo = true) : Succ (rvalueNode X ty (.ptrDiff a b sz) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-  obtain ⟨ha, hb, hpa, hpb, hty, -⟩ := h
+  obtain ⟨-, ha, hb, hpa, hpb, hty, -⟩ := h
   obtain ⟨τa, hτa⟩ := ptrAt_of hpa
   obtain ⟨τb, hτb⟩ := ptrAt_of hpb
   rw [rvalueNode]

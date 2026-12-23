@@ -1054,7 +1054,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨⟨hx, hy⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨⟨⟨-, hx⟩, hy⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h₁
     exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
       (ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
   | fl, vo, _, _, _, .logAnd x y, h₁, h₂, h₃ => by
