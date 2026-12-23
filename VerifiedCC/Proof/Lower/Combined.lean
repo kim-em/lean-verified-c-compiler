@@ -65,6 +65,24 @@ theorem conv_int_inv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem}
   | fltToWide _ h => cases h
   | _ => first | contradiction | (rcases hk with h | h | h | h | h <;> cases h)
 
+/-- `conv_int_inv` for integer and enumerated types: an integer
+conversion between types of the integer kinds `k₁` and `k₂`
+(`C.intKindIn`, an enumerated type's compatible integer type's) is
+`Conv.int`. -/
+theorem conv_intKind_inv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k : ConvKind} {src dst : CType}
+    {k₁ k₂ : IntKind} {v v' : C.Val} (hk : IntConv k) (hs : C.intKindIn P.enums src = some k₁)
+    (hd : C.intKindIn P.enums dst = some k₂) (h : C.Conv T P m k src dst v m' v') :
+    ∃ xi, v = .int xi ∧ m' = m ∧ v' = .int (C.convInt T k₂ xi) := by
+  have hsrc : (∃ k, src = .int k) ∨ ∃ e, src = .enum e := by
+    cases src <;> simp [C.intKindIn] at hs ⊢
+  have hdst : (∃ k, dst = .int k) ∨ ∃ e, dst = .enum e := by
+    cases dst <;> simp [C.intKindIn] at hd ⊢
+  cases h with
+  | int _ _ h₂ => rw [hd] at h₂; cases h₂; exact ⟨_, rfl, rfl, rfl⟩
+  | _ =>
+    rcases hsrc with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rcases hdst with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+      first | contradiction | (simp_all; done) | (rcases hk with h | h | h | h | h <;> cases h <;> simp_all)
+
 theorem conv_int {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :
     C.Conv T P m k (.int k₁) (.int k₂) (.int xi) m (.int (C.convInt T k₂ xi)) :=
   .int hk rfl rfl

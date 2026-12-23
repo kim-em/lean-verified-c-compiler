@@ -53,6 +53,63 @@ theorem Wrongs.of_ub {x : C.RExpr} (h : C.RedUB ⟨L, a⟩ x m) : Wrongs L a x m
 
 /-! ### Integer conversions -/
 
+/-- **An integer conversion**, between integer or enumerated types (their
+integer kinds, `C.intKindIn`): the lowered `set` of `conv v` is C's
+`Conv.int`. -/
+theorem step_convIntK {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+    {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} {m' : C.Mem} {T : Target} (hT : L.target = T) (hck : IntConv ck)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
+    (hei : ∃ k₁, C.intKindIn (L.enums a.unit) e.ty.ty = some k₁) (hty : C.intKindIn (L.enums a.unit) ty.ty = some k₂)
+    (hs : styOf? es T (.int k₂) = some (.int w' s'))
+    (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) (hr : ReadsBelow n₁ v)
+    (h : InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
+    m' = m ∧ CU L a G ρ' (.op (.conv ck e cf fe rp) ty [k]) m (some ⟨.int w' s', .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @set _ _ _ val _ he =>
+    refine ⟨rfl, ?_⟩
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int w' s', ⟨n₁⟩⟩ val) := agree_set (Nat.le_refl _) _
+    refine CU.node1 hn (hk.agree (.some hr) hag) fun x fp r' m'' hx hred => ?_
+    have h₁ := hx.1
+    rw [← eval_agree hag _ hr] at h₁
+    simp only [Expr.eval, h₁] at he
+    cases hred with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | conv hc =>
+      obtain ⟨k₁, hk₁⟩ := hei
+      obtain ⟨xi, rfl, rfl, rfl⟩ := conv_intKind_inv hck (by rw [prog_enums]; exact hk₁) (by rw [prog_enums]; exact hty) hc
+      simp only [IR.asInt, Option.some.injEq] at he
+      subst he
+      refine ⟨rfl, _, _, rfl, ?_, ?_⟩
+      · rw [eval_temp_set, convTo_convInt (hT ▸ hs) hnb]
+      · have := intFits_convTo w' s' xi
+        rw [convTo_convInt (hT ▸ hs) hnb] at this
+        exact TyOK.int this
+    | castAgg _ hty' => rw [hty'] at hty; simp [C.intKindIn] at hty
+    | convQualImplicit hq => rcases hck with h | h | h | h | h <;> cases h
+
+/-- An integer conversion, between integer or enumerated types, with no
+lowered step: the operand is no integer, and C's conversion has no rule
+either. -/
+theorem step_convIntK_stuck {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
+    {v : Expr (.int w s)} {n₁ : Nat} {k₂ : IntKind} (hck : IntConv ck)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
+    (hei : ∃ k₁, C.intKindIn (L.enums a.unit) e.ty.ty = some k₁) (hty : C.intKindIn (L.enums a.unit) ty.ty = some k₂)
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩))
+    (h : ¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v)) m ρ' m') :
+    Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
+  rcases hk with ⟨x, fp, hs, hx⟩ | hw
+  · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
+    rintro ⟨r', m', hred⟩
+    cases hred with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | conv hc =>
+      obtain ⟨k₁, hk₁⟩ := hei
+      obtain ⟨xi, rfl, -, -⟩ := conv_intKind_inv hck (by rw [prog_enums]; exact hk₁) (by rw [prog_enums]; exact hty) hc
+      exact h ⟨_, _, .set (v := .int (convTo w' s' xi)) (by simp [Expr.eval, hx.1, IR.asInt])⟩
+    | castAgg _ hty' => rw [hty'] at hty; simp [C.intKindIn] at hty
+    | convQualImplicit hq => rcases hck with h | h | h | h | h <;> cases h
+  · exact hw.ctx (isCtx_one _ _)
+
 /-- **An integer conversion**: the lowered `set` of `conv v` is C's
 `Conv.int`. -/
 theorem step_convInt {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s w' s'}
