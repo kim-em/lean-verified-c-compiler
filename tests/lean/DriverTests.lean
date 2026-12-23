@@ -3299,6 +3299,18 @@ theorem link_twins : True := by
       (m.splitOn "another C unit of the link has 'struct S'").length > 1 && (m.splitOn "[slice.fnptr-twin]").length > 1) (some true)
   trivial
 
+/-- **A pointer to volatile in a function type across units** (#1190 (a),
+C17 6.7.6.1p2, 6.7.3p11 (N1570's p10), 6.7.6.3p15): `int f(void volatile **)` and `int f(void **)`
+are incompatible, their pointees differing in qualifiers at depth 2
+(`C.qtCompatIn` compares the qualifiers at every level), so the link is
+refused; the agreeing pair links. -/
+theorem link_volPtr_compat : True := by
+  run_tac expectEq (links? ["int f(void volatile **pp) { return pp != 0; }",
+    "int f(void **); int g(void) { return f(0); }"]) (some false)
+  run_tac expectEq (links? ["int f(void volatile **pp) { return pp != 0; }",
+    "int f(void volatile **); int g(void) { return f(0); }"]) (some true)
+  trivial
+
 def incDef : String := "struct s { int x; long y; }; struct s g = { 3, 4 }; int get(void) { return g.x; }"
 def arrDef : String := "int a[2]; int get(void) { return a[0]; }"
 

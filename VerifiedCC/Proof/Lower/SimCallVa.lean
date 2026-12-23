@@ -123,11 +123,21 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
       | composite c => rfl
       | void => rfl
       | function f =>
-        have h' : Slice.CType.slice? (.pointer (.mk (.function f) q w)) = some τ := by
-          simpa [Slice.CType.sliceV?] using h
-        have := snapLens_cslice a m _ h'
-        simp only [C.snapLens, CType.pointer.injEq, QualType.mk.injEq] at this
-        exact this.1
+        -- Its result is `void`, of `sliceV?` or `slice?`, or floating
+        -- (`Slice.CType.sliceV?`, `Slice.fnRet?`, `Slice.sigPart?`).
+        obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
+        have hr : C.snapLens a m r = r := by
+          cases hrv : Slice.CType.sliceV? r with
+          | some t => exact snapLens_csliceV a m r hrv
+          | none =>
+            cases hrs : Slice.CType.slice? r with
+            | some t => exact snapLens_cslice a m r hrs
+            | none =>
+              cases r with
+              | void => rfl
+              | _ => first | rfl | simp [Slice.CType.sliceV?, Slice.fnRet?, Slice.QualType.slice?,
+                  Slice.QualType.sliceV?, Slice.sigPart?, Slice.QualType.flt?, hrs, hrv] at h
+        simp only [C.snapLens, hr]
       | _ =>
         simp only [Slice.CType.sliceV?] at h
         obtain ⟨τ', hτ', -⟩ := Option.map_eq_some_iff.1 h
