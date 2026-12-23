@@ -353,13 +353,12 @@ theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Se
 (`IR.fvaFixed`, `Bridge.ProgOk.vaFix`): Lower's `vaOf` is `C.vaFixed`
 over the named parameters' received types from `(0, vaGpEnd, 0)`, each
 of the class of the parameter's lowered IR type (`Slice.checkFunction`:
-the received type is the declared one's slice or floating type,
-`Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
-theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl vo fl' : Bool} {fn : Lc.Func}
+the received type is the declared one up to typedef names, or of its
+floating type, `Proof.Lower.vaClass_incoming`; `Proof.Lower.vaClass_of_styOf?`). -/
+theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBody} {fl vo : Bool} {fn : Lc.Func}
     (hf : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (htf : Frontend.Typed.func Target.x86_64_linux P f b fl false vo = true)
-    (hinc : ∀ q ∈ b.params.toList, (Frontend.Slice.checkLocal f.name q.var fl').rejections.isEmpty = true ∧
-      Frontend.Slice.QualType.slice? q.incoming = Frontend.Slice.QualType.slice? q.var.type ∧
+    (hinc : ∀ q ∈ b.params.toList, q.incoming.ty.erase = q.var.type.ty.erase ∧
       (fl = true → Frontend.Slice.QualType.flt? q.incoming = Frontend.Slice.QualType.flt? q.var.type)) :
     ∀ v, fn.va = some v → v = fvaFixed fn.params := by
   intro v hv
@@ -379,12 +378,7 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
-      have hps : (Frontend.Slice.QualType.slice? q.var.type).isSome = true ∨
-          (fl = true ∧ (Frontend.Slice.QualType.flt? q.var.type).isSome = true) :=
-        (hpsl q hmem).imp_left fun h => by
-          obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-          rw [Proof.Lower.SF.slice_of_sliceAt_local (hinc q hmem).1 hτ]; rfl
-      rw [Proof.Lower.vaClass_incoming (hinc q hmem).2.1 (hinc q hmem).2.2 hps]
+      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
       exact Proof.Lower.vaClass_of_styOf? hst
     · cases h
   · cases h
@@ -401,7 +395,9 @@ theorem vaFix_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
   have htf : Frontend.Typed.func Target.x86_64_linux p f b true false true = true := by
     have := ht.funcs f hf; rw [hb] at this; exact this
   exact func_vaFix hfb htf fun q hq =>
-    Proof.Lower.SliceCheck.checkFunction_paramsAt hb (Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])) q hq
+    have hcf := Proof.Lower.SliceCheck.check_functionAt hc hf (by simp [hb])
+    ⟨Proof.Lower.SliceCheck.checkFunction_paramsErase hb hcf q hq,
+      (Proof.Lower.SliceCheck.checkFunction_paramsAt hb hcf q hq).2.2⟩
 
 /-- The units of a pipeline after the passes keep the lowering's
 variadic offsets and parameters (`vaFix_of_lower`; the passes keep

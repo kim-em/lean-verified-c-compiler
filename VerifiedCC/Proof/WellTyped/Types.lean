@@ -226,7 +226,18 @@ theorem params_slice_erase : ∀ ps : List QualType,
 theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice.QualType.elem? q
   | .mk (.array e n) q w => by
     have ih := qual_elem_erase e
-    cases n <;> simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?, ih]
+    cases n
+    case fixed n =>
+      simp only [QualType.erase, CType.erase]
+      rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hc
+      · simp only [QualType.erase, CType.erase, Slice.elem_arr_comp]
+      · have hc' : Slice.NotComp e.erase := by
+          obtain ⟨t, q', w'⟩ := e
+          intro c h
+          cases t <;> simp [QualType.erase, CType.erase, QualType.ty] at h
+          subst h; exact hc _ rfl
+        rw [Slice.elem_arr hc', Slice.elem_arr hc, ih]
+    all_goals simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
   | .mk (.pointer p) q w => by
     have ih := ctype_slice_erase (.pointer p)
     simp only [QualType.erase, CType.erase, Slice.QualType.elem?] at ih ⊢; rw [ih]
@@ -235,7 +246,7 @@ theorem qual_elem_erase : ∀ q : QualType, Slice.QualType.elem? q.erase = Slice
   | .mk (.float k) q w => by cases k <;> simp [QualType.erase, CType.erase, Slice.QualType.elem?]
   | .mk .void q w | .mk (.int _) q w | .mk (.enum _) q w | .mk (.complex _) q w
   | .mk (.composite _) q w | .mk .nullptr q w => by
-    simp [QualType.erase, CType.erase, Slice.QualType.elem?]
+    simp [QualType.erase, CType.erase, Slice.QualType.elem?, Slice.CType.slice?]
 end
 
 /-- **Slice types up to typedef names**: two types with the slice's
