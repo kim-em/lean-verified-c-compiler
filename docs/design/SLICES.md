@@ -2463,7 +2463,8 @@ regressions `backcast_array`, `multidim_programs` and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
 reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
 removed. Missing: automatic initialisers of arrays of arrays, arrays of
-arrays of structures and unions.
+arrays of structures and unions (the latter since in, the
+arrays-of-structures unblocker's PR 2, below).
 
 ## Arrays of structures (the arrays-of-structures unblocker)
 
@@ -2545,12 +2546,13 @@ MultidimTests `ptr_to_array_types`, `multidim_programs` and
   entry and the number of structures or unions in all dimensions (`(c,
   6)` for `struct S [2][3]`, whose layout is that of `struct S [6]`, C17
   6.2.5p20), as `QualType.object?` gives the scalar elements of an array
-  of arrays of scalars. Every reader of `compObject?` takes the count as
-  before: `checkCompObj` (the entry's alignment, or 16 for an array of
-  16 bytes or more, the frontend's for a global array and `C.localAlign`'s
-  for a local one), `checkObjTy` (so the designators `a`, `a[i]` and `*p`
-  of a `struct S (*p)[2][3]` are in), `compInitStepNV` and
-  `Typed.vlaBoundExpr`.
+  of arrays of scalars. One reader uses the count, `checkCompObj` (the
+  entry's alignment, or 16 for an array of 16 bytes or more in all, the
+  frontend's for a global array and `C.localAlign`'s for a local one);
+  the others use only whether the type is one: `checkObjTy` (so the
+  designators `a`, `a[i]` and `*p` of a `struct S (*p)[2][3]` are in),
+  `compInitStepNV`, `checkConv`'s decay and `Typed.vlaBoundExpr` (behind
+  the VLA holdback).
 * `Slice.checkConv`'s decay of an array of structures or unions has a
   third branch: an array of arrays decays to a pointer to its row,
   `QualType.elem?` of its element (`struct S [2][3]` to `struct S
@@ -2558,15 +2560,21 @@ MultidimTests `ptr_to_array_types`, `multidim_programs` and
   branch to `struct S *` now asks a one-dimensional array, so `struct S
   [2][3]` does not decay to `struct S *`. An array of `va_list` objects
   (`va_list aps[2]`, `struct __va_list_tag [2][1]`) is an object, but its
-  decay is to a pointer to a `va_list` object, which stays refused
-  (`slice.va-list-ptr`, PR 1), so no `va_list` in it can be used.
+  evaluated decay is to a pointer to a `va_list` object, which stays
+  refused (`slice.va-list-ptr`, PR 1), as taking such a pointer directly
+  is, so no `va_list` in it can be passed to the varargs builtins;
+  `sizeof aps[1]` (no evaluated decay, C17 6.5.3.4p2) and a structure
+  holding a `va_list` by value, in rows and assigned whole, are ordinary
+  storage.
 * Initialisers: a static one is the frontend's flattened data, as for
   any static object; an automatic one stays refused by its rows
   (`Slice.rowsOnPath`, `slice.init`), as for arrays of arrays of scalars.
-  An automatic one without an initialiser is zeroed by `Step.initAgg`
+  An automatic one without an initialiser has two behaviours in the
+  semantics, as `struct S a[2]` has: `Step.initAgg` zeroes it, the path
+  the compiler takes, and `Step.initIndet` leaves its bytes as they are
   (docs/C-SEMANTICS.md, *Automatic arrays of arrays of structures without
   an initialiser*, `c17-18`, more defined than C17 and forbidding no
-  optimisation), as `struct S a[2]` is.
+  optimisation).
 * The semantics and the lowering are unchanged (`C.objSize`,
   `C.objAlign`, `holdsComp` and `Step.initAgg` are at any depth). The
   proofs follow through `ElemFacts`' inversion of `compObject?`

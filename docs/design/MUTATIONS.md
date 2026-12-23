@@ -4463,7 +4463,7 @@ The arrays-of-structures unblocker's PR 2 (docs/design/SLICES.md, *Arrays of str
 | `aos2-comp-count` | Frontend/Slice | compObject?: an array of arrays of structures counts its rows, not its structures | MultidimTests `comp_rows` | |
 | `aos2-comp-quals` | Frontend/Slice | compObject?: an array of structures' own qualifiers are not checked | MultidimTests `comp_rows` | |
 | `aos2-decay-flat` | Frontend/Slice | checkConv: `struct S [2][3]` decays to `struct S *` | MultidimTests `comp_rows` | |
-| `aos2-decay-row` | Frontend/Slice | checkConv: an array of arrays of structures decays to a pointer to any array of structures | MultidimTests `comp_rows` | |
+| `aos2-decay-row` | Frontend/Slice | checkConv: the decay of an array of arrays of structures does not check its destination's pointee (any pointer type of the slice) | MultidimTests `comp_rows` | |
 
 ## Small constructs, C semantics
 

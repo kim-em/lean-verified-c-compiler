@@ -7,7 +7,8 @@
    automatic `mv_t verts[2][4]` without an initialiser, written by
    structure assignment and read; a row pointer to the static array; `*p`
    of a pointer to the whole array, `&*p` and `&p[0]`; a static
-   initialiser of an array of arrays of structures; a member of such a
+   initialiser of an array of arrays of structures, one with an address
+   of a structure in another row; a member of such a
    type; a union case; and the arrays' sizes. Its output is fixed
    (struct-rows-objects.stdout, exit 0). */
 int putchar(int c);
@@ -20,6 +21,8 @@ static fv_t fv[2][8];
 static fv_t init2[2][2] = {{{{1, 2, 3}, 4}, {{5, 6, 7}, 8}}, {{{9, 10, 11}, 12}}};
 static union U uu[2][3];
 static struct { fv_t m[2][2]; int n; } holder;
+struct N { struct N *p; int k; };
+static struct N na[2][3] = {[1][0] = {&na[0][2], 5}};
 
 static void put_long(long v) {
   if (v < 0) { putchar('-'); v = -v; }
@@ -68,5 +71,7 @@ int main(void) {
   out((long)sizeof fv);
   out((long)sizeof fv[1]);
   out((long)sizeof verts);
+  out(na[1][0].p == &na[0][2]);
+  out(na[1][0].k + (na[0][2].p == 0));
   return 0;
 }

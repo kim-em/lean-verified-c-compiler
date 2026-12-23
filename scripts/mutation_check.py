@@ -24127,7 +24127,7 @@ MUTATIONS += [
                  "      | some _, .mk (.array (.mk (.array ..) _ _) _) _ _ => ok\n")],
          test=(MULTIDIM_TESTS, "comp_rows")),
     dict(id="aos2-decay-row",
-         what="Slice.checkConv: an array of arrays of structures decays to a pointer to any array of structures",
+         what="Slice.checkConv: the decay of an array of arrays of structures does not check its destination's pointee (to any pointer type of the slice)",
          file=SLICE,
          hunks=[("      | some _, .mk (.array e (.fixed _)) _ _ => if QualType.elem? e == some e' then ok else\n",
                  "      | some _, .mk (.array e (.fixed _)) _ _ => if true then ok else\n")],

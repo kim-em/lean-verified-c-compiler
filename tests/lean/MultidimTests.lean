@@ -172,6 +172,13 @@ theorem comp_rows : True := by
   run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ (arrQ (.mk (.composite 2) {} none) 3))) false
   run_tac expectEq (decayOk (arrQ (arrQ s0 1) 2) (ptrQ (arrQ s0 1))) false
   run_tac expectEq (decayOk (arrQ (arrQ s0 1) 2) (ptrQ s0)) false
+  -- A `const` inner array: counted, and its decay to a pointer to the
+  -- row; a one-dimensional array of structures does not decay to a row
+  -- pointer, nor an array of arrays of them to a scalar pointer.
+  run_tac expectEq (Slice.QualType.compObject? (arrQ (arrQ (s1) 3 { const := true }) 2)) (some (1, 6))
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3 { const := true }) 2) (ptrQ (arrQ (s1) 3))) true
+  run_tac expectEq (decayOk (arrQ (s1) 3) (ptrQ (arrQ (s1) 3))) false
+  run_tac expectEq (decayOk (arrQ (arrQ (s1) 3) 2) (ptrQ intQ)) false
   trivial
 
 /-- **Conversions to pointers to arrays**: the intake refuses none
@@ -230,8 +237,8 @@ theorem multidim_programs : True := by
   -- functions*).
   run_tac expectEq (rejections "typedef __builtin_va_list V; struct W { V a; int k; };
     unsigned f(struct W (*p)[2]) { return (*p)[1].a[0].gp_offset + (*p)[0].k; }") []
-  -- Rows of rows: the type and its arithmetic are in; the decay of `*p`
-  -- (an array of arrays of structures) is the next PR's.
+  -- Rows of rows: the type and its arithmetic are in (PR 1); the decay
+  -- of `*p`, an array of arrays of structures, since PR 2 (below).
   run_tac expectEq (rejections "struct S { int x; }; long f(struct S (*p)[2][3]) { return (p + 1) - p; }") []
   -- Arrays of arrays of structures and unions as objects (PR 2): static
   -- and automatic, the rows' decay, a row passed as a pointer to its
@@ -249,6 +256,20 @@ theorem multidim_programs : True := by
     struct S g = {.n = 3}; int f(void) { return g.m[1][0].v; }") []
   run_tac expectEq (rejections "struct P { int a; long b; }; static struct P t[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}}};
     long f(void) { return t[1][0].b + t[0][1].a; }") []
+  -- Three dimensions, directly and through a typedef of the row, and
+  -- `const` rows (the frontend puts the qualifier on the elements).
+  run_tac expectEq (rejections "struct S { int x; char c; }; typedef struct S R[3][4]; static R a[2]; static struct S b[2][3][4];
+    long f(struct S (*p)[3][4], R *q) { return p[1][2][3].x + (q + 1 - q) + (long)sizeof *p + (long)sizeof a; }
+    long g(void) { return f(b, a) + f(a, b); }") []
+  run_tac expectEq (rejections "struct S { int x; }; typedef struct S R[3]; const R a[2] = {{{1}}};
+    int f(void) { const struct S (*p)[3] = a; return p[0][0].x; }") []
+  -- An array of arrays of 16 bytes of structures of alignment 4, global
+  -- and local (its alignment 16, `checkCompObj`).
+  run_tac expectEq (rejections "struct S { int x; }; struct S a[2][2];
+    int f(void) { struct S l[2][2]; l[1][1].x = 1; return l[1][1].x + a[1][1].x; }") []
+  -- A `va_list` held by value in rows of structures, assigned whole.
+  run_tac expectEq (rejections "typedef __builtin_va_list va_list; struct T { va_list ap; int k; } g[2][2];
+    int f(void) { g[1][1] = g[0][0]; return g[1][1].k; }") []
   run_tac expectEq (rejections "union U { int i; unsigned u; }; union U r[2][3];
     unsigned f(void) { union U (*p)[3] = r; p[1][2].i = 3; return r[1][2].u; }") []
   run_tac expectEq (rejections "union U { int i; unsigned u; }; union U r[2];

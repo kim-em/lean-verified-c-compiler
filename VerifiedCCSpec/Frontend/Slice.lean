@@ -55,8 +55,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   member is initialised by stores at its elements' offsets (an
   automatic initialisation through an array of arrays is refused for
   every element type, `rowsOnPath`) and, with the flag, subscripted.
-  Objects may also be structures and unions, and one-dimensional arrays
-  of them (`QualType.compObject?`), complete, of positive size, not
+  Objects may also be structures and unions, and fixed, positive arrays
+  of them at any depth (`QualType.compObject?`; arrays of arrays since
+  the arrays-of-structures unblocker's PR 2), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`), since the

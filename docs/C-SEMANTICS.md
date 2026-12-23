@@ -2609,10 +2609,11 @@ with their decay, indexing (`p[i][j]`), arithmetic and conversions
 `(*(int (*)[3])v)[0]`, `Slice.wideChunk`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
-object's slot or block is `objSize` bytes). It still refuses an array of
-arrays of structures or unions as an object's own type (a member of
-that type is carried by an admitted enclosing structure or union, as
-any member is), and every automatic initialisation step whose path meets
+object's slot or block is `objSize` bytes). It refused an array of
+arrays of structures or unions as an object's own type until the
+arrays-of-structures unblocker's PR 2 (a member of that type was carried
+by an admitted enclosing structure or union, as any member is), and it
+still refuses every automatic initialisation step whose path meets
 an array of arrays, the object's own or a member's (`Slice.rowsOnPath`,
 *Refused* below). A static one, `int m[2][3] =
 {{1, 2}, {3}};`, is the frontend's flattened data (`initBytes`), as is a
@@ -2667,7 +2668,7 @@ rows[2][3]; } t;`, is covered by `t`'s declaration, zeroed on the
 `initAgg` path); `struct S s;`, `struct S a[2];` and, since the
 arrays-of-structures unblocker's PR 2 (`Slice.QualType.compObject?` at
 any depth), `struct S a[2][3];` are admitted, when they meet the slice's other checks, unless they hold a
-union or are `register`-like
+union one of whose members does not cover all of it (`Slice.unionFull`) or are `register`-like
 (`Slice.checkCompInit`, *Structures and unions*, `c17-13`). <a id="c17-18"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
@@ -17442,7 +17443,8 @@ refusal.
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
   so its members read 0 rather than indeterminate (6.7.9p10). The intake
   admits such objects, when they meet the slice's other checks (type,
-  member, layout and alignment), unless they hold a union by value or are
+  member, layout and alignment), unless they hold by value a union one of
+  whose members does not cover all of it (`Slice.unionFull`) or are
   `register`-like (`Slice.checkCompInit`; `c17-13`), an array of arrays
   of them too since the arrays-of-structures unblocker's PR 2. The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
