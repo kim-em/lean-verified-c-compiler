@@ -649,12 +649,23 @@ assignment is converted to the type of the left operand after lvalue
 conversion, which drops `_Atomic`): `int f(b) _Atomic _Bool b;` called
 with 2 also holds 1, whether the incoming type is `int` or, as the
 frontend records it since lean-c-frontend#143, `_Atomic int` (the base
-promoted, the qualifier kept). -/
-def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
+promoted, the qualifier kept). A parameter of a complete enumerated type
+of the callee's unit's enum table `es` converts to its compatible integer
+type (C17 6.7.2.2p4, `enumKind`), from the promoted integer type a K&R
+definition receives (`void f(e) enum U e;`, `enum U` compatible with
+`unsigned int`, called with -1 holds 4294967295) or from the enumerated
+type itself (a prototyped definition, whose argument is already of that
+type, unchanged). An atomic enumerated parameter has no access
+(`chunkOf`), so no rule binds it (`EnumParams`), and needs no case here. -/
+def entryVal (T : Target) (es : Array EnumInfo) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
   | .int _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
   | .atomic (.int _) _ _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
+  | .int _, .enum e, .int x | .enum _, .enum e, .int x =>
+    match enumKind es e with
+    | some k => .int (convInt T k x)
+    | none => .int x
   | _, _, v => v
 
 /-- Allocate the parameters of a function and store the arguments in
@@ -665,7 +676,11 @@ assigned too; a `volatile` one's bits are volatile by its type
 (`Block.VolatileAt`); a
 parameter is never `register`-like, `regLikeIn`: its argument
 initialises it on entry, even where the argument's representation
-carries indeterminate bytes). -/
+carries indeterminate bytes). A parameter of enumerated type is stored
+with its compatible integer type's chunk (`chunkOf`, `accessOf`), read in
+the enum table of the callee's unit (`L.enums a.unit`, never the
+caller's: enum indices are per unit); one with no chunk (one byte wide,
+bit-precise, incomplete, or atomic) is bound by no rule (`EnumParams`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target (L.enums a.unit) p.var.type.ty = some n →
@@ -673,7 +688,7 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 pl) →
       (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1.Initialise c al
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole)
-        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
+        (entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
