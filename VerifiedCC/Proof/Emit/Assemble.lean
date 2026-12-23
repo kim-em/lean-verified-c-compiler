@@ -208,12 +208,12 @@ theorem emitCorrect_of_hyps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ EmitHyps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo =>
-    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo =>
+    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## The units' foreign functions -/
@@ -385,11 +385,11 @@ theorem emitCorrect_of_gaps
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms al objs L st F pl) → EmitGaps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo =>
-    let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  emitCorrect_of_hyps fun prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo =>
+    let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv hvo

@@ -943,7 +943,9 @@ sizes (`PiecesPlaceable`, `piecesPlaceable_of`), and every section placed
 remains:
 
 * `symsCovered` holds of the units' functions and defined objects (their
-  labels are in our pieces) but not of every declared symbol: a declared
+  labels are in our pieces, a common's in its storage piece or, preempted
+  by a foreign definition, at the foreign object of its `F.objs` row,
+  `declsFit` and `objsFit`) but not of every declared symbol: a declared
   function whose label is foreign data without a symbol definition, or
   lies at the end of the code, and a declared object whose foreign
   definition is smaller than the declaration (`Open.objsFit` checks this
@@ -954,7 +956,8 @@ remains:
 structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
     (L : Link.Linked) (st : Link.Linked.Stack) (F : Open.Iface) : Prop where
   /-- Every byte of every symbol of the units (`Mx.symsOf`, with its
-  size; a declaration counts one byte) lies in the code, the guard and
+  size; a declared function counts one byte, a declared object its
+  declared size) lies in the code, the guard and
   the stack, or the bytes the open process gives the units' objects
   (`Image.visible`). For the units' functions and objects this follows
   from the placement (their labels are in our pieces); for a declared

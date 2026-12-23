@@ -37,7 +37,7 @@ What is not derived yet is gathered in `LayoutGaps`:
   symbol (ours in our pieces; the environment's from `L.symbols` with
   `objsFit`), the alignment of foreign objects (not in the link model),
   positive addresses, and the sizes of one external object across units
-  (`C.Linked.WF.sameObjType`).
+  (`C.Linked.WF.sameSize`).
 
 Owner: lane E (with lane C's `FlatLayout.WF`).
 -/

@@ -28,7 +28,7 @@ chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
 * `objDecl`, `objLocalDef`, `sameSize`, `alignDiv`, `oneKind`: the
   lowered globals are the objects a unit defines or declares and uses
   (`Lower.unit`, with no retained declarations), which are symbols of the link, so `WF`'s `localDef`,
-  `sameObjType`, `alignDef` and `oneKind` speak of them; a defined
+  `sameSize`, `alignDef` and `oneKind` speak of them; a defined
   object's alignment is positive (emission's `globalAlignOk`).
 
 Owner: lane A.
@@ -487,8 +487,9 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hlen : os.length = ((Select.selUnits O (middles os lcs)).map prepare).length) :
     ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
       ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
-      Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome → 0 < y.align ∧ y.align ∣ y'.align := by
-  intro u u' un un' y y' hu hu' hy hy' hsym hi
+      Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome → isComm y' = false →
+      0 < y.align ∧ y.align ∣ y'.align := by
+  intro u u' un un' y y' hu hu' hy hy' hsym hi _
   obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 hi
   have hpos := (unitChecks_globals (unitChecks_of he hlen hu') y' hy' items hitems).1
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -597,6 +598,17 @@ theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
   sameSize := sameSize_of hl hwf
   alignDiv := alignDiv_of hl hwf he hlen
   oneKind := oneKind_of hl hwf
-  noComm := fun _ _ y hu hy => ms_noComm hl _ (List.mem_of_getElem? hu) y hy
+
+omit [Profiles ps] in
+/-- **`CommEnv` of the lowered units**, for any foreign components and
+interface, while the intake refuses common objects (`ms_noComm`): no
+unit has a common. (Issue #1077's 4c-1c proves it at the source the
+link resolves, `ifaceOf (srcAt ..)`, before the intake admits commons.) -/
+theorem commEnv_noComm (hl : ps.mapM lower = .ok lcs) (foreign : List VerifiedCC.Target.Link.Component)
+    (F : VerifiedCC.Target.Open.Iface) :
+    Proof.Emit.CommEnv ((Select.selUnits O (middles os lcs)).map prepare) foreign F := by
+  refine ⟨fun _ _ _ _ _ _ ⟨_, _, y, hu, hy, hc, _⟩ _ => ?_, fun _ _ _ _ _ y _ hu' _ hy hc _ _ _ => ?_⟩
+  · rw [ms_noComm hl _ (List.mem_of_getElem? hu) y hy] at hc; cases hc
+  · rw [ms_noComm hl _ (List.mem_of_getElem? hu') y hy] at hc; cases hc
 
 end VerifiedCC.Proof.Iface

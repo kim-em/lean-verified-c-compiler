@@ -106,8 +106,8 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
   have hlen := (emit_of_pipeline hp).2
   have hI := iface_lower units lcs objs hp hwf
   have hlo := linkOut_of_pipeline hp hf hl
-  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI
-  have hWF := layout_wf hp hb hbs hlo hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI hga (vols_in hp hb hbs hf hl hwf hld))
+  have hga := Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI (commEnv_lower _ _ _ hp _ _)
+  have hWF := layout_wf hp hb hbs hlo hld (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _) hga (vols_in hp hb hbs hf hl hwf hld))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
     intro P hP'

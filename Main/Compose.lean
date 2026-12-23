@@ -113,7 +113,8 @@ none, SSA destruction's (`Proof.Destruct.correct`) `Mx.Ok` of each
 allocated unit (`Alloc.unit_ok`); emission's (lane E, `Proof.Emit.emitCorrect`)
 are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
 allocation and destruction, `Destruct.prepare_ok`) and the
-interface (`iface_lower`).
+interface (`iface_lower`, and `commEnv_lower` for the commons, vacuous
+while the lowered units have none).
 
 **Totality is generic in the schedule too** (docs/design/OPT.md,
 section 2.4). `total_of_passes`, `Main/Total.lean` and `Main/Links.lean`
@@ -677,6 +678,19 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
   rw [ht] at h
   exact h
 
+/-- **The interface of the commons** (`Proof.Emit.CommEnv`: the rows of
+a name a foreign definition preempts, `env`, and the alignments under
+common storage, `storageAlign`) of the allocated selected units, for any
+foreign components and interface: both vacuous while the intake refuses
+commons (`Proof.Iface.commEnv_noComm`). Issue #1077's 4c-1c proves it at
+the source the link resolves. -/
+theorem commEnv_lower (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj)
+    (hp : Pipeline units lcs objs) (foreign : List Link.Component) (F : Open.Iface) :
+    Proof.Emit.CommEnv
+      ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare) foreign F := by
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  exact Proof.Iface.commEnv_noComm hl foreign F
+
 /-! ### The volatile ranges of the lowered units
 
 The emission proof is general in the link's volatile ranges
@@ -741,7 +755,7 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
   -- Its address.
   have hm' := hmem
   rw [← X64.Select.symsOf_selUnits (O := rulesOf (units.map (·.1))), ← Proof.Destruct.symsOf_prepare] at hm'
-  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hlo hld hI hm'
+  obtain ⟨a, ha, -⟩ := Proof.Emit.symClass_of (st := st) he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _) hm'
   refine ⟨u, P, U, g, y, a, hP, hU, hg, hv, hk, hgy, hy, hmem, ha, ?_⟩
   -- The layout's address is the label's.
   have hu : u < lcs.length := (List.getElem?_eq_some_iff.1 hU).1
@@ -826,7 +840,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)) (pin units (srcOf .x86_64_linux units) L m₀)
         (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hlo hld
-      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI)
+      (Proof.Emit.layoutGaps_of he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _) (Proof.Emit.globalAlign_of he hlen hb hbs hal hlo hld hI (commEnv_lower _ _ _ hp _ _))
       (vols_in hp hb hbs hf hl hwf hld))
     have hsel : ∀ g ∈ middles (units.map (·.1)) lcs, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
       ⟨(pre_middles hp g hg).ok, shapeExtra_of_pipeline hp g hg⟩
@@ -839,7 +853,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
     have hE := Proof.Emit.emitCorrect prof _ _ _ objs bases foreign L st (ifaceOfSrc .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
-      (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hlo hld hI
+      (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _)
       (fun x h1 h2 => hWF.volB_stack (Nat.le_trans (Nat.sub_le _ _) h1) h2)
     have hlok : ∀ g ∈ (lcs.map linearise).map Cfg.prune, Cfg.Ok g := fun g hg => by
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hg
@@ -873,7 +887,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     exact hE.trans_refines <| (Proof.Destruct.prepare_correct hms _ _).trans <|
       (X64.Select.correct_units _ hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
       (Bridge.correct _ _ _ hWF hrel
-        (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hlo hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
+        (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hlo hld hI (commEnv_lower _ _ _ hp _ _))) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         hfresh).trans <| hpr₂.trans <| hrun.trans <| hssa.trans <| hpr₁.trans <|
       (Linearise.correct lcs E (fun U hU => (hp.2.2.2.2.1 U hU).1)
         (fun U hU => (hp.2.2.2.2.1 U hU).2) _).trans
