@@ -232,6 +232,16 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   retNotComp : ∀ c, d.type.ret.ty ≠ .composite c
   /-- Its parameters have no volatile part (`objsNoVol_of_lower`). -/
   novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
+  /-- It has no temporary entry parameter (`func_resParam`). -/
+  resNone : fn.resParam = none
+
+theorem DefOKAt.paramTys {fl P d body fn} (h : DefOKAt fl P d body fn) :
+    fn.paramTys = fn.params.map (·.2) := by
+  simp [Lc.Func.paramTys, h.resNone]
+
+theorem DefOKAt.slotArgs {fl P d body fn} (h : DefOKAt fl P d body fn) {α : Type} (vs : List α) :
+    fn.slotArgs vs = vs := by
+  simp [Lc.Func.slotArgs, h.resNone]
 
 /-- `DefOKAt` without the floats slice. -/
 abbrev DefOK := DefOKAt false
@@ -395,7 +405,7 @@ def DefsOKAt (fl : Bool) (ps : List Program) [Profiles ps] : Prop :=
 abbrev DefsOK := DefsOKAt false
 
 theorem fits_params {m m' : C.Mem} {fn : Lc.Func} {as vs} (h : Cfg.OfAbiList m fn.abiParams as m' vs) :
-    Cfg.ArgsFit (fn.params.map (·.2)) as := by
+    Cfg.ArgsFit fn.paramTys as := by
   have := h.fits; rwa [Lc.Func.abiParams_ty] at this
 
 theorem retVal_ofAbiRet {m m' : C.Mem} {t r v} (h : Cfg.OfAbiRet m t r m' v) : RetVal (t.map (·.ty)) v := by
@@ -620,7 +630,7 @@ theorem callInShape_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
   · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
-    exact .inr ⟨u, d, body, ht', hok.covered_src hP (callInTarget_variadic ht'), by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes hfit⟩
+    exact .inr ⟨u, d, body, ht', hok.covered_src hP (callInTarget_variadic ht'), by rw [C.inShapes_of_notComp hok.retNotComp]; exact hok.shapes (hok.paramTys ▸ hfit)⟩
 
 
 /-- `Lc.ContractOK` sees the memory only through the shared views (at
@@ -831,13 +841,14 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.callIn f args ops lo top))
-      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops lo top)) m₃) := by
+      (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn vs with slots := σ' } (Lc.recordEv stk' (.callIn f args ops lo top)) m₃) := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
+    rw [hok.slotArgs] at hb
     have hops' := hm.envOps hops
     by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops lo top)
     rotate_left
@@ -873,12 +884,13 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
+    (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
+    rw [hok.slotArgs] at hno
     have hops' := hm.envOps hops
     by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs) stk (.callIn f args ops lo top)
     rotate_left

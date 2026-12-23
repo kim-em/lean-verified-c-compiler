@@ -27,7 +27,8 @@ the flat semantics' own state on every activation's live temporaries
 (`SEq`, `Proof/Select/Live.lean`). A new activation's registers hold
 anything when it is entered. Once the selected entry block's code has
 run (`entry_ok`, at `R.entry`), the registers of the temporaries live at
-its entry (`entryTemps`) are zero, and the others are still
+its entry (`entryTemps`) are zero, or the first argument for a temp
+entry parameter (`FTemps.start`), and the others are still
 unconstrained. So its `R` holds of a flat activation whose other
 temporaries are what the registers hold, not the zero of the flat
 semantics.

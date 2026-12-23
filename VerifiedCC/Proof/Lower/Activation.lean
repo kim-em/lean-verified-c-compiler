@@ -279,7 +279,7 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
-      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
+      ActRAt fl ps us P a' { Lc.Act.start u fn vs with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
   obtain ⟨a', hb, hr, hfn, hbd, hu, hva⟩ :=

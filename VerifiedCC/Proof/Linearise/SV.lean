@@ -74,7 +74,7 @@ theorem bindParams_ok {f : Cfg.Func} {u : Nat} {σ : Slots} {m : Mem} {ps : List
 
 theorem start_ok {f : Cfg.Func} {u₀ : Nat} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : Slots} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f u₀ (fun _ => none) m ps vs σ' m' bs)
-    (u : Nat) (fn : Cfg.Func) : ActOK m'.next (Cfg.Act.start u fn σ' bs) :=
+    (u : Nat) (fn : Cfg.Func) (vs' : List Val) : ActOK m'.next (Cfg.Act.start u fn σ' bs vs') :=
   bindParams_ok h (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
 /-- The invariant: every activation's slot instances are below the
@@ -128,7 +128,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     | @internal _ _ _ _ u _ fn _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbp hva _ =>
       have hv := (vaEntry hva (bindParams hbp).2).1.next
       have hn := Nat.le_trans (bindParams hbp).1.next hv
-      refine ⟨actOK_slots ((start_ok hbp u fn).mono hv) rfl, ?_⟩
+      refine ⟨actOK_slots ((start_ok hbp u fn []).mono hv) rfl, ?_⟩
       intro fr hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact h.1.mono hn
@@ -186,7 +186,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     exact stk_mono (fun fr hf => h fr (List.mem_cons_of_mem _ hf)) hn
   | callIn _ _ hops hoa hbp _ =>
     have hn := (((OwnK.envOps hops).trans (OwnK.ofAbiList hoa)).trans (bindParams hbp).1).next
-    exact ⟨start_ok hbp _ _, stk_recordEv (stk_mono h hn) _⟩
+    exact ⟨start_ok hbp _ _ _, stk_recordEv (stk_mono h hn) _⟩
   | callInUB => trivial
   | exit => trivial
   | abort => trivial

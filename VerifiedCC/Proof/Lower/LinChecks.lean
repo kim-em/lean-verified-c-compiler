@@ -1219,7 +1219,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
     hRet hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
   have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
+    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
 /-- A slot number below the number of objects is declared. -/
@@ -1407,7 +1407,7 @@ theorem lower_dynScoped {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) :
     have hok := lower_lcOk hq
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 f hf
   simp only [Lc.Func.check, Bool.and_eq_true] at hck
-  exact Lc.Func.dynScoped_static hck.1.1.1.1.2 (lower_static hq f hf)
+  exact Lc.Func.dynScoped_static hck.1.1.1.1.1.2 (lower_static hq f hf)
 
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the

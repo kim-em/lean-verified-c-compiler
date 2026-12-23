@@ -15,7 +15,9 @@ block's original and new parameters are distinct and the new ones below
 the modulus (C3), and along every edge each temporary live at the target
 that is neither an original nor a new parameter there keeps its version
 (C4). The rewriting itself (C2, C6) is the definition of the output, and
-C5 is not needed (temporaries start indeterminate on both sides).
+C5 is not needed (temporaries start equal on both sides); the entry
+gives every temporary but its parameters version 0 (`eenv`), the
+temporary itself, which is what a temporary set at entry needs.
 
 Also here: the shape of `Ssa.func`'s output (`func_block`,
 `func_entry`), and of `Ssa.pre`'s (`pre_block`, `pre_entry`).
@@ -33,6 +35,10 @@ structure Consistent (f₀ : Func) (c : Cert) : Prop where
   edge : ∀ l b, f₀.block l = some b → ∀ e ∈ b.term.edges, ∀ cb, f₀.block e.target = some cb →
     ∀ x ∈ liveIn f₀ e.target, x ∉ cb.params → x ∉ c.phiOf e.target →
       (c.env e.target).get x = (envAfter (c.env l) (c.baseOf l) b.body).get x
+  /-- The entry gives version 0, the temporary itself, to every temporary
+  other than its parameters, so that a temporary set at the entry (the
+  temp entry parameter, `Func.resParam`) is read where it was set. -/
+  eenv : ∀ eb, f₀.block f₀.entry = some eb → ∀ x, x ∉ eb.params → (c.env f₀.entry).get x = 0
 
 /-! ### Lookups -/
 

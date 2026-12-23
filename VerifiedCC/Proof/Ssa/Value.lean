@@ -437,8 +437,8 @@ theorem framesAt_recordEv {gs : List Cfg.Unit} : ∀ {stk : List Frame} {ps : Li
 /-- A started activation is at its entry, where no equation is in scope. -/
 theorem actAt_start {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {u : Nat} {sym : String} {fn : Func}
     (hf : funcIn gs u sym = some fn) {eb : Block} (heb : fn.block fn.entry = some eb) (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) (va : Option C.VaFrame) :
-    ActAt gs { Act.start u fn σ bs with va } eb.body eb.term (fn.entry, 0) := by
+    (bs : List C.BlockId) (va : Option C.VaFrame) {vs : List C.Val} :
+    ActAt gs { Act.start u fn σ bs vs with va } eb.body eb.term (fn.entry, 0) := by
   obtain ⟨g, hg, hfn⟩ := funcIn_mem hf
   exact ⟨hgs g hg fn hfn, eb, heb, Nat.zero_le _, rfl, rfl, holds_entry _ _ _⟩
 

@@ -101,6 +101,18 @@ theorem func_dyns {T : Target} {P : Program} {f : FunctionDecl} {body : Function
   obtain ⟨b, -, h⟩ := bind_ok h
   cases h; rfl
 
+/-- A lowered function has no temp entry parameter (Quake Q5 PR R0: the
+lowering does not use one yet). -/
+theorem func_resParam {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) : fn.resParam = none := by
+  rw [func_eq_scalar] at h; unfold funcScalar at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
 /-- A lowered function's object tables are its unit's. -/
 theorem func_tables {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P.view f body fl = .ok fn) : fn.tables = { target := T, comps := P.composites, enums := P.enums } := by
