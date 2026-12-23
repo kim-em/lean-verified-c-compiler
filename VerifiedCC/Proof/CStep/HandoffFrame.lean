@@ -103,7 +103,7 @@ elab "hv_sat" : tactic => withMainContext do
   | m, R, O, x :: r => by
     unfold Mem.vaInstall; rw [hvf_vaInstall]; split <;> exact hvf_setAt ..
 @[simp] theorem hvf_asmKill (rs) (m : Mem) : (asmKill rs m).handoffViews = m.handoffViews := rfl
-@[simp] theorem hvf_bindExt (m : Mem) (sym h t knr) : (m.bindExt sym h t knr).handoffViews = m.handoffViews := rfl
+@[simp] theorem hvf_recordExt (m : Mem) (sym h c) : (m.recordExt sym h c).handoffViews = m.handoffViews := rfl
 @[simp] theorem hvf_allocArg (m : Mem) (size align c a) : (m.allocArg size align c a).1.handoffViews = m.handoffViews := rfl
 theorem hvf_allocTls {L : Linked} {m m' : Mem} {s b} (h : m.allocTls L s = some (m', b)) : m'.handoffViews = m.handoffViews := by
   unfold Mem.allocTls at h; cases h' : L.tlsBlockOf s m.clock <;> simp [h'] at h; obtain ⟨rfl, -⟩ := h; rfl

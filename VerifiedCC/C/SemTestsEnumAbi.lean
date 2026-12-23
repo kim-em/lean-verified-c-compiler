@@ -393,7 +393,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
-      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.recordExt sym h ⟨act1.unit, fty, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
     (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs hrm
 
@@ -402,7 +402,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
 `take(get())` for an `enum u` operand compatible with it and its
 argument agreeing),
 before any call has fixed the definition. -/
-theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
+theorem take_ext_call_ok (m : Mem) (hm : m.extCalls "take" = none) :
     ExtCallOK L2e EnvSpec.any m 1 "take" cbTy [.enum 0] [.int 7] 1 cbTy false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => ?_, ⟨Linked.compatTy_none (by decide +kernel),
@@ -417,7 +417,7 @@ theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
 /-- **So `take(get())` from unit 1, once `get()` has returned 7 (an
 operand value, not an enumerated object: `get_take_roundtrip`), makes the event
 `extCall "take" [.mk 32 7]`** (`CallStep.external`, with the concrete
-`ExtCallOK` above), and fixes the definition. -/
+`ExtCallOK` above), and records the call. -/
 theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ m₃ : Mem}
     {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block}
@@ -425,9 +425,9 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     (hp : Plug e (.op (.call fn args cbTy false) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
+    (hm : m.extCalls "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
-      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false).pushView) :=
+      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.recordExt "take" 1 ⟨act1.unit, cbTy, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
     trivial hcl hrs rfl
 
@@ -449,7 +449,7 @@ theorem get_take_roundtrip (m : Mem) (x : BitVec 32) :
 
 /-- **The environment's `enum u get(void)` matches unit 1's declaration**
 (`ExtCallOK`), before any call has fixed its definition. -/
-theorem get_ext_call_ok (m : Mem) (hm : m.extDefs "get" = none) :
+theorem get_ext_call_ok (m : Mem) (hm : m.extCalls "get" = none) :
     ExtCallOK L2e EnvSpec.any m 1 "get" getTy [] [] 1 getTy false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => ?_, ⟨Linked.compatTy_none (by decide +kernel), fun _ => ArgsOK.nil⟩⟩
@@ -467,12 +467,12 @@ no arguments (`extCall "get" []`) and leaves it pending in the hole of
 theorem get_call_step {m m₂ m₃ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr} {ty tyG : QualType} {p pG : Ptr}
     {b : BlockId} {blk : Block}
     (hn : m.norm pG = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "get")
-    (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) (hrs : m₂.RevealShared m₃) :
+    (hm : m.extCalls "get" = none) (hcl : m.ExposeClosure [] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log
       (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
       act1 [] m (some (.extCall "get" [] 0))
       (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
-        (m₃.bindExt "get" 1 getTy false).pushView) := by
+        (m₃.recordExt "get" 1 ⟨act1.unit, getTy, (#[] : Array Ast.Expr).toList.map (·.ty.ty), []⟩).pushView) := by
   have hnc : NoConflict [[]] := by
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
@@ -489,7 +489,7 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
     {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
+    (hm : m.extCalls "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
     (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log
         (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
@@ -497,7 +497,7 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
         (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m.popView) ∧
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
         act1 [] m.popView (some (.extCall "take" [.mk 32 7] 0))
-        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.bindExt "take" 1 cbTy false).pushView) := by
+        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.recordExt "take" 1 ⟨act1.unit, cbTy, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here) hbr, ?_⟩
   have hnc : NoConflict [[], []] := by

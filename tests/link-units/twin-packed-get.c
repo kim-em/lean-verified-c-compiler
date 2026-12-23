@@ -4,7 +4,7 @@
    at offset 1. GNU layout attributes change offsets without changing the
    member names and types C17 6.2.7p1 compares, so the link check compares
    untagged twins without offsets (Slice.compKeys) and refuses the pair
-   (docs/C-SEMANTICS.md c17-1356-1). */
+   (docs/C-SEMANTICS.md, the home of an external definition). */
 typedef struct { char c; int i; } A;
 static int f(A *p) { (void)p; return 41; }
 int (*get_f(void))(void) { return (int (*)(void))f; }

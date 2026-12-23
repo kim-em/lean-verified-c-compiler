@@ -14,7 +14,7 @@ expressions from their cells (`pv_*`). `MInv` says what `main` keeps of
 the memory from its first loop on: it is sound, the functions' blocks
 live, the globals' cells (`GCells`), and `v`, `sum` and `i` holding
 `x`, `s` and `i`. A call of `print_ulong` keeps it (`MInv.gf`), so does
-one of `putchar` (`MInv.bindExt`), and the stores to the locals
+one of `putchar` (`MInv.recordExt`), and the stores to the locals
 (`MInv.storeV`, `MInv.storeS`, `MInv.storeI`). From a memory with
 `MInv`: a ready call of `print_ulong` with the argument `v` makes the
 calls of `putchar` for `v` in decimal (`reach_puReady`, by `pu_spec`),
@@ -181,12 +181,12 @@ theorem gf (h : MInv L E u bB bL bP bc bn bp b x s i M) (hF : GF bB bL bP M M') 
     ci := by rw [cellVal_eqB (e (b + 2) (by bomega) (by bomega))]; exact h.ci
     blks := fun c h1 h2 => by rw [e c h1 h2]; exact h.blks c h1 h2 }
 
-theorem bindExt (h : MInv L E u bB bL bP bc bn bp b x s i M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem recordExt (h : MInv L E u bB bL bP bc bn bp b x s i M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bB bL bP bc bn bp b x s i (M.bindExt "putchar" hh t knr) where
+    MInv L E u bB bL bP bc bn bp b x s i (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) where
   target := h.target
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   db := h.db
   gc := h.gc.of_blocks rfl rfl rfl
   lt := h.lt
@@ -209,7 +209,7 @@ theorem store (h : MInv L E u bB bL bP bc bn bp b x s i M) {c : BlockId} (h1 : b
   have hgl : ∀ c' ∈ [bB, bL, bP], (storeMem M c n w).blocks c' = M.blocks c' := fun c' hc' =>
     storeMem_blocks_ne (by have := h.lt c' hc'; bomega)
   refine ⟨h.ok.storeMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hs) n w,
-    h.ext.of_ext storeMem_extDefs', ?_, h.gc.of_blocks (hgl _ (by simp)) (hgl _ (by simp)) (hgl _ (by simp)), ?_⟩
+    h.ext.of_ext storeMem_extCalls', ?_, h.gc.of_blocks (hgl _ (by simp)) (hgl _ (by simp)) (hgl _ (by simp)), ?_⟩
   · obtain ⟨⟨b₁, e₁, a₁, k₁⟩, ⟨b₂, e₂, a₂, k₂⟩, ⟨b₃, e₃, a₃, k₃⟩⟩ := h.db
     exact ⟨⟨b₁, by rw [hfn _ (by simp), e₁], a₁, k₁⟩, ⟨b₂, by rw [hfn _ (by simp), e₂], a₂, k₂⟩,
       ⟨b₃, by rw [hfn _ (by simp), e₃], a₃, k₃⟩⟩
@@ -307,7 +307,7 @@ theorem reach_pcReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c �
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 end
 
 end TrackerTheorems.Digits

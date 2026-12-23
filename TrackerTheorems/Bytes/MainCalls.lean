@@ -107,7 +107,7 @@ theorem reach_pcReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 
 /-- **`print_hex(fnv1a(k));`** (module documentation). -/
 theorem reach_phFn (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W c)

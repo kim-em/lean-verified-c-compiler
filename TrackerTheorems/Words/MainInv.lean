@@ -16,7 +16,7 @@ separate premise `hlt`); the locals' blocks `b`, `b + 1`, `b + 2`
 (`data`, `s`, `i`) are private cells of at least 32, 4 and 4 bytes, with
 recorded alignments multiples of 16, 4 and 4 (`CellAt`). Writes to
 the locals keep it (`WInv.setMem`, `WInv.storeMem`, `WInv.resetOf`), and
-so do calls (`WInv.keeps`, `WInv.bindExt`).
+so do calls (`WInv.keeps`, `WInv.recordExt`).
 
 The fill loop (`fill_loop`), by induction on the passes left: after `j`
 passes `i` holds `j` and `data[k]` holds `word k` for `k < j`; a pass
@@ -81,17 +81,17 @@ theorem WInv.of_low (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
 
 /-- A call that satisfies `Keeps` (such as the internal `checksum` call)
 and returns in a sound memory (`MemOK M'`, a separate premise: `Keeps`
-alone does not give it) keeps `WInv`; a `putchar` call that binds its definition changes the
-external definitions instead, `WInv.bindExt`. -/
+alone does not give it) keeps `WInv`; a `putchar` call changes the
+record of the external calls instead, `WInv.recordExt`. -/
 theorem WInv.keeps (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N)
     (hk : Keeps M M') (hok : MemOK M') : WInv L E u bb bk bc bh N b M' :=
   h.of_low hlt (fun c hc => hk.old c (by have := h.next; bomega)) hk.next_le hok (h.ext.of_ext hk.ext)
 
 /-- The binding of `putchar`'s definition by a call of it keeps `WInv`. -/
-theorem WInv.bindExt (h : WInv L E u bb bk bc bh N b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem WInv.recordExt (h : WInv L E u bb bk bc bh N b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int y] hh t knr) :
-    WInv L E u bb bk bc bh N b (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    WInv L E u bb bk bc bh N b (M.recordExt "putchar" hh ⟨u, hxPcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 /-- **A memory that changes only the bytes of a local's block `c`** keeps
 `WInv`, given its soundness and `ExtInv`. -/
@@ -141,7 +141,7 @@ theorem WInv.setMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extDefs)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store to a local's block** keeps `WInv`. -/
 theorem WInv.storeMem (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N) {c : BlockId}
@@ -163,7 +163,7 @@ theorem WInv.resetOf (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [b
         obtain ⟨blk'', hb'', -, hs⟩ := resetOf_flags hr hb
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
     (fun _ _ hc => resetOf_cellAt hr hc) (resetOf_next hr) (h.ok.resetOf (h.priv c h1 h2) hr)
-    (h.ext.of_ext (resetOf_extDefs hr))
+    (h.ext.of_ext (resetOf_extCalls hr))
 
 end
 
