@@ -122,8 +122,9 @@ theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     {v : Expr (.int w s)} {fk : FloatKind} {k₂ : IntKind}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
+    (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
+  obtain ⟨t₂, hty, ht₂⟩ : ∃ t₂, ty.ty = t₂ ∧ (t₂ = .int k₂ ∨ ∃ en, t₂ = .enum en) := ⟨_, rfl, hty⟩
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
@@ -131,10 +132,11 @@ theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     cases hred with
     | conv hc =>
       rw [he, hty] at hc
+      rcases ht₂ with rfl | ⟨en, rfl⟩ <;>
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> cases hc <;>
         first | (simp_all [TyOK, C.intKindIn]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
-    | castAgg _ hty' => rw [hty] at hty'; cases hty'
-    | convQualImplicit hq => rw [he, hty] at hq; simp [C.qualsOnly] at hq
+    | castAgg _ hty' => rw [hty] at hty'; rcases ht₂ with rfl | ⟨en, rfl⟩ <;> cases hty'
+    | convQualImplicit hq => rw [he, hty] at hq; rcases ht₂ with rfl | ⟨en, rfl⟩ <;> simp [C.qualsOnly] at hq
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)
 
@@ -189,8 +191,8 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
   have hnl : ck ≠ .lvalue := by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (not_aggOK_conv hnl) (not_volOK_conv hnl)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
-  obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
-  rw [hk₂] at hs
+  obtain ⟨k₂, hk₂, hs₂, hnb₂, hsh⟩ := styOf_int_inv hs
+  have hsh' : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en := hsh.imp_right fun ⟨en, h, _⟩ => ⟨en, h⟩
   rcases tr_nodeFl ht (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
     (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl) (fun _ _ => not_aggSrcT_conv hnl) with ⟨-, hf, -⟩ | hty
   · -- A floating operand: its lowered value is an integer one, which C
@@ -198,11 +200,11 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
     have hfty : Slice.QualType.flt? ty = none := by
       cases h' : Slice.QualType.flt? ty with
       | none => rfl
-      | some fk => rw [flt?_ty h'] at hk₂; cases hk₂
+      | some fk => rw [flt?_ty h'] at hk₂; simp [C.intKindIn] at hk₂
     have hfe : Typed.isFlt e = true := by
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> simpa [Typed.fltNode, hfty] using hf
     obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hfe
-    have hw := conv_flt_wrongs hck hn (flt?_ty hfk) hk₂ hcu
+    have hw := conv_flt_wrongs hck hn (flt?_ty hfk) hsh' hcu
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
   -- An identity pointer cast's result is a pointer, not an integer.
   have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
@@ -211,16 +213,22 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
     rw [hq] at hk₂
     rcases ctype_sliceV ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
     · cases h'
-    · cases hk₂
-  have hA : Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧ Typed.qIsBool ty vo = false := by
+    · simp [C.intKindIn] at hk₂
+  have hI : Typed.isIntTy Y.P.enums e vo = true ∧ Typed.qIsIntTy Y.P.enums ty vo = true ∧
+      Typed.qIsBool Y.P.enums ty vo = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hty
       exact hty.2.resolve_right (fun h => hnid _ _ h.1.1)
-  have hnb : k₂ ≠ .bool := ne_bool_ofAt hA.2.1 hA.2.2 hk₂
-  have he : ∃ k₁, e.ty.ty = .int k₁ := intTy_tyAt (q := e.ty) hA.1
+  have hnb : k₂ ≠ .bool := hnb₂ fun h => ne_bool_ofAt hI.2.1 hI.2.2 h rfl
+  have he : ∃ k₁, C.intKindIn (L.enums a.unit) e.ty.ty = some k₁ := by
+    rw [hA.enums, hE]
+    obtain ⟨k₁, h | ⟨en, h, hen⟩⟩ := intTy_tyAt (q := e.ty) hI.1
+    · exact ⟨k₁, by rw [h]; rfl⟩
+    · exact ⟨k₁, by rw [h]; simp [C.intKindIn, Frontend.Slice.enumSliceKind?_enumKind hen]⟩
+  have hkL : C.intKindIn (L.enums a.unit) ty.ty = some k₂ := by rw [hA.enums]; exact hk₂
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
-      obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
-    (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
+      obtain ⟨rfl, h'⟩ := step_convIntK hT.symm hck hn he hkL hs₂ hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
+    (rb_temp (by omega)) (by omega) (step_convIntK_stuck hck hn he hkL hcu)
 
 theorem head_ptrToInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {e ty k n p n₁ w s} (hT : X.T = L.target)
     (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k]))
@@ -232,20 +240,16 @@ theorem head_ptrToInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {e ty 
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
-  obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
-  rw [hk₂, hT] at hs
+  obtain ⟨k₂, hk₂, hs₂, hnb₂, -⟩ := styOf_int_inv hs
+  rw [hT] at hs₂
   have hnb : k₂ ≠ .bool := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, h⟩ | h
     · simp (config := { decide := true }) [Typed.nodeF, Slice.fltConvOk] at h
     · simp only [Typed.node', Bool.and_eq_true] at h
-      obtain ⟨k', hk'⟩ := sliceAt_intTy h.1.2.1
-      obtain ⟨t, qs, w', hq, ⟨k'', -, rfl, he⟩ | ⟨_, _, -, he⟩⟩ := sliceAt_shape hk'
-      · subst hq; cases he; simp only [QualType.ty] at hk₂; cases hk₂
-        intro hb; subst hb
-        cases vo <;> simp [Typed.qIsBool, Slice.QualType.sliceAt?] at h hk' <;> simp_all
-      · cases he
-  exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hk₂ hs hnb hcu (hb.2.2 _ rfl) hi)
-    (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hk₂ hs hnb hcu)
+      exact hnb₂ fun hq => ne_bool_ofAt h.1.2.1 (by simpa using h.1.2.2) hq rfl
+  have hkL : C.intKindIn (L.enums a.unit) ty.ty = some k₂ := by rw [hA.enums]; exact hk₂
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hkL hs₂ hnb hcu (hb.2.2 _ rfl) hi)
+    (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hkL hs₂ hnb hcu)
 
 theorem head_ptrDiff (hE : X.P.enums = Y.P.enums) {fl : Bool} {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
     (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.ptrDiff x y sz) ty [ka, kb]))
@@ -258,11 +262,12 @@ theorem head_ptrDiff (hE : X.P.enums = Y.P.enums) {fl : Bool} {x y sz ty ka kb n
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
-  obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
-  rw [hk₂, hT] at hs
+  obtain ⟨k₂, hk₂, hs₂, -, -⟩ := styOf_int_inv hs
+  rw [hT] at hs₂
+  have hkL : C.intKindIn (L.enums a.unit) ty.ty = some k₂ := by rw [hA.enums]; exact hk₂
   exact HeadOKAt.instr rfl (fun ρ' m' hi =>
-      step_ptrDiff hn hk₂ hs hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
-    (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hk₂ hs hca hcb)
+      step_ptrDiff hn hkL hs₂ hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
+    (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hkL hs₂ hca hcb)
 
 theorem head_cmpPtr (hE : X.P.enums = Y.P.enums) {fl fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {op x y ty ka kb n pa n₁ pb n₂}
     (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb]))

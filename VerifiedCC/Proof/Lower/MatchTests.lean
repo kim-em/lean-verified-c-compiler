@@ -589,7 +589,10 @@ example (hty : FCompTy L.target (L.enums A.unit) k .add l ct tc fc (.flt .f64) .
       (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) m := by
   obtain ⟨b', off', x, -, -, hl, hnc | hu⟩ := fcompound_load (L := L) (A := A) (r := r) (fe := fe) (ty := ty)
     (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) (yv := .f64 0x4010000000000000)
-    rfl rfl hty (by simp) hal hv ha hld
+    rfl rfl hty (by simp) hal
+    (fun _ he => by
+      have h := hty.sl; rw [he] at h
+      obtain ⟨_, -, -, -, h⟩ := styOf?_enum_inv h; simp [styOf?] at h) hv ha hld
   · exfalso
     obtain ⟨hb, ho⟩ := loadV_resolve hl₀ hl
     exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩, by simp, by

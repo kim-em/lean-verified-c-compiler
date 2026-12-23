@@ -298,12 +298,12 @@ theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     EnterOK L a G ρ m mL true es (.load (⟨n₂⟩ : Temp tl) a' al (readKind Target.x86_64_linux es lv.ty)) n₀ (fcompSets n₂ a' al tl fo er cy cz)
       (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) (fcompRedex op ak lv rv ct tc fc fe ty q f₁ yv f₂) := by
   subst hE
-  have hacc := accessOf_styT hty.sl hty.nbl (fltConvR_noPtr hcy).1 hal
+  have hacc := accessOf_styT hty.sl hty.nbl (fltConvR_noPtr hcy).1 hal fun _ _ => rfl
   refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
   · obtain ⟨hsC, hmC⟩ := hs.memEq hm
     obtain ⟨b, off, x, rfl, hacc', hl, hnc | hwr⟩ :=
       fcompound_load (L := L) (A := a) (r := rv) (fe := fe) (ty := ty) (f₁ := f₁) (f₂ := f₂) (yv := yv)
-        hT rfl hty (fltConvR_noPtr hcy).1 hal hv hq hsC
+        hT rfl hty (fltConvR_noPtr hcy).1 hal (fun _ _ => rfl) hv hq hsC
     · exact .inr ⟨_, .refl, .fcompound hty hv hacc' hnc hl hcy hcz hrd hy.1 hq hra hn₀ .s₁ hmC⟩
     · exact .inl (Wrongs.of_redWrong hwr)
   · have hns : C.NodeInSlice L.target (L.enums a.unit) (.compoundAssign op ak lv rv ct tc fc fe) ty := by
@@ -544,6 +544,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     rw [hXT] at h₁ hal hk
     rw [hT] at hflt
     have hacc := accessOf_styT h₁ (by rw [hfk]; exact fun h => by cases h) (fun h => by cases h) hal
+      (fun _ h => by rw [hfk] at h; cases h)
     simp only [hXT]
     refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_fincDec hAt.enums hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
