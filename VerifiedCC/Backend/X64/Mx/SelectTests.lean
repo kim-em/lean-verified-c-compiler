@@ -31,7 +31,9 @@ function.
   with `p` in temporary 0, live at the entry, is not zeroed; its entry
   block moves the first argument's register into the temporary's and
   stores nothing (`idMx`), and `id_select_runs`: answers a call in with
-  `0x1234` by returning it;
+  `0x1234` by returning it; `mixF`, with a slot parameter and another
+  temporary live at the entry: that one is zeroed, and the second
+  argument's register is stored to the slot;
 * tile choices: `cmp_signed_l`, `cmp_unsigned_b` (the condition follows the
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
@@ -269,6 +271,25 @@ theorem id_select_runs : ∃ m', Star Li (init FLi mem0)
   refine star_noneI (Step.jmp rfl) ?_
   exact star_someI (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
     (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
+
+/-- `void *mix(void *p, int a) { *&a = t1; return p; }`: `p` in
+temporary 0, `a` in slot 0, and `t1` (temporary 1) live at the entry
+with no definition. -/
+def mixB : Cfg.Block :=
+  { params := [], body := [.op (.store (.slot 0) (.temp (ti 1)) 4)], term := .ret (some ⟨.ptr, .temp tp⟩) }
+
+def mixF : Cfg.Func :=
+  { name := { name := "mix" }, sig := { params := [.ptr, .cint], ret := some .ptr },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)],
+    resParam := some ⟨.ptr, tp⟩, entry := 0, blocks := [(0, mixB)] }
+
+-- Both are live at the entry; only `t1` is zeroed. The first argument's
+-- register goes to `p`'s, the second argument's (`paramReg 1`) to slot 0.
+#guard Cfg.liveIn mixF mixF.entry = [⟨.cint, ti 1⟩, ⟨.ptr, tp⟩]
+#guard zeroTemps mixF = [.mov .b32 (tempReg (ti 1)) (.imm 0)]
+#guard (entryBlock mixF).body = [.mov .b32 (tempReg (ti 1)) (.imm 0), .mov .b64 (tempReg tp) (.reg (paramReg 0)),
+  .store .b32 { base := .slot 0 } (.reg (paramReg 1))]
+#guard (selFunc [] mixF).params = [(.b64, paramReg 0), (.b32, paramReg 1)]
 
 /-! ### Entry zeroing: only the temporaries live at the entry -/
 

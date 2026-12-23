@@ -176,6 +176,11 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 #guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["load VerifiedCC.IR.Sty.ptr", "scope []", "end"]
 #guard (funcOf srcEnd "f").map (·.sig.ret) = some (some .ptr)
 
+-- `funcMem` takes the result pointer in a slot, not in a temp entry
+-- parameter (`Lc.Func.resParam`, which the next step of the plan uses).
+#guard (funcOf src₁ "f").map (·.resParam) = some none
+#guard (funcOf srcEnd "f").map (·.resParam) = some none
+
 -- Without `sret` (the unit's lowering, until the proofs cover `funcMem`),
 -- such a definition is refused, by the definition's own lowering.
 #guard failed (lowerOf src₁ "f" (sret := false))

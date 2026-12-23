@@ -62,6 +62,8 @@ the rules this file tests, all of them `Cfg`'s own:
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `call_va_enters`
   (`CallStep.internal` into a variadic definition: `VaEntry.va`),
+  `call_resParam_enters` (an internal call into a temp entry parameter and
+  a slot parameter: the head in the temporary, one block, for the slot),
   `callIn_resParam` (a call in to a temp entry parameter, `Func.resParam`:
   the argument in the temporary, no block);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
@@ -502,6 +504,42 @@ theorem call_va_named_enters (E : EnvSpec) :
       by_cases h₄ : b = 4
       · subst h₄; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
       simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit, h₀, h₁, h₂, h₃, h₄] at hb
+
+/-- `g` as `void g(void *p, int a)`: `p` in temporary 0, a temp entry
+parameter (`Func.resParam`), and `a` in slot 0. -/
+def gR : Func :=
+  { gFn with
+    slots := [slotI]
+    params := [(0, .cint)]
+    resParam := some ⟨.ptr, ⟨0⟩⟩
+    sig := { voidSig with params := [.ptr, .cint] } }
+
+def unitGR : Unit := { unitG with funcs := [gR] }
+
+/-- **An internal call into a temp entry parameter and a slot**:
+`g(&g, 5)` starts `gR` with the pointer to `g` (block 1) in temporary 0 and 5 in
+slot 0, whose instance (block 2) is the call's one allocation: the head argument initialises
+the temporary, the rest are bound to the slot parameters. -/
+theorem call_resParam_enters (E : EnvSpec) :
+    ∃ a' m'', Step R [unitGR] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) gR.sig [⟨.ptr, .sym ⟨"g", false⟩⟩, ⟨.cint, .const 5⟩])] (.ret none)
+        callerG [] memGH) none
+      (.run [] (.ret none) a' [.internal none [] (.ret none) callerG] m'') ∧
+      a'.fn = gR ∧ a'.temps ⟨.ptr, ⟨0⟩⟩ = .ptr (.blk 1 0 .whole) ∧ a'.slots 0 = some 2 ∧ a'.live = [2] ∧
+      m''.next = memGH.next + 1 := by
+  obtain ⟨pl, hpl⟩ := memGI_consistent
+  have hb2 : memGI.1.blocks 2 = some _ := rfl
+  have hal : Mem.Aligned memGI.1 (.blk 2 0 .whole) 4 := fun pl' hc => by
+    have h := (hc.1.1 2 _ hb2).1
+    simp only [Mem.locOf]
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero h) (Nat.dvd_zero 4))
+  have hbind : BindParams gR 0 (fun _ => none) memGH gR.params [.int 5] _ _ [2] :=
+    .cons (d := slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl rfl (by decide) hal) hb2 rfl) .nil
+  refine ⟨_, _, .call (.internal (p := .blk 1 0 .whole) (b := 1) (vs := [.ptr (.blk 1 0 .whole), .int 5]) (u := 0) (sym := "g")
+    (fn := gR) (eb := blkRet none) ?_ rfl ⟨_, rfl⟩ rfl rfl rfl rfl (by simp [SigFits, gR, gFn])
+    (by simp [Val.Indet]) hbind .plain rfl), rfl, ?_, rfl, rfl, rfl⟩
+  · decide
+  · simp [Act.start, Temps.start, Temps.setAll, Temps.set, gR]
 
 /-- **A call through a type that is not variadic is undefined**
 (varargs-defs 1a-ii, `SigFits`, C17 6.5.2.2p9 with 6.7.6.3p15): `gVaI`
