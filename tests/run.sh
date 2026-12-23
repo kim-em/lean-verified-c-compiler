@@ -9117,7 +9117,7 @@ else fail "theorems: a classic of one repository source is its own source, its r
 # A row of several units elaborates when a unit is deep: ast_document%'s
 # term nests a `let` for each entry of the unit's frontend type table
 # (Embed.freezeLit), and a real program's unit has thousands of them
-# (nauty.c needs a depth over 32768), beyond Lean's default maxRecDepth
+# (a real one needed a depth over 32768), beyond Lean's default maxRecDepth
 # (512). A scratch row of two units, a shallow one and then a deep one
 # (3000 globals, each an array of another length, so 3000 distinct fixed
 # array types): its module, as units_module_text writes it, has the line
