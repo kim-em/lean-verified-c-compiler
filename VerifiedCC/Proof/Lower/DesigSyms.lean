@@ -16,14 +16,16 @@ block with a volatile bit is a symbol's, of a declared type whose size
 (`ObjType.size`) is at least the block's (c-2a-ii settled item 30,
 option (B)). It is memory-level: kept backward along each step that
 adds only blocks with no volatile bit (`NVBack`, `VolSyms.back`), and
-set up by the startup memory (`volSyms_init`).
+set up by the startup memory (`volSyms_init`, for a link whose retained
+declarations, `Linked.retained`, have `RetainedOK`'s facts).
 
 At startup, an object a unit defines has a block of its definition's
 size (`InitBlock.objUnit`). An object no unit defines has the type of
 one of its declarations that `typedSize` sizes, and the size of each one
 `objSize` sizes (`InitBlock.objEnv`); with a volatile bit, its type has
-a volatile part (D1), so has a used declaration of it (compatible,
-`Linked.WF.sameObjType`), which is sized (`used_sized_of_volatile'`),
+a volatile part (D1), so has a used or retained declaration of it
+(compatible, `Linked.WF.sameObjType`), which is sized
+(`used_sized_of_volatile'` for a used one, `RetainedOK` for a retained one),
 and compatible types sized both ways have one size (`typedSize_compat`).
 -/
 
@@ -138,8 +140,8 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
 /-- **A used declaration of a global with a volatile part is sized**
 (`objSize`), from `Linked.WF.objTypes`.
 
-The one place the startup fact (`volSyms_init`) reads how a declaration
-gets its extent; it takes the signature of #1207 PR 1's
+The one place the startup fact (`volSyms_init`) reads how a used
+declaration gets its extent (a retained one's comes from `RetainedOK`); it takes the signature of #1207 PR 1's
 `Linked.WF.used_sized_of_volatile` (VerifiedCC/C/DeclType.lean), which
 replaces it when #1207 lands. The startup fact does not assume for ever
 that a declaration's size is its block's for an array of unknown size:
@@ -154,18 +156,20 @@ theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s 
 
 open VolFree in
 /-- **`VolSyms` at startup**, for units each of which `Admit`s and that
-link (`Linked.WF`), from a valid startup memory (`InitMem`). A
+link (`Linked.WF`), whose retained declarations (`Linked.retained`)
+have `RetainedOK`'s facts, from a valid startup memory (`InitMem`). A
 function's block, the environment's own storage and a string literal's
 block have no volatile bit; a unit's object's block is of its
-definition's size; an object no unit defines is sized by a used
-declaration (`used_sized_of_volatile'`, the one lemma #1207 replaces),
+definition's size; an object no unit defines whose block has a volatile
+bit is sized by a used declaration (`used_sized_of_volatile'`, the one
+lemma #1207 replaces) or a retained one (`RetainedOK`),
 which has the volatile part its block's declared type has (D1,
 `compat_transfer`), and its declared type has that size
 (`typedSize_compat`). -/
-theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
+theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : RetainedOK L)
     (hA : ∀ (u : Nat) P, L.units[u]? = some P → Admit P) (hm : C.InitMem L m₀) : VolSyms L m₀ := by
   intro b blk hb ⟨j, k, hv⟩
-  have hD := volDeclOK_init hwf hA hm
+  have hD := volDeclOK_init hwf hk hA hm
   have hnv : ∀ {blk : C.Block}, IR.NoVolTy blk.ty → ¬ blk.VolatileAt j k := fun h => IR.NoVolTy.block h j k
   by_cases hs : b < L.syms.length
   · refine ⟨⟨_, List.getElem?_eq_getElem hs⟩, ?_⟩
@@ -185,12 +189,7 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
         rcases hD b blk _ hb hdty with h | h
         · exact absurd hv (h j k)
         · exact h
-      obtain ⟨d₀, hd₀, P₀, hP₀, -, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
-      have hu : L.DeclUsed d₀ := by
-        simp only [Bool.or_eq_true, List.contains_iff_mem] at hk₀
-        rcases hk₀ with h | h
-        · exact .inl fun he => by rw [he] at h; exact absurd h (by decide)
-        · exact .inr ⟨P₀, hP₀, h⟩
+      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
       have hv₀ : hasVolatile d₀.2.type = true := by
         obtain ⟨hcvr, R, -, -, hty⟩ := hwf.sameObjType _ hsym d₀ hd₀ d hd
         cases h₀ : hasVolatile d₀.2.type
@@ -198,7 +197,15 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF)
             ((hwf.sameObjType _ hsym d hd d₀ hd₀).2.choose_spec.2.2) h₀).1
           rw [hvd] at this; cases this
         · rfl
-      obtain ⟨n₀, hn₀⟩ := hwf.used_sized_of_volatile' hsym hd₀ hu hv₀
+      obtain ⟨n₀, hn₀⟩ : ∃ n, objSize L.target (L.comps d₀.1) (L.enums d₀.1) d₀.2.type.ty = some n := by
+        rcases hk₀ with hk₀ | hk₀
+        · have hu : L.DeclUsed d₀ := by
+            simp only [Bool.or_eq_true, List.contains_iff_mem] at hk₀
+            rcases hk₀ with h | h
+            · exact .inl fun he => by rw [he] at h; exact absurd h (by decide)
+            · exact .inr ⟨P₀, hP₀, h⟩
+          exact hwf.used_sized_of_volatile' hsym hd₀ hu hv₀
+        · exact (hk _ _ hP₀ _ hg₀ hk₀).2 hv₀
       obtain ⟨-, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
       rw [hsz d₀ hd₀ n₀ hn₀, typedSize_compat hR _ _ hty ht hn₀]
       exact Nat.le_refl _

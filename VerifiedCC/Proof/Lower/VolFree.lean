@@ -294,14 +294,14 @@ theorem noVolTy_compat {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Ar
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P vo = .ok U := by
-  rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+theorem unit_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
+  rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl · vo) = .ok us)
+theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -312,7 +312,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (checkComps p (fun s => (defsOf fl p).refs.toList.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.1.1.2
 
 /-- `WellTyped.global_checked` at the flag `fl`: an object the unit
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
@@ -461,11 +461,14 @@ theorem mem_funDecls {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
   List.mem_flatMap.2 ⟨(u, P), mem_unitsOf hP _ _, List.mem_map.2 ⟨f, List.mem_filter.2 ⟨hf, decide_eq_true rfl⟩, rfl⟩⟩
 
 /-- **An object symbol of the link has a kept declaration**: one its unit
-defines, or declares and uses (`unitSyms`, from which `Linked.syms`
-comes; not a function's, `Linked.WF.oneKind`). -/
-theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne : L.objDecls s ≠ []) :
+defines, or declares and uses, or retains (`Linked.retained`)
+(`unitSyms`, from which `Linked.syms` comes; not a function's,
+`Linked.WF.oneKind`). -/
+theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
+    (hne : L.objDecls s ≠ []) :
     ∃ d₀ ∈ L.objDecls s, ∃ P, L.units[d₀.1]? = some P ∧ d₀.2 ∈ P.globals.toList ∧
-      (d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true := by
+      ((d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true ∨
+        (L.retained d₀.1).contains d₀.2.symbol = true) := by
   have hs' := hs
   unfold Linked.syms at hs'
   rw [Progress.mem_dedup] at hs'
@@ -475,6 +478,7 @@ theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne :
   rcases List.mem_append.1 hsu with h | h
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
     obtain ⟨hgm, hk⟩ := List.mem_filter.1 hg
+    rw [Bool.or_eq_true] at hk
     exact ⟨(u, g), mem_objDecls hP hgm, P, hP, hgm, hk⟩
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     have hfm := (List.mem_filter.1 hf).1
@@ -485,12 +489,54 @@ theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne :
 
 end VolFree
 
+/-- **The facts of the retained declarations** (`C.Linked.retained`):
+each global a unit retains has a `Good` type, or a volatile part and a
+size, as `Admit.globals` and `Linked.WF.objTypes` give a kept one. It
+ranges over every entry of a unit's globals whose symbol the unit
+retains. For a definition or a used declaration, the intake's ordinary
+checks give these facts. For a declaration kept solely by retention,
+neither the intake's `Good` facts nor `WF.objTypes`' size check apply,
+so the facts are taken: the commons rewrite retains the declarations
+its common definitions become (docs/design/COMMONS.md, section 3).
+Carrying the original definitions' facts to every retained entry of the
+symbol relies on a unit having one entry per symbol
+(`Names.check`). -/
+def RetainedOK (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    (WellTyped.Good P.composites P.enums g.type ∨ C.hasVolatile g.type = true) ∧
+      (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) (L.enums u) g.type.ty = some n)
+
+/-- **The retained declarations have `Good` types**: `Good` supplies
+`RetainedOK`'s first disjunct for each and makes its premise about a
+volatile part's size vacuous (`RetainedGood.ok`). A retained declaration
+of an incomplete structure type, which C17 6.2.5p22 permits, is not
+`Good`, volatile part or not. -/
+def RetainedGood (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    WellTyped.Good P.composites P.enums g.type
+
+/-- A link that retains nothing has `RetainedGood`. -/
+theorem RetainedGood.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedGood L := by
+  intro u P _ g _ hc
+  rw [hr] at hc; cases hc
+
+/-- `Good` types are `RetainedOK`'s first case, with no volatile part. -/
+theorem RetainedGood.ok {L : C.Linked} (h : RetainedGood L) : RetainedOK L := by
+  intro u P hP g hg hc
+  have hgood := h u P hP g hg hc
+  refine ⟨.inl hgood, fun hv => ?_⟩
+  rw [hgood.1] at hv; cases hv
+
+/-- A link that retains nothing has `RetainedOK`. -/
+theorem RetainedOK.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedOK L :=
+  (RetainedGood.of_nil hr).ok
+
 open VolFree in
 /-- **The objects of the definitions of units that lower have no
 volatile bit**: their types are `Good` (`def_vars_good`, from
 `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
 theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl · vo) = .ok us) :
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type := by
@@ -515,8 +561,8 @@ theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InS
 
 open VolFree in
 /-- So for every unit that lowers. -/
-theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl · vo) = .ok us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt fl vo R ps us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
   intro P hP
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
