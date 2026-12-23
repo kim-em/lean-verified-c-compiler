@@ -1989,10 +1989,9 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
     else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
-  -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
-  -- objects `checkVaUses` allows, and `va_arg` (PR 2) at the operands and
-  -- types it allows; `va_copy` is not (docs/C-SEMANTICS.md, c17-167).
-  | .builtin .vaCopy .. => some ("slice.expr", "va_copy is outside the slice")
+  -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), and
+  -- `va_copy` (PR 3), on the objects `checkVaUses` allows, and `va_arg`
+  -- (PR 2) at the operands and types it allows.
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
   | .builtin .fabs .. | .builtin .sqrt .. => some ("slice.expr", "the floating builtins are outside the slice")
@@ -6853,32 +6852,34 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
         s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
   | none => ok
 
-/-! ### The objects `va_start` and `va_end` name (varargs-defs PR 1b)
+/-! ### The objects `va_start`, `va_end` and `va_copy` name (varargs-defs PRs 1b and 3)
 
 Both checks are on the elaborated tree, not the source syntax. In it,
-`va_start(ap, parmN)` and `va_end(ap)` are in the slice when the builtin
-is the whole expression of an expression statement, not inside a
-statement expression or compound literal, and its one operand (the
-frontend drops `parmN`) is the decay of an automatic `va_list` object of
-the function itself, neither `const` nor `volatile`, named directly. So
+`va_start(ap, parmN)`, `va_end(ap)` and `va_copy(dest, src)` are in the
+slice when the builtin is the whole expression of an expression
+statement, not inside a statement expression or compound literal, and
+each operand (the frontend drops `parmN`) is the decay of an automatic
+`va_list` object of the function itself, neither `const` nor
+`volatile`, named directly. So
 source forms that elaborate to that are admitted: a `va_start` in a
 `for` initialiser, GNU `return va_end(ap);` in a `void` function, and a
 `_Generic` selection's chosen association (C17 6.5.1.1p3). Both are
 completeness limits. The semantics and the IR take the builtins on any
-pointer to a `va_list` structure (`Red.vaStart`, `Red.vaEnd`), but the
-compiler admits only this form, so `va_end(ap + 0)` is refused here.
+pointer to a `va_list` structure (`Red.vaStart`, `Red.vaEnd`,
+`Red.vaCopy`), but the compiler admits only this form, so
+`va_end(ap + 0)` is refused here.
 The object is otherwise used as any object is. Its cursor state is its
 24 bytes, which `va_end` keeps (docs/C-SEMANTICS.md, anchor
 `c17-1378-1`); `va_start` and `va_copy` also set the mark
 `Mem.vaLive`, which only `va_end` reads, so two lists with the same
 bytes can differ in whether `va_end` steps. -/
 
-/-- A `va_start` or `va_end` node. -/
+/-- A `va_start`, `va_end` or `va_copy` node. -/
 def ExprNode.isVaSE : ExprNode → Bool
-  | .builtin .vaStart .. | .builtin .vaEnd .. => true
+  | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. => true
   | _ => false
 
-/-- The expression is a `va_start` or `va_end`. -/
+/-- The expression is a `va_start`, `va_end` or `va_copy`. -/
 def Expr.isVaSE : Expr → Bool
   | .mk n _ _ _ => ExprNode.isVaSE n
 
@@ -6897,20 +6898,23 @@ def Expr.vaObj? (cs : Array Composite) : Expr → Option String
   | .mk (.conv .arrayDecay (.mk (.var (.local x)) q _ _) _ _ _) _ _ _ => if vaListObjTy cs q then some x else none
   | _ => none
 
-/-- The node is a `va_start` or `va_end` with other than one operand
-naming an object of the restricted form (`Expr.vaObj?`). -/
+/-- The node is a `va_start` or `va_end` with other than one operand, or
+a `va_copy` with other than two, each naming an object of the
+restricted form (`Expr.vaObj?`). -/
 def ExprNode.vaBadOperand (cs : Array Composite) (n : ExprNode) : Bool :=
   ExprNode.isVaSE n && !(match n with
+    | .builtin .vaCopy ⟨[d, e]⟩ _ _ => (Expr.vaObj? cs d).isSome && (Expr.vaObj? cs e).isSome
+    | .builtin .vaCopy _ _ _ => false
     | .builtin _ ⟨[e]⟩ _ _ => (Expr.vaObj? cs e).isSome
     | _ => false)
 
 /-- `Slice.checkVaUses`'s placement message. -/
 def vaPlaceMsg : String :=
-  "a va_start or va_end other than as an expression statement of its own is outside the slice"
+  "a va_start, va_end or va_copy other than as an expression statement of its own is outside the slice"
 
 /-- `Slice.checkVaUses`'s operand message. -/
 def vaOperandMsg : String :=
-  "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
+  "a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice"
 
 /-- `va_arg`'s operand (varargs-defs PR 2): a pointer to the built-in
 `va_list` structure (`C.isVaListParam`: what `ap` decays to, or a
@@ -6930,25 +6934,29 @@ def vaArgOperandMsg : String :=
 `slice.va-arg-list`): at a `va_arg` whose operand is not the decay of an
 automatic `va_list` object of the function named directly
 (`Expr.vaObj?`), and at the declaration of such an object that `va_arg`
-reads and that is used other than as the operand of `va_start`,
-`va_end` and `va_arg` (`Stmt.vaEsc`). Another function can then write
-the list (through its address, or after `va_copy` into a shared object,
-C17 7.16p3 and its footnote), and a list another function wrote can
-hold its addresses as integer bytes, which the semantics may read
-ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc` restricts
-the references to the named object, not its writes: a list of the
-function's own that never escapes is written only by that function (its
-declaration's initialiser, if any, which needs no escaping reference,
-its `va_start` and its `va_arg`), and no other function reaches its
-storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
-its own function (C17 7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
+reads and that is used other than as an operand of `va_start`,
+`va_end`, `va_copy` and `va_arg` (`Stmt.vaEsc`), or into which a
+`va_copy` copies such an object, transitively (`vaTainted`). Another
+function can write a list that escapes (through its address, or after
+`va_copy` into a shared object, C17 7.16p3 and its footnote), and a copy
+of such a list holds what that function wrote; a list another function
+wrote can hold its addresses as integer bytes, which the semantics may
+read ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc`
+restricts the references to the named object, not its writes: a list of
+the function's own that never escapes, and into which `va_copy` copies
+only such lists, is written only by that function (its declaration's
+initialiser, if any, which needs no escaping reference, its `va_start`,
+its `va_copy` and its `va_arg`), with bytes only that function wrote,
+and no other function reaches its storage. A `va_start` or `va_copy`
+elsewhere is matched by a `va_end` in its own function (C17 7.16.1.2p2,
+7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
-  "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
+  "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
 
 mutual
-/-- The local `x` is used in the expression other than as the operand,
-decayed and named directly (`Expr.vaObj?`), of a `va_start`, a `va_end`
-or a `va_arg`: at any depth, in its operands, arguments, a compound
+/-- The local `x` is used in the expression other than as an operand,
+decayed and named directly (`Expr.vaObj?`), of a `va_start`, a `va_end`,
+a `va_copy` or a `va_arg`: at any depth, in its operands, arguments, a compound
 literal's initialiser and the statements of a statement expression. -/
 def Expr.vaEsc (cs : Array Composite) (x : String) : Ast.Expr → Bool
   | .mk n _ _ _ => ExprNode.vaEsc cs x n
@@ -6971,9 +6979,7 @@ def ExprNode.vaEsc (cs : Array Composite) (x : String) : ExprNode → Bool
       Expr.vaEsc cs x a || Expr.vaEsc cs x b || Expr.vaEsc cs x c
   | .call g args _ _ => Expr.vaEsc cs x g || Expr.vaEscArgs cs x args
   | .builtin b args nm fe =>
-      if ExprNode.isVaSE (.builtin b args nm fe) && (match args with
-          | ⟨[e]⟩ => Expr.vaObj? cs e == some x
-          | _ => false) then false
+      if ExprNode.isVaSE (.builtin b args nm fe) then Expr.vaEscOpnds cs x args
       else Expr.vaEscArgs cs x args
   | .compoundLit _ steps => Expr.vaEscSteps cs x steps
   | .stmtExpr _ body v => Stmt.vaEscArr cs x body || Expr.vaEscOpt cs x v
@@ -6984,6 +6990,15 @@ def Expr.vaEscArgs (cs : Array Composite) (x : String) : Array Ast.Expr → Bool
 def Expr.vaEscList (cs : Array Composite) (x : String) : List Ast.Expr → Bool
   | [] => false
   | e :: es => Expr.vaEsc cs x e || Expr.vaEscList cs x es
+
+/-- `Expr.vaEsc` over a `va_start`'s, `va_end`'s or `va_copy`'s
+operands, each that names `x` directly (`Expr.vaObj?`) excepted. -/
+def Expr.vaEscOpnds (cs : Array Composite) (x : String) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.vaEscOpndList cs x es
+
+def Expr.vaEscOpndList (cs : Array Composite) (x : String) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => (if Expr.vaObj? cs e == some x then false else Expr.vaEsc cs x e) || Expr.vaEscOpndList cs x es
 
 def Expr.vaEscOpt (cs : Array Composite) (x : String) : Option Ast.Expr → Bool
   | none => false
@@ -7216,16 +7231,37 @@ def Stmt.vaArgReads (cs : Array Composite) (x : String) (s : Stmt) : Bool :=
     | .vaArg e => Expr.vaObj? cs e == some x
     | _ => false) s
 
-/-- The restriction on `va_start` and `va_end`, and the checks of
-`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and, at
-its declaration, each automatic `va_list` object that `va_arg` reads and
-that escapes (`Stmt.vaEsc`, `vaArgListMsg`). -/
+/-- Some `va_copy` in the statement copies the automatic object `y` into
+the automatic object `x`, both named directly (`Expr.vaObj?`). -/
+def Stmt.vaCopyInto (cs : Array Composite) (x y : String) (s : Stmt) : Bool :=
+  Stmt.anyNode (fun n => match n with
+    | .builtin .vaCopy ⟨[d, e]⟩ _ _ => Expr.vaObj? cs d == some x && Expr.vaObj? cs e == some y
+    | _ => false) s
+
+/-- The objects among `xs` that another function may have written: each
+that escapes (`Stmt.vaEsc`), and each that a `va_copy` copies one of
+these into (`Stmt.vaCopyInto`), to the fixpoint, which `xs.length`
+rounds reach (each round that does not adds an object of `xs`). -/
+def vaTainted (cs : Array Composite) (xs : List String) (s : Stmt) : List String :=
+  (List.range xs.length).foldl (fun t _ =>
+    xs.filter (fun x => t.contains x || t.any (fun y => Stmt.vaCopyInto cs x y s)))
+    (xs.filter (fun x => Stmt.vaEsc cs x s))
+
+/-- The restriction on `va_start`, `va_end` and `va_copy`, and the checks
+of `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and,
+at its declaration, each automatic `va_list` object that `va_arg` reads
+and that another function may have written: one that escapes
+(`Stmt.vaEsc`) or that a `va_copy` copies such a one into
+(`vaTainted`, `vaArgListMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => Stmt.foldFull (checkVaFull p.composites) b.body ++
+  | some b =>
+      let tainted := vaTainted p.composites
+        ((b.locals.toList.filter (fun v => vaListObjTy p.composites v.type)).map (·.name)) b.body
+      Stmt.foldFull (checkVaFull p.composites) b.body ++
       b.locals.toList.foldl (fun acc v =>
         if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
-            Stmt.vaEsc p.composites v.name b.body then
+            tainted.contains v.name then
           acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
         else acc) ok
   | none => ok

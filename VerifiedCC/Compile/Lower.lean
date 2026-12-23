@@ -930,6 +930,13 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     emitI (.vaEnd p)
     pure none
+  | .builtin .vaCopy ⟨[d, s]⟩ _ _, fl => do
+    -- `__builtin_va_copy(dest, src)` (`Red.vaCopy`): the two pointers, in
+    -- order, then a `vaCopy` through them; the value is void.
+    let pd ← asTy .ptr (← needVal (← rvalue X d fl))
+    let ps ← asTy .ptr (← needVal (← rvalue X s fl))
+    emitI (.vaCopy pd ps)
+    pure none
   | .vaArg e, fl => do
     -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
     -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at

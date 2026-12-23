@@ -1335,6 +1335,54 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     obtain ⟨hI', hext, hk⟩ := hI.vaEnd q b off
     exact ⟨ρ, _, a.temps, f, rfl, .vaEnd hp hres hb hwr hlive, hI', hext, hk, hρ.ext hext⟩
+  -- `va_copy`: the source's 24 bytes read whole, then written at the
+  -- destination, which is marked; both pointers' resolutions committed.
+  | @vaCopy d s _ qd qs bs os sblk bd od dblk hpd hps hRs hbs hRd hbd hwr hnvs hnvd =>
+    obtain ⟨xd, hxd, hrd⟩ := ev d hpd
+    obtain ⟨td, htd, rfl⟩ := ptr_of_trel hrd
+    obtain ⟨xs, hxs, hrs⟩ := ev s hps
+    obtain ⟨ts, hts, rfl⟩ := ptr_of_trel hrs
+    have hltd := hI.lt_of_ptrTgt htd
+    have hlts := hI.lt_of_ptrTgt hts
+    obtain ⟨ad, hald, hod, htad, hoffd, rfl⟩ := hI.va_loc htd hRd hbd
+    obtain ⟨as, hals, hos, htas, hoffs, rfl⟩ := hI.va_loc hts hRs hbs
+    obtain ⟨ws, hread⟩ := hI.read_some hbs hals hos htas hoffs
+    obtain ⟨hl, hrel⟩ := hI.read_rel hbs hals hos htas hoffs hread
+    obtain ⟨hl', hall⟩ := readBytes_spec hread
+    obtain ⟨f', hw⟩ := hI.va_write hbd hald hod htad hoffd hl
+    let mc := m.commit qs true
+    have hbc : mc.blocks bd = some dblk := by simpa [mc] using hbd
+    have hlec : MemExt ta ta m mc := MemExt.ofBlocks (by simp [mc])
+    have hIc : MemInv ta mc f := hI.commit qs true
+    have hlb : (Mem.getBytes sblk os C.vaListSize).length = C.vaListSize := by simp [Mem.getBytes]
+    obtain ⟨hI', hext, hk⟩ := hIc.vaSet (q := qd) hbc hald hod htad (bs := Mem.getBytes sblk os C.vaListSize)
+      (ws := ws) (by rw [hl, hlb]) (by rw [hlb]; exact hoffd)
+      (fun i hi => by
+        rw [hlb] at hi
+        have e : (Mem.getBytes sblk os C.vaListSize)[i]'(by rw [hlb]; exact hi) = sblk.contents (os + i) := by
+          simp [Mem.getBytes]
+        rw [e]; exact hlec.byteRel (hrel i hi))
+      true (writeBytes_eq hw)
+    have hRs' := hR.touches hbs hals hos rfl htas hoffs
+    have hVs' := hV.touches hbs hals hos htas hoffs hnvs
+    have hRd' := hR.touches hbd hald hod rfl htad hoffd
+    have hVd' := hV.touches hbd hald hod htad hoffd hnvd
+    have hWd' := hW.touchesW hbd hald hod hwr htad hoffd
+    obtain ⟨a', hta', -, -, hbndd⟩ := hI.placed bd dblk hbd
+    rw [htad] at hta'; cases hta'
+    obtain ⟨a'', hta'', -, -, hbnds⟩ := hI.placed bs sblk hbs
+    rw [htas] at hta''; cases hta''
+    have h64d : ad + od + 24 ≤ 2 ^ 64 := by
+      unfold Mem.addrBound at hbndd; simp only [C.vaListSize] at hoffd; omega
+    have h64s : as + os + 24 ≤ 2 ^ 64 := by
+      unfold Mem.addrBound at hbnds; simp only [C.vaListSize] at hoffs; omega
+    refine ⟨ρ, _, a.temps, f', ?_, .vaCopy hpd hps hRs hbs hRd hbd hwr hnvs hnvd,
+      hI', hlec.trans hext, (Keeps.ofBlocks (by simp [mc])).trans hk, hρ.ext (hlec.trans hext)⟩
+    have hl24 : ws.length = 24 := hl
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some,
+      ofNat_toNat hltd, ofNat_toNat hlts, h64d, h64s, and_self, ↓reduceIte, Cfg.loadBytes, Cfg.storeBytes,
+      C.vaListSize, touches_or, hRs', hVs', hRd', hVd', hWd', hl24, Bool.or_false, Bool.false_eq_true, hread, hw]
+    rfl
 
 /-! ### Volatile accesses (volatile part (c)) -/
 

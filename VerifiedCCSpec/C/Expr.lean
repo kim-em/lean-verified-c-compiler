@@ -2347,10 +2347,10 @@ format has no rule). -/
   `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
   `va_start` or `va_copy` then applies its own rule to the memory as it
   is then, as to any other: reading the bytes as a list (`VaListGet`, or
-  `VaListGetFp` for the SSE class) is a premise of `va_arg` and
-  `va_copy`, not their only one, and one of `va_end`'s two alternatives,
-  the other a set mark (with its object's resolution and writable bytes
-  either way). A `va_arg` also needs a next argument in a unit's area
+  `VaListGetFp` for the SSE class) is a premise of `va_arg`, not its
+  only one, and one of `va_end`'s two alternatives, the other a set
+  mark (with its object's resolution and writable bytes either way);
+  `va_copy` copies the bytes as they are. A `va_arg` also needs a next argument in a unit's area
   (7.16.1.1p2; a slot of an environment's area may still be read,
   `VaEnvArea`, docs/C-SEMANTICS.md, c17-55). A refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
@@ -2365,28 +2365,28 @@ format has no rule). -/
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         ((m.commit p true).setLive b off false)
-  /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
-  read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
-  pointer member a pointer or never written); otherwise, as for an
-  indeterminate one, there is no step. Its pointers are not asked
-  provenance: an external variadic function with no variadic argument
-  may leave both unwritten, or leave the null pointers of a `static
-  va_list` it started, in storage of either side, and the semantics has
-  no record of the environment's `va_start` (`Mem.vaLive` is the units').
-  So a zero `va_list` never started is copied too, though C makes that
-  undefined (`src` not initialised): a refinement, as GCC's `va_copy`
-  copies the bytes. Its bytes are copied into the structure `dest` points
-  to, a live writable object, so that `dest` reads the same arguments
+  /-- `va_copy(dest, src)` (C11 7.16.1.2): the 24 bytes of the structure
+  `src` points to, a live object in bounds and aligned (`Mem.Resolve`, as
+  for an access), are copied as they are into the structure `dest`
+  points to, a live writable object, which is then recorded as
+  initialised (`Mem.setLive`), so that `dest` reads the same arguments
   from the same one on (the psABI's `va_list` holds no pointer to
-  itself, so a copy of its bytes is a copy of its state). Reinitialising
+  itself, so a copy of its bytes is a copy of its state). No member is
+  decoded, as GCC's `va_copy` loads none: an environment's list may leave
+  `gp_offset` unwritten (an SSE `va_arg` does not need it) or both
+  pointers unwritten, and is copied all the same, as C17 asks only an
+  initialised `src`. So a `src` never initialised is copied too, though C
+  makes that undefined (7.16.1.2p2): a refinement. Both pointers are
+  resolved in the memory before the step, and their resolutions are then
+  committed (`Mem.commit`), `src`'s first, as `Red.memcpy` does. Reinitialising
   a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
   GCC. -/
-  | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
-      VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
-      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
+  | vaCopy {args nm fe ty d s f₁ f₂ m bs os sblk bd od dblk} : NoConflict [f₁, f₂] →
+      m.Resolve (m.norm s) vaListSize 8 bs os → m.blocks bs = some sblk →
+      m.Resolve (m.norm d) vaListSize 8 bd od → m.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
-        (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
+        ((((m.commit s true).commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
@@ -4043,7 +4043,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `.two`), may be judged undefined where `Red` steps: less defined than
   C17 (docs/C-SEMANTICS.md, *Known imprecisions*), kept out by
   `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
-  function that does not escape; another function's `va_start` and
+  function that does not escape and into which `va_copy` copies only
+  such lists; another function's `va_start` and
   `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),
   `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
   functions*). -/

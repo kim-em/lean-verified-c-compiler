@@ -304,6 +304,9 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   /-- `__builtin_va_end(ap)`: its operand, then the `vaEnd`. -/
   | vaEnd {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `__builtin_va_copy(dest, src)`: its operands, then the `vaCopy`. -/
+  | vaCopy {fl d s ty ks n ca pd ps n₁ nm fe} : MArgsAt fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      MRAt fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (ca ++ [.instr (.vaCopy pd ps)]) none n₁
   /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
   | trap {fl ty n nm fe} : MRAt fl (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) n [.trap] none n
   | logNot {fl e ty k n code v n₁ cc cv n₂} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →

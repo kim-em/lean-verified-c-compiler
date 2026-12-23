@@ -304,7 +304,7 @@ left: at least one has provenance. `va_start` leaves both pointing at
 the areas, and one an external variadic function started may leave one
 unwritten (`VaPtrField`), or both if it has no variadic argument (which
 `Red.vaEnd` accepts by its record, `Mem.vaLive`, instead; `Red.vaCopy`
-asks neither); a `static va_list` never started holds two null
+decodes no member); a `static va_list` never started holds two null
 pointers. -/
 def VaStarted (ovf reg : Ptr) : Prop := VaRegOK reg ∨ VaRegOK ovf
 
@@ -321,7 +321,8 @@ was indeterminate still does not); a later reading is of the memory
 then, which a store since may have changed. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
-recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.
+recorded as initialised (`Mem.vaLive`); `va_copy` does not read the
+structure as a list (`Red.vaCopy` copies its 24 bytes as they are).
 Of the macros, only `va_arg` of a type of the SSE class interprets
 `fp_offset` as a cursor (`Red.vaArgSse`, `Red.vaArgSseOvf`, which take
 `VaListGetFp` instead); `va_copy` copies its bytes with the rest, and

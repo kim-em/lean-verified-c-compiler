@@ -174,6 +174,11 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   through it; no value. -/
   | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `__builtin_va_copy(dest, src)` (`Red.vaCopy`): the two pointers, then
+  the `vaCopy` through them; no value. -/
+  | vaCopy {fl d s ty c l n ca pd ps n₁ nm fe} :
+      LowArgsAt X fl [d, s] n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      LowRAt X fl (.mk (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty c l) n (ca ++ [.instr (.vaCopy pd ps)]) none n₁
   /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
   `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
   type, for a `T` of one eightbyte (`vaArgTyOk`). -/

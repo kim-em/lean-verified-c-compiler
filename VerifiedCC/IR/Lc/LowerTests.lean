@@ -95,6 +95,7 @@ def Instr.tag : Instr → String
   | .afence o => s!"afence {reprStr o}"
   | .vaStart _ => "vaStart"
   | .vaEnd _ => "vaEnd"
+  | .vaCopy _ _ => "vaCopy"
   | .vaArg .. => "vaArg"
 
 def tags : Lc.Stmt → List String

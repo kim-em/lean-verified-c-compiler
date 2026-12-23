@@ -1344,9 +1344,10 @@ A block-scope `static` array is in the slice with block-scope statics
 The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
 units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
-definitions*, below), not definitions with a `va_list` parameter or
-`va_copy` (`va_start` and `va_end` are in since PR 1b, and `va_arg`
-since PR 2, at the operands and types *`va_arg`*, below, lists); a
+definitions*, below), not definitions with a `va_list` parameter
+(`va_start` and `va_end` are in since PR 1b, `va_arg` since PR 2, at the
+operands and types *`va_arg`*, below, lists, and `va_copy` since PR 3,
+*`va_copy`*, below); a
 `va_list` object itself is accepted, and so are ordinary accesses to
 its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
@@ -1508,10 +1509,11 @@ admitted expression (the enclosing expression's checks still apply)
 when its operand is a pointer to the `va_list` structure
 (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
-object of the function, named directly, which is used nowhere but as the
-operand of `va_start`, `va_end` and `va_arg` (`Expr.vaObj?`,
-`Stmt.vaEsc`; `slice.va-arg-list`, at the `va_arg` or at the object's
-declaration), and `T` is `int`, `unsigned int`, `long`,
+object of the function, named directly, which is used nowhere but as an
+operand of `va_start`, `va_end`, `va_copy` and `va_arg` (`Expr.vaObj?`,
+`Stmt.vaEsc`) and into which `va_copy` copies only such objects,
+transitively (`Slice.vaTainted`; `slice.va-arg-list`, at the `va_arg` or
+at the object's declaration), and `T` is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
 (`CType.namesComp`, `slice.va-arg-comp`, decision 72:
@@ -1527,7 +1529,8 @@ or one reached through a pointer or a member, could have been written
 by a foreign function that `va_copy`s into it and calls back before its
 `va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
 function); a list whose address or decay is passed on could have been
-read by `va_arg` through it (7.16p3 and its footnote). A `va_list`
+read by `va_arg` through it (7.16p3 and its footnote), and a copy of
+such a list holds what that function wrote. A `va_list`
 parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
 deferred design) or lifting the list restriction must first close that
 departure (the any-reading rule).

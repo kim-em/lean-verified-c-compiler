@@ -337,7 +337,7 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_copy`, and `va_arg` beyond the operands and types PR 2 admits, in the intake
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), and `va_arg` beyond the operands and types PR 2 admits, in the intake
 (the semantics has their rules: *Variadic functions*; variadic
 definitions are in the slice since varargs-defs PR 1a, `va_arg` since PR 2
 through a pointer to a `va_list` structure neither const nor volatile, at
@@ -7428,8 +7428,8 @@ activation has none.
   rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
   here though undefined in C17: 7.16.1.1p2 for `va_arg`, 7.16.1.2p2 and
   7.16.1.3p2 for `va_copy`, 7.16.1.3p2 for `va_end`; a refinement): reading them
-  as a list is a premise of `va_arg` and `va_copy`, not their only one,
-  and one of `va_end`'s two alternatives. `va_arg` also needs a next
+  as a list is a premise of `va_arg`, not its only one, and one of
+  `va_end`'s two alternatives; `va_copy` copies them as they are. `va_arg` also needs a next
   argument in a unit's area (an exhausted list still reads as one and
   has no step, 7.16.1.1p2; a slot of an environment's area may still be
   read, `VaEnvArea`, c17-55) and the type, target, access and
@@ -7446,7 +7446,7 @@ activation has none.
   lifetime bounds reading them, and following its saved pointers needs
   the argument areas still live (6.2.4p2, 6.2.6.1p4–5). And
   `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's
-  do, each under its own premises (`va_arg_after_end`,
+  do, each under its own premises (`va_copy`'s ask nothing of the bytes) (`va_arg_after_end`,
   `va_copy_after_end`; 7.16.1.3p2): C17 lets
   `va_end` modify `ap` so that it is no longer usable as a `va_list`,
   leaves `va_arg` and `va_copy` of it undefined, and does not say what
@@ -7464,17 +7464,21 @@ activation has none.
   which an alias that foreign code returns or stores defeats; this row
   replaces both, the restriction is gone, and
   tests/intake/reject/va-end-bytes.c moved to tests/intake/accept).
-* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
-  that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
-  indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
+* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) copies the 24 bytes of
+  `src`, a live object, into `dest`, decoding no member, as GCC's
+  `va_copy` loads none: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`). An environment's list (one
   an external variadic function started, reached through a `void *`)
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
-  (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
-  only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (`va_copy` is refused, `Slice.checkExpr`'s "va_copy is outside the slice"; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  (`VaListGetFp`), and is copied all the same (`va_copy_env_gp_indet`),
+  as C17 asks only an initialised `src` (7.16.1.2p2). Since varargs-defs
+  PR 3 the intake admits `va_copy` as an expression statement of its
+  own whose two operands are automatic `va_list` objects of the
+  function, named directly (`Slice.vaOperandMsg`; a completeness limit,
+  tests/intake/reject/va-copy-env.c, whose operand `*(va_list *)p`
+  tests/run.sh pins by line).
 
 *(Sketch; the docstring/definition is normative.)* Each macro accesses
 the whole `va_list` object, all 24 bytes, whichever fields its rule
@@ -7529,8 +7533,11 @@ decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
 block): `vaArgBad` may judge a reading C steps by; kept out by*
 `slice.va-arg-list` (see [Known imprecisions](#ki-va-env-list); `Slice.vaArgListMsg`: `va_arg` reads only an
 automatic `va_list` object of its function, named directly, used
-nowhere but as the operand of `va_start`, `va_end` and `va_arg`, so
-neither its address nor its decay reaches another function;
+nowhere but as an operand of `va_start`, `va_end`, `va_copy` and
+`va_arg`, so neither its address nor its decay reaches another
+function, and into which `va_copy` copies only such objects,
+transitively, `Slice.vaTainted`, so that it holds no bytes another
+function wrote;
 tests/intake/reject/va-arg-list-*.c), `slice.abi` (`va_list` parameters
 refused, tests/intake/reject/valist-param.c) and `CallInTarget` (no call
 in to a variadic definition,
@@ -7538,8 +7545,9 @@ in to a variadic definition,
 `va_start` or `va_copy` is matched by a `va_end` in that function
 (7.16.1.2p2, 7.16.1.3p2), so the initialisation it gave a list ends in
 that call (the object's storage may outlive it, 6.2.4). The compiled
-function's own list is written only by that function: its declaration's
-initialiser, if any, its `va_start` and its `va_arg`. No admitted use
+function's own list is written only by that function, with bytes only
+it wrote: its declaration's initialiser, if any, its `va_start`, its
+`va_copy` from another such list and its `va_arg`. No admitted use
 lets the list's storage reach another function, so no compiled unit's
 `va_arg` reads an environment list. Without the first, a foreign `forward(va_list)` could
 `va_copy` its argument into a shared `va_list` and call a compiled
@@ -7625,10 +7633,11 @@ the case as unreachable, and some forbid more, as said:
   these is specified there. The byte reads of a live `va_list` that C17
   does define (6.2.6.1p4) stay defined, so for direct byte reads the
   concrete layout is nowhere less defined than C17's opaque one (the
-  requirement of #489; `va_copy` of an environment's list whose
-  `gp_offset` is indeterminate is the admitted exception, c17-167,
-  re-homed here from docs/design/ABI-MATCH.md §8, PR F's abstract
-  cursor, which the layout semantics supersedes). <a id="c17-166"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids*, for a list the units' `va_start` initialised and the areas the units' calls laid out (an environment's list and areas promise only the bytes it wrote, `VaEnvArea`), giving the members, or the variadic arguments' bytes in the areas, wherever the program or the environment can observe them, values or places other than §3.5.7's layout gives, until a write the memory rules allow changes them (a read then sees the write, 6.5.16.1p2) (the bytes of the areas no variadic argument holds, such as a named stack argument's before the initial `overflow_arg_area` and a register's unused upper half, are indeterminate in the model, `vaInstall`, and promise nothing), and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold and which has no other undefined behaviour (such as `RedUB.volVa`'s); a list nothing observes may be kept anywhere (5.1.2.3p6);
+  requirement of #489, re-homed here from docs/design/ABI-MATCH.md §8,
+  PR F's abstract cursor, which the layout semantics supersedes; the
+  exception it admitted, `va_copy` of an environment's list whose
+  `gp_offset` is indeterminate, closed with varargs-defs PR 3, #975, as
+  `Red.vaCopy` decodes no member). <a id="c17-166"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids*, for a list the units' `va_start` initialised and the areas the units' calls laid out (an environment's list and areas promise only the bytes it wrote, `VaEnvArea`), giving the members, or the variadic arguments' bytes in the areas, wherever the program or the environment can observe them, values or places other than §3.5.7's layout gives, until a write the memory rules allow changes them (a read then sees the write, 6.5.16.1p2) (the bytes of the areas no variadic argument holds, such as a named stack argument's before the initial `overflow_arg_area` and a register's unused upper half, are indeterminate in the model, `vaInstall`, and promise nothing), and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold and which has no other undefined behaviour (such as `RedUB.volVa`'s); a list nothing observes may be kept anywhere (5.1.2.3p6);
 
 * returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-49"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
 * a `va_end` in another function than the `va_start` or `va_copy` it
@@ -7657,15 +7666,15 @@ the case as unreachable, and some forbid more, as said:
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
   included; the compiler's intake admits this structure assignment,
-  `Slice.copyOk`, and the byte copy, and refuses `va_copy`) is
+  `Slice.copyOk`, the byte copy and, since varargs-defs PR 3, `va_copy`) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
   holds (`VaListGet`, or `VaListGetFp` for an SSE `va_arg`), not how it got there. A copy does not carry the
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
-  (neither pointer with provenance) is one for `va_copy`, which asks no
-  provenance, but not for `va_end` once copied so. <a id="c17-53"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
+  (neither pointer with provenance) is one for `va_copy`, which reads
+  no member, but not for `va_end` once copied so. <a id="c17-53"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -7685,17 +7694,18 @@ the case as unreachable, and some forbid more, as said:
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet` or `VaListGetFp`, as every read
   of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
-* `va_copy` asks no provenance of `src`'s pointers: an external variadic
-  function with no variadic argument may leave both unwritten
+* `va_copy` asks nothing of `src`'s bytes, its pointers' provenance
+  included: an external variadic function with no variadic argument may
+  leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
   of a `static va_list` it started (`va_copy_env_zero_twice`), in its
   storage or the units' (`va_copy_unit_empty`: C11 7.16.1.2 does not
   ask who owns `src`), and the semantics has no record of the
   environment's `va_start` (`Mem.vaLive` is the units'). Its bytes do
   not tell such a list from a zero `va_list` never started, so that one
-  is copied too (`va_copy_null_copies`), though C makes it undefined
-  (`src` not initialised): a refinement, as GCC's `va_copy` copies the
-  bytes. A `va_arg` from the copy still has no step (no area to read
+  is copied too (`va_copy_null_copies`), as is one never written at all
+  (`va_copy_uninit`), though C makes both undefined (`src` not
+  initialised): a refinement, as GCC's `va_copy` copies the bytes. A `va_arg` from the copy still has no step (no area to read
   through). <a id="c17-56"></a>*More defined than C17 (7.16.1.2p2): forbids* treating a `va_copy` of a list that was not started as unreachable.
 
 **Refused or limited** for now:
@@ -7820,8 +7830,8 @@ bytes) and compares a `double`'s `fp_offset` with 160, where GCC
 compares it with 175. The two agree on every offset a list's layout
 produces (160 and 176 among them). The compiled code does not make the
 semantics' order and type checks, which are undefined where they
-fail. `va_copy` stays refused
-(`Slice.checkExpr`, `slice.expr`). A call in by the environment
+fail. `va_copy` (varargs-defs PR 3) is a 24-byte copy, three 8-byte
+loads and stores, at every optimisation level. A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
@@ -14504,7 +14514,6 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
-| [Variadic functions (`va_copy` of a list whose `gp_offset` is indeterminate)](#c17-167) | 7.16.1.2p2 | `slice.expr` (tests/intake/reject/va-copy-env.c); fix: [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975) |
 | [Intake refusals for VLAs (forming addresses inside the hypothetical element of an empty flexible array member at or past its block's end: `&e->x` at the end, refused by the composite fit alone, and `&e->y`, `q + 1` past it)](#c17-1037-2) | 6.7.2.1p18 | blocking: [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061), the semantic fix (a fit rule that does not ask the whole element within the block, which alone admits `&e->x` at the block's end; for addresses past the block's end such as `&e->y` and `q + 1`, `Mem.PtrAdd` admitting them and the bridge's `PtrTgt` widened); with the object placed so that nothing starts where it ends, or the pointer's recorded choice its block; reached only through a pointer from foreign code while the intake refuses flexible-array structures; [#1067](https://github.com/kim-em/lean-verified-c-compiler/issues/1067)'s lifts keep the formations refused |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the decay of a VLA pointer at an empty flexible array member's as-if element, the pointer from foreign code (6.7.2.1p18, case 6 there); and the evaluated `sizeof *p` operand over shorter live storage (case 3 of that list, [c17-1084-2](#c17-1084-2), its own row below; the `sizeof *p` elision, lean-c-frontend #219, is gone from the pinned frontend) |
 | [Intake refusals for VLAs (the evaluated `sizeof *p` operand over shorter live storage)](#c17-1084-2) | 6.3.2.1p3, 6.5.3.4p2 | `slice.vla`, which refuses every `vlaSizeof` today (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard (on the witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`); 7b, which admits the VLA types and conversions, needs a guard on the operand's extent: `char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` reaches `.wrong` (the decay asks the row's three bytes of the two-byte `a`; `SemTestsVla.vla_sizeof_deref_short_ub`), where, on the entry's reading of the designation, C17 exempts the operand from decay and computes the size from the type, reading no byte |
@@ -18898,9 +18907,10 @@ refusal.
   - `CallInTarget`, which allows no call in to a variadic definition
     (`SemTestsCallSpec.callInTarget_not_variadic`);
   - `slice.va-arg-list`, under which `va_arg` reads only an automatic
-    `va_list` of its own function, named directly and used only as the
-    operand of `va_start`, `va_end` and `va_arg`
-    (tests/intake/reject/va-arg-list-{shared,addr,decay}.c).
+    `va_list` of its own function, named directly, used only as an
+    operand of `va_start`, `va_end`, `va_copy` and `va_arg`, and into
+    which `va_copy` copies only such lists (`Slice.vaTainted`)
+    (tests/intake/reject/va-arg-list-{shared,addr,decay,copy}.c).
 
   See *Variadic functions*. **Admitting `va_list` parameters requires
   fixing this first.** So does admitting `va_arg` through `va_list *`, or

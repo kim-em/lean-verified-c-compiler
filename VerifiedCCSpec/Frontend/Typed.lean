@@ -704,6 +704,10 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- pointer of the slice (`Slice.checkVaUses` restricts its form).
   | .builtin .vaStart ⟨[e]⟩ _ _, fl, vl, vo | .builtin .vaEnd ⟨[e]⟩ _ _, fl, vl, vo =>
       expr X e fl vl vo && isPtr e vo && isVoidTy ty
+  -- `va_copy(dest, src)` (`C.Red.vaCopy`), of type `void`: both operands
+  -- decayed, pointers of the slice (`Slice.checkVaUses` restricts their form).
+  | .builtin .vaCopy ⟨[d, e]⟩ _ _, fl, vl, vo =>
+      expr X d fl vl vo && isPtr d vo && expr X e fl vl vo && isPtr e vo && isVoidTy ty
   -- `va_arg(ap, T)` (`C.Red.vaArgReg`, `C.Red.vaArgOvf`) of an integer
   -- or pointer type of the slice that `Slice.vaArgTyOk` admits; its
   -- operand a pointer of the slice (`Slice.checkVaUses` restricts it).

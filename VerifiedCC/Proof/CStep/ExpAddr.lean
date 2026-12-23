@@ -333,7 +333,7 @@ theorem expAddr_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | litZeroBF _ _ _ _ _ hw => exact expAddr_bfWrite hw hp
   | vaStart => exact expAddr_of_blocks rfl (expAddr_setAt (expAddr_commit hp _ _) _ _ _)
   | vaEnd => exact expAddr_of_blocks rfl (expAddr_commit hp _ _)
-  | vaCopy _ hg => exact expAddr_of_blocks rfl (expAddr_setAt (expAddr_commit (expAddr_vaListGet hg hp) _ _) _ _ _)
+  | vaCopy => exact expAddr_of_blocks rfl (expAddr_setAt (expAddr_commit (expAddr_commit hp _ _) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact expAddr_setAt (expAddr_load hl (expAddr_commitAdd (expAddr_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
     exact expAddr_setAt (expAddr_vaOvfNext hn (expAddr_load hl (expAddr_commit (expAddr_vaListGet hg hp) _ _))) _ _ _
