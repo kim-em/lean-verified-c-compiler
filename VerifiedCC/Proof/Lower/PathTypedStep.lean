@@ -543,7 +543,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.1.1, hs.1.2.1, hs.1.2.2, hs.2⟩
   case retOut | retOutMem | retOutMemMissing => exact framePT_recordEv hs.2 _
   -- Calls in.
-  case callIn ht _ _ _ _ hbp _ | callInVol ht _ _ _ _ hbp _ =>
+  case callIn ht _ _ _ _ _ hbp _ | callInVol ht _ _ _ _ _ hbp _ =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     have hu := bindParams_unit hbp
     refine ⟨?_, trivial, framePT_recordEv hs _⟩
@@ -566,7 +566,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     · exact exprPT_of_arr hh.1 he
     · exact exprPT_of_arr hh.2 he
   case asmNext | asmEnter =>
-    simp [Progress.SInvAt, Progress.GoodCAt] at hi
+    simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hi
   case asmS0 =>
     simp only [StatePT, FramePT, List.mem_cons, forall_eq_or_imp]
     exact ⟨trivial, framePT_recordEv hs.2.2 _⟩

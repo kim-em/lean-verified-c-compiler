@@ -2605,7 +2605,7 @@ def soUnitsNoMain : List CompiledUnit :=
 
 def soLookup : String := "glibc's lookup through the hash table does not find it"
 def soAbs : String :=
-  "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)"
+  "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which glibc's loader does not move by the load bias (refused by the checker's profile, for either loader)"
 def soNotFn : String := "in our pieces but not a function (only our external function definitions are exported)"
 def soBind : String :=
   "not STB_GLOBAL (glibc's lookup passes over a local one, and a weak or unique export is not promised)"
