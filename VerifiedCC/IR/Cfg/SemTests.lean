@@ -61,7 +61,12 @@ the rules this file tests, all of them `Cfg`'s own:
   conclusion at the site again);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `call_va_enters`
-  (`CallStep.internal` into a variadic definition: `VaEntry.va`);
+  (`CallStep.internal` into a variadic definition: `VaEntry.va`),
+  `call_resParam_enters` (an internal call into a temp entry parameter and
+  a slot parameter: the head in the temporary, one block, for the slot),
+  `callIn_resParam` (a call in to a temp entry parameter, `Func.resParam`:
+  the argument in the temporary, no block; `callIn_resParam_not_wrong`:
+  not also undefined);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
   (`Step.envIdle`: no finite violation);
@@ -317,7 +322,7 @@ theorem memGH_closed : Mem.ExposeClosure [] memGH memGH := by
 callee starts at its entry block. -/
 theorem call_internal_silent (E : EnvSpec) :
     Step R [unitG] E [] (.run [.op (.call none (.direct ⟨"g", false⟩) voidSig [])] (.ret none) callerG [] memGH) none
-      (.run [] (.ret none) (Act.start 0 gFn (fun _ => none) []) [.internal none [] (.ret none) callerG] memGH) := by
+      (.run [] (.ret none) (Act.start 0 gFn (fun _ => none) [] []) [.internal none [] (.ret none) callerG] memGH) := by
   refine .call (.internal (p := .blk 1 0 .whole) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gFn)
     (eb := blkRet none) (σ := fun _ => none) (bs := []) (m' := memGH) ?_ rfl ⟨_, rfl⟩ rfl rfl rfl rfl (by simp [SigFits, gFn])
     (by simp) .nil .plain rfl)
@@ -404,7 +409,7 @@ theorem call_va_enters (E : EnvSpec) :
     ∃ m'', Step R [unitGVa] E []
       (.run [.op (.call none (.direct ⟨"g", false⟩) { voidSig with params := [.cint], vaTys := [.int .int], va := true }
         [⟨.cint, .const 5⟩])] (.ret none) callerG [] memGH) none
-      (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
+      (.run [] (.ret none) { Act.start 0 gVa (fun _ => none) [2, 3] [.int 5] with va := some ⟨2, 3, 0, C.vaGpEnd, 0⟩ }
         [.internal none [] (.ret none) callerG] m'') ∧
       (m''.blocks 2).map (Mem.getBytes · 0 4) = some (([5, 0, 0, 0] : List (BitVec 8)).map .int) := by
   have hlay : C.vaLayout LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0
@@ -505,6 +510,46 @@ theorem call_va_named_enters (E : EnvSpec) :
       by_cases h₄ : b = 4
       · subst h₄; simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit] at hb; subst hb; decide
       simp [vaAlloc, memGI, memGH, Mem.alloc, Mem.update, Mem.empty, Mem.commit, h₀, h₁, h₂, h₃, h₄] at hb
+
+/-- `g` as `void g(void *p, int a)`: `p` in temporary 0, a temp entry
+parameter (`Func.resParam`), and `a` in slot 0. -/
+def gR : Func :=
+  { gFn with
+    slots := [slotI]
+    params := [(0, .cint)]
+    resParam := some ⟨.ptr, ⟨0⟩⟩
+    sig := { voidSig with params := [.ptr, .cint] } }
+
+def unitGR : Unit := { unitG with funcs := [gR] }
+
+/-- **An internal call into a temp entry parameter and a slot**: the IR
+call of `g` with the address of `g`'s function block (block 1, an IR
+pointer value) and 5 starts `gR` with that pointer in temporary 0 and 5
+in slot 0, whose instance (block 2, holding 5's bytes) is the call's one
+allocation: the head argument initialises the temporary, the rest are
+bound to the slot parameters. -/
+theorem call_resParam_enters (E : EnvSpec) :
+    ∃ a' m'', Step R [unitGR] E []
+      (.run [.op (.call none (.direct ⟨"g", false⟩) gR.sig [⟨.ptr, .sym ⟨"g", false⟩⟩, ⟨.cint, .const 5⟩])] (.ret none)
+        callerG [] memGH) none
+      (.run [] (.ret none) a' [.internal none [] (.ret none) callerG] m'') ∧
+      a'.fn = gR ∧ a'.temps ⟨.ptr, ⟨0⟩⟩ = .ptr (.blk 1 0 .whole) ∧ a'.slots 0 = some 2 ∧ a'.live = [2] ∧
+      m''.next = memGH.next + 1 ∧
+      ((m''.blocks 2).map fun b => (List.range 4).map b.contents) = some ((C.bytesOfInt Bits.b32.bytes 5).map .int) := by
+  obtain ⟨pl, hpl⟩ := memGI_consistent
+  have hb2 : memGI.1.blocks 2 = some _ := rfl
+  have hal : Mem.Aligned memGI.1 (.blk 2 0 .whole) 4 := fun pl' hc => by
+    have h := (hc.1.1 2 _ hb2).1
+    simp only [Mem.locOf]
+    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_of_mod_eq_zero h) (Nat.dvd_zero 4))
+  have hbind : BindParams gR 0 (fun _ => none) memGH gR.params [.int 5] _ _ [2] :=
+    .cons (d := slotI) rfl ⟨pl, hpl⟩ (.mk (.blk hb2 rfl rfl (by decide) hal) hb2 rfl) .nil
+  refine ⟨_, _, .call (.internal (p := .blk 1 0 .whole) (b := 1) (vs := [.ptr (.blk 1 0 .whole), .int 5]) (u := 0) (sym := "g")
+    (fn := gR) (eb := blkRet none) ?_ rfl ⟨_, rfl⟩ rfl rfl rfl rfl (by simp [SigFits, gR, gFn])
+    (by simp [Val.Indet]) hbind .plain rfl), rfl, ?_, rfl, rfl, rfl, ?_⟩
+  · decide
+  · simp [Act.start, Temps.start, Temps.setAll, Temps.set, gR]
+  · decide
 
 /-- **A call through a type that is not variadic is undefined**
 (varargs-defs 1a-ii, `SigFits`, C17 6.5.2.2p9 with 6.7.6.3p15): `gVaI`
@@ -1631,9 +1676,50 @@ theorem lstep {gs : List Unit} {E : EnvSpec} {log : List Event} {s : State} {l :
 /-- The environment calls `g` at 32: its entry block starts, no slot bound. -/
 theorem callIn_stale :
     Step R [unitStale] EnvSpec.any [] (.wait [] memS) (some cinG)
-      (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) []) [] memS) :=
+      (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) [] []) [] memS) :=
   .callIn (u := 0) (fn := staleG) (m₁ := memS) (m₂ := memS) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
     ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _)
+
+/-- `g` receiving its pointer argument in temporary 0, a temp entry
+parameter (`Func.resParam`), and no slot parameter. -/
+def resG : Func := { gFn with sig := { voidSig with params := [.ptr] }, resParam := some ⟨.ptr, ⟨0⟩⟩ }
+def unitRes : Unit := { unitStale with funcs := [resG] }
+
+/-- **A call in to a temp entry parameter**: the environment calls `g` at
+32 with a pointer; `g` starts with the pointer in temporary 0, no slot
+bound and no block allocated: the memory is exactly the result of
+reading the pointer (`OfAbi.ptr`, which advances the ambiguity counter,
+`Mem.bumpAmb`), with `next` unchanged. -/
+theorem callIn_resParam (a : BitVec 64) (p : C.Ptr) (h : memS.IntToPtr a p) :
+    Step R [unitRes] EnvSpec.any [] (.wait [] memS) (some (.callIn 32 [.mk 64 a] [] 0 0))
+      (.run [] (.ret none) (Act.start 0 resG (fun _ => none) [] [.ptr p]) [] memS.bumpAmb) ∧
+    (Act.start 0 resG (fun _ => none) [] [.ptr p]).temps ⟨.ptr, ⟨0⟩⟩ = .ptr p ∧
+    (Act.start 0 resG (fun _ => none) [] [.ptr p]).live = [] ∧
+    memS.bumpAmb.next = memS.next :=
+  ⟨.callIn (u := 0) (fn := resG) (m₁ := memS) (m₂ := memS.bumpAmb) (vs := [.ptr p]) (σ := fun _ => none) (bs := [])
+    (by trivial) ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil (.cons (.ptr h) .nil) .nil rfl (not_meets_empty _),
+    by simp [resG, Act.start, Temps.start, Temps.setAll, Temps.set], rfl, rfl⟩
+
+/-- **The same call in is not undefined**: `callInUB` needs the slot
+parameters' binding of the arguments after the head (`Func.slotArgs`:
+none) to fail, and binding no parameter succeeds. -/
+theorem callIn_resParam_not_wrong (a : BitVec 64) :
+    ¬ Step R [unitRes] EnvSpec.any [] (.wait [] memS) (some (.callIn 32 [.mk 64 a] [] 0 0)) .wrong := by
+  intro hs
+  cases hs with
+  | callInUB _ ht _ hv hnb _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, hf, _⟩ := ht
+    have hfn : ∀ u sym fn, funcIn [unitRes] u sym = some fn → fn = resG := by
+      intro u sym fn hfn
+      unfold funcIn at hfn
+      rcases u with _ | u
+      · simp only [List.getElem?_cons_zero, unitRes, List.find?] at hfn
+        split at hfn <;> cases hfn; rfl
+      · simp at hfn
+    cases hfn _ _ _ hf
+    cases hv with
+    | cons _ hv => cases hv with
+      | nil => exact hnb ⟨_, _, _, .nil⟩
 
 /-- **The stale-binding sequence from startup**: the environment calls
 `g` (`callIn`), whose entry block runs `alloc [0]` (block 3), `dynAlloc
@@ -1648,7 +1734,7 @@ theorem alloca_fresh_from_startup :
       m.aliveB 4 = false ∧ m.next ∉ a.live ∧ ∀ y, a.slots y ≠ some m.next := by
   have hs := memS_spread
   obtain ⟨a₁, a₂, a₃, m₁, m₂, m₃, h₁, h₂, h₃, ha⟩ : ∃ a₁ a₂ a₃ m₁ m₂ m₃,
-      Step R [unitStale] EnvSpec.any [cinG] (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) []) [] memS)
+      Step R [unitStale] EnvSpec.any [cinG] (.run staleBody (.ret none) (Act.start 0 staleG (fun _ => none) [] []) [] memS)
         none (.run (staleBody.drop 1) (.ret none) a₁ [] m₁) ∧
       Step R [unitStale] EnvSpec.any [cinG] (.run (staleBody.drop 1) (.ret none) a₁ [] m₁)
         none (.run (staleBody.drop 2) (.ret none) a₂ [] m₂) ∧
@@ -1752,8 +1838,8 @@ theorem memL_resolved : memL.SharedResolved := by
   rw [h ho] at hs; cases hs
 
 /-- The activation of `g` the call in starts, and that of `k`. -/
-def actG0 : Act := Act.start 0 loopG (fun _ => none) []
-def actK0 : Act := Act.start 0 kFn (fun _ => none) []
+def actG0 : Act := Act.start 0 loopG (fun _ => none) [] []
+def actK0 : Act := Act.start 0 kFn (fun _ => none) [] []
 
 /-- `h`'s pending call, from `g`'s activation `a`, with the history `hist`. -/
 def pendH (a : Act) (hist : List Event) : Frame := .pending "h" [] hist none none [.free [3]] (.jump ⟨0, []⟩) a

@@ -1420,7 +1420,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
     (h : Red X (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
-    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
+    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T #[] t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp .whole) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o) .whole) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', gp, sf, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
@@ -1457,7 +1457,7 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (hO : ∀ blo, M.blocks 2 = some blo → ∀ a, blo.addr = some a → 16 ∣ a)
     (h : Red ⟨L, A⟩ (argR t ap) M r' m') (hns : vaClass T t.ty ≠ some .sse := by decide) :
-    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
+    ∃ w c bq oq m₂ v u t' sf, vaWords T t.ty = some w ∧ chunkOf T #[] t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp .whole) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o) .whole) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', gp, sf, 2, o) ∧
@@ -2072,11 +2072,11 @@ so one with no step is undefined (`RedInSlice`); at `long double` it is
 not (no layout, `vaClass`), so it is stuck. The macros are of the
 slice. -/
 theorem va_inSlice :
-    NodeInSlice T (.vaArg apE) intTy ∧ NodeInSlice T (.vaArg apE) i128Ty ∧
-      NodeInSlice T (.vaArg apE) charPtrTy ∧ NodeInSlice T (.vaArg apE) (.mk (.float .double) {} none) ∧
-      NodeInSlice T (.vaArg apE) (.mk (.float .float) {} none) ∧
-      ¬ NodeInSlice T (.vaArg apE) (.mk (.float .longDouble) {} none) ∧
-      NodeInSlice T (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy :=
+    NodeInSlice T #[] (.vaArg apE) intTy ∧ NodeInSlice T #[] (.vaArg apE) i128Ty ∧
+      NodeInSlice T #[] (.vaArg apE) charPtrTy ∧ NodeInSlice T #[] (.vaArg apE) (.mk (.float .double) {} none) ∧
+      NodeInSlice T #[] (.vaArg apE) (.mk (.float .float) {} none) ∧
+      ¬ NodeInSlice T #[] (.vaArg apE) (.mk (.float .longDouble) {} none) ∧
+      NodeInSlice T #[] (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy :=
   by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · exact ⟨rfl, rfl, rfl⟩
@@ -2086,6 +2086,22 @@ theorem va_inSlice :
   · exact ⟨rfl, rfl, rfl⟩
   · intro h; cases h.2.1
   · rfl
+
+/-- **An enumerated type has no variadic class, whatever the enum table
+and the entry** (`vaWords` gives a class to integer and pointer types
+only). So a trailing argument that still has an enumerated type has no
+layout (`vaLayout`), and an otherwise valid call to a definition in the
+linked units passing one is outside the domain (`VaCallOut`'s type-only
+clause, `call_va_enum_out`). `va_arg(ap, enum E)` is outside the slice
+(`NodeInSlice`). The two layouts read no enum table (`#[]`) on this
+ground. (The pinned frontend converts a source argument of enumerated
+type to the integer kind it computes for the default argument
+promotions, C17 6.5.2.2p7 and 6.3.1.1p2, and the intake refuses that
+conversion today, enum-variadic-arg.c.) -/
+theorem enum_va_paths (es : Array EnumInfo) (id u gp fo o : Nat) (v : Val) :
+    vaClass T (.enum id) = none ∧ vaLayout T gp fo o (vaArgsOf u [.enum id] [v]) = none ∧
+      ¬ NodeInSlice T es (.vaArg apE) (.mk (.enum id) {} none) :=
+  ⟨rfl, rfl, fun h => by cases h.2.1⟩
 
 /-! ### A variadic call, entered
 
@@ -2245,14 +2261,14 @@ Not as an operand of an `asm` block. As `fltCallOut_no_ub`
 instance. -/
 theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
     (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
-    (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
+    (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target (L.enums a.unit) r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target (L.enums a.unit) r)
     (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
-    (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
+    (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids)
     (hout : ∀ fn args fty gen ty kids r' e', Plug e (.op (.call fn args fty gen) ty kids) r' e' →
       VaCallOut L a.unit m args fty kids)
     (hal : ∀ b args nm fe ty kids r' e', Plug e (.op (.builtin b args nm fe) ty kids) r' e' → ¬ IsAlloca b)
     (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
-    (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
+    (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target (L.enums a.unit) r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
     ¬ Step L E log (.expr e c k a stk m) none .wrong := by
   intro h
   generalize hs : State.expr e c k a stk m = s at h
@@ -2523,8 +2539,8 @@ theorem va_copy_sysv {X : Ctx} {d s : Ptr} {m r' m'} (h : Red X (copyR d s) m r'
 /-- **On AAPCS64 the macros are outside the slice** (`NodeInSlice`): no
 rule, and not undefined. -/
 theorem va_out_of_slice_aapcs64 (t : QualType) :
-    ¬ NodeInSlice Target.aarch64_linux (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy ∧
-    ¬ NodeInSlice Target.aarch64_linux (.vaArg apE) t := by
+    ¬ NodeInSlice Target.aarch64_linux #[] (.builtin .vaStart #[apE] "__builtin_va_start" false) voidTy ∧
+    ¬ NodeInSlice Target.aarch64_linux #[] (.vaArg apE) t := by
   refine ⟨?_, ?_⟩ <;> simp [NodeInSlice, Target.aarch64_linux, -vaWords]
 
 /-- `LV` (`int f(int n, ...)`) on AArch64. -/
@@ -2558,6 +2574,18 @@ theorem call_va_nullptr_out :
     rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
+
+/-- **So is an argument of enumerated type** (`enum_va_paths`): `f(1, x)`
+with `x` of type `enum E` (entry 0) passed as is, its value an `int`, to
+the synthetic definition `fdV`. The callee is compatible and its named
+parameter binds, so the call is outside the domain by the argument's
+type alone, not undefined. -/
+theorem call_va_enum_out :
+    VaCallOut LV 0 mF #[exI (.intConst 1), .mk (.intConst 0) (.mk (.enum 0) {} none) .rvalue default] fV
+      [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 0) []] :=
+  ⟨_, _, _, _, _, _, 0, "f", fdV, bodyV, rfl, noConflict_nil3, rfl, rfl, rfl, by simp [Passable, Val.Indet], rfl, rfl,
+    rfl, Linked.compatTy_none (by decide), .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
+    let ⟨a', bs, h⟩ := bind_n; ⟨a', mN, bs, h⟩, .inr (.inr (.inl (by decide)))⟩
 
 /-! ### `va_arg` of a pointer to a variable length array
 
@@ -2787,7 +2815,7 @@ theorem va_arg_sse_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (
       b = 0 ∧ off = 0 ∧ m₁ = M ∧ f = fp ∧ ovf = .blk 2 o .whole ∧ reg = .blk 1 0 .whole)
     (hown : ¬ VaEnvArea M 1 ∧ ¬ VaEnvArea M 2)
     (h : Red X (argR t ap) M r' m') (hnw : vaWords T t.ty = none := by decide) :
-    ∃ c bq oq m₂ v u t' sg, chunkOf T t.ty = some c ∧
+    ∃ c bq oq m₂ v u t' sg, chunkOf T #[] t.ty = some c ∧
       ((fp + 16 ≤ vaFpEnd ∧ M.Load c 8 (.blk 1 fp .whole) bq oq m₂ v) ∨
         (vaFpEnd < fp + 16 ∧ M.Load c 8 (.blk 2 o .whole) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', sg, fp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by

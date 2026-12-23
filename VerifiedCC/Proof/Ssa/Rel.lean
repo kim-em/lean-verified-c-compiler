@@ -16,7 +16,9 @@ output's remaining code is the rewriting of the input's from `σ`, and
 activation (`SuspAt`) likewise after its call, for every live temporary
 other than the call's destination. At a fresh entry (`StartAt`), the
 output runs the added block's jump and the input the entry block, both
-with every temporary indeterminate.
+with the same temporaries (`Cfg.Temps.start`: every temporary
+indeterminate but a temp entry parameter, which is its own version 0,
+`Consistent.eenv`).
 -/
 
 namespace VerifiedCC.Proof.Ssa
@@ -140,8 +142,7 @@ the added block's jump, the input at its entry block. -/
 structure StartAt (a' : Act) (body' : List Inst) (term' : Term) (a : Act) (body : List Inst) (term : Term) :
     Prop where
   same : Same a' a
-  temps : a.temps = Temps.init
-  temps' : a'.temps = Temps.init
+  temps : a'.temps = a.temps
   ne : (pre a.fn).entry ≠ a.fn.entry
   pblk : (pre a.fn).block (pre a.fn).entry = some (entryBlock a.fn)
   src : ∃ eb, a.fn.block a.fn.entry = some eb ∧ eb.body = body ∧ eb.term = term

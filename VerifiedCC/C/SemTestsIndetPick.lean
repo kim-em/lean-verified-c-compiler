@@ -128,7 +128,7 @@ theorem pick4_stable {a b c d : BitVec 8} {al : Nat} {b' off : Nat} {m' : Mem} {
   | other _ hl _ => exact hdet hl
 
 /-- `int`'s chunk. -/
-theorem acc_int : accessOf ctxA.L.target (lc intTy).ty = some (.int 4 true, 4) := rfl
+theorem acc_int : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lc intTy).ty = some (.int 4 true, 4) := rfl
 
 theorem aligned_u : Mem.Aligned uMem (.blk 0 0 .whole) 4 :=
   SemTestsR1.aligned_of _ 0 uBlk 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)
@@ -214,8 +214,8 @@ theorem vol_load_mixed :
 /-- **A volatile `int` read of a never-written byte picks** (coordinator
 ruling (a)): with `y` picked for byte 4, the read of `v[1]` steps, emits
 its event, and yields the integer of `[y, 0, 0, 0]`. -/
-theorem vol_wide_read_picks (y : BitVec 8) :
-    ∃ ev fp m', VolStep L vload (mem 8 holey vI2) ev (.val (.int (intOfBytes true [y, 0, 0, 0])) fp) m' := by
+theorem vol_wide_read_picks {a : Act} (y : BitVec 8) :
+    ∃ ev fp m', VolStep L a vload (mem 8 holey vI2) ev (.val (.int (intOfBytes true [y, 0, 0, 0])) fp) m' := by
   let mP := (mem 8 holey vI2).update 0
     (Mem.setBytes (blk 8 holey vI2) 4 (Mem.fillUndef (Mem.getBytes (blk 8 holey vI2) 4 4) [y, 0, 0, 0]))
   have hl : mP.Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 mP (.int (intOfBytes true [y, 0, 0, 0])) :=

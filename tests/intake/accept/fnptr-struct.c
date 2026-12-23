@@ -1,7 +1,9 @@
 /* In the slice since fn-ptr F3b-ii (original work, Apache-2.0): pointers
    to functions whose signatures hold pointers to structures and unions,
    at any depth (C17 6.7.6.3): a callback on a structure (`each`), one
-   returned by another through a pointer (`int (*(*)(void))(struct s *)`),
+   returned by another (`int (*)(struct s *)`; a call through a pointer
+   to a function returning one is refused since #1404,
+   reject/fnptr-fnptr-result.c),
    a union pointer, a self-referential table of operations (`struct ops`,
    a member taking a pointer to its own structure) and an untagged
    structure named by a typedef, as nauty's statsblk is. No entry has a
@@ -15,7 +17,6 @@ static void each(struct s *v, int n, int (*f)(struct s *)) {
   for (int i = 0; i < n; i++) f(&v[i]);
 }
 static int (*pick(void))(struct s *) { return get; }
-static int (*(*picker)(void))(struct s *) = pick;
 
 union u { int i; long l; };
 static int geti(union u *p) { return p->i; }
@@ -32,7 +33,7 @@ static void digit(int d) { putchar('0' + d % 10); }
 int main(void) {
   struct s v[3] = {{1}, {2}, {3}};
   each(v, 3, put);
-  int (*g)(struct s *) = picker();
+  int (*g)(struct s *) = pick();
   digit(g(&v[0])); digit(g(&v[2]));
   union u w = { 7 };
   int (*h)(union u *) = geti;

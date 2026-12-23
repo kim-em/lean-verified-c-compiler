@@ -44,6 +44,10 @@ open VerifiedCC.Proof.Opt (MxBSim)
 /-- An activation of the output: its function pruned. -/
 def prAct (a : Act) : Act := { a with fn := pruneFunc a.fn }
 
+theorem prAct_start (u : Nat) (fn : Func) (σ : SlotId → Option C.BlockId) (bs : List C.BlockId) (vs : List C.Val) :
+    prAct (Act.start u fn σ bs vs) = Act.start u (pruneFunc fn) σ bs vs := by
+  simp [prAct, Act.start]
+
 /-- A suspended frame of the output. -/
 def prFrame : Frame → Frame
   | .internal dst body term a => .internal dst body term (prAct a)
@@ -346,11 +350,17 @@ theorem callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body term st
     CallStep instrSem (gs.map prune) log (prAct a) dst f sig args body term (stk.map prFrame) m l (prState s) := by
   cases h with
   | @internal p vs b blk u sym fn σ m' bs eb va bva m'' hp hv hn hb ha hkd hf hs hi hbp hva he =>
-    exact CallStep.internal (u := u) (fn := pruneFunc fn) (eb := eb)
+    have h := CallStep.internal (u := u) (fn := pruneFunc fn) (eb := eb) (dst := dst) (body := body) (term := term)
+      (stk := stk.map prFrame) (log := log)
       (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
       (by rw [funcIn_prune, hf]; rfl) (by rw [pruneFunc_sig, pruneFunc_va]; exact hs) hi
-      (by rw [pruneFunc_params, pruneFunc_va]; exact bindParams_pr.mpr hbp)
-      (by rw [pruneFunc_params, pruneFunc_va]; exact hva) (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
+      (by rw [pruneFunc_params, pruneFunc_va, pruneFunc_slotArgs]; exact bindParams_pr.mpr hbp)
+      (by rw [pruneFunc_params, pruneFunc_va, pruneFunc_slotArgs]; exact hva) (by rw [pruneFunc_entry, pruneFunc_block_entry, he])
+    have he' : prState (.run eb.body eb.term { Act.start u fn σ bva vs with va } (.internal dst body term a :: stk) m'') =
+        .run eb.body eb.term { Act.start u (pruneFunc fn) σ bva vs with va }
+          (.internal dst body term (prAct a) :: stk.map prFrame) m'' := by
+      simp [prState, prFrame, prAct, Act.start]
+    rw [he']; exact h
   | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     exact CallStep.external (by rw [ctx_pr]; exact hp) (by rw [ctx_pr]; exact hv) hn hb ha hkd
       (by rw [decls_prune]; exact hsig) habi hl hx hrs
@@ -367,9 +377,10 @@ theorem callStep_back {log : List C.Event} {a : Act} {dst f sig args body term s
     rw [funcIn_prune] at hf
     obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
     rw [pruneFunc_entry, pruneFunc_block_entry] at he
-    rw [pruneFunc_params, pruneFunc_va] at hbp hva
+    rw [pruneFunc_params, pruneFunc_va, pruneFunc_slotArgs] at hbp hva
     rw [pruneFunc_sig, pruneFunc_va] at hs
-    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi (bindParams_pr.mp hbp) hva he, rfl⟩
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi (bindParams_pr.mp hbp) hva he,
+      by simp [prState, prFrame, prAct, Act.start]⟩
   | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     rw [ctx_pr] at hp hv
     rw [decls_prune] at hsig
@@ -473,14 +484,14 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
     cases dst <;> exact .extRet hops habi hbr
   | @callIn stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb hc ht hops hof hbp he hmt =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
-    rw [← prFrame_recordEv]
+    rw [← prFrame_recordEv, prAct_start]
     exact .callIn (u := u) (fn := pruneFunc fn) (eb := eb) ((pr_contractOK _ _).mpr hc)
       (callInTarget_pr.mpr ⟨fn, ht, rfl⟩) hops (by rw [pruneFunc_abiParams]; exact hof)
-      (by rw [pruneFunc_params]; exact bindParams_pr.mpr hbp) (by rw [pruneFunc_entry, pruneFunc_block_entry, he]) hmt
+      (by rw [pruneFunc_params, pruneFunc_slotArgs]; exact bindParams_pr.mpr hbp) (by rw [pruneFunc_entry, pruneFunc_block_entry, he]) hmt
   | @callInUB stk m f args ops lo w u fn m₁ m₂ vs hc ht hops hof hn hmt =>
     exact .callInUB (u := u) (fn := pruneFunc fn) ((pr_contractOK _ _).mpr hc)
       (callInTarget_pr.mpr ⟨fn, ht, rfl⟩) hops (by rw [pruneFunc_abiParams]; exact hof)
-      (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, bindParams_pr.mp (pruneFunc_params fn ▸ hbp)⟩) hmt
+      (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, bindParams_pr.mp (pruneFunc_slotArgs fn vs ▸ pruneFunc_params fn ▸ hbp)⟩) hmt
   | exit hc hops => exact .exit ((pr_contractOK _ _).mpr hc) hops
   | abort hc hops => exact .abort ((pr_contractOK _ _).mpr hc) hops
   | envIdle => exact .envIdle
@@ -612,16 +623,15 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
       obtain ⟨fn, ht', rfl⟩ := callInTarget_pr.mp ht
       rw [pruneFunc_entry, pruneFunc_block_entry] at he
       rw [pruneFunc_abiParams] at hof
-      rw [pruneFunc_params] at hbp
+      rw [pruneFunc_params, pruneFunc_slotArgs] at hbp
       refine ⟨_, .callIn ((pr_contractOK _ _).mp hc) ht' hops hof (bindParams_pr.mp hbp) he hmt, ?_⟩
-      simp only [prState, prFrame_recordEv]
-      rfl
+      simp only [prState, prFrame_recordEv, prAct_start]
     | callInUB hc ht hops hof hn hmt =>
       subst hS
       obtain ⟨fn, ht', rfl⟩ := callInTarget_pr.mp ht
       rw [pruneFunc_abiParams] at hof
       exact ⟨_, .callInUB ((pr_contractOK _ _).mp hc) ht' hops hof
-        (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, by rw [pruneFunc_params]; exact bindParams_pr.mpr hbp⟩) hmt, rfl⟩
+        (fun ⟨σ, m₃, bs, hbp⟩ => hn ⟨σ, m₃, bs, by rw [pruneFunc_params, pruneFunc_slotArgs]; exact bindParams_pr.mpr hbp⟩) hmt, rfl⟩
     | exit hc hops => subst hS; exact ⟨_, .exit ((pr_contractOK _ _).mp hc) hops, rfl⟩
     | abort hc hops => subst hS; exact ⟨_, .abort ((pr_contractOK _ _).mp hc) hops, rfl⟩
     | envIdle =>

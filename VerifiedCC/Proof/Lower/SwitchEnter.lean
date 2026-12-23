@@ -69,7 +69,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂' : Lc.Act} {mL₂ : C.Mem}
       {K₂ : Lc.Cont},
       ((∀ t, a'.fn.tables.declTy a'.unit t = L.declTy a.unit t) ∧
-        SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a) → SlotR X.E.slotOf a'.slots a.locals →
+        SlotsOK L.target (L.comps a.unit) (L.enums a.unit) X.E.slotOf a'.fn.slots a) → SlotR X.E.slotOf a'.slots a.locals →
       (∀ xs, C.PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv) → MemEq m mL →
       LowKAt fl X k (kflat K).1 (kflat K).2 → Lc.Enter a' mL fs' K a₂' mL₂ K₂ →
       ∃ a₂ m₂ k₂, C.Enter L a m fs k a₂ m₂ k₂ ∧ SlotR X.E.slotOf a₂'.slots a₂.locals ∧ a₂.fn = a.fn ∧
@@ -163,7 +163,7 @@ theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List L
     (hp : PathRAt fl X fs fs' Y) :
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂ : C.Act} {m₂ : C.Mem} {k₂ : C.Cont},
       ((∀ t, a'.fn.tables.declTy a'.unit t = L.declTy a.unit t) ∧
-        SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a) → MemEq m mL → C.Enter L a m fs k a₂ m₂ k₂ →
+        SlotsOK L.target (L.comps a.unit) (L.enums a.unit) X.E.slotOf a'.fn.slots a) → MemEq m mL → C.Enter L a m fs k a₂ m₂ k₂ →
       ∃ a₂' mL₂ K₂, Lc.Enter a' mL fs' K a₂' mL₂ K₂ := by
   induction hp with
   | nil => intros; exact ⟨_, _, _, .nil⟩

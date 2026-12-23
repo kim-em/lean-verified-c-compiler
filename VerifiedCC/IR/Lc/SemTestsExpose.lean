@@ -141,7 +141,7 @@ theorem expose_past_end_not_fails : ¬ Cfg.ExposeFails (fun e => e.eval ctxArr �
   simp [arr] at hsz
 
 /-- An activation whose slot 0 is block 0, with the temporaries `ρ₀`. -/
-def aArr : Act := { Act.start 0 fnInt with slots := ctxArr.slot, temps := ρ₀ }
+def aArr : Act := { Act.start 0 fnInt [] with slots := ctxArr.slot, temps := ρ₀ }
 
 theorem aArr_ctx : aArr.ctx [] = ctxArr := by
   simp only [Act.ctx, aArr, Act.start, ctxArr, Cfg.Ctx.mk.injEq, and_true]

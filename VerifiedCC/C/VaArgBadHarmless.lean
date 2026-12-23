@@ -646,7 +646,7 @@ theorem corr_ne_bool {k k' : IntKind} (h : vaCorrUnsigned k = some k') : k ≠ .
   cases k <;> simp only [vaCorrUnsigned, reduceCtorEq, Option.some.injEq] at h <;> subst h <;>
     exact ⟨nofun, nofun⟩
 
-theorem chunkOf_int {T : Target} {k : IntKind} {c : Chunk} (hk : k ≠ .bool) (h : chunkOf T (.int k) = some c) :
+theorem chunkOf_int {T : Target} {es : Array EnumInfo} {k : IntKind} {c : Chunk} (hk : k ≠ .bool) (h : chunkOf T es (.int k) = some c) :
     ∃ n s, c = .int n s := by
   cases k with
   | bool => exact absurd rfl hk
@@ -686,7 +686,7 @@ theorem hv_of {X : Ctx} {ty : QualType} {m a a₂ : Mem} {c : Chunk} {bq : Block
       ∀ r i, AByte.frag r i ∈ Mem.getBytes blk oq c.size → FragAddressed a r) → v' = v)
     (hs : ∀ blk u t g f bo oo k, m.blocks bq = some blk → m.vaSlots bq oq = some (u, t, g, f, bo, oo) →
       t = .int k → ∀ r i, AByte.frag r i ∈ Mem.getBytes blk oq c.size → FragAddressed m r)
-    (hc : chunkOf X.L.target ty.ty = some c) :
+    (hc : chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c) :
     ∀ u t g f bo oo, a₂.vaSlots bq oq = some (u, t, g, f, bo, oo) →
       ∀ k k', t = .int k → ty.ty = .int k' → k' ≠ .bool → v' = v := by
   intro u t g f bo oo hrec k k' hk hT hb

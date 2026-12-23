@@ -45,12 +45,12 @@ abbrev T : Target := Target.x86_64_linux
 /-- An enumerated-type comparison relating everything (no enumerated type occurs). -/
 def anyE : EnumCmp := ⟨fun _ _ => true, fun _ => none, fun _ => none⟩
 
-theorem vInt_whole : volRanges T #[] 4 vInt = wholeRange 4 := volRanges_whole (by decide) (by decide)
-theorem vArr_whole : volRanges T #[] 12 vArr = wholeRange 12 := volRanges_whole (by decide) (by decide)
-theorem vArr2_whole : volRanges T #[] 24 vArr2 = wholeRange 24 := volRanges_whole (by decide) (by decide)
+theorem vInt_whole : volRanges T #[] #[] 4 vInt = wholeRange 4 := volRanges_whole (by decide) (by decide)
+theorem vArr_whole : volRanges T #[] #[] 12 vArr = wholeRange 12 := volRanges_whole (by decide) (by decide)
+theorem vArr2_whole : volRanges T #[] #[] 24 vArr2 = wholeRange 24 := volRanges_whole (by decide) (by decide)
 
 /-- The computed ranges are all the bytes. -/
-theorem vArr_computed : volRanges T #[] 12 vArr = [(0, 12)] ∧ volRanges T #[] 24 vArr2 = [(0, 24)] := by decide
+theorem vArr_computed : volRanges T #[] #[] 12 vArr = [(0, 12)] ∧ volRanges T #[] #[] 24 vArr2 = [(0, 24)] := by decide
 
 /-- Each of the three as a declared type, with no composites or enumerations. -/
 def objOf (t : QualType) : ObjType := ⟨T, 0, #[], #[], t⟩
@@ -64,7 +64,7 @@ theorem vArr2_last {k : Nat} (hk : k < 8) : VolatileAt .empty (objOf vArr2) 24 2
   volatileAt_of_coversB (by decide) (by decide) (by decide) (by decide) hk
 
 /-- The control has no volatile part and no volatile bytes. -/
-theorem pArr_none : hasVolatile pArr = false ∧ volRanges T #[] 12 pArr = [] := by decide
+theorem pArr_none : hasVolatile pArr = false ∧ volRanges T #[] #[] 12 pArr = [] := by decide
 
 /-- A declaration compatible with `volatile int[3]` has a volatile part. -/
 theorem compat_vArr (b : QualType) (hq : vArr.quals.volatile = b.quals.volatile)

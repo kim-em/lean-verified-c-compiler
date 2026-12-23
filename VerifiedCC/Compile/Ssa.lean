@@ -30,11 +30,17 @@ function with no error branch:
    over the joins and pruned by liveness.
 3. **Renaming.** Version `k` of a temporary `x` of type `t` and index `i`
    is the temporary of type `t` and index `i + N·k` (`ver`), `N` one more
-   than the largest index of the function (`modulus`), so a version's
-   original is its index modulo `N` and its type. Version 0 is `x`
-   itself, never assigned: the indeterminate value. Parameters get odd
-   versions and the definitions of the body even ones (`defK`), each from
-   its own counter, so every definition site has its own version. The
+   than the largest index of the function, its blocks' and its temp
+   entry parameter's (`modulus`), so a version's original is its index
+   modulo `N` and its type. Version 0 is `x` itself. For a non-floating
+   temporary no definition site of the body assigns it: it is the
+   indeterminate value, but for the temp entry parameter
+   (`Func.resParam`), which the activation's start assigns the first
+   argument (a definition at the entry). A non-floating temporary's
+   parameters get odd versions and its definitions in the body even ones
+   (`defK`), each from its own counter, so each of its definition sites
+   has its own version. A floating temporary is not renamed: every site
+   of it keeps version 0 (SSA.md 3.4). The
    environment at the start of a block (`Cert.env`) maps each temporary
    live there to its version: at a join, its parameter (new or
    original); at a single-predecessor block, the version its predecessor
@@ -289,8 +295,12 @@ def rwBlocks (c : Cert) (bs : List (Label × Block)) : List (Label × Block) :=
 
 /-! ### The entry block -/
 
-/-- One more than the largest index of a temporary of `f`. -/
-def modulus (f : Func) : Nat := f.vars.foldl (fun n x => max n (x.2.idx + 1)) 1
+/-- One more than the largest index of a temporary of `f`: of its blocks
+(`Func.vars`) and of its temp entry parameter (`Func.resParam`), which
+the body may not mention, so that no renamed definition lands on the
+entry temporary's index. -/
+def modulus (f : Func) : Nat :=
+  f.vars.foldl (fun n x => max n (x.2.idx + 1)) (max 1 (f.resParam.elim 0 fun x => x.2.idx + 1))
 
 def maxLabel (f : Func) : Label := (f.blocks.map (·.1)).foldl max 0
 
@@ -602,6 +612,8 @@ theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.
 @[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_va (f : IR.Lc.Func) : (middleFunc f).va = f.va := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_resParam (f : IR.Lc.Func) : (middleFunc f).resParam = f.resParam := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl

@@ -58,7 +58,7 @@ theorem fdf : S.funDefs sf = [(0, rF, rBody)] := rfl
 theorem fDv : S.funDecls sv = [] := rfl
 theorem oDv : S.objDefs sv = [(0, TotalVolTests.vG)] := rfl
 theorem oDf : S.objDefs sf = [] := by decide +kernel
-theorem vsize : C.objSize S.target (S.comps 0) TotalVolTests.vG.type.ty = some 4 := by decide +kernel
+theorem vsize : C.objSize S.target (S.comps 0) (S.enums 0) TotalVolTests.vG.type.ty = some 4 := by decide +kernel
 
 theorem symSize_v : symSize S sv = 4 := by
   unfold symSize blockFor; simp only [fdv, fDv, oDv]; rfl

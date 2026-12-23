@@ -24,13 +24,17 @@ import VerifiedCC.Proof.Select.Live
 
 The simulation's relation is `RS`: `R` to a flat state that agrees with
 the flat semantics' own state on every activation's live temporaries
-(`SEq`, `Proof/Select/Live.lean`). A new activation's registers hold
-anything when it is entered. Once the selected entry block's code has
-run (`entry_ok`, at `R.entry`), the registers of the temporaries live at
-its entry (`entryTemps`) are zero, and the others are still
-unconstrained. So its `R` holds of a flat activation whose other
-temporaries are what the registers hold, not the zero of the flat
-semantics.
+(`SEq`, `Proof/Select/Live.lean`). A new activation is entered with its
+ABI argument registers holding the arguments (`ArgsIn`) and its other
+registers anything. Once the selected entry block's code has run
+(`entry_ok`, at `R.entry`), the registers of the temporaries live at its
+entry (`entryTemps`) are zero, or the first argument for a temp entry
+parameter (`FTemps.start`), and the others are unconstrained. So its `R`
+holds of a flat activation whose temporaries agree with the flat
+semantics' (`FTemps.start`) on those live at the entry and are the
+registers' actual values elsewhere (`mergeT`, `entry_seq`); a temp entry
+parameter that is dead at the entry is among the latter, and the entry
+code (`resMov`) still sets its register to the first argument.
 
 `ItemOK` is what the step proof needs of a boundary: the stuttering code
 runs, and every step of the instruction that matches the flat step is

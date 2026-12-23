@@ -63,7 +63,7 @@ definition's own `objSize`, which is its `typedSize`. -/
 def VolsCoveredAt (S : C.Linked) (s : C.Sym) : Prop :=
   ∀ d ∈ S.objDecls s, (C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty).isSome = true →
     ∃ n, C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧
-      (∃ d' ∈ S.objDecls s, C.objSize S.target (S.comps d'.1) d'.2.type.ty = some n) ∧
+      (∃ d' ∈ S.objDecls s, C.objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty = some n) ∧
       ∀ j < n, ∀ k < 8,
         C.VolatileAt .empty (declObj S d) n j k
 
@@ -131,15 +131,8 @@ theorem volsCoveredAt_of_volScope {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : 
       C.typedSize S.target (S.comps d.1) (S.enums d.1) (.enum e) = some (S.target.intLayout k).size := by
     intro e k he
     simp only [C.Linked.enumRel, C.Linked.enumInt] at he
-    simp only [C.typedSize]
-    split at he
-    · rename_i i hi
-      rw [hi]
-      split at he
-      · cases he; simp [*]
-      · cases he
-    · cases he
-  have hn := Proof.Lower.VolWhole.typedSize_of_compat_volScope (cs' := S.comps u) hE constCoverFuel hsc hc hts
+    simp [C.typedSize, C.layoutSize, C.scalarSize, he]
+  have hn := Proof.Lower.VolWhole.typedSize_of_compat_volScope (cs' := S.comps u) (es' := S.enums u) hE constCoverFuel hsc hc hts
   obtain ⟨n, hn'⟩ := Option.isSome_iff_exists.1 hts
   refine ⟨n, hn', ⟨(u, g), hd, hn ▸ hn'⟩, fun j hj k hk => ?_⟩
   have hq := congrArg Quals.volatile hcvr
@@ -160,7 +153,7 @@ compatible with one of those is volatile throughout
 (`volsCoveredAt_of_volScope`). -/
 def VolsCovered (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : Prop :=
   ∀ (u : Nat) (P : Ast.Program) (g : GlobalVar) (y : Lc.Global), (units.map (·.2))[u]? = some P →
-    g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites g = .ok y →
+    g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites P.enums g = .ok y →
     C.hasVolatile g.type = true → C.symOf u g.symbol g.linkage ∈ (srcAt .x86_64_linux units foreign).syms →
     VolsCoveredAt (srcAt .x86_64_linux units foreign) (C.symOf u g.symbol g.linkage)
 

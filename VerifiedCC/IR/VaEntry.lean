@@ -93,7 +93,7 @@ both defined), its class is the one the flat semantics gives the IR type
 (`VaChunkFits`). -/
 def VaTyFits (c : CType) (t : Sty) : Prop :=
   ∀ k ch, vaClass LeanCFrontend.Target.x86_64_linux c = some k →
-    chunkOf LeanCFrontend.Target.x86_64_linux c = some ch → k = vaClassOfSty t ∧ VaChunkFits ch t
+    chunkOf LeanCFrontend.Target.x86_64_linux #[] c = some ch → k = vaClassOfSty t ∧ VaChunkFits ch t
 
 /-- The cursors (`gp_offset`, `fp_offset`, overflow offset) past
 parameters of IR types `ts`, placed as `vaNext` places arguments of

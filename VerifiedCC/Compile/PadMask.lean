@@ -23,12 +23,12 @@ namespace VerifiedCC.Compile
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- `C.memberCovers`, decided. -/
-def memberCoversB (T : Target) (cs : Array Composite) (mb : Member) (o : Nat) : Bool :=
+def memberCoversB (T : Target) (cs : Array Composite) (es : Array EnumInfo) (mb : Member) (o : Nat) : Bool :=
   match mb.bitField with
   | some bf => mb.name.isSome && decide (bf.unitOffset + bf.bitPos / 8 ≤ o) &&
       decide (o * 8 < bf.unitOffset * 8 + bf.bitPos + bf.width)
   | none => decide (mb.offset ≤ o) &&
-      match layoutSize T cs mb.type.ty with
+      match layoutSize T cs es mb.type.ty with
       | some s => decide (o < mb.offset + s)
       | none => true
 
@@ -36,16 +36,16 @@ def memberCoversB (T : Target) (cs : Array Composite) (mb : Member) (o : Nat) : 
 decided for structures and unions nested at most `fuel` deep (deeper ones
 give `false`), fixed-length arrays and floating types; complex types and
 flexible array members, which `PadAt` also has, give `false`. -/
-def padB (T : Target) (cs : Array Composite) : Nat → CType → Nat → Bool
+def padB (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Nat → Bool
   | fuel, .array (.mk t _ _) (.fixed n), o =>
-    match layoutSize T cs t with
-    | some sz => decide (0 < sz) && decide (o < n * sz) && padB T cs fuel t (o % sz)
+    match layoutSize T cs es t with
+    | some sz => decide (0 < sz) && decide (o < n * sz) && padB T cs es fuel t (o % sz)
     | none => false
   | fuel + 1, .composite c, o =>
     match cs[c]? with
     | some d => decide (o < d.size) &&
-        d.members.all (fun mb => !memberCoversB T cs mb o ||
-          (mb.bitField.isNone && padB T cs fuel mb.type.ty (o - mb.offset)))
+        d.members.all (fun mb => !memberCoversB T cs es mb o ||
+          (mb.bitField.isNone && padB T cs es fuel mb.type.ty (o - mb.offset)))
     | none => false
   | _, .float k, o => decide (fmtBytes (T.floatFormat k) ≤ o) && decide (o < (T.floatLayout k).size)
   | _, _, _ => false
@@ -53,17 +53,17 @@ termination_by fuel t => (fuel, sizeOf t)
 
 /-- The padding offsets of an object of type `t` among its first `n`
 bytes, in increasing order. -/
-def padOffsets (T : Target) (cs : Array Composite) (fuel : Nat) (t : CType) (n : Nat) : List Nat :=
-  (List.range n).filter (padB T cs fuel t)
+def padOffsets (T : Target) (cs : Array Composite) (es : Array EnumInfo) (fuel : Nat) (t : CType) (n : Nat) : List Nat :=
+  (List.range n).filter (padB T cs es fuel t)
 
 /-- The padding offsets of a structure `k` of `n` bytes that an
 assignment of it zeroes (`IR.Instr.copy`'s `pad`), with the fuel
 `Slice.copyOk` gives `Slice.copyTyOk`. -/
-def aggPad (T : Target) (cs : Array Composite) (k n : Nat) : List Nat :=
-  padOffsets T cs (cs.size + 1) (.composite k) n
+def aggPad (T : Target) (cs : Array Composite) (es : Array EnumInfo) (k n : Nat) : List Nat :=
+  padOffsets T cs es (cs.size + 1) (.composite k) n
 
-theorem mem_aggPad {T : Target} {cs : Array Composite} {k n o : Nat} :
-    o ∈ aggPad T cs k n ↔ o < n ∧ padB T cs (cs.size + 1) (.composite k) o = true := by
+theorem mem_aggPad {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {k n o : Nat} :
+    o ∈ aggPad T cs es k n ↔ o < n ∧ padB T cs es (cs.size + 1) (.composite k) o = true := by
   simp [aggPad, padOffsets]
 
 end VerifiedCC.Compile

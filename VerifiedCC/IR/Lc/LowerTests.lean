@@ -1226,9 +1226,9 @@ def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
     loc := pos0 }
 
 theorem lower_const_decl :
-    ((Lower.global Target.x86_64_linux #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+    ((Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
       (some true, some false, some false) := by
   decide
 
@@ -1237,9 +1237,9 @@ definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
-    ((Lower.global Target.x86_64_linux #[] { constDecl .definition intTy with readOnly := true }).toOption.map
+    ((Lower.global Target.x86_64_linux #[] #[] { constDecl .definition intTy with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
   decide
@@ -1262,10 +1262,10 @@ only when `Compile.constCovered` finds every bit of it `const`: `const
 struct { enum E e; }` is lowered writable, `const struct { int i; }`
 read-only. -/
 theorem lower_readonly_covered :
-    ((Lower.global Target.x86_64_linux #[enumStruct]
+    ((Lower.global Target.x86_64_linux #[enumStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[intStruct]
+      (Lower.global Target.x86_64_linux #[intStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
@@ -1278,12 +1278,12 @@ refused (an error here; its code, `lower.const-common`, is checked by
 struct { enum E e; }`); an `int` common is lowered writable and marked
 `common`. -/
 theorem lower_const_common :
-    ((Lower.global Target.x86_64_linux #[enumStruct]
+    ((Lower.global Target.x86_64_linux #[enumStruct] #[]
         { constDecl .tentative (.mk (.composite 0) { const := true } none) with readOnly := true, common := true }).toOption.map
         (fun g => (g.readOnly, g.common)),
-      (Lower.global Target.x86_64_linux #[] { constDecl .tentative cintTy with common := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .tentative cintTy with common := true }).toOption.map
         (fun g => (g.readOnly, g.common)),
-      (Lower.global Target.x86_64_linux #[] { constDecl .tentative intTy with common := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .tentative intTy with common := true }).toOption.map
         (fun g => (g.readOnly, g.common))) =
       (none, none, some (false, true)) := by
   decide +kernel
@@ -1291,7 +1291,7 @@ theorem lower_const_common :
 /-- The outcome of lowering a global: its rejection identifiers, `["ok"]`
 if it lowers, or `["internal"]` on an internal error. -/
 def globalIds (cs : Array Ast.Composite) (g : Ast.GlobalVar) : List String :=
-  match Lower.global Target.x86_64_linux cs g with
+  match Lower.global Target.x86_64_linux cs #[] g with
   | .error (.rejected rs) => (rs.map (·.id)).toList
   | .error (.internal _ _) => ["internal"]
   | .ok _ => ["ok"]
@@ -2444,9 +2444,9 @@ or are undefined (`Step.volUB`), never a plain `Red.load`/`Red.assign`
 (which ask a non-volatile lvalue). -/
 theorem vol_fnptr_accesses (e l : Ast.Expr) (he : e.ty = volFnPtrTy) (hl : l.ty = volFnPtrTy) :
     (∀ (a b c) (ty : Ast.QualType) p fp,
-      C.VolRedex Target.x86_64_linux (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
+      C.VolRedex Target.x86_64_linux #[] (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
     (∀ (r : Ast.Expr) (ty : Ast.QualType) p fp v fv,
-      C.VolRedex Target.x86_64_linux (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
+      C.VolRedex Target.x86_64_linux #[] (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
   refine ⟨fun a b c ty p fp => ?_, fun r ty p fp v fv => ?_⟩ <;>
     simp only [C.VolRedex, he, hl] <;> exact ⟨rfl, by decide, by simp [volFnPtrTy, C.IsCplx, Ast.QualType.ty]⟩
 
@@ -3041,9 +3041,9 @@ open VerifiedCC.Frontend.Slice (checkExpr) in
 read (outside the slice) on the left of a comma in it is refused, and
 the plain operand is not. -/
 theorem va_arg_operand_checked :
-    ((checkExpr (.mk (.vaArg (.mk (.comma (.mk (.bitField readP 0 0) intTy .rvalue pos0) (apQ {}))
+    ((checkExpr #[] (.mk (.vaArg (.mk (.comma (.mk (.bitField readP 0 0) intTy .rvalue pos0) (apQ {}))
         (ptrQ compQ) .rvalue pos0)) intTy .rvalue pos0)).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((checkExpr (.mk (.vaArg (apQ {})) intTy .rvalue pos0)).rejections.map (·.id)).toList = [] := by
+    ((checkExpr #[] (.mk (.vaArg (apQ {})) intTy .rvalue pos0)).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
 /-- `Typed`'s `vaArg` arms: an integer or pointer type `Slice.vaArgTyOk`
@@ -3063,7 +3063,7 @@ volatile objects), and `Typed`'s arm types it only at `vol := true`
 (where `sliceV?` admits the type, the `ScalV` case of `res_vaArg`), and
 `int *` at both flags. -/
 theorem va_arg_volptr :
-    ((checkExpr (.mk (.vaArg (apQ {})) vintPtrTy .rvalue pos0)).rejections.map (·.id)).toList = [] ∧
+    ((checkExpr #[] (.mk (.vaArg (apQ {})) vintPtrTy .rvalue pos0)).rejections.map (·.id)).toList = [] ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false false = false ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) vintPtrTy .rvalue pos0) false false true = true ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false false = true ∧

@@ -56,8 +56,9 @@ theorem flt?_kind {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = so
 /-- A floating type of the slice: its lowered type, that its alignment
 lookup succeeds, and the formats of its arithmetic and comparison
 kinds. -/
-theorem flt_sty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    styOf? Target.x86_64_linux q.ty true = some (.flt (fmtOf k)) ∧ (C.alignOf Target.x86_64_linux q.ty).isSome ∧
+theorem flt_sty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k)
+    (es : Array LeanCFrontend.Ast.EnumInfo := #[]) :
+    styOf? Target.x86_64_linux q.ty true = some (.flt (fmtOf k)) ∧ (C.alignOf Target.x86_64_linux es q.ty).isSome ∧
       (∀ ak, Typed.fltArithOk ak (some k) = true → C.arithFltOf Target.x86_64_linux ak = some (fmtOf k)) ∧
       (∀ ck, Typed.fltCmpOk ck (some k) = true → C.cmpFltOf Target.x86_64_linux ck = some (fmtOf k)) := by
   rw [flt?_ty h]
@@ -70,10 +71,10 @@ theorem succ_styOfF {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {
     (h : Slice.QualType.flt? q = some k) : Succ (styOf T q true) (· = .flt (fmtOf k)) := by
   subst hT; unfold styOf; rw [(flt_sty h).1]; exact Succ.pure rfl
 
-theorem succ_alignOfF {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {k : FloatKind}
-    (h : Slice.QualType.flt? q = some k) : Succ (alignOfQ T q) (fun _ => True) := by
+theorem succ_alignOfF {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {k : FloatKind}
+    (h : Slice.QualType.flt? q = some k) : Succ (alignOfQ T es q) (fun _ => True) := by
   subst hT; unfold alignOfQ
-  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (flt_sty h).2.1
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (flt_sty h es).2.1
   rw [ha]; exact Succ.pure trivial
 
 theorem succ_checkFltKind {T : Target} (hT : T = Target.x86_64_linux) {ak : ArithKind} {k : FloatKind}
@@ -429,7 +430,7 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
     rcases hli with ⟨hi, -⟩ | hf
     · exact intTy_nonvol hi
     · exact flt_nonvol hf
-  have key : ∃ tl, Succ (styOf X.T l.ty true) (· = tl) ∧ (C.alignOf Target.x86_64_linux l.ty.ty).isSome ∧
+  have key : ∃ tl, Succ (styOf X.T l.ty true) (· = tl) ∧ (C.alignOf Target.x86_64_linux X.P.enums l.ty.ty).isSome ∧
       (IsIntSty tl ∨ ∃ f, tl = .flt f) ∧ l.ty.ty ≠ .int .bool := by
     rcases hli with ⟨hi, hnb⟩ | hf
     · obtain ⟨kl, hkl⟩ := intTy_of hi
@@ -440,11 +441,11 @@ theorem nodeF_compoundAssign (hc : Compat X Y) {fe : Bool} {ty : QualType} {op k
       rcases ctype_slice ht with ⟨k', -, h1, h2⟩ | ⟨_, _, h1, -⟩ <;> cases h1
       cases h2; exact hnb hkl
     · obtain ⟨kl, hkl⟩ := isFlt_of hf
-      exact ⟨_, succ_styOfF hc.T hkl, (flt_sty hkl).2.1, .inr ⟨_, rfl⟩, by rw [flt?_ty hkl]; nofun⟩
+      exact ⟨_, succ_styOfF hc.T hkl, (flt_sty hkl _).2.1, .inr ⟨_, rfl⟩, by rw [flt?_ty hkl]; nofun⟩
   obtain ⟨tl, htl, hal, htl', hnb⟩ := key
   refine Succ.bind htl fun _ h1 => Succ.bind (succ_styOfF hc.T hkc) fun _ h2 => ?_
   subst h1 h2
-  have hal' : Succ (alignOfQ X.T l.ty) (fun _ => True) := by
+  have hal' : Succ (alignOfQ X.T X.P.enums l.ty) (fun _ => True) := by
     rw [hc.T]; unfold alignOfQ
     obtain ⟨al, hal⟩ := Option.isSome_iff_exists.mp hal
     rw [hal]; exact Succ.pure trivial

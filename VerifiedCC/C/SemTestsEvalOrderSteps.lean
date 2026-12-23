@@ -358,7 +358,7 @@ theorem deferred_read_old : Red XW (.op loadGbN charTy [.loc (.blk 0 0 .whole) [
 theorem gi_fire (e : RExpr) : Red XW (.pend stG e) mD e mF := .pendFire (blk := gBack) rfl rfl
 
 theorem gb_promo (fp : Footprint) : Red XW (.op promoN intTy [.val (.int 0) fp]) mF (.val (.int 0) fp) mF :=
-  .conv (.int (.inl rfl) rfl rfl)
+  .conv (.int (k₂ := .int) (.inl rfl) rfl rfl)
 
 /-- `a`'s block in `m`: `aBlk`, or `aOne` once `a[0]` is 1. -/
 def ABlk (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = 16 ∧

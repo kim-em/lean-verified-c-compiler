@@ -143,15 +143,15 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
   rw [hbody]
   have hP₀ : P log := by simpa using hP [] ⟨[], phText v, [], rfl, .nil, .inl rfl⟩
   have hloc : ∀ x ∈ ["k"], ∃ lv n al, (phPA u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (phPA u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (phPA u m.next).unit) (L.enums (phPA u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 4, 4, phPA_k, (phLVk_int hT).obj.local _⟩
+    exact ⟨_, 4, 4, phPA_k, (phLVk_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine reach_of_rule (exec_block hal) hP₀ ?_
-  have hck₁ : CellAt M₁ (m.next + 1) 4 4 := by simpa using hc₁ 0 (by decide) phPA_k ((phLVk_int hT).obj.local _)
+  have hck₁ : CellAt M₁ (m.next + 1) 4 4 := by simpa using hc₁ 0 (by decide) phPA_k ((phLVk_int hT).obj.local _ _)
   have hpE₁ : PushedE (phEntry L u m v) M₁ 1 := PushedE.of_pushed hp₁
   -- `int k;`
   refine reach_of_rule exec_nullSeq hP₀ ?_
