@@ -5502,7 +5502,7 @@ try:
             mu_lk_ok_list_ = sorted([
                 mu_lk_(None), mu_lk_(None, op_="__has_embed", name_="absent.bin"),
                 mu_lk_("cache/fx/src/lib.h"), mu_lk_(mu_stdio_, op_="__has_include_next", name_="stdio.h"),
-                mu_lk_("repo/tests/fixtures/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")],
+                mu_lk_("repo/tests/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")],
                 key=tam_.lookup_text)
             mu_lk_ok_ = mu_ok_(["cache/fx/src/lib.h"], lookups_=mu_lk_ok_list_)
             # A row of this repository's files names no cache/... allowance.
