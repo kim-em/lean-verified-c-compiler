@@ -1028,7 +1028,8 @@ theorem env_static_startup : InitMem LE mE := by
     fun b blk hb => by
     revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+      rcases mE_cases b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact trivial⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

@@ -65,7 +65,7 @@ def VolsCoveredAt (S : C.Linked) (s : C.Sym) : Prop :=
     ∃ n, C.typedSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n ∧
       (∃ d' ∈ S.objDecls s, C.objSize S.target (S.comps d'.1) (S.enums d'.1) d'.2.type.ty = some n) ∧
       ∀ j < n, ∀ k < 8,
-        C.VolatileAt (declObj S d) n j k
+        C.VolatileAt .empty (declObj S d) n j k
 
 /-- **The startup block of an object whose declarations are volatile
 throughout is volatile throughout**: in a well-formed link
@@ -84,7 +84,7 @@ theorem volHit_initBlock {S : C.Linked} (hwf : S.WF) {s : C.Sym} (hs : s ∈ S.s
   -- The declaration whose type the block has, of the block's size.
   obtain ⟨d, -, hty, hva⟩ : ∃ d ∈ S.objDecls s, blk.ty = S.declTy d.1 d.2.type ∧
       ∀ j < blk.size, ∀ k < 8,
-        C.VolatileAt (declObj S d) blk.size j k := by
+        C.VolatileAt .empty (declObj S d) blk.size j k := by
     cases hib with
     | fnUnit hd' =>
       unfold C.Linked.funDefs at hd'

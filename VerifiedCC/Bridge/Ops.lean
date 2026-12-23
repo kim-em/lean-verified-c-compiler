@@ -487,7 +487,7 @@ theorem ptrToInt_exists (hI : MemInv ta m f) {p : Ptr} {t : Nat} (hp : PtrTgt ta
 theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m p) :
     ∃ m', Mem.RevealDead m p m' ∧ MemInv ta m' f ∧ Grow m m' := by
   cases p with
-  | blk b off =>
+  | blk b off sub =>
     cases hb : m.blocks b with
     | none => exact ⟨m, .none hb, hI, Grow.refl m⟩
     | some blk =>
@@ -499,7 +499,7 @@ theorem revealDead_exists (hI : MemInv ta m f) {p : Ptr} (hl : ¬ Mem.LivePtr m 
       | some a' => exact ⟨m, .known hb hal hadd, hI, Grow.refl m⟩
       | none =>
         obtain ⟨a, ha, h8, hpos, hlt⟩ := hI.placed b blk hb
-        have hr : Mem.RevealDead m (.blk b off .whole) (m.update b { blk with addr := some a }) :=
+        have hr : Mem.RevealDead m (.blk b off sub) (m.update b { blk with addr := some a }) :=
           .fresh hb hal hadd ⟨h8, hpos, hlt, taTot ta, hI.placement, by simp [taTot, ha]⟩
         refine ⟨_, hr, hI.grow (revealDead_grow hr) (fun b' blk' a' h h' => ?_) (fun b' blk' h he => ?_),
           revealDead_grow hr⟩

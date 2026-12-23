@@ -66,29 +66,66 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-          (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
-      · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
-        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-        exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
-          ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
-      by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-          (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-      · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
-        exact ⟨_, _, .retOutRefused hne hs.2.2.2 hto hcl hfull⟩
-      by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
-      · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hsh⟩
-      · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
-          simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
+      rcases hs.2 with ⟨hna, hnc, hn⟩ | ⟨hsm, -, hl, n, al, hn, hal, hv⟩
+      · by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+        · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
+          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+          exact ⟨_, _, .retOut hne hn hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+            ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+        by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+        · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
+          exact ⟨_, _, .retOutRefused hne hn hto hcl hfull⟩
+        by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
+        · exact ⟨_, _, .retOutShareUB hne hn hna hr hsh⟩
+        · exact ⟨_, _, .retOutUB hne hn (.inl hna) (fun t ht c hc => by
+            simp at ht; subst ht; exact absurd hc (hnc c)) hr⟩
+      · -- The result is returned in memory (`Step.retOutMem` and its
+        -- fallbacks).
+        obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1 hsm
+        rcases hv with rfl | ⟨bs, rfl, hlen⟩
+        · by_cases hfull : ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄
+          · obtain ⟨m₃, m₄, hcl, hrs⟩ := hfull
+            obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hs.1)
+            exact ⟨_, _, .retOutMemMissing (w := 0) hne hp hcl hrs
+              (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+          by_cases hsh : ∃ f m₃, ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] m₃
+          · obtain ⟨f, m₃, hcl⟩ := hsh
+            exact ⟨_, _, .retOutMemMissingRefused hne hp hcl hfull⟩
+          · exact ⟨_, _, .retOutMemMissingShareUB hne hp hsh⟩
+        · by_cases hw : ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧
+              blk.WritableBytes off n
+          · obtain ⟨b, off, blk, hres, hblk, hwr⟩ := hw
+            obtain ⟨bs', hps⟩ := padStore_exists hl bs
+            have hst := Mem.StoreAgg.mk (m := m) (n := n) (al := al) (p := p) (bs := bs') hres hblk hwr
+              (by rw [hps.2.1, hlen])
+            by_cases hfull : ∃ m₁' m₂ r m₃ m₄, ((m.commit p true).update b (Mem.setBytes blk off bs')).ExposeFrags bs' m₁' ∧
+                ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+                (m₂.freeAll k.scopes).ExposeClosure [.agg bs] m₃ ∧ m₃.RevealShared m₄
+            · obtain ⟨m₁', m₂, r, m₃, m₄, hef, hto, hcl, hrs⟩ := hfull
+              obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hef)).trans
+                (toAbi_pres hto))
+              obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+              exact ⟨_, _, .retOutMem hne hp rfl hn hal hps hst hef hto hcl hrs
+                (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+            by_cases hsh : ∃ f m₁' m₂ r m₃, (((m.commit p true).update b (Mem.setBytes blk off bs')).withAddrs f).ExposeFrags bs' m₁' ∧
+                ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+                (m₂.freeAll k.scopes).ExposeClosure [.agg bs] m₃
+            · obtain ⟨f, m₁', m₂, r, m₃, hef, hto, hcl⟩ := hsh
+              exact ⟨_, _, .retOutMemRefused hne hp rfl hn hal hps hst hef hto hcl hfull⟩
+            · exact ⟨_, _, .retOutMemShareUB hne hp rfl hn hal hps hst hsh⟩
+          · exact ⟨_, _, .retOutMemGone hne hp (by simp) hn hal hw⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
+    replace hc : GoodCAt fl vo L P a B c ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_retNotCompNA hU h) (fun h => def_vaFixed hU h)
+    | none => exact expr_step E (fun h hv => def_retNotCompNA hU h (.inr hv)) (fun h => def_vaFixed hU h)
                 (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>
@@ -123,7 +160,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
               by_cases hen : ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k'
               · obtain ⟨a', m', k', hen⟩ := hen
                 exact ⟨_, _, .switchV hsel hen⟩
-              · exact ⟨_, _, .switchEnterUB hsel (pathGood_sized hact (selectCase_good hc hsel)) hen⟩
+              · exact ⟨_, _, .switchEnterUB hsel (pathGood_sized hact (selectCase_good (hc.resolve_right (by simp)) hsel)) hen⟩
           · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
         | ret =>
           by_cases hv : v = .void
@@ -133,6 +170,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
             · exact ⟨_, _, .retV fun _ => hvd⟩
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
+          replace hc := hc.resolve_right (by simp)
           obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target (L.enums a.unit) ty).isSome = true from hc.1)
           cases hvol : ty.quals.volatile
           · by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
@@ -150,10 +188,10 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
             · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
               exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩
             · exact ⟨_, _, .initVolUB hca hvol hcx hst⟩
-        | stmtVal => exact hc.elim
-        | asmOp => exact hc.elim
-        | initBF _ _ _ _ => exact hc.elim
-        | vlaBound | vlaAlloc => exact hc.elim
+        | stmtVal => exact (hc.resolve_right (by simp)).elim
+        | asmOp => exact (hc.resolve_right (by simp)).elim
+        | initBF _ _ _ _ => exact (hc.resolve_right (by simp)).elim
+        | vlaBound | vlaAlloc => exact (hc.resolve_right (by simp)).elim
         | initHold => exact ⟨_, _, .initHoldV⟩
       | loc p fp =>
         cases c with

@@ -143,7 +143,7 @@ either. -/
 def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
   (∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂ m₃,
     Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
     blk.kind = .function none sym →
     ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
     m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
@@ -194,7 +194,7 @@ theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {
   all_goals exfalso
   case callPreUB =>
     exact ‹¬ (E.contract _).pre _ _ _ _› (hpre.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
-      ‹Mem.norm _ _ = _› ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ToAbiList _ _ _ _ _ _ _› ‹Mem.ExposeClosure _ _ _›
+      ⟨_, ‹Mem.norm _ _ = _›⟩ ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ToAbiList _ _ _ _ _ _ _› ‹Mem.ExposeClosure _ _ _›
       ‹Mem.RevealShared _ _›)
   case callPreCompUB =>
     exact ‹¬ ExtPreSome _ _ _ _ _ _ _ _› (hpre.2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
@@ -282,7 +282,7 @@ theorem step_callsP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
 the units with no volatile parameter. -/
 def CallsInternal (L : Linked) (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 .whole → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       d.type.variadic = false ∧ hasVolParam body = false
 
@@ -293,22 +293,22 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     (hi : CallsInternal L m r) (hs : CallStep L E log r c k a stk m l s) :
     l = none ∧ ∃ fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs,
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 .whole ∧ m.blocks b = some blk ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ (∃ s, m.norm p = .blk b 0 s) ∧ m.blocks b = some blk ∧
       blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs ∧
       s = .stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m' := by
   cases hs with
   | internal hp hv _ hn hb _ hk hf _ _ _ _ _ hbind =>
-    exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hn, hb, hk, hf, hbind, rfl⟩
+    exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, ⟨_, hn⟩, hb, hk, hf, hbind, rfl⟩
   | internalVol hp hv _ hn hb _ hk hf _ _ _ _ hvol =>
-    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hvol'] at hvol
   | internalVa hp hv _ hn hb _ hk hf hva =>
-    obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
   | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
   | placeMemRefused hp hv _ hn hb _ hk =>
-    obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/
 abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem × BlockId :=

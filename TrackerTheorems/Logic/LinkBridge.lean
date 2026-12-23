@@ -121,9 +121,10 @@ theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : Li
   obtain ⟨_, _, _, _, _, _, _, _, h6, _⟩ := id ht
   have hu := funDefIn_lt h6
   have hA := hx.agreeAt hu
-  obtain ⟨a', m₃, bs, hb⟩ := h u d body m₁ m₂ vs dest (hx.callInTarget ht)
+  obtain ⟨m₂', rs, a', m₃, bs, hr, hb⟩ := h u d body m₁ m₂ vs dest (hx.callInTarget ht)
     (by rw [hA.target, hA.comps, hA.enums]; exact hcov) hops (inArgs_agree hA.target hA.comps hA.enums hd)
-  exact ⟨a', m₃, bs, bindParams_agree (a := Act.startIn u d body dest) hA.symm hb⟩
+  exact ⟨m₂', rs, a', m₃, bs, bindRes_agree (a := Act.startIn u d body dest) hA.symm hr,
+    bindParams_agree (a := Act.startIn u d body dest) hA.symm hb⟩
 
 /-- The definition of `sym` is `L'`'s only one, if it has one. -/
 theorem Extends.funDefs_eq (hx : Extends E L L') {sym : Sym} {u : Nat} {d : FunctionDecl} {b : FunctionBody}
