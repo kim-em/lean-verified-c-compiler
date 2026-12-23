@@ -213,6 +213,17 @@ theorem enumSliceKind?_size {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : e
     · cases h
   · cases h
 
+/-- An enumerated type with a kind is in the table, of that compatible kind. -/
+theorem enumKind_some {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : VerifiedCC.C.enumKind es e = some k) :
+    ∃ a, es[e]? = some a ∧ a.compatible = k := by
+  unfold VerifiedCC.C.enumKind at h
+  cases ha : es[e]? with
+  | none => simp [ha] at h
+  | some a =>
+    simp only [ha] at h
+    refine ⟨a, rfl, ?_⟩
+    by_cases hc : a.complete <;> simp_all
+
 /-- An enumerated type of the slice has its compatible kind in `intKindIn`. -/
 theorem intKindIn_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
     VerifiedCC.C.intKindIn es (.enum e) = some k :=

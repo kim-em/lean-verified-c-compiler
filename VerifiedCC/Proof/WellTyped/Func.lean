@@ -42,7 +42,7 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne reje
 
 theorem slice_size_dvd {es : Array EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) : 16 % τ.size = 0 := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
-  rcases Lower.ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  rcases Lower.ctype_slice ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · cases k <;> simp [Slice.intKindOk] at hk <;> decide
   · simp [Slice.Ty.size]
 
@@ -52,7 +52,7 @@ theorem good_of_slice {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Compos
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   simp only [QualType.quals] at hq
   have hv := sliceQuals_vol hq
-  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   all_goals
     refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, hv], ?_⟩
     intro c hc; cases hc
@@ -238,7 +238,7 @@ theorem not_compat_agg {T : Target} {P : Program} {a t : CType} (hc : Compatible
     (ha : (∃ e n, a = .array e n) ∨ ∃ c, a = .composite c) : False := by
   rcases ht with ht | ⟨k, rfl⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 ht
-    rcases ha with ⟨e, n, rfl⟩ | ⟨c, rfl⟩ <;> rcases Lower.ctype_sliceV hτ with ⟨k, -, rfl, -⟩ | ⟨q, τ', rfl, -⟩ <;>
+    rcases ha with ⟨e, n, rfl⟩ | ⟨c, rfl⟩ <;> rcases Lower.ctype_sliceV hτ with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q, τ', rfl, -⟩ <;>
       cases hc <;> simp_all [CType.erase]
   · rcases ha with ⟨e, n, rfl⟩ | ⟨c, rfl⟩ <;> cases hc <;> simp_all [CType.erase]
 
