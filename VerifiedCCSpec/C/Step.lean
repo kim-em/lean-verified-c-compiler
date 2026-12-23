@@ -271,7 +271,10 @@ def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
   (seek (.case v) body).orElse fun _ => seek .dflt body
 
 /-- The outermost frame of an activation's continuation: the end of the
-function body, whose blocks are those of the parameters. -/
+function body, whose blocks survive until the activation exits: the
+parameters, the result slot (`BindRes`), the variadic register-save and
+overflow areas (`CallStep.internalVa`) and `__builtin_alloca` objects
+(`Cont.addBase`, added after entry). -/
 def Cont.base : Cont → Cont
   | .stop => .stop
   | .endBlock bs .stop => .endBlock bs .stop
@@ -281,7 +284,7 @@ def Cont.base : Cont → Cont
   | .stmtExpr _ _ _ _ _ k => k.base
 
 /-- Add the block `b` to the blocks of the outermost frame of an
-activation's continuation (`Cont.base`, those of the parameters), whose
+activation's continuation (`Cont.base`, those of the activation), whose
 lifetimes end only when the activation returns: the object of a
 `__builtin_alloca` (GCC manual, *Other Builtins*: its lifetime "ends just
 before the calling function returns to its caller ... even when
@@ -714,6 +717,33 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole) ws (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2) m₂ ps vs a' m' bs' →
       BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 :: bs')
+
+/-- The type of the result slot of a definition `d` (`BindRes`): a
+pointer to its result type. -/
+def resSlotTy (d : FunctionDecl) : QualType := .mk (.pointer d.type.ret) {} none
+
+/-- **The entry binding of a call in's result object** (psABI §3.2.3;
+Quake Q5 PR C1b, Q1 (a)): for a call in that passed the address `p` of
+the object for a result returned in memory (`InArgs.mem`), an automatic
+object of the activation, the result slot, of type `resSlotTy`, is
+allocated and initialised with `p`, before the parameters are, as
+`BindParams` does for a parameter; its block `b` is the first of the
+blocks the body's exit frees (`Step.callIn`). The slot is no object of
+the source: no name binds it (`Act.locals`), no declaration lists it,
+and no rule of C evaluation reads it (a trusted `asm` precondition gets
+`envView`, which keeps private blocks and their bytes); `Act.resDest` stays the result's destination. It is
+the source model's storage of the hidden pointer, where the lowering of
+PR C1b-ii-b will keep it (docs/C-SEMANTICS.md, `c17-1360-1`). Without a
+result object it binds nothing. -/
+inductive BindRes : Act → Mem → Option Ptr → Mem → List BlockId → Prop
+  | none {a m} : BindRes a m none m []
+  | some {a m p n c al m₂} : sizeOf L.target (resSlotTy a.fn).ty = some n →
+      accessOf L.target (resSlotTy a.fn) = some (c, al) →
+      (∃ pl, Mem.Consistent (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).1 pl) →
+      (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).1.Initialise c al
+        (.blk (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2 0 .whole) (.ptr p)
+        (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2 0 m₂ →
+      BindRes a m (some p) m₂ [(m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2]
 
 /-- Every structure or union type among `ts` has a known padding layout
 (`LaidOut`, with the unit's table `cs`). A value of a structure or union
@@ -2558,27 +2588,29 @@ inductive Step : State → Option Event → State → Prop
   call's stack top, `Event.callIn`) is the environment's choice, any
   here: the ABI relation fixes it to the machine's (`Abi.AbiMatch`). No
   live announcement may meet the stack below `top` from `lo` after the
-  operations (`Mem.EnvMeets`): the callee's frames go there. -/
-  | callIn {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
+  operations (`Mem.EnvMeets`): the callee's frames go there. For a result
+  returned in memory, the result slot is bound first (`BindRes`), and
+  the body's exit frees it with the parameters. -/
+  | callIn {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
-      InArgs L m₁ u d body args m₂ vs dest →
-      hasVolParam body = false → BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs →
+      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →
+      hasVolParam body = false → BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
-        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
+        (.stmt body.body (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
-  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
+  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
-      InArgs L m₁ u d body args m₂ vs dest →
-      hasVolParam body = true → BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs →
+      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →
+      hasVolParam body = true → BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
-        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
-  /-- A callback whose parameters cannot be placed (explicit restriction).
-  The definition is covered (`DefCovered`), so no parameter is one that no
+        (.stmt (volEntry body) (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
+  /-- A callback whose parameters, or result slot (`BindRes`), cannot be
+  placed (explicit restriction). The definition is covered (`DefCovered`), so no parameter is one that no
   rule binds: a structure or union (`AggsLaidOut`, `VolAggParams`) or an
   enumerated type (`EnumParams`); a call in to such a definition is
   `callInUncovered`. The callback was made: its event, with the environment's operations
@@ -2589,7 +2621,8 @@ inductive Step : State → Option Event → State → Prop
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
       InArgs L m₁ u d body args m₂ vs dest →
-      (¬ ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs) →
+      (¬ ∃ m₂' rs a' m₃ bs, BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs ∧
+        BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs) →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
