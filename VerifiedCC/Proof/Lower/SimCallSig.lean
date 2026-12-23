@@ -463,37 +463,6 @@ of the types the definition is entered at (`Slice.defType`), which have
 the parameters' slice types (`SF.DefSliceAt`). So the definition's
 signature is the call's (`Common.sigOfK?_ptrs`). -/
 
-/-- A pointer to an object type or to `void` keeps that shape across
-types of one slice type. -/
-theorem ptrObj_of_slice {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
-    (h' : Slice.QualType.slice? q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
-  refine ⟨?_, by rw [isFnPtr_slice h', ← isFnPtr_slice h]; exact hp.2⟩
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  obtain ⟨t', qs', w', rfl, -, ht'⟩ := slice_ty h'
-  obtain ⟨⟨x, hx⟩, -⟩ := hp
-  simp only [QualType.ty] at hx ⊢
-  subst hx
-  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
-  · cases h1
-  · rcases ctype_slice ht' with ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩
-    · cases h2
-    · exact ⟨_, rfl⟩
-
-/-- `ptrObj_of_slice` with the other type's slice type at either flag
-(`sliceAt?`). -/
-theorem ptrObj_of_sliceAt {vo : Bool} {q q' : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ)
-    (h' : Slice.QualType.sliceAt? vo q' = some τ) (hp : Common.PtrObj q.ty) : Common.PtrObj q'.ty := by
-  refine ⟨?_, by rw [isFnPtr_sliceAt h', ← isFnPtr_slice h]; exact hp.2⟩
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  obtain ⟨⟨x, hx⟩, -⟩ := hp
-  simp only [QualType.ty] at hx
-  subst hx
-  rcases ctype_slice ht with ⟨k, -, h1, -⟩ | ⟨q₁, τ₁, -, rfl⟩
-  · cases h1
-  · obtain ⟨t', qs', w', rfl, ⟨k, -, -, h2⟩ | ⟨q₂, τ₂, rfl, -⟩⟩ := sliceAt_shape h'
-    · cases h2
-    · exact ⟨_, rfl⟩
-
 theorem ptrObj_args {args : Array Expr}
     (h : ∀ a ∈ args.toList, ∃ t q w, a.ty.ty = .pointer (.mk t q w) ∧ ∀ f, t ≠ .function f) :
     ∀ a ∈ args.toList, Common.PtrObj a.ty.ty := by
@@ -504,6 +473,30 @@ theorem ptrObj_args {args : Array Expr}
   cases t with
   | function f => exact absurd rfl (hf f)
   | _ => rfl
+
+/-- `isFnPtr` does not see typedef names (`CType.erase`). -/
+theorem isFnPtr_of_erase {a b : CType} (he : a.erase = b.erase) : isFnPtr a = isFnPtr b := by
+  rw [← WellTyped.isFnPtr_erase a, he, WellTyped.isFnPtr_erase b]
+
+/-- A pointer to an object type or to `void` keeps that shape up to
+typedef names (`CType.erase`). -/
+theorem ptrObj_erase {a b : CType} (he : a.erase = b.erase) (hp : Common.PtrObj a) : Common.PtrObj b := by
+  obtain ⟨⟨x, rfl⟩, hf⟩ := hp
+  cases b <;> simp [CType.erase] at he
+  rename_i y
+  exact ⟨⟨y, rfl⟩, (isFnPtr_of_erase (a := .pointer x) (b := .pointer y) (by simp [CType.erase, he])).symm.trans hf⟩
+
+/-- A pointer to an object type or to `void` keeps that shape across
+types of one slice type at either flag (`sliceAt?`). -/
+theorem ptrObj_of_sliceAt {vo : Bool} {q q' : QualType} {τ : Slice.Ty} (hp : Common.PtrObj q.ty)
+    (h : Slice.QualType.sliceAt? vo q = some τ) (h' : Slice.QualType.sliceAt? vo q' = some τ) :
+    Common.PtrObj q'.ty := by
+  refine ⟨?_, by rw [isFnPtr_sliceAt h', ← isFnPtr_sliceAt h]; exact hp.2⟩
+  obtain ⟨t', qs', w', rfl, ⟨k, -, -, rfl⟩ | ⟨q₂, τ₂, rfl, -⟩⟩ := sliceAt_shape h'
+  · obtain ⟨t, qs, w, rfl, ⟨k', -, rfl, -⟩ | ⟨q₁, τ₁, -, h1⟩⟩ := sliceAt_shape h
+    · obtain ⟨⟨x, hx⟩, -⟩ := hp; cases hx
+    · cases h1
+  · exact ⟨_, rfl⟩
 
 /-- **The lowered signatures agree**, for a call without a prototype
 through a pointer (`Slice.unprotoIndirectOk`) of a definition that is not
@@ -516,8 +509,8 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
     (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
       (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo))
-    (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧
-      Slice.QualType.slice? p.incoming = some τ ∧ p.var.align = τ.size) ∨
+    (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.sliceAt? vo p.var.type = some τ ∧
+      p.incoming.ty.erase = p.var.type.ty.erase ∧ p.var.align = τ.size) ∨
       (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
         p.var.align = Slice.fltAlign k))
     (hpro : fty.prototyped = false) (hok : Slice.unprotoIndirectOk fty cargs = true)
@@ -542,7 +535,7 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     obtain ⟨p, hp, he⟩ := List.mem_map.1 hm
     have hpp := hpi _ (List.mem_map_of_mem (f := (·.incoming.ty)) hp)
     rcases hpar p hp with ⟨τ, h1, h2, -⟩ | ⟨-, k, -, h2, -⟩
-    · exact ptrObj_of_sliceAt h2 (he ▸ sliceAt_of_slice h1) hpp
+    · exact ptrObj_of_sliceAt (ptrObj_erase h2 hpp) h1 (he.symm.trans h1)
     · rw [flt?_ty h2] at hpp; obtain ⟨⟨x, hx⟩, -⟩ := hpp; cases hx
   have hct : (Slice.callType fty cargs).params = cargs.toList.map (·.ty) :=
     Slice.callType_params_unproto hpro hp0 cargs

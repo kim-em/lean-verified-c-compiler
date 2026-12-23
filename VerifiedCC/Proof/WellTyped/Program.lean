@@ -13,8 +13,8 @@ import LeanCFrontend.Check.WellTyped
 Issue #28: totality against the frontend's judgement
 (`TotalWTStatement`) owes `WellTyped ∧ InSlice ∧ Bounds ∧ Names → Typed ∧
 Scoped`. This file proves the conjuncts of `Typed.checkAt true p false
-vo` about the unit as a whole, at either flag `vol` (`typedAt_of_funcs`;
-`typed_of_funcs` at `vol := true`, `Typed`), leaving the facts of each function
+true` about the unit as a whole (`typedAt_of_funcs`; `typed_of_funcs`,
+`Typed`), leaving the facts of each function
 definition (`Typed.func`, which `func_of` proves) as the premise:
 
 * the functions have distinct symbols (`WellTyped.symbolsUnique`);
@@ -175,6 +175,23 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
       by simp [C.objSize, C.scalarSize]; exact ⟨_, rfl⟩, by decide⟩
   · exact absurd rfl hk'
 
+/-- A pointer object has a positive size. -/
+theorem ptr_objSize {cs : Array Composite} {q : QualType} (h : ∃ p, q.ty = .pointer p) :
+    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+  obtain ⟨p, hp⟩ := h
+  rw [hp]
+  exact ⟨Target.x86_64_linux.pointer.size, by simp [C.objSize, C.scalarSize], by decide⟩
+
+/-- An object of a type of `sliceV?` (an integer or a pointer) has a
+positive size. -/
+theorem sliceV_objSize {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
+    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+  obtain ⟨t, qs, w, rfl, ht⟩ := Lower.sliceV_ty h
+  rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl, -⟩ | ⟨p, -, rfl, -⟩
+  · refine ⟨(Target.x86_64_linux.intLayout k).size, by simp [QualType.ty, C.objSize, C.scalarSize], ?_⟩
+    cases k <;> first | decide | simp [Slice.intKindOk] at hk
+  · exact ptr_objSize ⟨p, rfl⟩
+
 /-- A volatile object of the slice (`Slice.volObjTy`) has a positive size. -/
 theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy q = true →
     ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n
@@ -244,22 +261,25 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-! ### Declarations the unit uses -/
 
-/-- A checked parameter or result type is one of `Typed.sigTyOk`. -/
+/-- A checked parameter or result type is one of `Typed.sigTyOk` at `vol
+:= true` (with its pointers to volatile, #1190 (a)). -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q = true := by
+    (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q true = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; simp [Typed.sigTyOk, ht]
+  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht]
   · split at h <;> simp [reject_ne] at h
 
 /-- A checked parameter or result type of the floats slice is one of
 `Typed.sigTyOk` or a floating type. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
-    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+    Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, ht])
+  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht])
   · split at h
     · simp [reject_ne] at h
     · simp only at h
@@ -272,7 +292,7 @@ theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
 `checkTy`'s check), is one of `Typed.sigTyOk` or a floating type. -/
 theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
-    Typed.sigTyOk q = true ∨ (Slice.QualType.flt? q).isSome = true := by
+    Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkSigTy at h
   split at h
   · simp [reject_ne] at h
@@ -280,7 +300,7 @@ theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
 
 /-- A checked function type has a signature of the slice. -/
 theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
-    (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true = true := by
+    (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true true = true := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   obtain ⟨hr, hps⟩ := h
@@ -294,28 +314,55 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
     · rename_i hv; exact Or.inr hv
     · exact Or.inl (checkTy_sigF hr)
 
-/-- A signature type of the slice is one at either flag `vol`. -/
-theorem sigTyOk_at {vo : Bool} {q : QualType} (h : Typed.sigTyOk q = true) : Typed.sigTyOk q vo = true := by
-  cases vo
-  · exact h
-  · simp only [Typed.sigTyOk, sliceV_of_isSome (Typed.sigTyOk_slice h)] at h ⊢; exact h
+/-- A checked parameter or result type of the floats slice, as the proofs
+have it (`Lower.slicePG`, with its pointers to volatile and the pointers
+to functions over them), or a floating type. -/
+-- interface of #1190 (a)-2: re-proved there, statement unchanged
+theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy loc w q true).rejections.isEmpty = true) :
+    (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkTy at h
+  split at h
+  · rename_i t ht; exact .inl (by unfold Lower.slicePG; split <;> simp [Lower.sliceV?_of_slice? ht, ht])
+  · split at h
+    · simp [reject_ne] at h
+    · simp only at h
+      split at h
+      · exact .inr ‹_›
+      · simp [reject_ne] at h
 
-/-- A signature of the slice is one at either flag `vol`. -/
-theorem sliceSig_at {vo : Bool} {f : FunType} (h : Typed.sliceSig f true = true) : Typed.sliceSig f true vo = true := by
-  have hq : ∀ q, (Typed.sigTyOk q || (QualType.flt? q).isSome) = true →
-      (Typed.sigTyOk q vo || (QualType.flt? q).isSome) = true := fun q h => by
-    rcases Bool.or_eq_true_iff.1 h with h | h
-    · rw [sigTyOk_at h, Bool.true_or]
-    · rw [h, Bool.or_true]
-  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at h ⊢
-  refine ⟨fun q hq' => hq q (h.1 q hq'), ?_⟩
-  rcases Bool.or_eq_true_iff.1 h.2 with h' | h'
-  · rw [hq _ h', Bool.true_or]
-  · rw [h', Bool.or_true]
+theorem checkSigTy_okP {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
+    (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  unfold checkSigTy at h
+  split at h
+  · simp [reject_ne] at h
+  · exact checkTy_sigP h
+
+/-- A checked function type's parameters and result, as the slice has
+them (`checkTy_sigP`). -/
+theorem checkFunType_sigP {loc : SrcPos} {name : String} {f : FunType}
+    (h : (checkFunType loc name f true).rejections.isEmpty = true) :
+    (∀ q ∈ f.params, (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
+      ((Lower.slicePG f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true ∨
+        isVoidTy f.ret = true) := by
+  unfold checkFunType at h
+  simp only [rej_append, isEmpty_append] at h
+  obtain ⟨hr, hps⟩ := h
+  constructor
+  · rw [← List.foldl_toArray] at hps
+    intro q hq
+    exact checkTy_sigP ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
+  · split at hr
+    · rename_i hv; exact .inr (.inr hv)
+    · rcases checkTy_sigP hr with h | h
+      · exact .inl h
+      · exact .inr (.inl h)
 
 /-- **Every function the unit uses and does not define has a signature of
-the slice** (`Typed.usedDeclsOk`), at either flag `vol`. -/
-theorem usedDeclsOk {vo : Bool} {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true vo = true := by
+the slice** (`Typed.usedDeclsOk`), at `vol := true`. -/
+theorem usedDeclsOk {p : Program} (h : InSlice p) : Typed.usedDeclsOk p true true = true := by
   simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true']
   intro f hf
   by_cases hb : f.body.isSome = true
@@ -325,18 +372,18 @@ theorem usedDeclsOk {vo : Bool} {p : Program} (h : InSlice p) : Typed.usedDeclsO
     have hc := used_decl_checked (fl := true) h hf (List.contains_iff_mem.1 hu)
     unfold checkFunction at hc
     simp only [rej_append, isEmpty_append] at hc
-    exact sliceSig_at (checkFunType_sliceSig hc.1.1.1.1.1.1)
+    exact checkFunType_sliceSig hc.1.1.1.1.1.1
   · exact Or.inl (Or.inr (by simpa using hu))
 
 /-! ### The unit -/
 
 /-- **`Typed` from `WellTyped` and the slice, but for each definition's
-facts**, at either flag `vol` (`Typed.checkAt true p false vo`): a
+facts**, at `vol := true` (`Typed.checkAt true p false true`): a
 well-typed unit of the slice whose function definitions each have the
-facts of `Typed.func` at `vo` has `Typed`'s facts at `vo`. -/
-theorem typedAt_of_funcs {vo : Bool} {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
-    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true false vo = true) :
-    Typed.checkAt true p false vo = true := by
+facts of `Typed.func` at `true` has `Typed`'s facts at `true`. -/
+theorem typedAt_of_funcs {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : InSlice p)
+    (hf : ∀ f ∈ p.functions.toList, ∀ b, f.body = some b → Typed.func Target.x86_64_linux p f b true false true = true) :
+    Typed.checkAt true p false true = true := by
   have hnd := fun_symbols_nodup hw
   unfold Typed.checkAt
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_false, Bool.and_true]
