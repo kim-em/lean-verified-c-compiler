@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # Tests of the match with the flag on
@@ -386,13 +387,13 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (h
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
     C.Red ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m
-        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩,
-          ⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩])) m₄ := by
+        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩,
+          ⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩])) m₄ := by
   have hst : FCompStage ρ 0 a al (.int .b32 true) .add er icy icz (.f64 sNaN64) (.int 0)
       (fcompSets 0 a al (.int .b32 true) .add er icy icz).tail.tail.tail _ :=
     .s₄ (zv := .f64 0) (zv' := .int 0) itof_zero (.f64 rfl (by decide +kernel)) (.ftoi (by decide +kernel))
   have hnc : C.CompoundNoConflict [] ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false,
-      C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] :=
+      C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ [] :=
     ⟨fun i j f g _ hf hg ⟨_, hx, _, hy, _⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
   cases hs with
@@ -416,7 +417,7 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hnv : IR.NoVolHit m b off (Cfg.chunkOf (.int .b32 true)).size)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (hrd : ReadsBelow 0 er) (hy : er.eval G ρ = some (.f64 sNaN64))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) :
@@ -580,7 +581,7 @@ comma (settled), but not with the compound assignment's read of `d`, so
 the read conflicts with it (C17 6.5p2, 6.5.16.2p3; `CompoundNoConflict`):
 the lowered load succeeds, and the redex is undefined
 (`fcompound_load`, the check `enter_fcompound` makes). -/
-example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
+example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add) (hrt : C.rootedLv l = true)
     (hal : C.alignOf L.target l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) {ρ₁ : Cfg.Temps} {m₁' : C.Mem} {x₀ : C.Val}
     (hl₀ : m.LoadV (.flt .f64) al p b off m₁' x₀)
@@ -593,8 +594,9 @@ example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
   · exfalso
     obtain ⟨hb, ho⟩ := loadV_resolve hl₀ hl
     exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩, by simp, by
-      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKind, C.Chunk.isCplx]
-      try (split <;> simp), by simp⟩
+      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKindAt_of_rooted hrt, C.touchKind,
+        C.Chunk.isCplx, C.TouchKind.isOpaque]
+      try (split <;> (try split at *) <;> simp_all), by simp⟩
   · exact hu
 /-- A conversion from `double` to `double` keeps its operand. -/
 theorem cv64 (a : BitVec 64) : IEEEFloat.C.ConvertPermitted IEEEFloat.Format.binary64 IEEEFloat.Format.binary64 a a := by
@@ -671,17 +673,17 @@ evaluation stores to `i` would leave such a write. The operands do not
 conflict at the load (`CompoundNoConflict`), the lowered store has a
 step, and the redex has none (`Red.fcompound` asks `¬ WriteClash`), so it
 is `RedWrong`. -/
-example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
+example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (hrt : C.rootedLv l = true)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
     (hl : m.LoadV (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
-    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
+    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩]
       (.f64 0) []) m := by
-  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
-      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] := by
+  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩]
+      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ [] := by
     refine ⟨fun i j f g hij hf hg hcf => ?_, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
     obtain ⟨_, hx, _, hy, _⟩ := hcf
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
@@ -699,7 +701,8 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
       rw [hacc] at hacc'; cases hacc'
       obtain ⟨hb, ho⟩ := loadV_resolve hl hl'
       exact hwc ⟨_, List.mem_append_left _ (List.mem_singleton_self _), rfl, rfl, by
-        simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, Bits.bytes, Bits.n]⟩
+        simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, Bits.bytes, Bits.n, C.touchKind_isOpaque, -C.TouchKind.isOpaque,
+          C.touchKindAt_of_rooted hrt]⟩
   · exact hu
 
 /-- `double d = 0.0;`: `d++` adds `1.0`, in temporary 1. -/
@@ -720,8 +723,8 @@ example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
         ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000)) =
           some (.f64 0x3FF0000000000000) ∧
       (C.Red ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m
-        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind (.flt .f64) l⟩,
-          ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind (.flt .f64) l⟩])) m₂ ∨
+        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (.flt .f64) l⟩,
+          ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (.flt .f64) l⟩])) m₂ ∨
       C.RedWrong ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m) := by
   refine ⟨by simp [Expr.eval, Cfg.Temps.set], ?_⟩
   rcases fincStage_store (pre := false) hw hpos hv hacc hk hs hl ha hra finc_zero rfl hst with

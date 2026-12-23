@@ -892,7 +892,7 @@ theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : F
   rintro ⟨r', m'', h'⟩
   have hc : Conflict [wholeW]
       [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] :=
-    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp, by simp [wholeW]⟩
+    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp [TouchKind.isOpaque], by simp [wholeW]⟩
   cases h' with
   | arith _ hnc => exact hnc 0 1 _ _ (by decide) rfl rfl hc
   | farith hk => simp [arithFltOf] at hk

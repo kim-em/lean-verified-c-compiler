@@ -768,7 +768,7 @@ def confE : RExpr := .op plusN intTy [.val (.int 4) [wr], vinc false true]
 
 theorem confE_read_conflicts (v : Val) : ExprConflict (.op plusN intTy [.val (.int 4) [wr], .val v [rd]]) :=
   ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
+    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
 
 /-- The redexes of `v++`: itself, or its lvalue's location. -/
 theorem plug_vinc {r r' e' : RExpr} (h : Plug (vinc false true) r r' e') :
@@ -840,7 +840,7 @@ def sharedE : RExpr := .op plusN intTy [.seqd commaN intTy [wrS] (vinc false tru
 theorem shared_right_conflicts (v : Val) :
     ExprConflict (.op plusN intTy [.seqd commaN intTy [wrS] (vinc false true), .val v [rd]]) :=
   ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wrS, by simp [RExpr.touched, vinc, touchedList], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
+    ⟨wrS, by simp [RExpr.touched, vinc, touchedList], rd, by simp [RExpr.touched], ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩⟩
 
 /-- **The right increment's write is not made.** -/
 theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (evs : List Event)
@@ -922,7 +922,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
   .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
-    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
+    ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
 
 /-! ### The lvalue is evaluated once: `*p++ += 3`
 
@@ -1023,7 +1023,7 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
         (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, Ptr.loc, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl (by writable_bytes) rfl)
         (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
-            rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
+            rcases hx with rfl | rfl <;> exact absurd hs.2.2.1 (by decide))
         (.int rfl))
       noConflict_val nofun, ?_⟩
   intro blk' h
@@ -1644,8 +1644,8 @@ theorem vm_ptr_add_conflict (a : Act) (r' : RExpr) (m' : Mem) :
       cases hr with
       | blk hb₀ =>
         simp [memR] at hb; subst hb
-        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl],
-          ⟨rfl, .inl ⟨rfl, rfl, by simp [wrP, show touchKind Chunk.ptr (lv ptrTy) = .plain from rfl]⟩⟩, .inr rfl⟩
+        exact hnc.2 ⟨_, List.mem_singleton_self _, wrP, by simp [wrP, show touchKindAt memR 0 0 Chunk.ptr (lv ptrTy) = .plain from rfl],
+          ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, by simp [wrP, show touchKindAt memR 0 0 Chunk.ptr (lv ptrTy) = .plain from rfl]⟩⟩, .inr rfl⟩
 
 /-- Of a `volatile` pointer, `p += 3` out of `x` has no volatile step
 (`VolRMW.vmPtrCompound`, `Mem.PtrAdd`) ... -/

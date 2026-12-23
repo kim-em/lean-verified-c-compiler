@@ -2778,10 +2778,20 @@ per **pair**:
 - when either touch lacks one (`named`, `repr none`, `unknown`, or a
   bit-field without a declared designation), both touches use today's
   syntactic flag. A pair with a touch without a declared path therefore
-  gets today's decision exactly. So for a foreign `int *p` to `u.i` and
-  a stored, designated `unsigned char *q` to `u.c` of the same union,
-  `(*p = 1) + *q` conflicts as today: `p` has no declared path, so `*q`
-  keeps `lvRepr`'s representation flag. S3 pins this pair beside the
+  gets today's decision exactly. "Today's decision" is the one after
+  UA1′ (the `slice.union-addr` lift): a touch that is not rooted
+  (`C.rootedLv`), on a byte two members of a union share in the block's
+  declared layout (`C.SharedBytes`), is `TouchKind.opaque` and matches
+  nothing (docs/C-SEMANTICS.md, `c17-UA1-1`), which is never less defined
+  than the physical match. S3 replaces `opaque` with designation
+  evidence: a touch with a declared path is matched by it, and `opaque`
+  stays only for touches without one, on shared bytes. So for a foreign
+  `int *p` to `u.i` and a stored, designated `unsigned char *q` to `u.c`
+  of the same union, `(*p = 1) + *q` does not conflict when `u` has a
+  declared layout (both touches are opaque on the shared byte), and
+  conflicts as before UA1′ when `u` is in storage with no declared layout
+  (`unknown`, `untyped`, #1507): `p` has no declared path, so `*q` keeps
+  `lvRepr`'s representation flag. S3 pins this pair beside the
   mixed-path complex controls. A member selected through a cast into
   untyped storage (`(*p = 1) + ((union U *)p)->c`, `p` a loaded pointer)
   is a member access, as C1 makes it today: its cast chain is recognised

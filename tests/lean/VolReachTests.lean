@@ -276,7 +276,7 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
   have hva : C.VolAbi S.target m₁ (.int .int) (.int 3) m₁ (.mk (8 * 4) (BitVec.ofInt (8 * 4) 3)) :=
     .int (by decide +kernel)
   have hnc : ¬ C.WriteClash ([] ++ []) ⟨true, 0, 0, (C.Chunk.int 4 true).size, false, false,
-      C.MemberRepr m₀ 0 0 TotalVolTests.gv, C.touchKind (.int 4 true) TotalVolTests.gv⟩ := by
+      C.MemberRepr m₀ 0 0 TotalVolTests.gv, C.touchKindAt m₀ 0 0 (.int 4 true) TotalVolTests.gv⟩ := by
     rintro ⟨x, hx, -⟩; simp at hx
   have hNC : C.NoConflict [[], []] := by
     rintro i j f g - hi hj ⟨x, hx, -⟩
@@ -287,7 +287,7 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
   let K₁ : C.Cont := .seq [st₂] (.endBlock [] kF)
   let asg : ExprNode := .assign gv r3
   let tch : C.Touch := ⟨true, 0, 0, (C.Chunk.int 4 true).size, false, false,
-      C.MemberRepr m₀ 0 0 gv, C.touchKind (.int 4 true) gv⟩
+      C.MemberRepr m₀ 0 0 gv, C.touchKindAt m₀ 0 0 (.int 4 true) gv⟩
   have h2 : ∀ log, C.Step S E log (.stmt rBody.body kF aF [] m₀) none
       (.stmt .null (.seq [st₁, st₂] (.endBlock [] kF)) aF [] m₀) := fun _ => .block .nil
   have h3 : ∀ log, C.Step S E log (.stmt .null (.seq [st₁, st₂] (.endBlock [] kF)) aF [] m₀) none

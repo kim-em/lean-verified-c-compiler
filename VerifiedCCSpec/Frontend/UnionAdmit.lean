@@ -174,13 +174,14 @@ def Desig.ref (v : DVal) (d : Desig) : Option (DRoot × List RStep) :=
 /-- The touch `t` matches the access `d` under `v` (the premise of
 `classify_sound`; that the semantics' touches match is A2's to prove):
 the root's block, the root's offset plus the path's, and the size,
-kind of `d`, and a `repr` flag set only where `d`'s is (`d.repr` is
+kind of `d` (the touch's opacity taken off, `C.TouchKind.base`: an opaque
+touch matches no other, `C.Touch.Same`), and a `repr` flag set only where `d`'s is (`d.repr` is
 `C.lvRepr` of the lvalue, which `C.MemberRepr` only clears). Whether `t`
 is a write, and its sequencing flags, are not constrained; `Touch.Same`
 does not read them. -/
 def Desig.At (cs : Array Composite) (v : DVal) (d : Desig) (t : C.Touch) : Prop :=
   ∃ o k, v.base d.root = some (t.blk, o) ∧ pathOff cs v d.path = some k ∧
-    (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind = d.kind
+    (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind.base = d.kind
 
 /-- An upper bound (exclusive end) on the bytes, counted from its start,
 that a path ending in an access of `size` bytes can reach, when all its

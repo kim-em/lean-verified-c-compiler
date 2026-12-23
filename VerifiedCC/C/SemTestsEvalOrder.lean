@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsOverflow
+import VerifiedCC.C.OpaqueFacts
+import VerifiedCC.Frontend.MemberReprFacts
 
 /-!
 # Deferred stores and early reads (C17 6.5.16p3, 6.5.2.4p2, 6.5.16.2p3)
@@ -62,7 +64,7 @@ namespace VerifiedCC.C.SemTestsEvalOrder
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (X ex uTy charTy)
-open VerifiedCC.C.SemTestsCharMember (uBlk uMem uMem_low_byte gB1 gMemberC kInt rv)
+open VerifiedCC.C.SemTestsCharMember (uBlk uMem uMem_low_byte gB1 gMemberC kInt rv guTy)
 open VerifiedCC.C.SemTestsCompoundCall (aligned_of exposeInts noConflict_nil_left)
 
 /-! ### Fixtures -/
@@ -456,9 +458,12 @@ def dN : ExprNode := .compoundAssign .add kInt SemTestsCharMember.derefQ (rv (.i
   .assign false
 
 /-- `*q += _` with `g.i`'s write in its right operand has no step, in any
-memory: the compound's read of the byte conflicts with the write
+memory where the byte is not shared by two members of a union (in a
+declared union the read is opaque, `touchKindAt`, and conflicts with
+nothing): the compound's read of the byte conflicts with the write
 (`SemTestsCharMember.compound_repr_over_wide_ub`). -/
-theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs]]) m r' m' := by
+theorem dN_no_step (m : Mem) (hm : SharedBytes m 0 0 1 = false) :
+    ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs]]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_)
   cases h with
   | defer => exact hnp _ _ rfl
@@ -471,22 +476,37 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
     cases hl with
     | mk hr =>
       cases hr with
-      | blk => exact hnc.2 (by unfold Conflict Touch.Same wIs; rw [show MemberRepr m 0 0 SemTestsCharMember.derefQ = true from rfl]; decide)
+      | blk => exact hnc.2 (by
+          unfold Conflict Touch.Same wIs
+          rw [show MemberRepr m 0 0 SemTestsCharMember.derefQ = true from rfl,
+            touchKindAt_of_not_shared (c := .int 1 true) hm]
+          decide)
   | fcompound _ _ _ _ _ hk => simp [kInt, arithFltOf] at hk
 
+/-- `union u g;` holding `n` in `g.i`, in storage with no declared type:
+the byte read through `q` keeps the representation flag's conflict. -/
+def uMemU (n : Int) : Mem :=
+  (SemTests.mem1 { SemTests.blk0 guTy 4 4 (.object true) .unit none false .undef with ty := .untyped }).update 0
+    { uBlk n with ty := .untyped }
+
 /-- **A held read whose compound would have no step is undefined**
-(`Step.exprUB`): `*q += (g.i = 2, 1)` with `g.c` read early. With the
+(`Step.exprUB`): `*q += (g.i = 2, 1)` with `g.c` read early, `g` in
+storage with no declared type (`uMemU`). With the
 bytes read put back the compound has no step (`dN_no_step`), so neither
 has the node with its read held (`Red.compoundHeld`), which is of the
 slice: the order with the earlier read is undefined. -/
 theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step X.L E log (.expr (.op dN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs], .val (.agg heldB) []]) c k X.act
-      stk (uMem 2)) none .wrong := by
-  have hno : ∀ r' m', Red X (.op dN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+      stk (uMemU 2)) none .wrong := by
+  have hno : ∀ r' m', Red X (.op dN charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMemU 2)
       r' m' → (∀ st e, r' ≠ .pend st e) → False := by
     intro r' m' h hnp
     cases h with
-    | compoundHeld _ _ _ _ h₂ => exact dN_no_step _ _ _ h₂
+    | compoundHeld _ _ _ hb h₂ =>
+      refine dN_no_step _ ?_ _ _ h₂
+      rw [VerifiedCC.Frontend.MemberReprFacts.SharedBytes_congr
+        (VerifiedCC.Frontend.MemberReprFacts.update_ty hb (by simp [VerifiedCC.Frontend.MemberReprFacts.tyz, Mem.setBytes]) 0)]
+      decide
     | compoundDrop _ hr => rcases hr with ⟨_, _, _, _, _, _, _, _, hp, _⟩ | ⟨_, _, _, _, _, _, _, _, _, hp, _⟩ <;> cases hp
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | defer => exact hnp _ _ rfl

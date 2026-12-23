@@ -79,6 +79,30 @@ theorem MemberRepr_congr {m m' : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
     simp only [Option.some.injEq, tyz, Prod.mk.injEq] at h
     rw [h.1, h.2]
 
+/-- `SharedBytes` reads only the declared type and the size of the block. -/
+theorem SharedBytes_congr {m m' : Mem} {b : BlockId} {off n : Nat}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    SharedBytes m b off n = SharedBytes m' b off n := by
+  unfold SharedBytes
+  cases hb : m.blocks b <;> cases hb' : m'.blocks b <;> simp only [hb, hb', Option.map] at h ⊢
+  · simp at h
+  · simp at h
+  · rename_i k k'
+    simp only [Option.some.injEq, tyz, Prod.mk.injEq] at h
+    rw [h.1, h.2]
+
+/-- `touchKindAt` reads only the declared type and the size of the block. -/
+theorem touchKindAt_congr {m m' : Mem} {b : BlockId} {off : Nat} {c : Chunk} {e : Ast.Expr}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    touchKindAt m b off c e = touchKindAt m' b off c e := by
+  simp only [touchKindAt, SharedBytes_congr h]
+
+/-- `aggKindAt` reads only the declared type and the size of the block. -/
+theorem aggKindAt_congr {m m' : Mem} {b : BlockId} {e : Ast.Expr} {off : Nat}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    aggKindAt m b e off = aggKindAt m' b e off := by
+  simp only [aggKindAt, SharedBytes_congr h]
+
 /-- Updating a block with one of the same declared type and size keeps
 every block's declared type and size. -/
 theorem update_ty {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)

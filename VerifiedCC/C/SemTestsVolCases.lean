@@ -1542,7 +1542,7 @@ theorem agg_array_pun_defined :
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches, Footprint.base] at hdrop
 
 /-- The local `v`, declared `arrTy v` (`long v[2]`, `volatile long`
 elements when `v`), at block 0. -/

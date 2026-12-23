@@ -154,10 +154,12 @@ designator's footprint, the byte read of `((union u *)&g.i)->c` does not
 clash with it and steps. -/
 theorem backcast_pending_wide_ok :
     Red X (.op (.conv .lvalue backcastC false false []) charTy [.loc (.blk 0 0 .whole) [⟨true, 0, 0, 4, false, false, false, .plain⟩]])
-      unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj := by
+      unionObj (.val (.int 4) [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 1, false, false, false, .opaque .plain⟩]) unionObj := by
   have h := Red.load (X := X) (e := backcastC) (cst := false) (fe := false) (rp := []) (ty := charTy)
     (fp := [⟨true, 0, 0, 4, false, false, false, .plain⟩]) rfl rfl (.ofLoad union_pun_low_byte (by simp)) ?_
-  · rw [backcast_member_repr] at h; exact h
+  · have hk : touchKindAt unionObj 0 0 (.int (X.L.target.intLayout IntKind.char).size
+        (X.L.target.isSigned IntKind.char)) backcastC = .opaque .plain := by decide
+    rw [backcast_member_repr, hk] at h; exact h
   · rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide
 
 /-! The other scalar rules record the cleared flag too. Each steps with a
@@ -168,11 +170,17 @@ would clash with (`SemTestsCharMember`'s `derefQ` fixtures). -/
 def wI : Touch := ⟨true, 0, 0, 4, false, false, false, .plain⟩
 /-- The flag the rules record for the byte; `backcast_member_repr`. -/
 abbrev rC : Bool := MemberRepr unionObj 0 0 backcastC
+/-- The kind the rules record for the byte: the lvalue is not rooted
+(a conversion), and `g`'s byte is shared, so the access is opaque
+(`touchKindAt`, docs/C-SEMANTICS.md `c17-UA1-1`). -/
+abbrev kC : TouchKind := touchKindAt unionObj 0 0 (.int 1 true) backcastC
+
+theorem backcast_kind : kC = .opaque .plain := by decide
 
 /-- `((union u *)&g.i)->c = 5` (`Red.assign`). -/
 theorem backcast_assign_pending_wide_ok : ∃ m', Red X (.op (.assign backcastC (rv (.intConst 5) charTy)) charTy
     [.loc (.blk 0 0 .whole) [], .val (.int 5) [wI]]) unionObj
-    (.val (.int 5) [wI, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+    (.val (.int 5) [wI, ⟨true, 0, 0, 1, false, false, rC, kC⟩]) m' :=
   ⟨_, .assign (c := .int 1 true) (al := 1) rfl rfl (SemTestsCharMember.noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
     (by rw [backcast_member_repr]; unfold WriteClash Touch.Same; decide)⟩
@@ -181,7 +189,7 @@ theorem backcast_assign_pending_wide_ok : ∃ m', Red X (.op (.assign backcastC 
 implicit read does not conflict with the store in the right operand. -/
 theorem backcast_compound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign .add (.signed 32) backcastC (rv (.intConst 1) intTy) intTy
     .intPromotion .assign false) charTy [.loc (.blk 0 0 .whole) [], .val (.int 1) [wI]]) unionObj
-    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, kC⟩, ⟨true, 0, 0, 1, false, false, rC, kC⟩]) m' :=
   ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := unionObj) (m₂ := unionObj) (m₃ := unionObj)
     rfl rfl ⟨SemTestsCharMember.noConflict_nil_left _, by rw [backcast_member_repr]; unfold Conflict Touch.Same; decide⟩ (.ofLoad union_pun_low_byte (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
@@ -191,7 +199,7 @@ theorem backcast_compound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign 
 /-- `++((union u *)&g.i)->c` (`Red.incDec`). -/
 theorem backcast_incdec_pending_wide_ok : ∃ m', Red X (.op (.incDec true true backcastC (.signed 32) intTy false) charTy
     [.loc (.blk 0 0 .whole) [wI]]) unionObj
-    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, kC⟩, ⟨true, 0, 0, 1, false, false, rC, kC⟩]) m' :=
   ⟨_, .incDec (c := .int 1 true) (al := 1) (kl := .char) (kc := .int) (r := 5) rfl rfl rfl rfl rfl
     (.ofLoad union_pun_low_byte (by simp))
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl)
@@ -203,7 +211,7 @@ conflict with the store in the right operand, nor the store clash. -/
 theorem backcast_fcompound_pending_wide_ok : ∃ m', Red X (.op (.compoundAssign .add .double backcastC
     (SemTestsFltCompound.rvy SemTestsFltCompound.dQT) SemTestsFltCompound.dQT .usualArith .assign false) charTy
     [.loc (.blk 0 0 .whole) [], .val (.f64 SemTestsFltCompound.onePt5d) [wI]]) unionObj
-    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, .plain⟩, ⟨true, 0, 0, 1, false, false, rC, .plain⟩]) m' :=
+    (.val (.int 5) [wI, ⟨false, 0, 0, 1, false, false, rC, kC⟩, ⟨true, 0, 0, 1, false, false, rC, kC⟩]) m' :=
   ⟨_, .fcompound (c := .int 1 true) (al := 1) (a := .f64 SemTestsCharMember.fourD) (z := .f64 SemTestsCharMember.fiveHalfD) rfl rfl
     ⟨SemTestsCharMember.noConflict_nil_left _, by rw [backcast_member_repr]; unfold Conflict Touch.Same; decide⟩
     (.ofLoad union_pun_low_byte (by simp))

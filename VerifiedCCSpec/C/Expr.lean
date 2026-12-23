@@ -396,7 +396,29 @@ inductive TouchKind where
   | plain
   | whole
   | part
+  /-- An access whose object the semantics cannot determine: through an
+  lvalue that does not name its object from a declared one (`rootedLv`),
+  on bytes that two members of one union may share in the block's
+  declared layout (`SharedBytes`). Such an access may be to any of the
+  union's members there, distinct objects (C17 6.2.5p20), so it is not
+  taken for the same scalar object as any other access (`Touch.Same`):
+  more defined than C17 where it is in fact to the same member
+  (docs/C-SEMANTICS.md, *Unsequenced accesses*, `touchKindAt`). `k` is
+  the kind the access would have otherwise (`touchKind`), which
+  `TouchKind.base` recovers. -/
+  | opaque (k : TouchKind)
   deriving DecidableEq, Repr
+
+/-- Whether the kind is `TouchKind.opaque`. -/
+@[simp] def TouchKind.isOpaque : TouchKind → Bool
+  | .opaque _ => true
+  | _ => false
+
+/-- The kind with `TouchKind.opaque` taken off: the kind the access
+would have if no access were opaque. -/
+@[simp] def TouchKind.base : TouchKind → TouchKind
+  | .opaque k => k.base
+  | k => k
 
 /-- One access, by an evaluation, to `size` bytes at offset `off` of
 object `blk`: a read (value computation) or a write (side effect).
@@ -416,7 +438,7 @@ tells the two kinds of settling apart (`CompoundNoConflict`).
 `repr`: the access is through an lvalue that may access the
 representation of another object (`lvRepr`); used only for a byte
 access (`Touch.Same`).
-`kind`: what the access is of, for `Touch.Same` (`touchKind`). -/
+`kind`: what the access is of, for `Touch.Same` (`touchKindAt`). -/
 structure Touch where
   write : Bool
   blk : BlockId
@@ -486,6 +508,111 @@ def isMemberLv (e : Ast.Expr) : Bool :=
 def touchKind (c : Chunk) (e : Ast.Expr) : TouchKind :=
   if c.isCplx then .whole else if isPartLv e then .part else .plain
 
+mutual
+/-- Whether the lvalue `e` names its object from a declared one by its
+syntax alone: a variable (6.5.1p2) or a compound literal (6.5.2.5p4), a
+member of such an lvalue (6.5.2.3p3), an element of an array such an
+lvalue designates (`a[k]`, `*a`: 6.5.2.1p2, 6.3.2.1p3), a part of a
+complex such an lvalue designates (`__real__ z`, a GNU extension whose
+part is an element of the complex object, 6.2.5p13), or `*&a` for such
+an `a` (6.5.3.2p3). The object designated is then fixed by the
+lvalue, a member of a union included, whatever the union holds: for a
+C17-valid access, an index within the array (6.5.6p8). Anything else is
+not: below a dereference of a pointer read from an object or returned
+by a call, a conversion, a conditional, a comma or an assignment, pointer
+arithmetic other than an index into a designated array, or a statement
+expression (all classified as not rooted, conservatively: an access that
+is not rooted may only become `TouchKind.opaque`, which removes
+conflicts). -/
+def rootedLv : Ast.Expr → Bool
+  | .mk (.var _) .. | .mk (.compoundLit ..) .. => true
+  | .mk (.member a _ _) .. => rootedLv a
+  | .mk (.complexPart _ a) .. => rootedLv a
+  | .mk (.deref q _) .. => rootedPtr q
+  | _ => false
+/-- `rootedLv` of `*q`: `q` is `&a`, the decay of an array `a`, or that
+decay plus an index, for a rooted `a`. -/
+def rootedPtr : Ast.Expr → Bool
+  | .mk (.addrOf a) .. => rootedLv a
+  | .mk (.conv .arrayDecay a _ _ _) .. => rootedLv a
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) ..) _ _ _) .. => rootedLv a
+  | _ => false
+end
+
+/-- The size of member `mb`'s storage, if the layout gives one
+(`layoutSize`). -/
+def memberExtent (T : Target) (cs : Array Composite) (mb : Member) : Option Nat :=
+  layoutSize T cs mb.type.ty
+
+/-- Whether byte `off` of an object of type `t` (with the unit's
+composite table `cs`) may lie in two or more members of one union, at any
+depth: a union two or more of whose members cover the byte (their whole
+extent, padding included), or a member or element the byte lies in that
+has such a byte at the corresponding offset. A byte one member chain alone
+covers, or a structure's padding, is not. Wherever the layout is not
+known for certain, the answer is `true`: a composite missing from the
+table, a member of unknown extent (a flexible array member), a union
+with a bit-field member, an array element of unknown or zero size, and fuel
+running out (it bounds the composite and array nesting together). A
+structure's bit-fields are left out: they are of integer type, so no
+union shares their bytes. An
+answer of `true` only removes conflicts (`TouchKind.opaque`). -/
+def unionShared (T : Target) (cs : Array Composite) : Nat → CType → Nat → Bool
+  | 0, _, _ => true
+  | fuel + 1, .composite c, off =>
+    match cs[c]? with
+    | none => true
+    | some d =>
+      let ms := if d.isUnion then d.members.toList else d.members.toList.filter (·.bitField.isNone)
+      if ms.any (fun mb => mb.bitField.isSome || (memberExtent T cs mb).isNone) then true
+      else
+        let cover := ms.filter fun mb =>
+          mb.offset ≤ off && (match memberExtent T cs mb with
+            | some sz => off < mb.offset + sz
+            | none => true)
+        match cover with
+        | [] => false
+        | [mb] => unionShared T cs fuel mb.type.ty (off - mb.offset)
+        | _ :: _ :: _ => true
+  | fuel + 1, .array (.mk el _ _) _, off =>
+    match layoutSize T cs el with
+    | some (sz + 1) => unionShared T cs fuel el (off % (sz + 1))
+    | _ => true
+  | _ + 1, _, _ => false
+
+/-- Whether one of the `n` bytes at offset `off` of block `b` in `m` may lie
+in two members of a union in the block's declared layout (`unionShared`,
+with fuel the composite table's size plus the block's size plus one, which
+bounds its nesting in every layout the intake admits; running out answers
+`true`). A block whose declared type does not have its size answers
+`true`. Storage with no declared type, or whose declaration is not
+available (`untyped`, `unknown`), and a block that is not there, answer
+`false`: the semantics does not know their layout, and keeps the
+syntactic classification there (docs/C-SEMANTICS.md, *Not yet kept out*). -/
+def SharedBytes (m : Mem) (b : BlockId) (off n : Nat) : Bool :=
+  match m.blocks b with
+  | some blk =>
+    match blk.ty with
+    | .declared O =>
+      !(objSize O.target O.comps O.type.ty == some blk.size) ||
+        (List.range n).any fun i =>
+          unionShared O.target O.comps (O.comps.size + blk.size + 1) O.type.ty (off + i)
+    | .untyped | .unknown => false
+  | none => false
+
+/-- The kind of an access of chunk `c` through the lvalue `e` at offset
+`off` of block `b` in `m`: `TouchKind.opaque` when `e` is not rooted
+(`rootedLv`) and one of the accessed bytes may lie in two members of a
+union (`SharedBytes`), and `touchKind c e` otherwise. -/
+def touchKindAt (m : Mem) (b : BlockId) (off : Nat) (c : Chunk) (e : Ast.Expr) : TouchKind :=
+  if !rootedLv e && SharedBytes m b off c.size then .opaque (touchKind c e) else touchKind c e
+
+/-- The kind of the byte `off` of an aggregate access through the lvalue
+`e` in block `b` of `m` (`aggTouchesAt`, `aggBitsAt`): `TouchKind.opaque` as for
+`touchKindAt`, and `plain` otherwise. -/
+def aggKindAt (m : Mem) (b : BlockId) (e : Ast.Expr) (off : Nat) : TouchKind :=
+  if !rootedLv e && SharedBytes m b off 1 then .opaque .plain else .plain
+
 abbrev Footprint := List Touch
 
 /-- The footprint after a sequence point: every access in it is
@@ -497,7 +624,9 @@ returns (C17 6.5.2.2p10): settled, and settled by that call. -/
 def Footprint.settleCall (fp : Footprint) : Footprint :=
   fp.map fun t => { t with settled := true, byCall := true }
 
-/-- Two accesses are to the same scalar object (C11 6.5p2): the same
+/-- Two accesses are to the same scalar object (C11 6.5p2): neither is
+`TouchKind.opaque` (an access whose object, among the members of a union
+sharing its bytes, the semantics cannot determine, `touchKindAt`), and the same
 bytes of the same object, accessed with the same size, or one of them a
 byte access (through a character type, 6.5p7, or `_Bool`) that may be to
 the representation of another object (`repr`) to a byte of the scalar
@@ -524,7 +653,7 @@ Otherwise the scalar object is identified by its place and size: a part
 of a complex member at the place of a part of another complex member of
 the same type is the same scalar object. -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
+  x.kind.isOpaque = false ∧ y.kind.isOpaque = false ∧ x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
     (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
     (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
     (x.kind = .whole ∧ y.kind = .part ∧ x.size = 2 * y.size ∧ (y.off = x.off ∨ y.off = x.off + y.size)) ∨
@@ -1086,23 +1215,43 @@ member it overlaps (C17 6.5p2: `g(s = t, s.a)`). -/
 def aggBitWrites (b : BlockId) (off n : Nat) : Footprint :=
   (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true, .plain⟩
 
+/-- `aggTouches` for an access through the lvalue `e` in `m`: each byte
+access `TouchKind.opaque` where `aggKindAt` says so (`Red.loadAgg`,
+`Red.assignAgg`). -/
+def aggTouchesAt (m : Mem) (e : Ast.Expr) (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range n).map fun i =>
+    { write, blk := b, off := off + i, size := 1, byCall := false, repr := true, kind := aggKindAt m b e (off + i) }
+
+/-- `aggBits` (`aggBitWrites` for `write`) for an access through the
+lvalue `e` in `m`: bit `j` is `TouchKind.opaque` where `aggKindAt` says
+so of the byte it lies in. -/
+def aggBitsAt (m : Mem) (e : Ast.Expr) (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range (8 * n)).map fun j => ⟨write, b, bfTouchBase + 8 * off + j, 1, false, false, true, aggKindAt m b e (off + j / 8)⟩
+
+/-- The footprint `f` with `TouchKind.opaque` taken off its accesses'
+kinds (`TouchKind.base`): where an aggregate's bytes were read from,
+whatever their opacity (`aggSrc`, `AggSrcOverlap`). -/
+def Footprint.base (f : List Touch) : List Touch :=
+  f.map fun t => { t with kind := t.kind.base }
+
 /-- The object a structure or union value of `N` bytes was read from, if
-its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
-block and offset. -/
+its footprint `f` ends with that read (`Red.loadAgg`, unsettled, the
+accesses' opacity aside, `Footprint.base`): its block and offset. -/
 def aggSrc (f : Footprint) (N : Nat) : Option (BlockId × Nat) :=
   match f.drop (f.length - N) with
-  | t :: _ => if f.drop (f.length - N) = aggTouches false t.blk t.off N then some (t.blk, t.off) else none
+  | t :: _ => if Footprint.base (f.drop (f.length - N)) = aggTouches false t.blk t.off N then some (t.blk, t.off) else none
   | [] => none
 
 /-- The footprint of the member at offset `o` (of `n` bytes) of a value of
 `N` bytes with footprint `f`: `f`, and, if the value was read from an
 object (`aggSrc`), the read of the member's bytes in it, last, so that
 an assignment from the member finds where its value comes from
-(`AggSrcOverlap`: `u.a = (0, u.b).s`). The reads are already in `f`:
-repeating them changes no conflict. -/
+(`AggSrcOverlap`: `u.a = (0, u.b).s`). The reads are already in `f`
+(they are copied from it, their kinds included): repeating them changes
+no conflict. -/
 def memberFp (f : Footprint) (N o n : Nat) : Footprint :=
   match aggSrc f N with
-  | some (b, off) => f ++ aggTouches false b (off + o) n
+  | some _ => f ++ ((f.drop (f.length - N)).drop o).take n
   | none => f
 
 /-- The value stored by an assignment of a structure or union to the
@@ -1120,7 +1269,7 @@ settled, and a call's value is read from no object. An exact overlap
 through an object of temporary lifetime ends with its mark (`tmpMark`,
 `TmpFp`), so no read is found: it is read from the temporary. -/
 def AggSrcOverlap (f : Footprint) (b : BlockId) (off n : Nat) : Prop :=
-  ∃ off', f.drop (f.length - n) = aggTouches false b off' n ∧ off' ≠ off ∧ off' < off + n ∧ off < off' + n
+  ∃ off', Footprint.base (f.drop (f.length - n)) = aggTouches false b off' n ∧ off' ≠ off ∧ off' < off + n ∧ off < off' + n
 
 /-- The type `t` has an array part: it is an array, or a member of it
 at any depth (through structures and unions) is (C11 6.2.4p8). -/
@@ -1400,8 +1549,8 @@ format has no rule). -/
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v rp} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ →
-      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m'
+      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩ →
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The designator of an
   evaluated `*e` of array type (as in `*p` for `int (*p)[2]`) is not
@@ -1698,8 +1847,8 @@ format has no rule). -/
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m'
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. The read of `l` is a value computation of the left operand,
@@ -1712,20 +1861,20 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂ →
       m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -1734,9 +1883,9 @@ format has no rule). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.LoadV c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₂
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂
   -- The complex slice (C11 6.2.5p11–p13, 6.5.5–6.5.9, Annex G;
   -- docs/C-SEMANTICS.md, *Complex types*).
   /-- A complex constant (`complexConst re im`, a GNU imaginary constant
@@ -1802,9 +1951,9 @@ format has no rule). -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -2102,12 +2251,12 @@ format has no rule). -/
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ → m.LoadV c al p b off m₁ x →
       Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄
   /-- `++`/`--` on a floating lvalue (C11 6.5.2.4, 6.5.3.1): `l op= 1`
   (6.5.3.1p2, 6.5.2.4p2), computed in `l`'s own type, so in its format:
   the value plus or minus `1.0` (`fltOne`), by `FltArith`, and stored. A
@@ -2126,9 +2275,9 @@ format has no rule). -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
       m.LoadV c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
-      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
+      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₂
+        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂
   -- String literals (the strings slice).
   /-- A string literal designates its array object (C11 6.4.5p6: an
   array of static storage duration, in the startup memory,
@@ -2157,13 +2306,13 @@ format has no rule). -/
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r} {sz : Nat} {fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ f₂ →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ →
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -2180,9 +2329,9 @@ format has no rule). -/
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m' rp} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩ →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKindAt m b off (.int X.L.target.pointer.size false) e⟩ →
       Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKind (.int X.L.target.pointer.size false) e⟩])) m'
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKindAt m b off (.int X.L.target.pointer.size false) e⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -2191,9 +2340,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and
@@ -2518,9 +2667,9 @@ format has no rule). -/
       ¬ VolIn (X.L.comps X.act.unit) e.ty → e.ty.ty = .composite c →
       objSize X.L.target (X.L.comps X.act.unit) e.ty.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
-      (∀ t ∈ aggBits b off n ++ aggTouches false b off n, ¬ WriteClash fp t) →
+      (∀ t ∈ aggBitsAt m e false b off n ++ aggTouchesAt m e false b off n, ¬ WriteClash fp t) →
       Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
-        (.val (.agg bs) (fp ++ aggBits b off n ++ aggTouches false b off n)) m'
+        (.val (.agg bs) (fp ++ aggBitsAt m e false b off n ++ aggTouchesAt m e false b off n)) m'
   /-- Simple assignment of a structure or union (C11 6.5.16.1p2): store
   the right operand's bytes, its padding bytes taking unspecified values
   (`PadStore`, 6.2.6.1p6; `Mem.StoreAgg`); the value is the stored
@@ -2535,10 +2684,10 @@ format has no rule). -/
       objSize X.L.target (X.L.comps X.act.unit) l.ty.ty = some n →
       objAlign X.L.target (X.L.comps X.act.unit) l.ty.ty = some al → NoConflict [f₁, f₂] →
       PadStore X.L.target (X.L.comps X.act.unit) l.ty.ty bs bs' →
-      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBits b off n ++ aggTouches true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
+      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBitsAt m l false b off n ++ aggTouchesAt m l true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
       ¬ AggSrcOverlap f₂ b off n →
       Red X (.op (.assign l r) ty [.loc p f₁, .val (.agg bs) f₂]) m
-        (.val (.agg bs') (f₁ ++ f₂ ++ aggBitWrites b off n ++ aggTouches true b off n)) m'
+        (.val (.agg bs') (f₁ ++ f₂ ++ aggBitsAt m l true b off n ++ aggTouchesAt m l true b off n)) m'
   /-- A member of a structure or union value that is not an lvalue (C11
   6.5.2.3p3: `f().x`), of scalar type: its bytes in the value, read as
   the member's type (`Mem.Decode`, as `Mem.Load` reads them). A volatile
@@ -2793,12 +2942,12 @@ has a volatile member. -/
   scaled by the element size computed at run time (the third operand,
   `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂ →
       m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
   /-- `++`/`--` on a pointer to a variable length array (C11 6.5.2.4,
   6.5.3.1, 6.5.6p8): as `ptrIncDec`, scaled by the element size computed
   at run time (the second operand, `Red.vmIncDecStride`). -/
@@ -2806,9 +2955,9 @@ has a volatile member. -/
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKind .ptr l⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
@@ -3711,7 +3860,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | volCplxLoad {e cst fe ty p fp m m₁ c al rp} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
       accessOf X.L.target e.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧
-        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m₁ b off e, touchKind c e⟩) →
+        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m₁ b off e, touchKindAt m₁ b off c e⟩) →
       RedUB X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
   /-- ... and a store that no store can make (also to a read-only
   object, 6.7.3p6), or whose operands conflict (6.5p2), as for
@@ -3719,7 +3868,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | volCplxStore {l r ty p v f₁ f₂ m m₁ c al} : l.ty.quals.volatile = true → IsCplx X.L.target l.ty.ty →
       accessOf X.L.target l.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m', ¬ v.Indet ∧ NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧
-        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m₁ b off l, touchKind c l⟩) →
+        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m₁ b off l, touchKindAt m₁ b off c l⟩) →
       RedUB X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
   -- Floating compound assignment (docs/C-SEMANTICS.md, *Floating compound
   -- assignment and `++`/`--`*).

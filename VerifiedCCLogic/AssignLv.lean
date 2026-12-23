@@ -70,7 +70,7 @@ structure AsgL (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b off : Nat) (c : Chunk
 
 /-- The write of the assignment. -/
 def asgLTouch (m : Mem) (lhs : Ast.Expr) (b off : Nat) (c : Chunk) : Touch :=
-  ⟨true, b, off, c.size, false, false, MemberRepr m b off lhs, touchKind c lhs⟩
+  ⟨true, b, off, c.size, false, false, MemberRepr m b off lhs, touchKindAt m b off c lhs⟩
 
 /-- The pending store of the assignment (`Red.defer`). -/
 def asgLPend (b off : Nat) (bs : List AByte) : PendStore := ⟨b, off, bs, false⟩

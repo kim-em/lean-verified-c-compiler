@@ -34,7 +34,7 @@ theorem Touch.same_repr_left (x y : Touch) (b : Bool) (hx : x.size ≠ 1) :
     Touch.Same { x with repr := b } y ↔ Touch.Same x y := by
   unfold Touch.Same
   simp only
-  constructor <;> rintro ⟨hb, h⟩ <;> refine ⟨hb, ?_⟩ <;>
+  constructor <;> rintro ⟨hx₀, hy₀, hb, h⟩ <;> refine ⟨hx₀, hy₀, hb, ?_⟩ <;>
     rcases h with h | h | h | h | h
   all_goals first
     | exact Or.inl h
@@ -48,7 +48,7 @@ theorem Touch.same_repr_right (x y : Touch) (b : Bool) (hy : y.size ≠ 1) :
     Touch.Same x { y with repr := b } ↔ Touch.Same x y := by
   unfold Touch.Same
   simp only
-  constructor <;> rintro ⟨hb, h⟩ <;> refine ⟨hb, ?_⟩ <;>
+  constructor <;> rintro ⟨hx₀, hy₀, hb, h⟩ <;> refine ⟨hx₀, hy₀, hb, ?_⟩ <;>
     rcases h with h | h | h | h | h
   all_goals first
     | exact Or.inl h

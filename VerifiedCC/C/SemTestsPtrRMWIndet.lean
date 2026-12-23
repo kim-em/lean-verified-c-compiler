@@ -435,8 +435,8 @@ theorem stored_load (x : BitVec 8) (q : Ptr) :
 
 /-- The footprint of `p`'s read and write. -/
 abbrev rmwFp (m : Mem) : Footprint :=
-  [⟨false, 0, 0, 8, false, false, MemberRepr m 0 0 (lv ucPtrTy), touchKind .ptr (lv ucPtrTy)⟩,
-    ⟨true, 0, 0, 8, false, false, MemberRepr m 0 0 (lv ucPtrTy), touchKind .ptr (lv ucPtrTy)⟩]
+  [⟨false, 0, 0, 8, false, false, MemberRepr m 0 0 (lv ucPtrTy), touchKindAt m 0 0 .ptr (lv ucPtrTy)⟩,
+    ⟨true, 0, 0, 8, false, false, MemberRepr m 0 0 (lv ucPtrTy), touchKindAt m 0 0 .ptr (lv ucPtrTy)⟩]
 
 /-- **`p++` and `++p` step for every completion `x`**: the value is
 `&a[x]` (postfix) or `&a[x + 1]` (prefix), and `p` then holds `&a[x +

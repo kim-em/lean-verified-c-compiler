@@ -215,28 +215,39 @@ theorem AsgAgg.lhs_done (h : AsgAgg X m lhs src b off b' off' n al bs) {k : RExp
   rw [h.loc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
 /-- The footprint of the source's read (`Red.loadAgg`). -/
-def aggReadFp (fp : Footprint) (b off n : Nat) : Footprint := fp ++ aggBits b off n ++ aggTouches false b off n
+def aggReadFp (m : Mem) (src : Ast.Expr) (fp : Footprint) (b off n : Nat) : Footprint :=
+  fp ++ aggBitsAt m src false b off n ++ aggTouchesAt m src false b off n
 
-theorem reads_aggReadFp {fp : Footprint} (hf : Reads fp) (b off n : Nat) : Reads (aggReadFp fp b off n) := by
+theorem reads_aggReadFp {m : Mem} {src : Ast.Expr} {fp : Footprint} (hf : Reads fp) (b off n : Nat) :
+    Reads (aggReadFp m src fp b off n) := by
   intro t ht
   simp only [aggReadFp, List.mem_append] at ht
   rcases ht with (ht | ht) | ht
   · exact hf t ht
-  · simp only [aggBits, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
-  · simp only [aggTouches, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+  · simp only [aggBitsAt, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+  · simp only [aggTouchesAt, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+
+/-- The source's byte reads, their opacity taken off, are `aggTouches`. -/
+theorem base_aggTouchesAt (m : Mem) (src : Ast.Expr) (w : Bool) (b off n : Nat) :
+    Footprint.base (aggTouchesAt m src w b off n) = aggTouches w b off n := by
+  simp only [Footprint.base, aggTouchesAt, aggTouches, List.map_map]
+  congr 1; funext i
+  simp only [Function.comp_apply, aggKindAt]
+  split <;> rfl
 
 /-- The copy is no inexact overlap (C17 6.5.16.1p3). -/
 theorem AsgAgg.not_overlap (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : Footprint} :
-    ¬ AggSrcOverlap (aggReadFp fp b' off' n) b off n := by
+    ¬ AggSrcOverlap (aggReadFp m src fp b' off' n) b off n := by
   rintro ⟨o, he, hne, h1, h2⟩
-  have hdrop : (aggReadFp fp b' off' n).drop ((aggReadFp fp b' off' n).length - n) = aggTouches false b' off' n := by
-    have : (aggTouches false b' off' n).length = n := by simp [aggTouches]
+  have hdrop : (aggReadFp m src fp b' off' n).drop ((aggReadFp m src fp b' off' n).length - n) =
+      aggTouchesAt m src false b' off' n := by
+    have : (aggTouchesAt m src false b' off' n).length = n := by simp [aggTouchesAt]
     simp only [aggReadFp, List.length_append]
     rw [List.drop_append_of_le_length (by simp [this])]
-    rw [show fp.length + (aggBits b' off' n).length + (aggTouches false b' off' n).length - n =
-      (fp ++ aggBits b' off' n).length by simp [this]]
+    rw [show fp.length + (aggBitsAt m src false b' off' n).length + (aggTouchesAt m src false b' off' n).length - n =
+      (fp ++ aggBitsAt m src false b' off' n).length by simp [this]]
     simp
-  rw [hdrop] at he
+  rw [hdrop, base_aggTouchesAt] at he
   have h0 := congrArg (·[0]?) he
   simp [aggTouches, h.pos] at h0
   obtain ⟨rfl, rfl⟩ := h0
@@ -257,7 +268,7 @@ variable {X : Ctx} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs
 /-- **The steps of the source's read**: its bytes, the memory unchanged. -/
 theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks)
     {r' : RExpr} {m' : Mem} (hred : Red X (.op (.conv .lvalue src cst fe rp) ty [ks]) m r' m') :
-    ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp fp b' off' n) ∧ m' = m := by
+    ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp m src fp b' off' n) ∧ m' = m := by
   obtain ⟨c, hc⟩ := h.srcComp
   cases hred with
   | load _ hacc => rw [accessOf_composite hc] at hacc; cases hacc
@@ -376,7 +387,7 @@ inductive AggR (X : Ctx) (m : Mem) (src : Ast.Expr) (cst fe : Bool) (rp : List C
     (b' off' n : Nat) (bs : List AByte) : RExpr → Prop
   | src : AggR X m src cst fe rp ty rc rl b' off' n bs (.src (.mk (.conv .lvalue src cst fe rp) ty rc rl))
   | node {ks} : PE X m src ks → AggR X m src cst fe rp ty rc rl b' off' n bs (.op (.conv .lvalue src cst fe rp) ty [ks])
-  | val {fp} : Reads fp → AggR X m src cst fe rp ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp fp b' off' n))
+  | val {fp} : Reads fp → AggR X m src cst fe rp ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp m src fp b' off' n))
 
 section
 variable {X : Ctx} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
@@ -400,7 +411,7 @@ theorem AggR.not_pend {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' 
   cases h <;> cases he
 
 theorem AggR.done {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) (hd : kr.done.isSome) :
-    ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp fp b' off' n) := by
+    ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp m src fp b' off' n) := by
   cases h with
   | val hf => exact ⟨_, hf, rfl⟩
   | _ => simp [RExpr.done] at hd
@@ -445,11 +456,11 @@ theorem AsgAgg.red_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : 
 the destination is a slot. -/
 theorem AsgAgg.red_node_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {f₁ fp : Footprint}
     (hf₁ : Reads f₁) (hf : Reads fp) {m₁ : Mem} (hs : SlotAt m₁ b off n al) :
-    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off .whole) f₁, .val (.agg bs) (aggReadFp fp b' off' n)])
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off .whole) f₁, .val (.agg bs) (aggReadFp m src fp b' off' n)])
       m₁ r' m' := by
   obtain ⟨c, hc⟩ := h.comp
   obtain ⟨blk, hb, hok, hw⟩ := hs
-  have hf₂ := reads_aggReadFp hf b' off' n
+  have hf₂ := reads_aggReadFp (m := m) (src := src) hf b' off' n
   exact ⟨_, _, .assignAgg h.nonvol h.noVolIn hc h.size h.align (noConflict_reads (by simp [hf₁, hf₂]))
     (padStore_self h.laid h.len h.noPad) (.mk (resolve_at hb hok) hb hw h.len)
     (fun t _ => not_writeClash_reads (reads_append hf₁ hf₂) t) h.not_overlap⟩

@@ -592,6 +592,7 @@ import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.VolFacts
+import VerifiedCC.C.OpaqueFacts
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.SemTestsVolBits
 import VerifiedCC.C.SemTestsVolBitsAsm
@@ -670,6 +671,7 @@ import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsMemberRepr
+import VerifiedCC.C.SemTestsOpaque
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.C.SemTestsR1Base
