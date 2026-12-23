@@ -642,6 +642,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
   | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _ | _, _, _, _, _, .vaArg .., hc, _
+  | _, _, _, _, _, .vaCopy .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
@@ -844,6 +845,9 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | _, _, _, _, _, .vaStart h | _, _, _, _, _, .vaEnd h => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .vaCopy ha => by
+    obtain ⟨h₁, h₂, -⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .assignAgg _ hl he _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl

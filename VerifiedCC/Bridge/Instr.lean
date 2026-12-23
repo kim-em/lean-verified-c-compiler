@@ -1397,6 +1397,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     refine ⟨ρ, _, a.temps, f', ?_, .vaCopy hpd hps hRs hbs hRd hbd hwr hnvs hnvd,
       hI', hlec.trans hext, (Keeps.ofBlocks (by simp [mc])).trans hk, hρ.ext (hlec.trans hext)⟩
     have hl24 : ws.length = 24 := hl
+    simp only [C.vaListSize] at hRs' hVs' hRd' hVd' hWd' hread
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some,
       ofNat_toNat hltd, ofNat_toNat hlts, h64d, h64s, and_self, ↓reduceIte, Cfg.loadBytes, Cfg.storeBytes,
       C.vaListSize, touches_or, hRs', hVs', hRd', hVd', hWd', hl24, Bool.or_false, Bool.false_eq_true, hread, hw]

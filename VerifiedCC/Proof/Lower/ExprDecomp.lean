@@ -988,6 +988,27 @@ theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memc
       (Q := MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) fun _ _ _ _ hp _ => hp
     simpa using this
 
+/-- `__builtin_va_copy`: the operands' code, then the `vaCopy`. -/
+theorem dec_vaCopy {d s ty ks n ca pd ps n₁ nm fe}
+    (hargs : MArgsAt X G ρ m fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁)
+    (dargs : ca ≠ [] →
+      (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+        AgreeBelow n ρ ρ' →
+        MRAt X G ρ' m' fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ([] ++ ks')) n
+          (c ++ [.instr (.vaCopy pd ps)]) none n₁) →
+      DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ([] ++ ks)) n ca
+        (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [.instr (.vaCopy pd ps)]) none n₁))
+    (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks)) :
+    DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n
+      (ca ++ [.instr (.vaCopy pd ps)]) (MRPAt X G fl n none n₁) := by
+  by_cases h0 : ca = []
+  · subst h0; simpa using DecompAt.own (.va (.copy hargs)) hg ht
+  · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MRAt.vaCopy h
+    have := DecompAt.lift IsCtx.id (Nat.le_refl _) d (rest := [.instr (.vaCopy pd ps)])
+      (Q := MRPAt X G fl n none n₁) fun _ _ _ _ hp _ => hp
+    simpa using this
+
 /-- A structure assignment whose right operand is unfolded
 (`MRAt.assignAggOp`): the right designator's code, then the `copy`. -/
 theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k sz} (hk : lv.ty.ty = .composite k)
@@ -1278,6 +1299,10 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     dec_copy hv (LowArgs.toM hargs)
       (fun h1 hf => LowArgsAt.decomp hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
+  | _, _, _, _, _, _, .vaCopy hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_vaCopy (LowArgs.toM hargs)
+      (fun h1 hf => LowArgsAt.decomp hargs (pre := []) h1
+        (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .fconst32 _, hc, _, _ | _, _, _, _, _, _, .fconst64 _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .fltConv hk h hs hb hst, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fltConv hk (.src h) hs hb hst (fltConv_valOk hA.T hk h ht) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
@@ -1489,6 +1514,10 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
     dec_assignAggOp hk hl he hz (fun h1 h2 h3 => MLAt.decomp he h1 h2 h3) hg ht
   | _, _, _, _, _, _, .memcpy hv hargs, _, hg, ht =>
     dec_copy hv hargs
+      (fun h1 hf => MArgsAt.decomp hargs (pre := []) h1
+        (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
+  | _, _, _, _, _, _, .vaCopy hargs, _, hg, ht =>
+    dec_vaCopy hargs
       (fun h1 hf => MArgsAt.decomp hargs (pre := []) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
   | _, _, _, _, _, _, .fltConv hk h hs hb hst hv, _, hg, ht =>

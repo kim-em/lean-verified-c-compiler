@@ -942,6 +942,25 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     refine ⟨?_, k₁.2⟩
     simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
     exact ⟨⟨k₁.1, k₂.1, k₃.1⟩, hi _, trivial⟩
+  | fl, _, _, _, _, _, .vaCopy (d := d) (s := sx) (pd := pd) (ps := ps) (.cons h₁ (.cons h₂ .nil)), ht => by
+    have ht' : Typed.expr Y d fl false vo = true ∧ Typed.expr Y sx fl false vo = true := by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'
+        exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+      · simp [Typed.nodeF] at h'
+    have k₁ := lowR_ok h₁ ht'.1
+    have k₂ := lowR_ok h₂ ht'.2
+    have p₁ : SlotsLt N pd := k₁.2 _ rfl
+    have p₂ : SlotsLt N ps := k₂.2 _ rfl
+    have hi : IOkAt vo N (.vaCopy pd ps) := by
+      refine ⟨rfl, fun s hs => ?_, fun _ => rfl⟩
+      simp only [instrSlots, List.mem_append] at hs
+      rcases hs with hs | hs
+      · exact p₁ s hs
+      · exact p₂ s hs
+    refine ⟨?_, by simp [ROk]⟩
+    simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
+    exact ⟨⟨k₁.1, k₂.1⟩, hi, trivial⟩
   | _, _, _, _, _, _, .fconst32 _, _ => by simp
   | _, _, _, _, _, _, .fconst64 _, _ => by simp
   | _, _, _, _, _, _, .fltConv hk h _ _ hc, ht => by

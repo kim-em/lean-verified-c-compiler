@@ -246,6 +246,13 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨e₂, rfl, by simpa [instrDef] using hA⟩
+  | vaCopy d s =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, w, hw, hc, bs, hbs, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, by simpa [instrDef] using hA⟩
+    simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
+      hv, hw, hc, ↓reduceIte, Option.bind_eq_bind, Option.bind_some, hbs, hm]; rfl
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h

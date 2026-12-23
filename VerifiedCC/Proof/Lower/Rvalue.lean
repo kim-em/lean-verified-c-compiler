@@ -389,6 +389,28 @@ theorem node_va {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e f
     exact Succ.bindValAt (ih he) hτ fun v hv' => Succ.bind (succ_asTy hv') fun _ _ =>
       Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void hv))
 
+/-- `va_copy(d, s)` (varargs-defs PR 3): both pointers, then the
+instruction; the value is void. -/
+theorem node_vaCopy {nm : String} {fe : Bool} {ty : QualType} {d e} (ihd : IH X Y d fl vo) (ihe : IH X Y e fl vo)
+    (h : Typed.node' Y ty (.builtin .vaCopy ⟨[d, e]⟩ nm fe) fl false vo = true) :
+    Succ (rvalueNode X ty (.builtin .vaCopy ⟨[d, e]⟩ nm fe) fl) (ValOkAt vo ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨hd, hpd⟩, he⟩, hpe⟩, hv⟩ := h
+  obtain ⟨τd, hτd⟩ := ptrAt_of hpd
+  obtain ⟨τe, hτe⟩ := ptrAt_of hpe
+  rw [rvalueNode]
+  exact Succ.bindValAt (ihd hd) hτd fun _ hv' => Succ.bind (succ_asTy hv') fun _ _ =>
+    Succ.bindValAt (ihe he) hτe fun _ hv'' => Succ.bind (succ_asTy hv'') fun _ _ =>
+      Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void hv))
+
+/-- A builtin with two operands: only `va_copy`. -/
+theorem node_two {nm : String} {fe : Bool} {ty : QualType} {bi d e} (ihd : IH X Y d fl vo) (ihe : IH X Y e fl vo)
+    (h : Typed.node' Y ty (.builtin bi ⟨[d, e]⟩ nm fe) fl false vo = true) :
+    Succ (rvalueNode X ty (.builtin bi ⟨[d, e]⟩ nm fe) fl) (ValOkAt vo ty) := by
+  cases bi
+  case vaCopy => exact node_vaCopy ihd ihe h
+  all_goals simp [Typed.node'] at h
+
 /-- The slice's `va_arg` types are the lowering's. -/
 theorem vaArgTyOk_of_slice {t : CType} (h : Slice.vaArgTyOk t = true) : vaArgTyOk t = true := by
   simp only [Slice.vaArgTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at h

@@ -1795,12 +1795,8 @@ theorem va_copy_env_gp_indet : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) mEnvGp
 
 /-- The list has no reading as a `va_list`: its `gp_offset` bytes are
 indeterminate. -/
-theorem mEnvGpIndet_no_get : ∀ b off m₁ gp ovf reg, ¬ VaListGet mEnvGpIndet ap b off m₁ gp ovf reg := by
-  rintro b off m₁ gp ovf reg ⟨hr, hb, hd, -, -⟩
-  obtain ⟨rfl, rfl⟩ := resolve_det hr (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide))
-  cases hb
-  rw [show Mem.getBytes _ 0 4 = List.replicate 4 .undef by decide] at hd
-  exact decode_undef_int hd
+theorem mEnvGpIndet_no_get {b off m₁ gp ovf reg} : ¬ VaListGet mEnvGpIndet ap b off m₁ gp ovf reg :=
+  get_undef (by decide)
 
 /-- **`va_copy` of a list never written at all steps too** (a
 refinement: C makes it undefined, 7.16.1.2p2), as GCC's copies its
@@ -1871,10 +1867,11 @@ refinement, C17 7.16.1.2p2 and 7.16.1.3p2 make it undefined): from `va_end_step`
 result, `aq` (block 3) gets `ap`'s 24 bytes and the mark. -/
 theorem va_copy_after_end :
     Red X (copyR (.blk 3 0 .whole) ap) mEnded (.val .void [])
-      ((((mEnded.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 8 0)).setLive 3 0 true) :=
-  .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+      ((((mEnded.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnded 0 0 vaListSize)).setLive 3 0 true)
+      ∧ bytesAt mEnded 0 0 vaListSize = apBytes 8 0 :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
-    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
 
 /-- **A second `va_end` on the ended list steps** (a refinement: C17
 7.16.1.3p2 makes it undefined): the mark is clear, but the kept bytes
@@ -1916,10 +1913,11 @@ theorem va_end_clears_mark (r' : RExpr) (m' : Mem) : ¬ Red X (endR ap) mNullEnd
 one on**: here `gp_offset` 16 (C11 7.16.1.2). -/
 theorem va_copy_same :
     Red X (copyR (.blk 3 0 .whole) ap) (apAt 16 0) (.val .void [])
-      (((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) :=
-  .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+      (((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt (apAt 16 0) 0 0 vaListSize)).setLive 3 0 true)
+      ∧ bytesAt (apAt 16 0) 0 0 vaListSize = apBytes 16 0 :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
     (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
-    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
 
 theorem va_copy_reads :
     ∃ b off m₁, VaListGet (((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0 .whole) b off m₁ 16

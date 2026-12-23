@@ -144,7 +144,15 @@ theorem node'_kids {fl vo : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y t
       · rw [node'_bit (not_or.1 hva)] at h
         simp only [Bool.and_eq_true] at h
         intro x hx; simp at hx; subst hx; exact .inl h.1
-    · simp [Typed.node'] at h
+    · cases b
+      case vaCopy =>
+        simp only [Typed.node', Bool.and_eq_true] at h
+        intro x hx
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+        rcases hx with rfl | rfl
+        · exact .inl h.1.1.1.1
+        · exact .inl h.1.1.2
+      all_goals simp [Typed.node'] at h
     · cases b
       case overflow =>
         simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
@@ -766,6 +774,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
+  | _, _, _, _, _, _, .vaCopy .., hc, _, _
   | _, _, _, _, _, _, .vaArg .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpyLen (e := e) (v := v) hv, _, hg, _ => by
     obtain ⟨hsl, h0, h1⟩ := memcpyLen_spec hv
@@ -929,6 +938,7 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
+  | _, _, _, _, _, _, .vaCopy .., hc, _, _
   | _, _, _, _, _, _, .vaArg .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .assignAgg .., hc, _, _ | _, _, _, _, _, _, .assignAggOp .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .fltConv .., hc, _, _ | _, _, _, _, _, _, .fneg .., hc, _, _

@@ -4424,10 +4424,11 @@ for f in "$root"/tests/intake/accept/*.c; do
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
   # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
-  # whose indirect calls are variadic (fn-ptr F3d), and va-arg-sum.c,
+  # whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,
   # whose va_arg reads INTEGER, SSE and function-pointer arguments
-  # (varargs-defs PR 2).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum)
+  # (varargs-defs PR 2), and va-copy.c, whose copies of a list read it
+  # again (varargs-defs PR 3).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum|va-copy)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5735,18 +5736,19 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
-# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
-# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
-# refusal (its va_end on line 15 is admitted).
-vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|14:$vc_re|1"; do
-  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+# va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
+# pinned at its own site, not only by the file's slice.expr:
+# va-copy-env.c's va_copy (line 14), whose cast to a va_list pointer is
+# its only other refusal (its va_end on line 15 is admitted).
+vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
+vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
+for c in "va-copy-env.c|14:$vc_re|2|operand (slice.expr)" "va-copy-env.c|14:$vp_re|2|cast (slice.va-list-ptr)"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
   e="$out/reject-$n.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
      && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
-    pass "intake: $n is refused at its pinned site, and for nothing else"
-  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its $what at its pinned site, with $cnt refusals in all"
+  else fail "intake: $n: expected its pinned refusal for its $what, and $cnt in all; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
 # va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
@@ -5969,9 +5971,10 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
          "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
-         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
+         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-copy:11:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then

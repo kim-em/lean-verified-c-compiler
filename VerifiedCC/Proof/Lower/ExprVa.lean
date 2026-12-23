@@ -3,9 +3,10 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.VaArgFacts
+import VerifiedCC.Proof.Lower.ExprOverflow
 
 /-!
-# The own code of `va_start` and `va_end`
+# The own code of `va_start`, `va_end`, `va_copy` and `va_arg`
 
 `StepPartsAt.va`, at either flag, as `va_headsAt`. The operand's code
 has run (`VaHeadAt.start`, `VaHeadAt.end_`): C catches up on the operand
@@ -101,6 +102,93 @@ theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty :
       | builtin h' => simp [C.bitBuiltin] at h'
       | fltBuiltin hf _ => simp [C.fltBuiltinOp] at hf
     · exact hw.ctx (isCtx_one _ _)
+
+/-! ### `va_copy` -/
+
+theorem valsOf_two {ks : List C.RExpr} {w₁ w₂ : C.Val} {fps : List C.Footprint}
+    (h : C.valsOf ks = some ([w₁, w₂], fps)) : ∃ g₁ g₂, ks = [.val w₁ g₁, .val w₂ g₂] := by
+  obtain ⟨h1, h2⟩ := valsOf_eq h
+  match fps, h2 with
+  | [g₁, g₂], _ => exact ⟨g₁, g₂, by simpa using h1⟩
+
+/-- **The `vaCopy` of `va_copy`** on its operands' values: the lowered
+step is `Red.vaCopy`, on the same resolutions, blocks and
+`WritableBytes`, to the same memory. Operands whose accesses conflict (a
+check the IR, with no footprints, does not make) make C go wrong; so
+does a `vaCopy` with no step, but where a structure has a volatile byte,
+where C's redex is undefined (`RedUB.volVa`, by `OrdAccess.vaCopy`). -/
+theorem va_copyVals {fl : Bool} {nm : String} {fe : Bool} {d s : Ast.Expr} {ty : QualType} {pd ps : Expr .ptr}
+    {qd qs : C.Ptr} {g₁ g₂ : C.Footprint} {n n₁ : Nat} (hd : pd.eval G ρ = some (.ptr qd))
+    (hs : ps.eval G ρ = some (.ptr qs)) (hn : n ≤ n₁) (hvl : L.target.vaList = .sysvX86_64)
+    (hva : VolAccAt L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) m) :
+    HeadOKAt L a X G ρ m fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂])
+      n (.instr (.vaCopy pd ps)) [] none n₁ := by
+  have hin : C.RedInSlice L.target (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) :=
+    ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
+      hvl⟩
+  refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hr => by cases hr) hn fun h => ?_
+  · cases h with
+    | vaCopy hd' hs' hRs hbs hRd hbd hwr _ _ =>
+      rw [hd] at hd'; cases hd'
+      rw [hs] at hs'; cases hs'
+      by_cases hnc : C.NoConflict [g₁, g₂]
+      · exact CUm.red (.vaCopy hnc hRs hbs hRd hbd hwr hvl) (.inl rfl)
+      · refine CUm.wrong hin ?_
+        rintro ⟨r', m'', hr⟩
+        cases hr with
+        | vaCopy hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+        | vmStride hv => simp [C.vmStride] at hv
+  · by_cases hu : C.RedUB ⟨L, a⟩ (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂]) m
+    · exact Wrongs.of_ub hu
+    refine Wrongs.of_nored hin ?_
+    rintro ⟨r', m'', hr⟩
+    cases hr with
+    | vaCopy _ hRs hbs hRd hbd hwr _ =>
+      exact h ⟨_, _, .vaCopy hd hs hRs hbs hRd hbd hwr (hva.here (.vaCopy rfl (.inr rfl) hRs hin) hu)
+        (hva.here (.vaCopy rfl (.inl rfl) hRd hin) hu)⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | vmStride hv => simp [C.vmStride] at hv
+
+/-- **The start of `va_copy`**: C catches up on the operands, then the
+`vaCopy`. Operands that are not both pointers have no `Red.vaCopy`: C
+goes wrong. -/
+theorem va_copyHead {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s : Ast.Expr} {ty : QualType}
+    {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
+    (henv : NodeEnv X G L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) m)
+    (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
+    (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁) :
+    HeadOKAt L a X G ρ m fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (.instr (.vaCopy pd ps)) [] none n₁ := by
+  have hA := henv.atom
+  have hvl := vaList_sysv henv.T
+  obtain ⟨hn₁, -, -⟩ := MArgsAt.bounds hargs
+  rcases MArgsAt.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
+    (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [] with hw | ⟨ks', ws, fps, hst, hvo, hpw, -⟩
+  · simp only [List.nil_append] at hw
+    exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
+  · simp only [List.nil_append] at hst
+    obtain ⟨w₁, w₂, rfl, h₁, h₂⟩ : ∃ w₁ w₂, ws = [w₁, w₂] ∧ ValR G ρ w₁ (some ⟨_, pd⟩) ∧
+        ValR G ρ w₂ (some ⟨_, ps⟩) := by
+      cases hpw with
+      | cons h₁ hp => cases hp with
+        | cons h₂ hp => cases hp; exact ⟨_, _, rfl, h₁, h₂⟩
+    obtain ⟨g₁, g₂, rfl⟩ := valsOf_two hvo
+    by_cases hptr : ∃ qd qs, w₁ = .ptr qd ∧ w₂ = .ptr qs
+    · obtain ⟨qd, qs, rfl, rfl⟩ := hptr
+      obtain ⟨hS, hW⟩ := va_copyVals (L := L) (a := a) (X := X) (m := m) (d := d) (s := s) (ty := ty) (fl := fl)
+        (g₁ := g₁) (g₂ := g₂) (nm := nm) (fe := fe) h₁.1 h₂.1 hn₁ hvl (henv.star hst).volAcc
+      exact ⟨fun ρ' m' s' h => (hS ρ' m' s' h).pre hst, fun h => (hW h).pre hst⟩
+    · have hw : Wrongs L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [.val w₁ g₁, .val w₂ g₂]) m := by
+        refine Wrongs.of_nored ⟨fun k hk => ?_, hvl⟩ ?_
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl
+        · rintro ⟨r', m'', hr⟩
+          cases hr with
+          | vaCopy => exact hptr ⟨_, _, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+          | vmStride hv => simp [C.vmStride] at hv
+      have := hw.pre hst
+      exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩
 
 /-! ### `va_arg` -/
 
@@ -320,7 +408,7 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
 
 end
 
-/-- **The own code of `va_start` and `va_end`**, at either flag. -/
+/-- **The own code of `va_start`, `va_end`, `va_copy` and `va_arg`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
   intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
@@ -337,5 +425,9 @@ theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     exact va_argCore henv (gr_kid hg (by simp)) (tr_kid ht (by simp)) hs hok h
+  | copy hargs =>
+    simp only [List.cons.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact va_copyHead henv hg ht hargs
 
 end VerifiedCC.Proof.Lower

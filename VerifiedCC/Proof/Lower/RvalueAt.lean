@@ -835,8 +835,9 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.atomicSignalFence ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
-  | _, .builtin _ ⟨[_, _]⟩ _ _, fl, h => by
-      rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
+  | _, .builtin _ ⟨[a, b]⟩ _ _, fl, h => h.elim (fun h => Succ.triv (node_two (ih_of hc (rvalue_ok hc a fl)) (ih_of hc (rvalue_ok hc b fl)) h)) fun hF => by
+      obtain ⟨rfl, hF⟩ := hF
+      simp +decide [Typed.nodeF] at hF
   | _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
 

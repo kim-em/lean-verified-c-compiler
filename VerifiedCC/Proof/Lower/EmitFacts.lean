@@ -108,7 +108,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
-  | .copy d s _ _ => ESyms G d ∧ ESyms G s
+  | .copy d s _ _ | .vaCopy d s => ESyms G d ∧ ESyms G s
   | .exposeFrags p _ => ESyms G p
   | .call _ f _ args => (match f with
       | .direct g => G g
@@ -523,6 +523,18 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     have g₁ := h2.2 ⟨_, pd⟩ (by simp)
     have g₂ := h2.2 ⟨_, ps⟩ (by simp)
     exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
+  case vaCopy =>
+    intro fl d s ty c l n ca pd ps n₁ _ _ hA iha ht hr
+    have hn : Typed.expr Y d fl false vo = true ∧ Typed.expr Y s fl false vo = true := by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'
+        exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+      · simp [Typed.nodeF] at h'
+    have h2 := iha (by simp [hn.1, hn.2])
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
+    have g₁ := h2.2 ⟨_, pd⟩ (by simp)
+    have g₂ := h2.2 ⟨_, ps⟩ (by simp)
+    exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.none⟩
   case vaStart | vaEnd =>
     intro fl e ty c l n code p n₁ _ _ hR ih ht hr
     have := ih (by typed_op ht)

@@ -1554,6 +1554,38 @@ add 8 to it. GCC compares a `double`'s `fp_offset` with 175 instead of
 160; the two agree on every offset a list's layout produces. The
 selected code is branch-free and stores both cursor fields.
 
+### `va_copy` (varargs-defs PR 3)
+
+`Slice.checkVaUses` admits `va_copy(dest, src)` where it admits
+`va_start` and `va_end`: as an expression statement of its own, each
+operand the decay of an automatic `va_list` object of the function, named
+directly, neither `const` nor `volatile` (`vaPlaceMsg`, `vaOperandMsg`;
+tests/intake/reject/va-copy-env.c). Its operands are no escapes
+(`Stmt.vaEsc`), so a list copied from is still read by `va_arg`; a
+`va_arg` of a list into which `va_copy` copies, transitively, a list that
+escapes is refused at that list's declaration (`Slice.vaTainted`,
+`slice.va-arg-list`; tests/intake/reject/va-arg-list-copy.c), as the copy
+holds what another function may have written. `Typed` types it at every
+flag, `vol := true` included (`OrdAccess.vaCopy` covers its accesses).
+
+`C.Red.vaCopy` copies the 24 bytes of `src` to `dest` without decoding a
+member, as GCC's expansion does, and records `dest` as initialised: a copy
+of a list not initialised is undefined in C17 (7.16.1.2p2) and steps here,
+a refinement (docs/C-SEMANTICS.md, c17-56). The lowering emits one IR
+instruction, `Instr.vaCopy d s`, whose rule (`InstrStep.vaCopy`) is the C
+rule's memory operation; the flat step loads the 24 bytes, then stores
+them. The selected code (`Rules.vaCopyRule`, `vaCopyCode`) loads the
+three eightbytes of `src` into three scratch registers before it stores
+any to `dest`, so it is right however the two lists overlap
+(`Mx/SelectTests.vaCopy_slot_temp`).
+
+Tests: `va_copy_*` (C/SemTestsVarargs.lean), `va_arg_list_copy` and the
+`va_copy` guards (IR/Lc/LowerTests.lean), the `va_copy` guards of
+IR/Lc/LowerTestsVolatile.lean, `vaCopy_accepted`
+(Proof/Select/OkTests.lean), and `tests/intake/accept/va-copy.c`
+(copies read alongside the original, a copy onto
+itself and a copy of a copy, compared with gcc).
+
 ## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
