@@ -245,8 +245,9 @@ its status (3), with `evidence` true in its record; the host's `/lib`
 was unchanged. Neither image was checked: the smoke run says nothing of
 image acceptance, and this build's `libc.so` lacks the eager-binding tag
 the reader requires. The five tests have not been run that way: the
-guard refuses `functional/tls_align` (its executable needs another
-library at startup), and the other four load a DSO after the entry,
+guard refuses `functional/tls_align`, whose executable needs another
+library at startup (its `DT_NEEDED` list); the other four pass the
+guard's name check, but they load a DSO after the entry, which is
 outside Theorem 2D's application. What each test needs:
 
 | Test | Its executable | Its DSO |

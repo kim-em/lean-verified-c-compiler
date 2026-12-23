@@ -147,7 +147,8 @@ or, if that final write fails, left as it is, with the guard exiting 2
 even after the program has run: so a record of an earlier run does not
 survive an attempt whose first write succeeds (if that first write
 fails, the guard exits 2 and says so, and the earlier record may
-remain). With one attempt at a time per destination (a premise),
+remain). When the first write succeeds, with one attempt at a time per
+destination whose directory's resolution does not change (premises),
 the record there after the guard exits is that attempt's. An empty
 `--record=` or `--cwd=` is refused. The exit status of
 the guard is the program's (128 + N for signal N), or 2 when an argument,

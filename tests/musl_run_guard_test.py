@@ -66,17 +66,19 @@ The namespace cases are skipped, and said so, where `unshare -rm` or an
 overlay mount in it is not available (a missing tool included).
 """
 
+import sys
+
+sys.dont_write_bytecode = True  # before the other imports
+
 import importlib.util
 import json
 import os
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 
-sys.dont_write_bytecode = True
 # This runner's own waits need SIGCHLD's default disposition.
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
 root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -444,9 +446,10 @@ try:
     check("an argument error replaces an earlier positive record", r.returncode == 2 and data.get("evidence") is False
           and data.get("launched") is False and "--mode=command only" in data.get("error", ""), data)
 
-    # Command mode needs no namespace. With --cwd, the file run is the one
-    # the guard hashed (the caller's ./t, not the working directory's):
-    # the stand-in's status is 100 + its operand's size modulo 100.
+    # Command mode needs no namespace. With --cwd, the loader's operand is
+    # the snapshot of the file the guard hashed (the caller's ./t, not the
+    # working directory's decoy): the stand-in's status is 100 + its
+    # operand's size modulo 100.
     os.mkdir(path("cwd"))
     shutil.copyfile(path("ok"), path("t"))
     os.chmod(path("t"), 0o755)
@@ -525,7 +528,7 @@ try:
                   (r.returncode, r.stderr, data))
         # A process on the host whose name is not UTF-8 (the /proc scan
         # reads bytes).
-        odd = subprocess.Popen([sys.executable, "-I", "-c",
+        odd = subprocess.Popen([sys.executable, "-I", "-B", "-c",
                                 "import ctypes, time; ctypes.CDLL(None).prctl(15, b'\\xff\\xfeodd', 0, 0, 0); time.sleep(30)"])
         try:
             time.sleep(0.3)

@@ -4327,8 +4327,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
     (`tests/musl_run_guard_test.py`), given that no other mount exposes
     that tree under the record or scratch paths (a premise below).
     - It admits only the checked executable: the bytes it reads must have
-      the SHA-256 the caller gives for the image `lean-cc --check-image
-      --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
+      the SHA-256 the caller gives for the image `lean-cc
+      --check-image=FILE --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
       (`--sha256`). It opens the executable by the pathname given, as
       `execve` resolves it, reads it once through that open file, and
       runs a private snapshot of those bytes. It reads `PT_INTERP`'s name
@@ -4392,7 +4392,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
     `DT_RUNPATH`, `$ORIGIN`, `LD_LIBRARY_PATH`, and the path file
     `<prefix>/etc/ld-musl-x86_64.path`, which musl locates relative to
     its own name (`:1127–1156`). The guard requires the `DT_NEEDED` list to
-    name `libc.so` and only reserved names.
+    name `libc.so`, and each other name to match a reserved prefix or be
+    musl's exact own name, as above.
   - A run that starts the loader as a command (`ld-musl-x86_64.so.1
     ./t.exe`, the reference runs of MUSL-SHARED.md section 2) is outside
     this section. In that branch (`:1862–1912`):
@@ -4447,9 +4448,11 @@ they extend this section when they do. Theorem 2D keeps its two images.
   run is not a successful startup and is not evidence for the theorem.
   The guard's record does not show whether the executable's entry was
   reached: its `evidence` says that the checked executable was launched
-  by the checked interpreter, and its `status` that the run ended with
-  127, say, or by a signal (`launched: null`), not that startup
-  succeeded. Theorem 2D's other premises need their own evidence.
+  by the checked interpreter, not that startup succeeded, and a run
+  that exits with 127 can have `evidence` true. Its `status` alone does
+  not tell an exit from a signal (an exit with 143 and `SIGTERM` both
+  give 143): a run that ends by a signal is recorded with `launched:
+  null` and `evidence` false. Theorem 2D's other premises need their own evidence.
   It can still have run checked `libc.so` code before failing: the
   bootstrap calls, and the diagnostic's own `vdprintf`.
 - **Lookup.** This covers the relocations of the final pass (stage 3)
