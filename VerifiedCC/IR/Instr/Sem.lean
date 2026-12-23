@@ -499,19 +499,20 @@ theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
   cases h <;> rfl
 
-/-- An instruction with a step is no failed exposure (`Cfg.ExposeFails`):
-the exposure's rule (`InstrStep.exposeFrags`) has the same operand
-conditions and a witness of `Mem.ExposeFrags`. -/
-theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
-    (h : InstrStep X ρ i m ρ' m') : ¬ Cfg.ExposeFails (fun e => e.eval X ρ) m i := by
+/-- An instruction with a step has a successful exposure's premises
+(`Cfg.ExposeOk`): the exposure's rule (`InstrStep.exposeFrags`) has the
+operand conditions and a witness of `Mem.ExposeFrags`. This is
+`instrSem`'s `exec_expose`. -/
+theorem InstrStep.exposeOk {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : Cfg.ExposeOk (fun e => e.eval X ρ) m i := by
   cases h with
-  | exposeFrags hp hn hb _ _ _ hef =>
-    rintro ⟨pp, b, off, sub, blk, hp', hn', hb', -, -, -, hno⟩
-    simp only [hp, Option.some.injEq, C.Val.ptr.injEq] at hp'; subst hp'
-    rw [hn] at hn'; cases hn'
-    rw [hb] at hb'; cases hb'
-    exact hno ⟨_, hef⟩
-  | _ => exact id
+  | exposeFrags hp hn hb ha ho hs hef => exact ⟨_, _, _, _, _, hp, hn, hb, ha, ho, hs, _, hef⟩
+  | _ => trivial
+
+/-- An instruction with a step is no failed exposure (`Cfg.ExposeFails`). -/
+theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : ¬ Cfg.ExposeFails (fun e => e.eval X ρ) m i :=
+  h.exposeOk.not_fails
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call or a volatile access by
@@ -522,6 +523,7 @@ def instrSem : Cfg.InstrSem where
   eval X ρ _ e := e.eval X ρ
   exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
   vexec X ρ m i ev ρ' m' := VolInstrStep X ρ i m ev ρ' m'
+  exec_expose h := InstrStep.exposeOk h
 
 /-! ### Shared parts of calls -/
 

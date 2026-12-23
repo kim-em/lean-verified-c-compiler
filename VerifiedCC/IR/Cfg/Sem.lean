@@ -227,16 +227,6 @@ structure Ctx where
   other. -/
   va : Option C.VaFrame := none
 
-/-- The instruction rules shared with `Lc` (lane A): the value of a pure
-expression (`none`: undefined, for example signed overflow), and the
-steps of an instruction other than a call or a volatile access (none:
-undefined), and the steps of a volatile access (`isVol`), each with its
-event (none: undefined). -/
-structure InstrSem where
-  eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
-  exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
-  vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
-
 /-- Calls are this semantics' own (they suspend the activation). -/
 def isCall : Instr → Bool
   | .call .. => true
@@ -260,6 +250,51 @@ def ExposeFails (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr �
       m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
       ¬ ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
   | _ => False
+
+/-- **A successful exposure's premises** (`Instr.exposeFrags`, with
+`eval` the operands' values): the operand is a range of a live object
+and the pointer fragments among its bytes can all be exposed
+(`Mem.ExposeFrags` has a witness), as `IR.InstrStep.exposeFrags` asks.
+True of every other instruction. Every instruction rules' successful
+exposure has them (`InstrSem.exec_expose`), so a failed exposure
+(`ExposeFails`) has no successful step. -/
+def ExposeOk (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
+  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
+      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
+      ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
+  | _ => True
+
+/-- An exposure with the premises of success has not failed. -/
+theorem ExposeOk.not_fails {eval : {t : Sty} → Expr t → Option Val} {m : Mem} {i : Instr}
+    (h : ExposeOk eval m i) : ¬ ExposeFails eval m i := by
+  cases i with
+  | exposeFrags p n =>
+    obtain ⟨pp, b, off, sub, blk, hp, hn, hb, -, -, -, hw⟩ := h
+    rintro ⟨pp', b', off', sub', blk', hp', hn', hb', -, -, -, hno⟩
+    rw [hp] at hp'; cases hp'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    exact hno hw
+  | _ => exact id
+
+/-- The instruction rules shared with `Lc` (lane A): the value of a pure
+expression (`none`: undefined, for example signed overflow), and the
+steps of an instruction other than a call or a volatile access (none:
+undefined, but for a failed exposure, `ExposeFails`, which refuses),
+and the steps of a volatile access (`isVol`), each with its event
+(none: undefined). A successful exposure has the premises of
+`IR.InstrStep.exposeFrags` (`exec_expose`), so a failed one has no
+step and refuses only. -/
+structure InstrSem where
+  eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
+  exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
+  vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
+  exec_expose : ∀ {c ρ m i ρ' m'}, exec c ρ m i ρ' m' → ExposeOk (eval c ρ) m i
+
+/-- An instruction the rules step has not failed to expose. -/
+theorem InstrSem.exec_not_exposeFails (R : InstrSem) {c ρ m i ρ' m'} (h : R.exec c ρ m i ρ' m') :
+    ¬ ExposeFails (R.eval c ρ) m i :=
+  (R.exec_expose h).not_fails
 
 /-- The width of a volatile access's value at IR type `t` (as
 `Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/

@@ -96,7 +96,12 @@ def ev (c : Ctx) (ρ : Temps) : {t : Sty} → Expr t → Option Val
 inductive ex : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
   | set {c ρ m t} {x : Temp t} {e : Expr t} {v} : ev c ρ e = some v → ex c ρ m (.set x e) (ρ.set ⟨t, x⟩ v) m
 
-def R : InstrSem := ⟨ev, ex, fun _ _ _ _ _ _ _ => False⟩
+/-- `ex` steps no exposure, so it has every successful exposure's
+premises (`InstrSem.exec_expose`) vacuously. -/
+theorem ex_exposeOk {c ρ m i ρ' m'} (h : ex c ρ m i ρ' m') : ExposeOk (ev c ρ) m i := by
+  cases h; trivial
+
+def R : InstrSem := ⟨ev, ex, fun _ _ _ _ _ _ _ => False, ex_exposeOk⟩
 
 def x0 : Temp .cint := ⟨0⟩
 def x1 : Temp .cint := ⟨1⟩
@@ -711,9 +716,12 @@ theorem fnPtr_ofAbi_shape (m m' : Mem) (v : Val) (a : BitVec 32) (b : BitVec 64)
 /-- `t0 := *t1`, a volatile byte load. -/
 def vl : Instr := .vload (t := .int .b8 false) ⟨0⟩ (.temp ⟨1⟩) 1 .plain
 
-/-- Rules giving every instruction a silent step (`exec`) and none an
-event (`vexec`). -/
-def RAll : InstrSem := ⟨ev, fun _ ρ m _ ρ' m' => ρ' = ρ ∧ m' = m, fun _ _ _ _ _ _ _ => False⟩
+/-- Rules giving every instruction a silent no-op step (`exec`), but an
+exposure only with a successful exposure's premises (`ExposeOk`, as
+`InstrSem.exec_expose` asks), and none an event (`vexec`). -/
+def RAll : InstrSem :=
+  ⟨ev, fun c ρ m i ρ' m' => ρ' = ρ ∧ m' = m ∧ ExposeOk (ev c ρ) m i, fun _ _ _ _ _ _ _ => False,
+    fun h => h.2.2⟩
 
 /-- A volatile access never steps by `op`, whatever the rules' `exec`:
 with no `vexec` step it goes wrong (`volUB`), and only that. -/
@@ -728,7 +736,7 @@ theorem vol_not_op (E : EnvSpec) (m : Mem) :
   | volUB => rfl
 
 /-- Rules giving a volatile access the event `e`. -/
-def RVol (e : Event) : InstrSem := ⟨ev, ex, fun _ ρ m _ e' ρ' m' => e' = e ∧ ρ' = ρ ∧ m' = m⟩
+def RVol (e : Event) : InstrSem := ⟨ev, ex, fun _ ρ m _ e' ρ' m' => e' = e ∧ ρ' = ρ ∧ m' = m, ex_exposeOk⟩
 
 /-- A byte read at 0x10 of 7. -/
 def rd : Event := .vol false 0x10 (.mk 8 7)
