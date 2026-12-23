@@ -95,25 +95,26 @@ private theorem member_of_noConstIn {cs : Array Composite} {f c : Nat} {d : Comp
 /-- Along a subobject of a `constFree` type: its type is `noConstDeep`,
 its inherited qualifiers not `const`, and the composites it contains
 pass `Composite.noConstIn`. -/
-private theorem sub_constFree (hO : O.constFree = true) {n p o t q} (h : Sub O n p o t q) :
+private theorem sub_constFree (hO : O.constFree = true) {n p o t q} (h : Sub .empty O n p o t q) :
     QualType.noConstDeep t = true ∧ q.const = false ∧ ∃ f, Composite.noConstIn O.comps f (QualType.compOf t) = true := by
   simp only [ObjType.constFree, Bool.and_eq_true] at hO
   obtain ⟨ht, hc⟩ := hO
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨ht, QualType.quals_of_noConstDeep ht, _, hc⟩
   | member _ hd hm _ ih =>
     obtain ⟨-, hq, f, hf⟩ := ih
     obtain ⟨hmb, hr⟩ := member_of_noConstIn hf hd hm
     refine ⟨hmb, ?_, hr⟩
     simp only [Quals.union, QualType.quals_of_noConstDeep hmb, hq, Bool.or_self]
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     obtain ⟨he, hq, hr⟩ := ih
     simp only [QualType.noConstDeep, Bool.and_eq_true] at he
     refine ⟨he.2, ?_, hr⟩
     simp only [Quals.union, QualType.quals_of_noConstDeep he.2, hq, Bool.or_self]
 
 /-- No bit of an object of a `constFree` type is `const`. -/
-theorem not_constAt_of_constFree (hO : O.constFree = true) (n j k : Nat) : ¬ C.ConstAt O n j k := by
+theorem not_constAt_of_constFree (hO : O.constFree = true) (n j k : Nat) : ¬ C.ConstAt .empty O n j k := by
   rintro ⟨⟨p, o, t, q, hl⟩, hall⟩
   have hq := hall p o t q hl
   have hq' : q.const = false := by
@@ -171,11 +172,12 @@ variable {O : ObjType}
 
 /-- The subobjects of a scalar object: itself alone. -/
 theorem sub_of_scalar (hc : ∀ c, O.type.ty ≠ .composite c) (ha : ∀ e l, O.type.ty ≠ .array e l) {n p o t q}
-    (h : Sub O n p o t q) : p = [] ∧ o = 0 ∧ t = O.type ∧ q = O.type.quals := by
+    (h : Sub .empty O n p o t q) : p = [] ∧ o = 0 ∧ t = O.type ∧ q = O.type.quals := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact ⟨rfl, rfl, rfl, rfl⟩
   | member _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (hc _)
-  | elem _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
+  | elem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElem _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
   | famElemIn _ _ _ _ _ _ _ _ ih => obtain ⟨-, -, h, -⟩ := ih; exact absurd (congrArg QualType.ty h).symm (ha _ _)
 
@@ -185,7 +187,7 @@ carries its qualifiers (the reserved byte of a type of no bytes, the
 `const` of the type). -/
 theorem constAt_scalar (hc : ∀ c, O.type.ty ≠ .composite c) (ha : ∀ e l, O.type.ty ≠ .array e l) {s : Nat}
     (hs : O.size O.type.ty = some s) (hq : O.type.quals.const = true) {n j k : Nat} (hj : j < s) (hk : k < 8) :
-    C.ConstAt O n j k := by
+    C.ConstAt .empty O n j k := by
   refine ⟨⟨[], 0, O.type, O.type.quals, Leaf.scalar Sub.self hc ha hs (Nat.zero_le _) (by omega) hk⟩, ?_⟩
   intro p o t q h
   cases h with
@@ -201,15 +203,16 @@ variable {O : ObjType} {e : QualType} {m : Nat} {qa : Quals} {w : Option String}
 
 /-- The subobjects of an array of `m` scalars: itself, and its elements. -/
 theorem sub_of_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ c, e.ty ≠ .composite c)
-    (ha : ∀ e' l, e.ty ≠ .array e' l) {n p o t q} (h : Sub O n p o t q) :
+    (ha : ∀ e' l, e.ty ≠ .array e' l) {n p o t q} (h : Sub .empty O n p o t q) :
     (t = O.type ∧ q = O.type.quals) ∨ (t = e ∧ q = e.quals.union qa) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl ⟨rfl, rfl⟩
   | member _ _ _ _ ih =>
     rcases ih with ⟨ht, -⟩ | ⟨ht, -⟩
     · rw [hO] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm (hc _)
-  | elem _ _ _ ih =>
+  | elem _ _ _ _ ih =>
     rcases ih with ⟨ht, hq⟩ | ⟨ht, -⟩
     · rw [hO] at ht hq; cases ht; exact .inr ⟨rfl, by rw [hq]; rfl⟩
     · exact absurd (congrArg QualType.ty ht).symm (ha _ _)
@@ -226,12 +229,12 @@ theorem sub_of_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ c
 its `m` elements of `sz` bytes. -/
 theorem constAt_array1 (hO : O.type = .mk (.array e (.fixed m)) qa w) (hc : ∀ c, e.ty ≠ .composite c)
     (ha : ∀ e' l, e.ty ≠ .array e' l) {sz : Nat} (hs : O.size e.ty = some sz) (hq : e.quals.const = true)
-    {n j k : Nat} (hj : j < m * sz) (hk : k < 8) : C.ConstAt O n j k := by
+    {n j k : Nat} (hj : j < m * sz) (hk : k < 8) : C.ConstAt .empty O n j k := by
   have hsz : 0 < sz := Nat.pos_of_ne_zero fun h => by simp [h] at hj
-  have h0 : Sub O n [] 0 (.mk (.array e (.fixed m)) qa w) qa := by
-    have := @Sub.self O n; rw [hO] at this; exact this
+  have h0 : Sub .empty O n [] 0 (.mk (.array e (.fixed m)) qa w) qa := by
+    have := @Sub.self .empty O n; rw [hO] at this; exact this
   have hi : j / sz < m := (Nat.div_lt_iff_lt_mul hsz).2 hj
-  refine ⟨⟨_, _, _, _, Leaf.scalar (Sub.elem h0 hi hs) hc ha hs (by simpa using Nat.div_mul_le_self j sz)
+  refine ⟨⟨_, _, _, _, Leaf.scalar (Sub.elem h0 hi hs nofun) hc ha hs (by simpa using Nat.div_mul_le_self j sz)
     (by simpa using Nat.lt_div_mul_add (a := j) hsz) hk⟩, ?_⟩
   have hu : (e.quals.union qa).const = true := by simp [Quals.union, hq]
   intro p o t q h
@@ -263,16 +266,17 @@ variable {O : ObjType} {r e : QualType} {m m' : Nat} {qa qr : Quals} {w w' : Opt
 /-- The subobjects of an array of `m` rows of `m'` scalars: itself, its
 rows, and their elements. -/
 theorem sub_of_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = .mk (.array e (.fixed m')) qr w')
-    (hc : ∀ c, e.ty ≠ .composite c) (ha : ∀ e' l, e.ty ≠ .array e' l) {n p o t q} (h : Sub O n p o t q) :
+    (hc : ∀ c, e.ty ≠ .composite c) (ha : ∀ e' l, e.ty ≠ .array e' l) {n p o t q} (h : Sub .empty O n p o t q) :
     (t = O.type ∧ q = O.type.quals) ∨ (t = r ∧ q = r.quals.union qa) ∨ (t = e ∧ q = e.quals.union (r.quals.union qa)) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl ⟨rfl, rfl⟩
   | member _ _ _ _ ih =>
     rcases ih with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨ht, -⟩
     · rw [hO] at ht; cases ht
     · rw [hr] at ht; cases ht
     · exact absurd (congrArg QualType.ty ht).symm (hc _)
-  | elem _ _ _ ih =>
+  | elem _ _ _ _ ih =>
     rcases ih with ⟨ht, hq⟩ | ⟨ht, hq⟩ | ⟨ht, -⟩
     · rw [hO] at ht hq; cases ht; exact .inr (.inl ⟨rfl, by rw [hq]; rfl⟩)
     · rw [hr] at ht; cases ht; exact .inr (.inr ⟨rfl, by rw [hq]⟩)
@@ -289,17 +293,17 @@ byte of its `m` rows of `m'` elements of `sz` bytes (the frontend's
 theorem constAt_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = .mk (.array e (.fixed m')) qr w')
     (hc : ∀ c, e.ty ≠ .composite c) (ha : ∀ e' l, e.ty ≠ .array e' l) {sz : Nat} (hs : O.size e.ty = some sz)
     (hrs : O.size r.ty = some (m' * sz)) (hq : e.quals.const = true) {n j k : Nat} (hj : j < m * (m' * sz))
-    (hk : k < 8) : C.ConstAt O n j k := by
+    (hk : k < 8) : C.ConstAt .empty O n j k := by
   have hrs0 : 0 < m' * sz := Nat.pos_of_ne_zero fun h => by simp [h] at hj
   have hsz : 0 < sz := Nat.pos_of_ne_zero fun h => by simp [h] at hrs0
-  have h0 : Sub O n [] 0 (.mk (.array r (.fixed m)) qa w) qa := by
-    have := @Sub.self O n; rw [hO] at this; exact this
+  have h0 : Sub .empty O n [] 0 (.mk (.array r (.fixed m)) qa w) qa := by
+    have := @Sub.self .empty O n; rw [hO] at this; exact this
   have hi1 : j / (m' * sz) < m := (Nat.div_lt_iff_lt_mul hrs0).2 hj
-  have h1 := Sub.elem h0 hi1 hrs
+  have h1 := Sub.elem h0 hi1 hrs nofun
   rw [hr] at h1
   have hmod := Nat.mod_lt j hrs0
   have hi2 : j % (m' * sz) / sz < m' := (Nat.div_lt_iff_lt_mul hsz).2 hmod
-  have h2 := Sub.elem h1 hi2 hs
+  have h2 := Sub.elem h1 hi2 hs nofun
   have hdm := Nat.div_add_mod j (m' * sz)
   have e1 := Nat.div_mul_le_self (j % (m' * sz)) sz
   have e2 := Nat.lt_div_mul_add (a := j % (m' * sz)) hsz
@@ -307,14 +311,14 @@ theorem constAt_array2 (hO : O.type = .mk (.array r (.fixed m)) qa w) (hr : r = 
   · rw [Nat.mul_comm (j / (m' * sz))] at *; omega
   · rw [Nat.mul_comm (j / (m' * sz))] at *; omega
   have hu : (e.quals.union (r.quals.union qa)).const = true := by simp [Quals.union, hq]
-  have hna : ∀ {p o} {t : QualType} {q : Quals}, Sub O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
+  have hna : ∀ {p o} {t : QualType} {q : Quals}, Sub .empty O n p o t q → (∀ c, t.ty ≠ .composite c) → (∀ e l, t.ty ≠ .array e l) →
       q.const = true := by
     intro p o t q h hct hat
     rcases sub_of_array2 hO hr hc ha h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨-, rfl⟩
     · rw [ht, hO] at hat; exact absurd rfl (hat _ _)
     · rw [ht, hr] at hat; exact absurd rfl (hat _ _)
     · exact hu
-  have hcomp : ∀ {p o c qc w q}, Sub O n p o (.mk (.composite c) qc w) q → False := by
+  have hcomp : ∀ {p o c qc w q}, Sub .empty O n p o (.mk (.composite c) qc w) q → False := by
     intro p o c qc w q h
     rcases sub_of_array2 hO hr hc ha h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨ht, -⟩
     · rw [hO] at ht; cases ht

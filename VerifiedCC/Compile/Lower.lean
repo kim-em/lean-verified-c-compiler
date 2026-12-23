@@ -1299,6 +1299,35 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
     pure [st]
   else pure []
 
+/-- The temporary holding the address of the result object of a
+definition whose result is returned in memory (`C.retInMem`, psABI
+§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`func`) loads it from the
+result slot on entry, and lowers its body with fresher temporaries
+only, so that no code of the body sets it (`resTemp`'s reservation,
+decision D1 of the PR). -/
+def resTemp : Temp .ptr := ⟨0⟩
+
+/-- `return x;` in a definition whose result, of the structure `k`, is
+returned in memory (`C.Step.retOutMem`): the `n` bytes of `x` copied
+into the result object (`resTemp`), with zero at the structure's padding
+bytes (`aggPad`, one of the stores `C.PadStore` allows, as for a
+structure assignment), the pointer fragments among the stored bytes
+exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
+object's address returned. The operand is the lvalue conversion of an
+automatic object's name (`return x;`, the only form the intake of
+C1b-ii-b's last PR will admit, #1359); any other operand is refused. -/
+def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
+  match e with
+  | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
+    if e.ty.quals.volatile || x.ty.quals.volatile then fail "a volatile structure or union result" else
+    match C.objSize X.T X.P.composites e.ty.ty with
+    | some n =>
+      let (s, b) ← sub (lvalue X x floats)
+      pure (.seq s (.seq (.instr (.copy (.temp resTemp) b n (aggPad X.T X.P.composites k n)))
+        (.seq (.instr (.exposeFrags (.temp resTemp) n)) (.ret (some ⟨.ptr, .temp resTemp⟩)))))
+    | none => fail "a structure or union result of unknown size"
+  | _ => fail "a structure or union result that is not the value of an automatic object"
+
 mutual
 /-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
 def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
@@ -1352,9 +1381,12 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | .continue, _ => match X.cont with
     | some n => pure (.exit n)
     | none => fail "continue outside a loop"
-  | .ret (some e), fl => do
-    let (s, v) ← sub (rvalue X.E e fl)
-    pure (.seq s (.ret v))
+  | .ret (some e), fl =>
+    match e.ty.ty with
+    | .composite k => retMem X.E e k fl
+    | _ => do
+      let (s, v) ← sub (rvalue X.E e fl)
+      pure (.seq s (.ret v))
   | .ret none, _ => pure (.ret none)
   | .null, _ => pure .skip
   | .switch e body, fl => do
@@ -1397,14 +1429,39 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 /-- The linkage of a symbol as a reference: internal unless external. -/
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
-/-- Lower a function definition. Its parameters and locals are slots
+/-- Run a lowering from the state whose next fresh temporary is `n`. -/
+def runFrom {α : Type} (n : Nat) (x : LM α) : Except CompileError α := (x.run { next := n }).map (·.1)
+
+/-- **The type a definition is entered at by the compiled code**: its
+entry type (`Slice.defType`), and, for a result returned in memory
+(`C.retInMem`, psABI §3.2.3), a pointer to the result type as the
+result and as a first parameter, the address of the result object the
+caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
+def entryType (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : FunType :=
+  if C.retInMem T P.composites f.type.ret.ty then
+    match Frontend.Slice.defType f body with
+    | .mk _ ps v p => .mk (C.resSlotTy f) (C.resSlotTy f :: ps) v p
+  else Frontend.Slice.defType f body
+
+/-- The result slot of a definition `f` whose result is returned in
+memory, the slot `id` (after every object of the source): the object
+`C.BindRes` allocates, of type `C.resSlotTy f`, of its size and
+alignment, holding the address of the result object. -/
+def resSlot (T : Target) (f : FunctionDecl) (id : SlotId) : Except CompileError SlotDecl := do
+  let size ← liftOpt "the result slot has no size" (C.sizeOf T (C.resSlotTy f).ty)
+  let align ← liftOpt "the result slot has no alignment" (C.alignOf T (C.resSlotTy f).ty)
+  pure { id, size, align, type := C.resSlotTy f }
+
+/-- Lower a function definition with a scalar or `void` result (one of
+the lowering's types, `sigOf?`; it refuses any other, a structure result
+in registers included). Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's bits read-only and a volatile one's volatile by its
 declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
 tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+def funcScalar (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
@@ -1431,6 +1488,59 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   pure { name := refOf f.symbol f.linkage, sig, slots,
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
+
+/-- **Lower a function definition whose result is returned in memory**
+(`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
+lowers the others, with the result slot (`resSlot`), after every object
+of the source, as the first parameter: the compiled code receives the
+caller's address there, as `C.BindRes` binds it before the parameters,
+and returns it (`entryType`). The body first loads the slot into
+`resTemp` and is lowered with temporaries from 1, so that it never sets
+`resTemp`; `return x;` copies into the object it addresses (`retMem`).
+A definition reaching its closing `}` returns `.void`, any INTEGER
+bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
+the environment calls in to no variadic definition, and the slice
+refuses calls of such a definition. -/
+def funcMem (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func := do
+  let vars := body.params.toList.map (·.var) ++ body.locals.toList
+  let slots ← vars.zipIdx.mapM fun (v, i) => do
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
+  let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
+    pure (i, t)
+  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
+    (sigOf? T (entryType T P f body) floats)
+  if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
+  let rs ← resSlot T f vars.length
+  let L := labs body.body
+  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
+                           lab := fun x => L.idxOf? (some x) }, vars }
+  let b ← runFrom 1 (stmt X body.body floats)
+  let b : Lc.Stmt := .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) b
+  let b := setPaths b b
+  -- The entry's sequence and load at the definition's position, the
+  -- source body's nodes at theirs (`LowerPos.sitePos`).
+  let d := LowerPos.defPos f
+  let pos := match b with
+    | .seq l r => d :: LowerPos.fill d l ++ LowerPos.sitePos d body r
+    | _ => LowerPos.fill d b
+  pure { name := refOf f.symbol f.linkage, sig, slots := slots ++ [rs],
+         tables := { target := T, comps := P.composites, enums := P.enums }, params := (rs.id, .ptr) :: params,
+         va := none, body := b, pos, declPos := some d }
+
+/-- Lower a function definition: `funcMem` for a result returned in
+memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
+(Quake Q5 PR C1b-ii-b, its second and third PRs), it is taken only with
+`sret` (the lowering's own tests, `LowerTestsRetMem`); without it, such
+a definition is lowered by `funcScalar`, which refuses it as before (at
+its result type, `sigOf?`, unless an earlier check of its parameters
+refuses it first), and the intake refuses it anyway. -/
+def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
+    (sret : Bool := false) : Except CompileError Lc.Func :=
+  if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
