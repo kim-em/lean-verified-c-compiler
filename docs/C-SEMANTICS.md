@@ -725,8 +725,11 @@ rule*), apart from the character read below:
     load rule: an indeterminate byte read so stays indeterminate (their
     source policy is open, #328);
   * any read of a `register`-like block (6.3.2.1p2).
-  An enumerated object is read by no rule (`chunkOf` gives an enumerated
-  type no chunk, so `Red.load` does not apply to it);
+  An enumerated object of a complete type wider than a byte is read as
+  its compatible integer type (`chunkOf`; *Enumerated types*), so it
+  picks as that type does (`enum_read_picks`); a one-byte one (packed,
+  or with a fixed underlying `bool`) and an incomplete one are read by no
+  rule (no chunk);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
   byte yields `undef`; a wider read containing one yields `mixed bs`
   where it does not pick (a read of a `register`-like block, or a read
@@ -779,9 +782,9 @@ judged over every pick, not an angelic one (`RedUB.picked`,
 `RedReadsPick`, and `RevealPick` for a volatile access): `int x; g(&x);
 x += 1;`, with `g` storing nothing, is undefined because the pick
 `INT_MAX` overflows (6.5p5), as C17's use is undefined only where its
-own conditions make it so for the value read. An enumerated type has
-no load rule yet (`chunkOf`); an access through its compatible integer
-type picks the same way.
+own conditions make it so for the value read. A complete enumerated type
+wider than a byte is read as its compatible integer type and picks the
+same way (`enum_read_picks`).
 
 *Pointer representations* (the model's policy, #839). Every 64-bit
 pattern is the representation of a pointer value, to an object type or
@@ -3006,11 +3009,13 @@ destination's padding through a character type is defined. Indeterminate member 
   volatile `y`, and so does `f().y` (`member_val_volatile`); so does
   `f().inner` when `inner` has a volatile member (`member_val_agg_vol`),
   and then `.x` of it. Nor does any rule select a bit-field member (`f().bits`,
-  elaborated as a `.bitField` node, which has no evaluation rule) or an
-  enumerated one (no `accessOf`): such a selection has no step, outside
-  the domain, where C17 6.5.2.3p3 defines it. A `.member` selection
-  from the missing value of a call is undefined whatever the member
-  (`AggNodeIn`, `agg_node_enum_member`); a `.bitField` one is outside the
+  elaborated as a `.bitField` node, which has no evaluation rule) or a
+  one-byte or incomplete enumerated one (no `accessOf`): such a
+  selection has no step, outside the domain, where C17 6.5.2.3p3 defines
+  it. A complete enumerated member wider than a byte has its compatible
+  type's access, so its selection steps (`agg_node_enum_member`). A
+  `.member` selection from the missing value of a call is undefined
+  whatever the member (`AggNodeIn`); a `.bitField` one is outside the
   domain too. The intake refuses bit-field and enumerated members.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
@@ -3512,8 +3517,8 @@ is outside it whether or not the object has an initialiser.
   address and width of each access from GCC's documented behaviour
   (and test them against GCC), not from `unitOffset`/`unitSize`.
 * *Bit-fields of an enumerated type* (allowed by GCC, implementation-defined
-  under 6.7.2.1p5) are not bit-field redexes (`bf_enum_not_redex`), as
-  enumerated objects are outside the semantics.
+  under 6.7.2.1p5) are not bit-field redexes (`bf_enum_not_redex`):
+  their accesses have no rules yet (ENUMS.md E5).
 * `&` of a bit-field, and `sizeof` of one, are constraint violations
   (6.5.3.2p1, 6.5.3.4p1) the frontend rejects, and `offsetof` of one
   (`__builtin_offsetof`) is undefined (7.19p3) and also rejected
@@ -3718,11 +3723,32 @@ conversion to it ("conversion to incomplete type"), and so does the
 frontend since lean-c-frontend 1fc0531 (`conv.incomplete`,
 kim-em/lean-c-frontend#176, also when the type is completed later in
 the unit; `frontend_enum_compat`); `incomplete_enum_stuck` runs a
-hand-built `double` cast to one, which is stuck. Enumerated objects stay outside
-the semantics until their accesses have rules (*Small constructs*), and
-the intake refuses enumerated types (`slice.type`), so no program of the
-theorems' domain reaches these rules yet, and the compiler is unchanged
-(decision 24: the semantics ahead of compiler support).
+hand-built `double` cast to one, which is stuck. The intake refuses
+enumerated types (`slice.type`), so no program of the theorems' domain
+reaches these rules yet, and the compiler is unchanged (decision 24:
+the semantics ahead of compiler support).
+
+**Accesses** (`chunkOf`, `VolAbi.enum`; `VerifiedCC/C/SemTestsEnumAccess.lean`).
+An object of a complete enumerated type has its compatible type's
+representation (6.7.2.2p4, as GCC), so when that type is wider than a
+byte its accesses are that type's: `chunkOf` gives the compatible
+type's integer chunk, and so its loads (6.3.2.1p2), stores (6.5.16.1p2),
+`++`/`--` (6.5.2.4, 6.5.3.1, `Red.incDec` and `VolRMW.incDec` read the
+kind through `intKindIn`), compound assignments (6.5.16.2, through
+`Conv`), initialisation and member selection are those of that type
+(`access_enum`, `access_senum`, `access_wenum`, `enum_load_steps`,
+`senum_load_negative`, `enum_store_steps`, `enum_inc_steps`,
+`enum_incDec_inSlice`, `enum_compound_inSlice`). A volatile one gives
+its compatible type's events (5.1.2.3p6, 6.7.3p7; `VolAbi.enum`,
+`vol_enum_abi`, `vol_enum_read_event`, `vol_enum_store_event`,
+`vol_enum_rmw_redex`). Refused (stuck, not undefined): an incomplete
+enumerated type, which has no compatible type, and a one-byte one (a
+packed one compatible with a character type, or one with the fixed
+underlying type `bool`), whose accesses wait for their own rules
+(ENUMS.md ruling 5, E5; `access_penum_none`, `access_cenum_none`,
+`access_benum_none`, `access_fenum_none`,
+`incomplete_incDec_not_inSlice`), as do enumerated bit-fields,
+`_Atomic` enumerated types and `va_arg` of an enumerated type.
 
 ## Floating point (`Float.lean`, milestone 4)
 
@@ -6141,7 +6167,7 @@ requires a refusal of such a bound or a wider hidden bound. A
 parameter's adjusted-away outer bound, which main dropped, is now
 evaluated (`Param.outerBound`), with every restriction of the model's
 expressions: a bound above `SIZE_MAX` is undefined (`Step.vlaBoundUB`),
-and a read of an enumerated object ([#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
+and a read of a one-byte or incomplete enumerated object ([#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
 operation on an indeterminate value has no step or is undefined.
 (The pointer-update refusals `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`
 and `ExprNode.vmAtomicPtrAdd`, and the entries for the `asm` jump, the
@@ -6581,7 +6607,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   a volatile access, *Volatile accesses*), and a literal with one has no
   start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
   enumerated type is no bit-field to `bfSubobject` either, so its step
-  is stuck, as enumerated objects are outside the semantics. No accepted
+  is stuck, as enumerated bit-fields have no rules yet. No accepted
   program reaches these rules: the intake refuses every compound
   literal, this one included (`tests/intake/reject/complit-bitfield.c`,
   `slice.expr`). A bit-field access inside a statement expression is not
@@ -7371,8 +7397,8 @@ activation has none.
   an enumerated type, though it is of the INTEGER class: `va_arg(ap,
   enum E)` of an `int` argument, defined when `int` is `enum E`'s
   compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
-  not undefined) even if its result is discarded, as enumerated objects
-  have no rules yet (*Small constructs*).
+  not undefined) even if its result is discarded: `va_arg` of an
+  enumerated type has no rule yet (ENUMS.md E5).
   A pointer type with a runtime bound comes in two forms, which evaluate
   the bound at different points (`frontend_va_arg_bounds`). Through a
   typedef (`typedef int (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks
@@ -7801,7 +7827,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   an object that holds a pointer to itself exposes the object's own
   block.
   The event's value is the value read as an ABI value (`VolAbi`): an
-  integer's bits as `ToAbi` has them; a floating value's bit pattern; a
+  integer's bits as `ToAbi` has them (an enumerated value's at its
+  compatible type, `VolAbi.enum`); a floating value's bit pattern; a
   pointer's address, revealed but
   not exposed (`Mem.RevealPtr`). The address is in the trace, but no
   pointer is converted to an integer, and under TS 6010's PNVI-ae-udi
@@ -10069,8 +10096,8 @@ call of `get` itself as its argument, of type `enum u`, with no
 conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
 The value flows through without an enumerated object: `get`'s 32 bits
 are read as their value and passed on as the same 32 bits
-(`get_take_roundtrip`); `take(x)` for an enumerated object `x` is stuck
-at `x`'s `lvalue` conversion, which has no rule. Calls valid by
+(`get_take_roundtrip`); `take(x)` for an enumerated object `x` reads
+`x` as its compatible type (*Enumerated types*, *Accesses*). Calls valid by
 6.7.2.2p4 through an unprototyped type are exempt too, from their
 operands (`cb_noproto_not_ub`: `((void (*)())cb)(1u)`). An enumerated result can be
 discarded (`get();`, `(void)get()`), converted to `_Bool`

@@ -34,7 +34,7 @@ packed `C` (6, `signed char`).
   `enum_read_picks`;
 * `++`/`--` (6.5.2.4, 6.5.3.1): `enum_inc_steps`, `enum_incDec_inSlice`,
   `incomplete_incDec_not_inSlice`; compound assignment's domain:
-  `enum_compound_inSlice`;
+  `enum_compound_inSlice`, and GNU `v += p`'s: `enum_intPtrAdd_inSlice`;
 * volatile accesses (5.1.2.3p6, 6.7.3p7): `vol_enum_read_event`,
   `vol_enum_store_event`, `vol_enum_rmw_redex`, `vol_enum_abi`.
 -/
@@ -174,6 +174,15 @@ type. -/
 theorem enum_compound_inSlice :
     NodeInSlice T unitE.enums (.compoundAssign .add (.unsigned 32) (lv eTy) (rv uintTy) uintTy .assign .assign false) eTy :=
   ⟨rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩
+
+/-- `int *p`, the pointer operand of GNU `v += p`. -/
+def pE : Ast.Expr := .mk (.var (.local "p")) (.mk (.pointer (.mk (.int .int) {} none)) {} none) .rvalue default
+
+/-- **So is GNU `v += p` on an enumerated `v`** (`Red.intPtrAdd`, through
+`intKindIn`). -/
+theorem enum_intPtrAdd_inSlice :
+    NodeInSlice T unitE.enums (.intPtrAddAssign (lv eTy) pE 4 .pointerToInt) eTy :=
+  ⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
 
 def einc : RExpr := .op (.incDec false true (lv eTy) (.unsigned 32) uintTy false) eTy [.loc (.blk 0 4 .whole) []]
 
