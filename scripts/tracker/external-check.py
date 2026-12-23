@@ -26,19 +26,21 @@ The check, in a fresh scratch directory (under /var/tmp by default):
     through elan, whatever overrides the environment has), the artifact
     cache's artifacts restored, and LEAN_NUM_THREADS at most MAX_JOBS, after
     `lake env true` has fetched the dependencies (a failure there is this
-    side's trouble); then the repository is still at the commit, with its
-    tracked files unchanged, and the dependency's checkout under
-    .lake/packages is still exactly Y (HEAD and its tracked files);
+    side's trouble, as is a build that fails on a host error); then the
+    repository is still at the commit, with its tracked files unchanged,
+    and the dependency's checkout under .lake/packages is still exactly Y
+    (HEAD and its tracked files), and again after step 6;
  5. scripts/ExternalProbe.lean, given the artifacts Lake resolved for the
-    theorem's module and its imports (`lake query`): the theorem's module
+    theorem's module and its imports, transitively, private imports
+    included (`lake query`), constants only: the theorem's module
     is the repository's own build's, the theorem's type is exactly the
     statement constant, of the statement's module, from the dependency's
     directory, the kernel accepts again every declaration the theorem
     depends on outside lvcc and the toolchain, and its axioms are within
     the standard three;
  6. scripts/StatementDeps.lean (this checkout's) lists the statement's
-    dependencies, from the dependencies' builds (the search path of
-    `lake env` without the repository's own build; the statement elides
+    dependencies, from the same artifacts but the repository's own build's
+    (linked into one search-path directory; the statement elides
     nothing: externalrows refuses a row whose statement does); the record
     keeps the listing's SHA-256, which the page compares with the
     committed golden file of its own revision (current or stale).
@@ -99,7 +101,7 @@ ENV_KEEP = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "ELAN_HO
 TAKEN = frozenset({signal.SIGTERM, signal.SIGHUP, signal.SIGINT})
 # Keys of lakefile.toml that move the sources, the build or the packages
 # from the layout the check reads: refused.
-LAYOUT_KEYS = ("srcDir", "buildDir", "packagesDir")
+LAYOUT_KEYS = ("srcDir", "buildDir", "packagesDir", "leanLibDir")
 # LEAN_NUM_THREADS of the build: at most this.
 MAX_JOBS = 8
 TIMEOUT = 4 * 3600
@@ -112,9 +114,14 @@ KEEP = 4 << 20
 CHILD_TMP = None
 # Modules per `lake query` (the command line's length).
 QUERY_BATCH = 400
-# Exit codes of a Lean that Lake reports when a signal from outside (KILL,
-# TERM, INT, HUP) ended it: the host's doing, not the proof's.
-KILLED = frozenset(128 + s for s in (9, 15, 2, 1))
+# Exit codes of a Lean that Lake reports when a signal ended it (128 +
+# the signal): no verdict (a kill, a resource limit, a crash), so trouble.
+KILLED = frozenset(range(129, 160))
+# Build failures of this side, not the proof's: the host's errors, which
+# Lake reports in its own words or the system's.
+HOST_ERRORS = re.compile(r"No space left on device|Read-only file system|Disk quota exceeded|Too many open files"
+                         r"|Cannot allocate memory|out of memory|Input/output error|Permission denied"
+                         r"|Resource temporarily unavailable", re.I)
 
 
 class Refused(Exception):
@@ -139,15 +146,16 @@ def base_env():
     return env
 
 
-def run(cmd, cwd=None, env=None, timeout=None, check=True):
+def run(cmd, cwd=None, env=None, timeout=None, check=True, keep=KEEP):
     """(returncode, stdout, stderr) of `cmd`, run in a process group of its
-    own that is killed and reaped when it is done (procgroup.run_group).
-    A step that times out or is ended by a signal reaches no verdict:
-    Trouble."""
+    own that is killed and reaped when it is done (procgroup.run_group),
+    with the last `keep` bytes of each stream (None: all, for output that
+    is read as data). A step that times out or is ended by a signal
+    reaches no verdict: Trouble."""
     timeout = TIMEOUT if timeout is None else timeout
     try:
         p = procgroup.run_group(cmd, timeout, cwd=cwd, env=base_env() if env is None else env, input=None,
-                                taken=TAKEN, keep=KEEP, tmpdir=SPOOL)
+                                taken=TAKEN, keep=keep, tmpdir=SPOOL)
     except OSError as e:
         raise Trouble(f"cannot run {cmd[0]}: {e}") from e
     except subprocess.TimeoutExpired as e:
@@ -238,31 +246,100 @@ def layout_key(conf):
     return None
 
 
-def import_arts(lake, mod, work, env):
-    """Module name -> the artifacts Lake resolved for importing it in full
-    (`importAllArts`), for `mod` and each module it imports, transitively
-    (the toolchain's are not Lake's)."""
-    rc, out, err = run([lake, "query", "--json", f"+{mod}:setup"], cwd=work, env=env, check=False)
-    try:
-        imports = sorted(json.loads(out)["importArts"]) if rc == 0 else None
-    except (ValueError, KeyError, TypeError) as e:
-        raise Trouble(f"lake query +{mod}:setup printed {one_line(out)}") from e
-    if imports is None:
-        raise Trouble(f"lake query +{mod}:setup failed: {one_line(err or out)}")
-    mods, arts = imports + [mod], {}
-    for i in range(0, len(mods), QUERY_BATCH):
-        batch = mods[i:i + QUERY_BATCH]
-        rc, out, err = run([lake, "query", "--json", *(f"+{m}:importAllArts" for m in batch)], cwd=work, env=env,
-                           check=False)
+def lake_query(lake, work, env, targets):
+    """The parsed JSON results of `lake query --json TARGET...`, in order,
+    in batches of QUERY_BATCH; Trouble if Lake fails (the build passed)."""
+    out_ = []
+    for i in range(0, len(targets), QUERY_BATCH):
+        batch = targets[i:i + QUERY_BATCH]
+        rc, out, err = run([lake, "query", "--json", *batch], cwd=work, env=env, check=False, keep=None)
         lines = out.splitlines()
         if rc != 0 or len(lines) != len(batch):
-            raise Trouble(f"lake query of the modules' artifacts failed: {one_line(err or out)}")
-        for m, line in zip(batch, lines):
+            raise Trouble(f"lake query {batch[0]} ... failed: {one_line(err or out)}")
+        for t, line in zip(batch, lines):
             try:
-                arts[m] = json.loads(line)
+                out_.append(json.loads(line))
             except ValueError as e:
-                raise Trouble(f"lake query +{m}:importAllArts printed {one_line(line)}") from e
+                raise Trouble(f"lake query {t} printed {one_line(line)}") from e
+    return out_
+
+
+def import_arts(lake, mod, work, env, toolchain_lib):
+    """Module name -> the artifacts Lake resolved for importing it in full
+    (`importAllArts`), for `mod` and each module it imports, transitively,
+    private imports of a module of the module system included: the closure
+    of the modules' headers (`+M:header`), from those of `mod`'s setup. A
+    module of the toolchain (its .olean in `toolchain_lib`) is not Lake's."""
+    [setup] = lake_query(lake, work, env, [f"+{mod}:setup"])
+    try:
+        known = set(setup["importArts"]) | {mod}
+    except (KeyError, TypeError) as e:
+        raise Trouble(f"lake query +{mod}:setup printed no importArts") from e
+
+    def toolchains(m):
+        return os.path.isfile(os.path.join(toolchain_lib, *m.split(".")) + ".olean")
+    frontier = sorted(known)
+    while frontier:
+        new = set()
+        for h in lake_query(lake, work, env, [f"+{m}:header" for m in frontier]):
+            try:
+                ms = [i["module"] for i in h["imports"]]
+            except (KeyError, TypeError) as e:
+                raise Trouble("lake query of a module's header printed no imports") from e
+            new |= {m for m in ms if isinstance(m, str) and m not in known and not toolchains(m)}
+        known |= new
+        frontier = sorted(new)
+    mods = sorted(known)
+    arts = dict(zip(mods, lake_query(lake, work, env, [f"+{m}:importAllArts" for m in mods])))
+    # A module of the module system has its server and private data apart
+    # (.olean.server, .olean.private, beside its .olean): the probe reads
+    # all of a module (its private proofs too), which importAllArts can
+    # leave out, so the parts beside its .olean are added.
+    for m, parts in arts.items():
+        if isinstance(parts, list) and parts and isinstance(parts[0], list) and len(parts[0]) >= 1:
+            olean = parts[0][0]
+            parts[0] = [olean] + [olean + x for x in (".server", ".private") if os.path.isfile(olean + x)]
     return arts
+
+
+def artifact_farm(arts, own, farm):
+    """A search-path directory `farm` of links to the artifacts of `arts`
+    (import_arts) at their modules' paths, but those inside `own` (the
+    repository's own build): the dependencies' modules as Lake resolved
+    them, one directory, for a reader that takes a search path."""
+    exts = (("olean", "olean.server", "olean.private"), ("ir.sig", "ir"))
+    for m, parts in arts.items():
+        if not (isinstance(parts, list) and parts and isinstance(parts[0], list) and parts[0]):
+            raise Trouble(f"Lake gave {m} no .olean")
+        if os.path.realpath(parts[0][0]).startswith(own + os.sep):
+            continue
+        base = os.path.join(farm, *m.split("."))
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        for group, names in zip(parts, exts):
+            for f, ext in zip(group, names):
+                os.symlink(os.path.realpath(f), base + "." + ext)
+
+
+def check_checkouts(work, sha, pdir, pkg, y):
+    """The repository is still at `sha` with its tracked files unchanged,
+    and the dependency's checkout `pdir` exactly `y`: Refused otherwise
+    (Trouble if git cannot tell)."""
+    _, head, _ = git("rev-parse", "HEAD", cwd=work)
+    if head.strip() != sha:
+        raise Refused(f"the build moved the repository from {sha[:12]} to {head.strip()[:12]}")
+    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=work)
+    if dirty.strip():
+        raise Refused(f"the build modified the repository's tracked files: {one_line(dirty)}")
+    if not os.path.isdir(pdir):
+        raise Refused(f"the build made no {PACKAGES_DIR}/{pkg}")
+    rc, phead, err = git("rev-parse", "HEAD", cwd=pdir, check=False)
+    if rc != 0:
+        raise Trouble(f"cannot read the dependency's checkout {PACKAGES_DIR}/{pkg}: {one_line(err)}")
+    if phead.strip() != y:
+        raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} is not at {y[:12]} after the build")
+    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=pdir)
+    if dirty.strip():
+        raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} was modified: {one_line(dirty)}")
 
 
 def check(entry, a, rec):
@@ -360,8 +437,10 @@ def check(entry, a, rec):
     mod = entry["theorem_module"]
     # The source Lake builds the module from is the row's file.
     rc, out, err = run([lake, "query", "--json", f"+{mod}:lean"], cwd=work, env=env, check=False)
-    if rc != 0:
+    if rc != 0 and "unknown module" in err + out:
         raise Refused(f"Lake has no module {mod}: {one_line(err or out)}")
+    if rc != 0:
+        raise Trouble(f"lake query +{mod}:lean failed: {one_line(err or out)}")
     try:
         srcf = json.loads(out)
     except ValueError as e:
@@ -376,29 +455,18 @@ def check(entry, a, rec):
         killed = [c for c in re.findall(r"exited with code (\d+)", out + err) if int(c) in KILLED]
         if killed:
             raise Trouble(f"lake build +{mod}: a Lean process was ended by a signal (exit code {killed[0]})")
+        host = HOST_ERRORS.search(out + err)
+        if host:
+            raise Trouble(f"lake build +{mod} failed on this side: {host.group(0)}")
         tail = [x for x in (out + err).splitlines() if "error" in x.lower()] or (out + err).splitlines()[-1:]
         raise Refused(f"lake build +{mod} failed: {one_line(tail[0] if tail else '')}")
-    _, head, _ = git("rev-parse", "HEAD", cwd=work)
-    if head.strip() != sha:
-        raise Refused(f"the build moved the repository from {sha[:12]} to {head.strip()[:12]}")
-    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=work)
-    if dirty.strip():
-        raise Refused(f"the build modified the repository's tracked files: {one_line(dirty)}")
     pdir = os.path.join(work, PACKAGES_DIR, pkg)
-    if not os.path.isdir(pdir):
-        raise Refused(f"the build made no {PACKAGES_DIR}/{pkg}")
-    rc, phead, err = git("rev-parse", "HEAD", cwd=pdir, check=False)
-    if rc != 0:
-        raise Trouble(f"cannot read the dependency's checkout {PACKAGES_DIR}/{pkg}: {one_line(err)}")
-    if phead.strip() != y:
-        raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} is not at {y[:12]} after the build")
-    _, dirty, _ = git("status", "--porcelain", "--untracked-files=no", cwd=pdir)
-    if dirty.strip():
-        raise Refused(f"the dependency's checkout {PACKAGES_DIR}/{pkg} was modified: {one_line(dirty)}")
+    check_checkouts(work, sha, pdir, pkg, y)
     # 5. The probe, given the artifacts Lake resolved.
+    amap = import_arts(lake, mod, work, env, os.path.join(os.path.dirname(b), "lib", "lean"))
     arts = os.path.join(a.scratch_dir, "arts.json")
     with open(arts, "w", encoding="utf-8") as f:
-        json.dump(import_arts(lake, mod, work, env), f)
+        json.dump(amap, f)
     pout = os.path.join(a.scratch_dir, "probe.out")
     rc, out, err = run([lean, "--run", PROBE, mod, entry["theorem"], entry["statement"], entry["statement_module"],
                         pdir, os.path.join(work, ".lake", "build"), arts, pout], cwd=work, env=env, check=False)
@@ -420,12 +488,13 @@ def check(entry, a, rec):
         raise Refused(f"non-standard axioms {axs}")
     rec["axioms"] = axs
     # 6. The statement's listing (it elides nothing), from the
-    # dependencies' builds only: the search path of `lake env` without the
-    # repository's own build (whose modules may share a root with the
-    # statement's).
-    _, lp, _ = run([lake, "env", "printenv", "LEAN_PATH"], cwd=work, env=env)
-    own = os.path.realpath(os.path.join(work, ".lake", "build", "lib", "lean"))
-    lpath = os.pathsep.join(d for d in lp.strip().split(os.pathsep) if d and os.path.realpath(d) != own)
+    # dependencies' artifacts as Lake resolved them, on one search-path
+    # directory of links to them (a search path resolves a root, not a
+    # module: modules of one root may lie in several packages), without
+    # the repository's own build's.
+    farm = os.path.join(a.scratch_dir, "deps-lib")
+    artifact_farm(amap, os.path.realpath(os.path.join(work, ".lake", "build")), farm)
+    lpath = farm
     elide = os.path.join(a.scratch_dir, "elided.txt")
     open(elide, "w").close()
     outdir = os.path.join(a.scratch_dir, "listing")
@@ -441,6 +510,8 @@ def check(entry, a, rec):
             listing = f.read()
     except FileNotFoundError as e:
         raise Trouble("the listing passed but wrote no file") from e
+    # Nothing since the build changed either checkout.
+    check_checkouts(work, sha, pdir, pkg, y)
     rec["statement_listing_sha256"] = externalrows.listing_sha256(listing)
     with open(os.path.join(a.scratch_dir, "listing.txt"), "wb") as f:
         f.write(listing)

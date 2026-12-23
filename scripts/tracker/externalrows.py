@@ -253,7 +253,7 @@ def check_record(where, rec):
     if not (sha is None or isinstance(sha, str) and SHA256.fullmatch(sha)):
         raise ValueError(f"{where}: statement_listing_sha256 must be 64 hex digits or null")
     if kr is not False:
-        raise ValueError(f"{where}: kernel_rechecked must be false (no check replays the kernel yet)")
+        raise ValueError(f"{where}: kernel_rechecked must be false (no check rechecks the whole environment in the kernel yet)")
     if rec["verdict"] == "proved":
         if why is not None:
             raise ValueError(f"{where}: a proved record has no reason (null)")

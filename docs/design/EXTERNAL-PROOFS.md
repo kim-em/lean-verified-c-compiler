@@ -81,9 +81,11 @@ scratch directory and only its last 4 MiB kept. In order:
    the commit with its tracked files unchanged, and that the dependency's
    checkout under `.lake/packages` is still exactly Y.
 5. It runs `scripts/ExternalProbe.lean`, given the artifacts Lake
-   resolved for the theorem's module and each module it imports (`lake
-   query +M:importAllArts`): the probe imports from exactly those, and
-   the toolchain's modules from the toolchain. It checks that:
+   resolved for the theorem's module and each module it imports,
+   transitively, private imports included (`lake query +M:importAllArts`
+   over the closure of the modules' `+M:header` imports): the probe
+   imports the constants from exactly those, and the toolchain's modules
+   from the toolchain, and runs no initializer. It checks that:
    - the theorem's module is the repository's own build's;
    - the theorem's type is exactly the statement constant (not its
      unfolding, and no hypothesis), the test `CheckStatementType.lean`
@@ -101,14 +103,16 @@ scratch directory and only its last 4 MiB kept. In order:
    - the theorem's axioms are within `propext`, `Classical.choice` and
      `Quot.sound`.
 6. It runs this checkout's `scripts/StatementDeps.lean` (with no elision:
-   the statement elides nothing) on the dependencies' builds, the search
-   path of `lake env` without the repository's own build, and records the
-   SHA-256 of the statement's listing.
+   the statement elides nothing) on the same artifacts, the
+   repository's own build's left out, linked into one search-path
+   directory, and records the SHA-256 of the statement's listing. Then
+   both checkouts are checked again as after the build.
 
 A refusal in steps 2 to 6 is recorded as `failed` (exit 1). A bad row, or
 trouble on the checker's side (a clone or fetch that fails, any step that
-times out or is ended by a signal, missing history, another toolchain, a
-local I/O error), records nothing and leaves the records as they were
+times out or is ended by a signal, a build that fails on a host error
+such as a full disk, missing history, another toolchain, a local I/O
+error), records nothing and leaves the records as they were
 (exit 2). Records are merged under a lock, so concurrent checks of
 different rows keep each other's. Only a check of the registry's own
 rows and lists, against `origin/main`, writes the registry's own records

@@ -14,11 +14,13 @@ repository, as
     STATEMENT_MODULE PACKAGE_DIR BUILD_DIR ARTS OUT
 
 where `ARTS` is a JSON object, module name to artifacts, of the
-artifacts Lake resolved for `THEOREM_MODULE` and each module it imports
-(`lake query +M:importAllArts`). The probe imports `THEOREM_MODULE` from
-exactly those artifacts, and the toolchain's own modules from the
-toolchain (no other search path), so it sees the environment the build
-made, and checks there that:
+artifacts Lake resolved for `THEOREM_MODULE` and each module it imports,
+transitively, private imports included (`lake query +M:importAllArts`,
+over the closure of the modules' headers). The probe imports
+`THEOREM_MODULE` from exactly those artifacts, and the toolchain's own
+modules from the toolchain (no other search path), constants only (no
+environment extension is loaded, no initializer runs), so it sees the
+declarations the build made, and checks there that:
 * `THEOREM_MODULE`'s `.olean` lies in `BUILD_DIR` (the external
   repository's own build), and `THEOREM` is a theorem of it, with no
   universe parameters, whose type is exactly the constant `STATEMENT`
@@ -145,10 +147,12 @@ unsafe def main (args : List String) : IO UInt32 := do
   if thmMod.isAnonymous || thmN.isAnonymous || stmtN.isAnonymous || stmtMod.isAnonymous then
     IO.eprintln "external-probe: an empty name"; return 2
   let arts ← IO.ofExcept <| (Json.parse (← IO.FS.readFile artsFile)) >>= fromJson? (α := NameMap ImportArtifacts)
-  enableInitializersExecution
   -- The toolchain's modules from the toolchain; every other from Lake's.
+  -- The constants only: no environment extension is loaded and no
+  -- initializer runs (the checks read declarations, and a module's
+  -- initializer may need native libraries the probe does not load).
   searchPathRef.set (← getBuiltinSearchPath (← getBuildDir))
-  let env ← importModules #[{ module := thmMod }] {} (loadExts := true) (arts := arts)
+  let env ← importModules #[{ module := thmMod }] {} (arts := arts)
   let modOf (n : Name) : Option Name :=
     (env.getModuleIdxFor? n).map (env.header.moduleNames[·.toNat]!)
   let modStr (n : Name) : String := ((modOf n).map toString).getD "no module"

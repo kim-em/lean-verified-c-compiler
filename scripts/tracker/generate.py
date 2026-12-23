@@ -2569,6 +2569,8 @@ def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None
         grev = None
         if not externalrows.needs_listing(e, rec):
             st, why = externalrows.status(e, rec, None)
+        elif not (isinstance(rev, str) and REV.fullmatch(rev)):
+            st, why = "unchecked", "the results name no published revision to compare the check with"
         elif head is None or rev != head:
             st, why = "unchecked", (f"the generating checkout is at {head[:12] if head else 'no commit'}, not at the"
                                     " published revision, whose statement listing the check is compared with")

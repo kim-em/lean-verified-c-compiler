@@ -311,7 +311,8 @@ try:
           page_status(g_head)[0] == "current")
     check("page: a page of another revision counts it as unchecked",
           page_status("1" * 40)[0] == "unchecked" and "published revision" in page_status("1" * 40)[1])
-    check("page: a page with no revision counts it as unchecked", page_status(None)[0] == "unchecked")
+    check("page: a page with no revision counts it as unchecked, saying so",
+          page_status(None) == ("unchecked", "the results name no published revision to compare the check with"))
     check("page: an abbreviated published revision counts it as unchecked", page_status(g_head[:12])[0] == "unchecked")
     write(os.path.join(G_ROOT, "tests", "statement-deps", "Stmt.Main.txt"), G.decode() + "# edited\n")
     sh("git", "commit", "-qam", "edit", cwd=G_ROOT)
@@ -397,7 +398,7 @@ def variant(proof, url=None, rev=None, toolchain=None, extra=None, drop=(), pack
     """A commit of the proof repository: Proof.lean is `proof`; the
     manifest pins lvcc-fx at `url` (S), `rev` (Y)."""
     url, rev, extra = url or S, rev or Y, dict(extra or {})
-    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean"):
+    for f in ("lakefile.lean", "Stmt.lean", "Dep.lean", "Other.lean", "Helper.lean", "Priv.lean"):
         if os.path.exists(os.path.join(P, f)):
             os.remove(os.path.join(P, f))
     for d in ("Stmt", "src"):
@@ -445,6 +446,8 @@ def run_check(name, sha, want_rc, want, lists=(None, None), jobs_=2, ref_="main"
         with open(res, encoding="utf-8") as f:
             rec = json.load(f).get("nauty-canon")
     ok = p.returncode == want_rc and want in p.stdout
+    if want_rc == 0:
+        ok = ok and rec is not None and rec["verdict"] == "proved" and rec["commit"] == sha
     if want_rc == 1:
         ok = ok and rec is not None and rec["verdict"] == "failed" and want in rec["reason"] and rec["commit"] == sha
     elif want_rc == 2:
@@ -487,8 +490,7 @@ if ready:
                   lists=(write(os.path.join(work, "lists", "ext-proof.txt"), "Proof Stmt.Main\n"),
                          write(os.path.join(work, "lists", "stmts-proof.txt"), "Proof Stmt.Main\n")))
         # The repository's own Stmt states False → False, and the proof
-        # checks against it: Lake refuses the ambiguous import (and the
-        # probe would refuse the second Stmt.olean on the search path).
+        # checks against it: Lake refuses the ambiguous import.
         sha = variant("import Stmt\ntheorem Proof.t : Stmt.Main := fun h => h\n",
                       extra={"Stmt.lean": "def Stmt.Main : Prop := False → False\ndef Stmt.Other : Prop := False\n",
                              "lakefile+": 'roots = ["Proof", "Stmt"]\n'})
@@ -555,7 +557,7 @@ if ready:
               p_.returncode == 2 and "--externals cannot write the registry's records" in p_.stdout
               and open(externalrows.RESULTS, "rb").read() == before, p_.stdout[-300:])
         sha = variant("import Stmt\n#eval IO.sleep 120000\ntheorem Proof.t : Stmt.Main := trivial\n")
-        run_check("a build that times out records nothing", sha, 2, "timed out after 30 s", timeout_=30)
+        run_check("a build that times out records nothing", sha, 2, "build +Proof timed out after 30 s", timeout_=30)
         # The kernel's check, skipped by the build, is made again.
         BAD = ("import Stmt\nimport Lean\nopen Lean Elab Tactic in\n"
                "elab \"bad\" : tactic => do (← getMainGoal).assign (mkConst ``True.intro)\n")
@@ -582,6 +584,13 @@ if ready:
         sha = variant("-- unused\n", extra={"Stmt/Proof.lean": GOOD, "lakefile+": 'roots = ["Stmt.Proof"]\n'})
         run_check("a theorem module sharing its root with the statement's module checks", sha, 0, ": current (",
                   theorem_module="Stmt.Proof", theorem_file="Stmt/Proof.lean")
+        # A module of the module system, imported by the theorem's module,
+        # whose proof uses a module it imports privately.
+        sha = variant("import Stmt\nimport Helper\ntheorem Proof.t : Stmt.Main := Helper.h\n",
+                      extra={"Helper.lean": "module\nimport Priv\npublic theorem Helper.h : True := Priv.p\n",
+                             "Priv.lean": "module\npublic theorem Priv.p : True := trivial\n",
+                             "lakefile+": 'roots = ["Proof", "Helper", "Priv"]\n'})
+        run_check("a proof through a module-system module's private import checks", sha, 0, ": current (")
         sha = variant(GOOD, extra={"lakefile+": '"srcDir" = "src"\n', "src/Proof.lean": GOOD})
         run_check("a quoted layout key is refused", sha, 1, "lakefile.toml sets srcDir")
         sha = variant(GOOD, extra={"lakefile-top": 'description = """\nsrcDir = "src"\n"""\n'})
