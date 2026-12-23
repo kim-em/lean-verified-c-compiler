@@ -963,7 +963,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `__builtin_memcpy(d, s, n)` (`Red.memcpy`, `Red.memcpyZero`): the
     -- pointers, then a `copy` of the constant size (`Slice.memcpyLen?`,
     -- taken from the literal: the size emits no code); the value is `d`.
-    match Frontend.Slice.memcpyLen? k with
+    match Frontend.Slice.memcpyLen? X.P.enums k with
     | none => fail "a __builtin_memcpy size that is not a constant"
     | some v =>
       let pd ← asTy .ptr (← needVal (← rvalue X d fl))
