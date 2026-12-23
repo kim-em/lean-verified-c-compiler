@@ -410,7 +410,7 @@ theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Ev
       (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
   obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
   · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
-  · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv⟩⟩, .inr ⟨.refl _, hi⟩⟩
+  · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv.1, trivial⟩⟩, .inr ⟨.refl _, hi⟩⟩
 
 /-- The index of a matched statement state is positive: it bounds the
 statement's measure (`meas`), which is. -/
@@ -420,6 +420,7 @@ theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
   cases h with
   | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
   | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+  | entry _ _ _ _ _ _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
 
 /-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
 is matched as `Sem.BSim.step` asks, by no C step at the index `0`: C has
