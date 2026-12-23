@@ -51,7 +51,7 @@ def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind 
 
 /-- The definition's result is returned in memory (`C.retInMem`). -/
 def inMem (src : String) (f : String) : Option Bool :=
-  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites d.type.ret.ty
+  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites p.enums d.type.ret.ty
 
 /-- The lowering failed with an internal error (`CompileError.internal`). -/
 def internalErr : Option (Except CompileError Lc.Func) → Bool
@@ -195,6 +195,11 @@ def srcVa : String :=
 def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 #guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["load VerifiedCC.IR.Sty.ptr", "scope []", "end"]
 #guard (funcOf srcEnd "f").map (·.sig.ret) = some (some .ptr)
+
+-- `funcMem` takes the result pointer in a slot, not in a temp entry
+-- parameter (`Lc.Func.resParam`, which the next step of the plan uses).
+#guard (funcOf src₁ "f").map (·.resParam) = some none
+#guard (funcOf srcEnd "f").map (·.resParam) = some none
 
 -- The unit's lowering takes `funcMem` too; the compiler's lowering,
 -- with the intake, refuses the unit (`Compile.lower`'s `sourceCheck`).

@@ -76,10 +76,10 @@ theorem inert_decay_op {k : RExpr} (hk : PE ⟨L, a⟩ m (.mk (.var r) t .lvalue
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.conv .functionDecay (.mk (.var r) t .lvalue lv) cst fe []) pT [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs

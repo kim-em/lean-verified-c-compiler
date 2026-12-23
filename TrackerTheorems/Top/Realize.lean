@@ -80,18 +80,18 @@ theorem wait_envBad (stk : List Frame) (m : Mem) :
     Step L E log (.wait stk m) (some (.envStep [.alloc 0 0])) .envWrong :=
   .envBad (Or.inl (.allocBad (.inl rfl)))
 
-theorem volStep_plain {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') : Plain ev := by
+theorem volStep_plain {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') : Plain ev := by
   cases h <;> simp [Plain]
 
 theorem atomicVolStep_plain {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : AtomicVolStep L a r m ev r' m') :
     Plain ev := by
   cases h <;> simp [Plain]
 
-theorem volRMW_plain {T : Target} {P} {r r' : RExpr} {m m' : Mem} {evs : List Event}
-    (h : VolRMW T P r m evs r' m') : ∀ ev ∈ evs, Plain ev := by
+theorem volRMW_plain {T : Target} {es : Array EnumInfo} {P} {r r' : RExpr} {m m' : Mem} {evs : List Event}
+    (h : VolRMW T es P r m evs r' m') : ∀ ev ∈ evs, Plain ev := by
   cases h <;> simp [Plain]
 
-theorem volRMWReadEvs_plain {T : Target} {r : RExpr} {m : Mem} {evs : List Event} (h : VolRMWReadEvs T r m evs) :
+theorem volRMWReadEvs_plain {T : Target} {es : Array EnumInfo} {r : RExpr} {m : Mem} {evs : List Event} (h : VolRMWReadEvs T es r m evs) :
     ∀ ev ∈ evs, Plain ev := by
   rcases h with ⟨ev, hr, rfl⟩ | ⟨-, rfl⟩
   · cases hr; simp [Plain]
@@ -208,7 +208,7 @@ theorem trGood_plain {tr : List Event} (hg : TrGood tr) {ev : Event} (hp : Plain
 keeps `Good`: with the witness `0` the return leaves no announcement in
 the range below it (`Mem.not_envMeets_zero`). -/
 theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : State × List Event}
-    (hsz : scalarSize L.target (.int .int) = some 4) (hw : PutW c) (hg : Good c) :
+    (hsz : ∀ es, scalarSize L.target es (.int .int) = some 4) (hw : PutW c) (hg : Good c) :
     ∃ l c', (openLTS L (envOf {} L syms A)).step c l c' ∧ ¬ (c' = c ∧ l = none) ∧
       ¬ (openLTS L (envOf {} L syms A)).envBad c' ∧ Good c' := by
   obtain ⟨⟨cv, hist, rt, fp, c', k, a, stk, m, hs, hrt⟩, p, cv', sp, hp⟩ := hw
@@ -216,10 +216,10 @@ theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : S
   simp only at hs hp; subst hs; subst hp
   have hsp : sp = 0 := hg.1.2 _ _ _ (List.mem_append_right _ (List.mem_singleton_self _))
   subst hsp
-  have hrm : retInMem L.target (L.comps a.unit) rt.ty = false := by
+  have hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false := by
     revert hrt; cases rt.ty <;> simp [retInMem, CType.nonAtomic]
   obtain ⟨v, hof⟩ : ∃ v, ExtRetVal L m a rt (some (.mk 32 ((cv.truncate 8).zeroExtend 32))) m v :=
-    ⟨_, by unfold ExtRetVal; rw [if_neg (by rw [hrm]; decide), hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl hsz)⟩
+    ⟨_, by unfold ExtRetVal; rw [if_neg (by rw [hrm]; decide), hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl (hsz _))⟩
   have hbr : ¬ RetBreach (p ++ [.extCall "putchar" [.mk 32 cv'] 0]) m := by
     unfold RetBreach activeCalls
     rw [List.foldl_append]
@@ -317,7 +317,7 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
     · rw [F.mainDefs os ho] at hd₀; cases hd₀; exact hk
     · rw [F.mainDefs os ho] at hd₀; cases hd₀
   obtain ⟨hret, hpar, -, hvar, hcov⟩ := main_sig F ho
-  have hrim : retInMem (linkOf units os).target ((linkOf units os).comps F.mainUnit) F.mainDecl.type.ret.ty = false := by
+  have hrim : retInMem (linkOf units os).target ((linkOf units os).comps F.mainUnit) ((linkOf units os).enums F.mainUnit) F.mainDecl.type.ret.ty = false := by
     revert hret; cases F.mainDecl.type.ret.ty <;> simp [CType.nonAtomic, retInMem]
   have hok := F.memOK_start os ho hm (cs := (startMem (linkOf units os)).constraints)
     (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
@@ -340,7 +340,7 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
       (startMem (linkOf units os)),
       [.callIn (gridAddr b) [] [] 0 0]) := ⟨⟨by simp, by simp⟩, trivial⟩
   obtain ⟨tr, q, hst, ⟨evs, m₂, k, a, rfl, hw, ha, hd, hok₂⟩, hgq⟩ :=
-    Reach.run Good (fun c hw _ hg => putW_good rfl hw hg)
+    Reach.run Good (fun c hw _ hg => putW_good (fun _ => rfl) hw hg)
       (good_node (fun lg ⟨_, _, _, _, h, _⟩ => by cases h)
         (fun lg ⟨⟨_, _, _, _, _, _, _, _, _, h, _⟩, _⟩ => by cases h)) hR hg₀
   have htr : evs = tr := by

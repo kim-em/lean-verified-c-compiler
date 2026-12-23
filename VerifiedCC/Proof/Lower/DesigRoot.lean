@@ -318,14 +318,14 @@ def rootTy (X : Ctx) : VarRef → Option QualType
 /-- **What a designation inherits from a root of type `T`**: it is
 `volatile` when its own type is, and when `T` has a volatile part, it
 is `volatile` or its innermost elements are; and then, when `T` has a
-size in the unit (`nameSize`), a designation that is not `volatile` is
+size in the unit (`typeSize`), a designation that is not `volatile` is
 an array or element whose instance `[lo, h)` is exactly its own size
 (the position fact, c-2a-ii settled item 30), so all of its bytes are
-volatile (`volRanges_nameSize`). -/
+volatile (`volRangesWith_typeSize`). -/
 def NInv (X : Ctx) (T : QualType) (o : QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) : Prop :=
   (o.1.quals.volatile = true → o.2.1 = true) ∧ (hasVolatile T = true → o.2.1 = true ∨ (arrayQuals o.1).volatile = true) ∧
-  (hasVolatile T = true → (nameSize X T).isSome = true → o.2.1 = false → ∀ off lo hi, o.2.2.2 off = some (lo, hi) →
-    ∃ h, hi = some h ∧ lo ≤ h ∧ nameSize X o.1 = some (h - lo))
+  (hasVolatile T = true → (typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) T).isSome = true → o.2.1 = false → ∀ off lo hi, o.2.2.2 off = some (lo, hi) →
+    ∃ h, hi = some h ∧ lo ≤ h ∧ typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) o.1 = some (h - lo))
 
 theorem NInv.member {X : Ctx} {T t : QualType} {v p : Bool} {l l'} (mt : QualType)
     (hc : hasVolatile T = true → ∃ c, t.ty = .composite c)
@@ -369,14 +369,14 @@ theorem NInv.sub {X : Ctx} {T : QualType} {i : Option Nat} {o o'} (h : NInv X T 
         obtain ⟨h₀, rfl, -, hN⟩ := hP hv hn hv' off lo₀ hi₀ hl₀
         cases len with
         | fixed n =>
-          simp only [nameSize] at hN
+          simp only [typeSize] at hN
           obtain ⟨sz, hsz, -⟩ := Option.map_eq_some_iff.1 hN
           simp only [hsz] at hl
           split at hl <;>
             (simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hl
              obtain ⟨-, rfl, rfl⟩ := hl
              exact ⟨_, rfl, Nat.le_add_right _ _, by simp [hsz]⟩)
-        | _ => simp [nameSize, typeSize, objSize, scalarSize] at hN
+        | _ => simp [typeSize, objSize, scalarSize] at hN
   | _ => simp [subscriptObj] at hs
 
 theorem NInv.wrap {X : Ctx} {T t : QualType} {v p : Bool} {l} (h : NInv X T (t, v, p, l)) :
@@ -386,7 +386,7 @@ theorem NInv.wrap {X : Ctx} {T t : QualType} {v p : Bool} {l} (h : NInv X T (t, 
     · exact .inl h1
     · exact .inr (by simp [arrayQuals, Quals.union, h1]), fun hv hn hf off lo hi hl => by
     obtain ⟨h₀, rfl, hle, hN⟩ := h.2.2 hv hn hf off lo hi hl
-    exact ⟨h₀, rfl, hle, by simp [nameSize, hN]⟩⟩
+    exact ⟨h₀, rfl, hle, by simp [typeSize, hN]⟩⟩
 
 theorem NInv.fms {T : QualType} {X : Ctx} {dst : QualType} :
     ∀ (f : Nat) {o o'}, NInv X T o → o' ∈ firstMemberObjs X dst f o → NInv X T o'
@@ -443,7 +443,7 @@ theorem NInv.ex {X : Ctx} {r : VarRef} {o o'} (h : ∃ T, rootTy X r = some T �
 
 theorem ninv_root {X : Ctx} {r : VarRef} {ty cat loc o}
     (h : namedObj X ⟨.var r, ty, cat, loc⟩ = some o) : ∃ T, rootTy X r = some T ∧ NInv X T o := by
-  have hv : ∀ t : QualType, NInv X t (t, t.quals.volatile, false, fun _ => some (0, nameSize X t)) :=
+  have hv : ∀ t : QualType, NInv X t (t, t.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t)) :=
     fun t => ⟨fun hq => hq, fun hv => .inr (by rw [← hasVolatile_arrayQuals]; exact hv),
       fun _ hn _ off lo hi hl => by
         obtain ⟨h₀, hh⟩ := Option.isSome_iff_exists.1 hn
@@ -463,7 +463,7 @@ theorem ninv_root {X : Ctx} {r : VarRef} {ty cat loc o}
     | none => simp [namedObj, hP] at h
     | some P =>
       have h' : (P.globals.toList.find? (·.symbol == s)).map (fun g =>
-          (g.type, g.type.quals.volatile, false, fun _ => some (0, nameSize X g.type))) = some o := by
+          (g.type, g.type.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) g.type))) = some o := by
         simpa [namedObj, hP] using h
       obtain ⟨g, hg, rfl⟩ := Option.map_eq_some_iff.1 h'
       exact ⟨g.type, by simp [rootTy, hP, hg], hv _⟩

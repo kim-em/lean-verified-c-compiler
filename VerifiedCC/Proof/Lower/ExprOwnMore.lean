@@ -146,7 +146,7 @@ theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n�
 
 /-! ### A conversion to `_Bool` -/
 
-theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e cf fe rp) ty)
+theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .toBool e cf fe rp) ty)
     (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e cf fe rp) ty [.val w fp]) m := by
   refine Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m', hr⟩
@@ -162,7 +162,7 @@ theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeIn
     | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
-  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
+    | toBoolEnum hk => rcases hk with h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17

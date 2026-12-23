@@ -53,7 +53,7 @@ theorem objDefs_text : (linked o).objDefs ⟨some 0, "text"⟩ = [(0, staticDef 
 
 theorem funDecls_text : (linked o).funDecls ⟨some 0, "text"⟩ = [] := by rfl
 
-theorem objSize_text : objSize (linked o).target ((linked o).comps 0) (staticDef "text").type.ty = some 31 := by
+theorem objSize_text {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "text").type.ty = some 31 := by
   rfl
 
 theorem initBytes_text : initBytes (linked o) 0 (staticDef "text") 31 = some txBytes := by rfl

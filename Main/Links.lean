@@ -1337,10 +1337,10 @@ theorem constObj_of_decls {S : C.Linked} {u u' : Nat} {g g' : LeanCFrontend.Ast.
   obtain ⟨R, -, -, h⟩ := hc
   exact constObj_qt _ _ hq h
 
-theorem global_readOnly {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {g : LeanCFrontend.Ast.GlobalVar}
-    {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
+theorem global_readOnly {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array LeanCFrontend.Ast.Composite} {g : LeanCFrontend.Ast.GlobalVar}
+    {y : Lc.Global} (h : Lower.global T cs es g = .ok y) :
     y.readOnly = (C.constObj g.type &&
-      ((g.readOnly && Compile.constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)) := by
+      ((g.readOnly && Compile.constCovered T cs es g.type) || g.status == .declaration || g.isCommonDef)) := by
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
@@ -1409,7 +1409,7 @@ its sized declarations agree on, at the largest alignment of all its
 declarations, modifiable when one of them is not `const`. -/
 theorem Setting.need_decl (hS : Setting units lcs objs bases) {s : String} {i : Nat} {g : Ast.GlobalVar} {n : Nat}
     (hdec : (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩) (hsyms : (⟨none, s⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms)
-    (hsz : C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps i) g.type.ty = some n) :
+    (hsz : C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps i) ((srcOf LeanCFrontend.Target.x86_64_linux units).enums i) g.type.ty = some n) :
     need units s = some (.storage n ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩ |>.foldl (fun m d => max m d.2.align) 0)
       ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩ |>.any fun d => !C.constObj d.2.type)) := by
   have hfun : (srcOf LeanCFrontend.Target.x86_64_linux units).funDecls ⟨none, s⟩ = [] := by
@@ -1417,10 +1417,10 @@ theorem Setting.need_decl (hS : Setting units lcs objs bases) {s : String} {i : 
     · rw [h] at hdec; cases hdec
     · exact h
   have hin : n ∈ ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩).filterMap
-      fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) x.2.type.ty :=
+      fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) ((srcOf LeanCFrontend.Target.x86_64_linux units).enums x.1) x.2.type.ty :=
     List.mem_filterMap.mpr ⟨(i, g), hdec, hsz⟩
   have hall : ∀ x ∈ ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, s⟩).filterMap
-      (fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) x.2.type.ty), x = n := by
+      (fun (x : Nat × Ast.GlobalVar) => C.objSize (srcOf LeanCFrontend.Target.x86_64_linux units).target ((srcOf LeanCFrontend.Target.x86_64_linux units).comps x.1) ((srcOf LeanCFrontend.Target.x86_64_linux units).enums x.1) x.2.type.ty), x = n := by
     intro x hx
     obtain ⟨d, hd, hdx⟩ := List.mem_filterMap.mp hx
     exact (SrcJ.sameSize_S hS.wf hsyms (d := (i, g)) hdec hd hsz hdx).symm
@@ -1437,7 +1437,7 @@ theorem Setting.obj_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     ∃ g, (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDefs ⟨none, y.1.name.name⟩ ∧
       (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩ ∧
       (⟨none, y.1.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧
-      Lower.global LeanCFrontend.Target.x86_64_linux P.composites g = .ok y.1 ∧ g.common = false := by
+      Lower.global LeanCFrontend.Target.x86_64_linux P.composites P.enums g = .ok y.1 ∧ g.common = false := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
   rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
@@ -1467,6 +1467,8 @@ theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA
   have hpos := (unitChecks_globals (emit_unitChecks hA.emit) y.1 (uDefined_mem hy).1 y.2.1 (uDefined_mem hy).2.1).1
   have hcomps : (srcOf LeanCFrontend.Target.x86_64_linux units).comps i = P.composites := by
     unfold C.Linked.comps; simp only [srcOf]; rw [hS.ps_get hA.unit]
+  have henums : (srcOf LeanCFrontend.Target.x86_64_linux units).enums i = P.enums := by
+    unfold C.Linked.enums; simp only [srcOf]; rw [hS.ps_get hA.unit]
   have hdvd : ((srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.1.name.name⟩).foldl
       (fun m d => max m d.2.align) 0 ∣ y.1.align := by
     have hle := (le_foldl_max' (fun d : Nat × Ast.GlobalVar => d.2.align) _ 0).2 (i, g) hdec
@@ -1481,7 +1483,7 @@ theorem Setting.need_obj (hS : Setting units lcs objs bases) {i o P U obj b} (hA
     refine List.any_eq_false.mpr fun d hd => ?_
     obtain ⟨hq, hct⟩ := SrcJ.sameObjType_S hS.wf hsyms (d := (i, g)) hdec hd
     rw [← constObj_of_decls hq hct, hro.1]; decide
-  exact ⟨_, _, hS.need_decl hdec hsyms (by rw [hcomps]; exact hsz), hdvd, hw⟩
+  exact ⟨_, _, hS.need_decl hdec hsyms (by rw [hcomps, henums]; exact hsz), hdvd, hw⟩
 
 /-- **What the source asks of a function of a compiled unit**: code. -/
 theorem Setting.need_fun (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
@@ -1501,7 +1503,7 @@ theorem Setting.need_fun (hS : Setting units lcs objs bases) {i o P U obj b} (hA
 common definition (`isCommonDef`) of the unit. -/
 theorem Setting.comm_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
     {y : Lc.Global} (hy : y ∈ (mOf o U).globals) (hc : isComm y = true) :
-    ∃ g ∈ P.globals.toList, Lower.global LeanCFrontend.Target.x86_64_linux P.composites g = .ok y ∧
+    ∃ g ∈ P.globals.toList, Lower.global LeanCFrontend.Target.x86_64_linux P.composites P.enums g = .ok y ∧
       g.isCommonDef = true ∧ (i, g) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).objDecls ⟨none, y.name.name⟩ ∧
       (⟨none, y.name.name⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms ∧ g.status ≠ .declaration := by
   have hP := hS.ps_get hA.unit
@@ -1529,7 +1531,9 @@ theorem Setting.need_comm (hS : Setting units lcs objs bases) {i o P U obj b} (h
   obtain ⟨-, hsz, -, -⟩ := global_ok hgy
   have hcomps : (srcOf LeanCFrontend.Target.x86_64_linux units).comps i = P.composites := by
     unfold C.Linked.comps; simp only [srcOf]; rw [hS.ps_get hA.unit]
-  refine ⟨_, _, hS.need_decl hdec hsyms (by rw [hcomps]; exact hsz), fun hro => ?_⟩
+  have henums : (srcOf LeanCFrontend.Target.x86_64_linux units).enums i = P.enums := by
+    unfold C.Linked.enums; simp only [srcOf]; rw [hS.ps_get hA.unit]
+  refine ⟨_, _, hS.need_decl hdec hsyms (by rw [hcomps, henums]; exact hsz), fun hro => ?_⟩
   rw [global_readOnly hgy, hcd, Bool.or_true, Bool.and_true] at hro
   exact List.any_eq_true.mpr ⟨(i, g), hdec, by simp [hro]⟩
 
@@ -1954,7 +1958,7 @@ theorem mem_sourceContributions_of {i : Nat} {o : Opts} {P : Ast.Program} (hu : 
     x ∈ sourceContributions units i ↔
       (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.status ≠ .declaration ∧
         x = { name := g.symbol, func := false,
-              form := if g.isCommonDef then .common ((C.objSize LeanCFrontend.Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+              form := if g.isCommonDef then .common ((C.objSize LeanCFrontend.Target.x86_64_linux P.composites P.enums g.type.ty).getD 0) g.align
                 else .strong }) ∨
       (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.body.isSome ∧
         x = { name := f.symbol, form := .strong, func := true }) := by
@@ -1979,7 +1983,7 @@ theorem mem_sourceContributions (_hS : Setting units lcs objs bases) {i o P U ob
     x ∈ sourceContributions units i ↔
       (∃ g ∈ P.globals.toList, g.linkage = .external ∧ g.status ≠ .declaration ∧
         x = { name := g.symbol, func := false,
-              form := if g.isCommonDef then .common ((C.objSize LeanCFrontend.Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+              form := if g.isCommonDef then .common ((C.objSize LeanCFrontend.Target.x86_64_linux P.composites P.enums g.type.ty).getD 0) g.align
                 else .strong }) ∨
       (∃ f ∈ P.functions.toList, f.linkage = .external ∧ f.body.isSome ∧
         x = { name := f.symbol, form := .strong, func := true }) :=

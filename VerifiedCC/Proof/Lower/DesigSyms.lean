@@ -54,7 +54,7 @@ sized by `typedSize`, and `t'`, of unit `u'`, by `objSize`
 (`CompMatch` asks complete compatible structures for one size). -/
 theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} (hR : L.CompRel u u' R) :
     ∀ (t t' : CType) {m n : Nat}, tyCompatIn R (L.enumRel u u') t t' = true →
-      typedSize L.target (L.comps u) (L.enums u) t = some m → objSize L.target (L.comps u') t' = some n → m = n
+      typedSize L.target (L.comps u) (L.enums u) t = some m → objSize L.target (L.comps u') (L.enums u') t' = some n → m = n
   | t, t', m, n, hc, ht, ho => by
     cases t <;> cases t'
     case array.array ea k eb k' =>
@@ -81,9 +81,8 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
       obtain ⟨k', hk', hkk⟩ := hc
       obtain rfl := IntKind.eq_of_beq' hkk
       simp only [Linked.enumRel, Linked.enumInt] at hk'
-      simp only [typedSize, objSize, scalarSize] at ht ho
-      revert hk' ht; cases (L.enums u)[a]? <;> simp
-      intro _ hm _ hk; subst hm hk; cases ho; rfl
+      simp only [typedSize, layoutSize, objSize, scalarSize, hk', Option.map_some] at ht ho
+      cases ht; cases ho; rfl
     case float.float a b =>
       cases a <;> cases b <;> simp only [tyCompatIn] at hc <;> try cases hc
       all_goals simp only [typedSize, layoutSize, objSize, scalarSize, Option.map_eq_some_iff] at ht ho <;>
@@ -105,6 +104,33 @@ theorem typedSize_compat {L : C.Linked} {u u' : Nat} {R : Nat → Nat → Bool} 
           · cases b <;> simp [tyCompatIn, atomicScalarOk] at hc hok
           · cases h
       · cases ho
+    case int.enum k b =>
+      simp only [tyCompatIn, Option.any_eq_true] at hc
+      obtain ⟨k', hk', hkk⟩ := hc
+      obtain rfl := IntKind.eq_of_beq' hkk
+      simp only [Linked.enumRel, Linked.enumInt] at hk'
+      simp only [typedSize, layoutSize, objSize, scalarSize, hk', Option.map_some, Option.some.injEq] at ht ho
+      rw [← ht, ← ho]
+    case enum.enum a b =>
+      simp only [typedSize, layoutSize, objSize, scalarSize, Option.map_eq_some_iff] at ht ho
+      obtain ⟨k₁, h₁, rfl⟩ := ht
+      obtain ⟨k₂, h₂, rfl⟩ := ho
+      simp only [tyCompatIn, Linked.enumRel] at hc
+      split at hc
+      · subst_vars
+        obtain rfl := beq_iff_eq.1 hc
+        rw [h₁] at h₂; cases h₂; rfl
+      · unfold enumKind at h₁ h₂
+        cases he : (L.enums u)[a]? <;> cases he' : (L.enums u')[b]? <;> simp only [he, he'] at hc h₁ h₂ <;>
+          try cases hc
+        all_goals try cases h₁
+        all_goals try cases h₂
+        rename_i e e'
+        split at h₁ <;> split at h₂ <;> cases h₁ <;> cases h₂
+        rename_i hc₁ hc₂
+        simp only [enumMatch, hc₁, hc₂, Bool.and_self, Bool.not_true, Bool.false_or, Bool.and_eq_true,
+          beq_iff_eq] at hc
+        rw [IntKind.eq_of_beq' hc.2.1.1.1]
     all_goals first
       | (simp only [typedSize, layoutSize, objSize, scalarSize] at ht ho; cases ht; cases ho; rfl)
       | (simp [tyCompatIn] at hc; done)
@@ -125,7 +151,7 @@ still refuses one with a volatile part, so this lemma, not
 `volSyms_init`, is what changes. -/
 theorem _root_.VerifiedCC.C.Linked.WF.used_sized_of_volatile' {L : C.Linked} {s : Sym}
     {d : Nat × GlobalVar} (hwf : L.WF) (hs : s ∈ L.syms) (hd : d ∈ L.objDecls s) (hu : L.DeclUsed d)
-    (_hv : hasVolatile d.2.type = true) : ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n :=
+    (_hv : hasVolatile d.2.type = true) : ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n :=
   Option.isSome_iff_exists.1 (hwf.objTypes s hs d hd hu)
 
 open VolFree in
@@ -171,7 +197,7 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : RetainedOK
             ((hwf.sameObjType _ hsym d hd d₀ hd₀).2.choose_spec.2.2) h₀).1
           rw [hvd] at this; cases this
         · rfl
-      obtain ⟨n₀, hn₀⟩ : ∃ n, objSize L.target (L.comps d₀.1) d₀.2.type.ty = some n := by
+      obtain ⟨n₀, hn₀⟩ : ∃ n, objSize L.target (L.comps d₀.1) (L.enums d₀.1) d₀.2.type.ty = some n := by
         rcases hk₀ with hk₀ | hk₀
         · have hu : L.DeclUsed d₀ := by
             simp only [Bool.or_eq_true, List.contains_iff_mem] at hk₀

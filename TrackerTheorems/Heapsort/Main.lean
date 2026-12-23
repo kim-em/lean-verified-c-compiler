@@ -136,16 +136,16 @@ theorem main_spec : MainSpecOK := by
   have hP₀ : P log₀ := by simpa using hP [] ⟨[], output, [], (List.nil_append _).symm, .nil, .inl rfl⟩
   -- The block: the locals allocated.
   have hobj : ∀ x ∈ mNames, ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
     intro x hx
     have hx' := hx
     simp only [mNames, List.mem_cons, List.not_mem_nil, or_false] at hx'
     rcases hx' with rfl | rfl | rfl | rfl | rfl
-    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inl rfl)).obj.local _⟩
-    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inr (.inl rfl))).obj.local _⟩
-    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inr (.inr rfl))).obj.local _⟩
-    · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_i_int hT (.inl rfl)).obj.local _⟩
-    · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_i_int hT (.inr rfl)).obj.local _⟩
+    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inl rfl)).obj.local _ _⟩
+    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inr (.inl rfl))).obj.local _ _⟩
+    · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_ul_int hT (.inr (.inr rfl))).obj.local _ _⟩
+    · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_i_int hT (.inl rfl)).obj.local _ _⟩
+    · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_i_int hT (.inr rfl)).obj.local _ _⟩
   obtain ⟨m₁, hal, hpush, hcell, hok₁⟩ := allocLocals_memOK hobj hok₀
   refine reach_of_rule (exec_block hal) hP₀ ?_
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
@@ -158,11 +158,11 @@ theorem main_spec : MainSpecOK := by
     priv := fun c h1 h2 blk hb' => by
       obtain ⟨blk', hb'', hs', -⟩ := hpush.new c h1 h2
       rw [hb'] at hb''; cases hb''; exact hs'
-    c0 := by simpa using hcell 0 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inl rfl)).obj.local _)
-    c1 := hcell 1 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inr (.inl rfl))).obj.local _)
-    c2 := hcell 2 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inr (.inr rfl))).obj.local _)
-    c3 := hcell 3 (by decide) (mLV_eq u (by simp)) ((mLV_i_int hT (.inl rfl)).obj.local _)
-    c4 := hcell 4 (by decide) (mLV_eq u (by simp)) ((mLV_i_int hT (.inr rfl)).obj.local _) }
+    c0 := by simpa using hcell 0 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inl rfl)).obj.local _ _)
+    c1 := hcell 1 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inr (.inl rfl))).obj.local _ _)
+    c2 := hcell 2 (by decide) (mLV_eq u (by simp)) ((mLV_ul_int hT (.inr (.inr rfl))).obj.local _ _)
+    c3 := hcell 3 (by decide) (mLV_eq u (by simp)) ((mLV_i_int hT (.inl rfl)).obj.local _ _)
+    c4 := hcell 4 (by decide) (mLV_eq u (by simp)) ((mLV_i_int hT (.inr rfl)).obj.local _ _) }
   have hlt : bp < m₀.next ∧ bc < m₀.next ∧ bs < m₀.next ∧ bh < m₀.next := by
     obtain ⟨⟨blk, hb₁, -⟩, blk', hb₂, -⟩ := hpb₀
     obtain ⟨blk'', hb₃, -⟩ := hsb₀

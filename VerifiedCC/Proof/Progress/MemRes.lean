@@ -62,7 +62,7 @@ theorem internal_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.
     {ty : QualType} {kids : List RExpr} {u : Nat} {d : FunctionDecl}
     (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (he : GR L a e)
     (hc : L.CompatTy u a.unit (.function d.type) (.function fty)) :
-    retInMem L.target (L.comps u) d.type.ret.ty = false :=
+    retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false :=
   retInMem_of_notComp (compat_ret_notComp hc (call_retNotComp hp he))
 
 /-- `UnitsAt.memRes` holds of units none of whose definitions returns its
@@ -77,10 +77,10 @@ theorem memRes_of_noSret {P : Program} (h : C.NoSret P) : MemResOK Target.x86_64
 
 /-- Every list of bytes has a padding store (`PadStore`) at a laid out
 type: its padding bytes that hold no integer take the value 0. -/
-theorem padStore_exists {T : Target} {cs : Array Composite} {t : CType} (hl : LaidOut T cs t) (bs : List AByte) :
-    ∃ bs', PadStore T cs t bs bs' := by
+theorem padStore_exists {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} (hl : LaidOut T cs es t) (bs : List AByte) :
+    ∃ bs', PadStore T cs es t bs bs' := by
   classical
-  refine ⟨bs.mapIdx fun i b => if PadAt T cs t i → ∃ v, b = .int v then b else .int 0, hl, by simp, ?_⟩
+  refine ⟨bs.mapIdx fun i b => if PadAt T cs es t i → ∃ v, b = .int v then b else .int 0, hl, by simp, ?_⟩
   intro i b b' hb hb'
   rw [List.getElem?_mapIdx, hb] at hb'
   simp only [Option.map_some, Option.some.injEq] at hb'
@@ -140,7 +140,7 @@ theorem loadAgg_length {m m' : Mem} {n al : Nat} {p : Ptr} {b : BlockId} {off : 
     (h : m.LoadAgg n al p b off m' bs) : bs.length = n := by
   cases h; simp [Mem.getBytes]
 
-theorem accessOf_composite {T : Target} {q : QualType} {k : Nat} (h : q.ty = .composite k) : accessOf T q = none := by
+theorem accessOf_composite {T : Target} {es : Array EnumInfo} {q : QualType} {k : Nat} (h : q.ty = .composite k) : accessOf T es q = none := by
   simp [accessOf, chunkOf, h]
 
 /-- Each successful reduction (`Red`) of a form of `RetMemE` is to the
@@ -215,7 +215,7 @@ theorem retMem_step {E : EnvSpec} {log : List Event} {e : RExpr} {k : Cont} {stk
   case volRMW | volRMWReadConflictUB =>
     exfalso
     have := hok.plug (Plug2.plug (by assumption))
-    cases (by assumption : VolRMW _ _ _ _ _ _ _) <;> cases this
+    cases (by assumption : VolRMW _ _ _ _ _ _ _ _) <;> cases this
   case volRMWUB =>
     exfalso
     have := hok.plug (by assumption)

@@ -320,7 +320,7 @@ theorem placed_snap {m : Mem} {a : Nat} (hm : LikeR m { smallH with addr := some
 /-! ### The steps' premises -/
 
 /-- `struct t` has no padding. -/
-theorem t_nopad (o : Nat) : ¬ PadAt T comps (.composite 0) o := by
+theorem t_nopad (o : Nat) : ¬ PadAt T comps #[] (.composite 0) o := by
   intro h
   cases h with
   | @comp c d o hd hlt _ hp =>
@@ -339,11 +339,11 @@ theorem t_nopad (o : Nat) : ¬ PadAt T comps (.composite 0) o := by
         cases this
 
 theorem padStore_bs24 :
-    PadStore LS.target (LS.comps aS.unit) aS.fn.type.ret.ty bs24 bs24 :=
+    PadStore LS.target (LS.comps aS.unit) (LS.enums aS.unit) aS.fn.type.ret.ty bs24 bs24 :=
   SemTestsStructAbi.padStore_refl (SemTestsStructAbi.laidOut_flat rfl rfl) fun _ hb => ⟨0, List.eq_of_mem_replicate hb⟩
 
-theorem objSize_t : objSize LS.target (LS.comps aS.unit) aS.fn.type.ret.ty = some 24 := rfl
-theorem objAlign_t : objAlign LS.target (LS.comps aS.unit) aS.fn.type.ret.ty = some 8 := rfl
+theorem objSize_t : objSize LS.target (LS.comps aS.unit) (LS.enums aS.unit) aS.fn.type.ret.ty = some 24 := rfl
+theorem objAlign_t : objAlign LS.target (LS.comps aS.unit) (LS.enums aS.unit) aS.fn.type.ret.ty = some 8 := rfl
 theorem resDest_aS : aS.resDest = some (.blk 1 0 .whole) := rfl
 theorem not_noreturn : ¬ LS.NoreturnFn aS.fn := by
   rintro (h | ⟨h, -⟩) <;> exact absurd h (by decide)
@@ -548,7 +548,7 @@ of a pointer 5 bytes into the live 1-byte `saved`, past its end. -/
 def bsPast : List AByte := .frag (.blk 2 5 .whole) 0 :: List.replicate 23 (.int 0)
 
 theorem padStore_bsPast :
-    PadStore LS.target (LS.comps aS.unit) aS.fn.type.ret.ty bsPast bsPast :=
+    PadStore LS.target (LS.comps aS.unit) (LS.enums aS.unit) aS.fn.type.ret.ty bsPast bsPast :=
   ⟨SemTestsStructAbi.laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 =>
     .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm, fun hp => absurd hp (t_nopad i)⟩⟩
 

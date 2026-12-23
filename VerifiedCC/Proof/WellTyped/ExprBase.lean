@@ -61,9 +61,9 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The functions and objects the unit uses pass the slice's checks
   (`Slice.check`, `SliceRefs.used_refs`). -/
   funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
-    (Slice.checkFunction d true).rejections.isEmpty = true
+    (Slice.checkFunction X.P.enums d true).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
-    (Slice.checkGlobal g true).rejections.isEmpty = true
+    (Slice.checkGlobal X.P.enums g true).rejections.isEmpty = true
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
@@ -76,15 +76,15 @@ structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
   /-- At some `rd` (`Slice.checkExpr`'s read-in-place flag: false for a
   full expression, set for an lvalue conversion's operand, which
   `SOk.child` passes on). -/
-  checkRd : ∃ rd, (checkExpr e d true rd).rejections.isEmpty = true
-  comp : (compExpr X.P.composites X.P.functions e).rejections.isEmpty = true
+  checkRd : ∃ rd, (checkExpr X.P.enums e d true rd).rejections.isEmpty = true
+  comp : (compExpr X.P.composites X.P.enums X.P.functions e).rejections.isEmpty = true
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
 theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' rd' : Bool} (hs : SOk X e d)
-    (hc : (checkExpr x d' true rd').rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.functions x).rejections.isEmpty = true)
+    (hc : (checkExpr X.P.enums x d' true rd').rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.enums X.P.functions x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
   ⟨⟨rd', hc⟩, hm, fun s h => hs.refs s (hsub s h)⟩
 
@@ -94,20 +94,20 @@ noncomputable def SOk.rd {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) 
 
 /-- The slice's checks of `e`, at `hs.rd`. -/
 theorem SOk.check {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) :
-    (checkExpr e d true hs.rd).rejections.isEmpty = true :=
+    (checkExpr X.P.enums e d true hs.rd).rejections.isEmpty = true :=
   Classical.choose_spec hs.checkRd
 
 /-- `SOk` from the checks of a full expression (`rd` false). -/
-theorem SOk.of {X : Typed.Ctx} {e : Expr} {d : Bool} (hc : (checkExpr e d true).rejections.isEmpty = true)
-    (hm : (compExpr X.P.composites X.P.functions e).rejections.isEmpty = true)
+theorem SOk.of {X : Typed.Ctx} {e : Expr} {d : Bool} (hc : (checkExpr X.P.enums e d true).rejections.isEmpty = true)
+    (hm : (compExpr X.P.composites X.P.enums X.P.functions e).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P) : SOk X e d :=
   ⟨⟨false, hc⟩, hm, hr⟩
 
 /-- The composite pass of an expression has no rejections only if that of
 its node has none (`Slice.compExpr`). -/
-theorem compNode_of {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNode} {ty : QualType} {c : ValueCat}
-    {loc : SrcPos} (h : (compExpr cs fs (.mk n ty c loc)).rejections.isEmpty = true) :
-    (compNode cs fs loc n).rejections.isEmpty = true := by
+theorem compNode_of {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNode} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (h : (compExpr cs es fs (.mk n ty c loc)).rejections.isEmpty = true) :
+    (compNode cs es fs loc n).rejections.isEmpty = true := by
   simpa only [compExpr] using h
 
 /-- An object type of the slice: a scalar, structure or union, or an
@@ -701,9 +701,9 @@ def isMemcpyNode : ExprNode → Bool
 /-- Whether its value is discarded does not change the checks of a node
 other than `__builtin_memcpy` and a structure assignment
 (`Slice.isAggAssign`). -/
-theorem checkExpr_disc {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool) {rd : Bool}
+theorem checkExpr_disc {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool) {rd : Bool}
     (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false) :
-    checkExpr (.mk n ty c loc) d true rd = checkExpr (.mk n ty c loc) false true rd := by
+    checkExpr es (.mk n ty c loc) d true rd = checkExpr es (.mk n ty c loc) false true rd := by
   cases d
   · rfl
   · cases n
@@ -738,8 +738,8 @@ theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : Value
 /-- The form of an expression the slice's checks admit is in the slice,
 whether or not its value is discarded, unless it is a floating constant
 (which `checkExpr` with `floats` checks first). -/
-theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d rd : Bool}
-    (h : (checkExpr (.mk n ty c loc) d true rd).rejections.isEmpty = true)
+theorem forbidden_none {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d rd : Bool}
+    (h : (checkExpr es (.mk n ty c loc) d true rd).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
     Slice.ExprNode.forbidden? n = none := by
   unfold checkExpr at h
@@ -770,10 +770,10 @@ its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
 designator, an object type of the slice, or (c-2c) a volatile object of the slice,
 or a pointer to volatile or to a function (`ScalV`, through `sliceP?`). -/
-theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {rd : Bool}
-    (h : (checkExpr (.mk n ty c loc) false true rd).rejections.isEmpty = true)
+theorem checkExpr_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {rd : Bool}
+    (h : (checkExpr es (.mk n ty c loc) false true rd).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
-    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty rd n true).rejections.isEmpty = true ∧
+    Slice.ExprNode.forbidden? n = none ∧ (checkNode es loc ty rd n true).rejections.isEmpty = true ∧
       ((Desig n ∧ (ObjTy ty ∨ (C.hasVolatile ty = true ∧ volObjTy ty = true) ∨ ScalV ty)) ∨
         (¬ Desig n ∧ (ValTy ty ∨ ScalV ty))) := by
   have hf0 := forbidden_none h hn

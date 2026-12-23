@@ -88,14 +88,14 @@ theorem g_loop (hT : L.target = Target.x86_64_linux) {g : Nat}
       exact exec_while (pv_bNe0 hT hA hS.cb lc) (fun h => absurd rfl h) fun _ => hk A P hA hS
     refine exec_while (pv_bNe0 hT hA hS.cb lc) (fun _ => ?_) fun h => by simp [hy0] at h
     -- The pass's block: `t` allocated.
-    have hloc : ∀ z ∈ ["t"], ∃ lv n al, A.localVar z = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+    have hloc : ∀ z ∈ ["t"], ∃ lv n al, A.localVar z = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
       intro z hz
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hz
       subst hz
-      exact ⟨_, 8, 8, hA.lv_eq (by simp [gNames]), (gLV_int hT (by simp [gNames])).obj.local _⟩
+      exact ⟨_, 8, 8, hA.lv_eq (by simp [gNames]), (gLV_int hT (by simp [gNames])).obj.local _ _⟩
     obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hS.ok
     have hcD : CellAt M₁ P.next 8 8 := by
-      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [gNames])) ((gLV_int hT (by simp [gNames])).obj.local _)
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [gNames])) ((gLV_int hT (by simp [gNames])).obj.local _ _)
     refine exec_block hal (exec_nullSeq ?_)
     have hPn : m.next + 2 ≤ P.next := by
       obtain ⟨E', hE, hK⟩ := hS.fr; have := hK.next_le; rw [hE.next] at this; exact this

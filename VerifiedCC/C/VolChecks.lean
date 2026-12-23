@@ -346,8 +346,8 @@ leaf holding it is volatile. -/
 def _root_.VerifiedCC.C.Block.volAtB (blk : Block) (j k : Nat)  : Bool :=
   match blk.ty with
   | .declared O =>
-    decide (j < blk.size) && decide (k < 8) && Compile.coversB O.target O.comps volDepth O.type &&
-      (match objSize O.target O.comps O.type.ty with | some s => decide (j < s) | none => false) &&
+    decide (j < blk.size) && decide (k < 8) && Compile.coversB O.target O.comps O.enums volDepth O.type &&
+      (match objSize O.target O.comps O.enums O.type.ty with | some s => decide (j < s) | none => false) &&
       allLeafB (·.volatile) O blk.size j k volDepth
   | .untyped | .unknown => false
 
@@ -364,7 +364,7 @@ theorem _root_.VerifiedCC.C.Block.volatileAt_of_volAtB {blk : Block} {j k : Nat}
     · rename_i s hsz
       simp only [decide_eq_true_eq] at hs
       exact ⟨hj, volatileAt_of_allLeafB
-        (Proof.CStep.hasLeaf_of_coversB rfl rfl volDepth hcov Sub.self hsz j k (Nat.zero_le _) (by omega) hk) hall⟩
+        (Proof.CStep.hasLeaf_of_coversB rfl rfl rfl volDepth hcov Sub.self hsz j k (Nat.zero_le _) (by omega) hk) hall⟩
     · cases hs
   · cases h
   · cases h

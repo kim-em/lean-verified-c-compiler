@@ -50,14 +50,14 @@ theorem exec_pass (hL : RmLink L u bl) {A : Act} (hA : RmA u m.next A) {P : Mem}
   have hv := h.rv
   have hPn := h.Pge
   -- The pass's block: `d` allocated.
-  have hloc : ∀ x ∈ ["d"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+  have hloc : ∀ x ∈ ["d"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 4, 4, hA.lv_eq (by simp [rmNames]), (rmLV_int hT (by simp)).obj.local _⟩
+    exact ⟨_, 4, 4, hA.lv_eq (by simp [rmNames]), (rmLV_int hT (by simp)).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc h.ok
   have hcd₁ : CellAt M₁ P.next 4 4 := by
-    simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rmNames])) ((rmLV_int hT (by simp)).obj.local _)
+    simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rmNames])) ((rmLV_int hT (by simp)).obj.local _ _)
   refine exec_block hal (exec_nullSeq ?_)
   generalize hD : P.next = D at hcd₁
   have hA' : RmA u m.next (bindFrom A ["d"] D) := hA.pass D

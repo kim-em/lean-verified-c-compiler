@@ -47,8 +47,8 @@ its write (a structure or union inside a volatile object, `volAbove`;
 ends before then is not lost to them. A bit-field that `bfSubobject`
 does not resolve (a volatile one, or one under a volatile aggregate) has
 no destination here, so its value is not evaluated early. -/
-def InitStoreOK (T : Target) (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) : Prop :=
-  (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨
-  ∃ off bf, bfSubobject T cs ty path.toList = some (off, bf)
+def InitStoreOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (path : Array SubobjectStep) : Prop :=
+  (∃ off sty, subobject T cs es ty path.toList = some (off, sty)) ∨
+  ∃ off bf, bfSubobject T cs es ty path.toList = some (off, bf)
 
 end VerifiedCC.C

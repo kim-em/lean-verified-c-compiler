@@ -159,7 +159,7 @@ theorem inert_cmpInc {o : CmpOp} {kc : CmpKind} {A B : Ast.Expr} {fe : Bool} {ty
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
