@@ -345,13 +345,13 @@ section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {opt : List Rules.Rule} {O : Nat → List Rules.Rule}
   {o : Opts}
 
-/-- A symbol of internal linkage of unit `u` is defined there
+/-- A symbol of internal or no linkage of unit `u` is defined there
 (`C.Linked.WF.localDef`), by an object or a function of that name. -/
-theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : (srcL ps).WF) {sym : String}
+theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String}
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ (srcL ps).syms) :
     (∃ g ∈ P.globals.toList, g.status ≠ .declaration ∧ g.symbol = sym ∧ g.linkage ≠ .external) ∨
       (∃ f ∈ P.functions.toList, ∃ b, f.body = some b ∧ f.symbol = sym ∧ f.linkage ≠ .external) := by
-  have h1 := hwf.localDef _ hs rfl
+  have h1 := hwf _ hs rfl
   cases ho : (srcL ps).objDefs ⟨some u, sym⟩ with
   | cons x xs =>
     have hx : x ∈ (srcL ps).objDefs ⟨some u, sym⟩ := by rw [ho]; exact List.mem_cons_self
@@ -395,10 +395,10 @@ theorem decl_named {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (hU 
 theorem refOf_internal (s : String) (l : Linkage) : (Lower.refOf s l).internal = (l != .external) := rfl
 
 /-- **The name an initialiser refers to is internal exactly when the C
-semantics resolves it to a symbol of internal linkage** (`refInternal`
+semantics resolves it to a symbol of internal or no linkage** (`refInternal`
 against `C.declLinkage`). -/
 theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
-    (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
+    (ht : Frontend.Typed P) (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {l : Linkage} (hl : C.declLinkage P sym = some l) (hs : C.symOf u sym l ∈ (srcL ps).syms) :
     refInternal (prepare (selectWith opt (middleAt o U))) sym = (l != .external) := by
   have hU' := (lower_ok hU).2.2
@@ -491,10 +491,10 @@ theorem symOfRef_refOf' (u : Nat) (s : String) (l : Linkage) :
   unfold Cfg.symOfRef Lower.refOf C.symOf
   cases l <;> rfl
 
-/-- A symbol of internal linkage of unit `u` is defined by the unit's
+/-- A symbol of internal or no linkage of unit `u` is defined by the unit's
 selected lowering (`Proof.Emit.DefIn`). -/
 theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
-    (hwf : (srcL ps).WF) {sym : String} {l : Linkage} (hl : l ≠ .external)
+    (hwf : ∀ s ∈ (srcL ps).syms, s.unit.isSome → ((srcL ps).objDefs s).length + ((srcL ps).funDefs s).length = 1) {sym : String} {l : Linkage} (hl : l ≠ .external)
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ (srcL ps).syms) :
     Proof.Emit.DefIn (prepare (selectWith opt (middleAt o U))) (Lower.refOf sym l) := by
   have hU' := (lower_ok hU).2.2
@@ -504,7 +504,9 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
   · obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (by simp only [kept, status_ne hst, Bool.true_or])
     obtain ⟨hn, -, -, hi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
-    exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_lower hU hy).trans hitems, by rw [hn, hgs, hr _ hgl]⟩
+    have hint : y.name.internal = true := by rw [hn, refOf_internal]; revert hgl; cases g.linkage <;> decide
+    exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_not_comm (by simp [isComm, hint])).trans hitems,
+      by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
     refine .inl ⟨prepareFunc (Select.selFunc opt (postFunc o U fn)), ?_, ?_⟩
     · rw [(unit_select_middleAt o U).2.2]; exact List.mem_map_of_mem hfn
@@ -575,7 +577,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     cases hb
     refine ⟨C.symOf u sym l, Proof.Lower.statics_getElem?_syms (by
       rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf]), ?_⟩
-    have hri := refInternal_eq (opt := O u) (o := optsAt os u) hP hPU ht hwf hused hl hs
+    have hri := refInternal_eq (opt := O u) (o := optsAt os u) hP hPU ht hwf.localDef hused hl hs
     have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middleAt (optsAt os u) U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
       simp only [refLabel, hri]; rfl
@@ -587,7 +589,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
       intro e; subst e; exact absurd hi (by simp [Lower.refOf]; decide)
     have hs' : C.symOf u sym l = ⟨some u, sym⟩ := by simp [C.symOf, hle]
     rw [hs'] at hs
-    exact Proof.Emit.defIn_label_mem heo (defIn_of (o := optsAt os u) hP hPU hwf hle hs)
+    exact Proof.Emit.defIn_label_mem heo (defIn_of (o := optsAt os u) hP hPU hwf.localDef hle hs)
   · cases hb
 
 /-- A name an address word of a defined object's initialiser refers to is
