@@ -59,7 +59,12 @@ theorem mapInst_uses (hk : VarsSub k) {i : Inst} {y : ATemp} (h : y ∈ (mapInst
         · exact hk _ _ _ h
       · exact .inr (argVars_map hk h)
   | alloc | free => simp [mapInst, Inst.uses] at h
-  | dynAlloc s n | alloca x n => exact hk _ _ _ h
+  | dynAlloc s n dims =>
+    simp only [mapInst, Inst.uses, List.mem_append, List.mem_flatMap, List.mem_map] at h ⊢
+    rcases h with h | ⟨_, ⟨e, he, rfl⟩, h⟩
+    · exact .inl (hk _ _ _ h)
+    · exact .inr ⟨e, he, hk _ _ _ h⟩
+  | alloca x n => exact hk _ _ _ h
 
 theorem mapEdge_uses (hk : VarsSub k) {e : Edge} {y : ATemp} (h : y ∈ (mapEdge k e).uses) : y ∈ e.uses :=
   argVars_map hk h

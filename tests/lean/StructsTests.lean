@@ -905,7 +905,7 @@ def atomicComps : Array Composite :=
 -- into the atomic member, whose volatile member `C.VolPart` does not see
 -- either, so the refusal is the atomic member's (`enumOK`), not #979's.
 #guard (((Driver.CLinkCheck.problem
-    (commonsOf atomicComps (.mk (.composite 1) {} none)).units).getD "").splitOn "atomic type").length == 2
+    ((commonsOf atomicComps (.mk (.composite 1) {} none)).units.map (C.Profile.base, ·))).getD "").splitOn "atomic type").length == 2
 
 -- The link check refuses a common symbol named as one GNU ld assigns, and one
 -- with a weak alternate name in its unit, saying which.
@@ -1801,8 +1801,8 @@ theorem agg_assign_source : True := by
     match (p.globals.find? (·.name == "x")).map (·.type.ty) with
     | some (CType.composite c) => Slice.copyOk p.composites c
     | _ => true)) (some false)
-  run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.expr"])
-  run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.type", "slice.type"])
+  run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.volatile", "slice.type", "slice.expr"])
+  run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.volatile", "slice.type"])
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
   run_tac expectEq (ids? "struct s { char c[4097]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (accepted "struct s { char c[4096]; } x, y; void f(void) { x = y; }") true

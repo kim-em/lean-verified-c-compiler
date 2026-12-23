@@ -456,6 +456,9 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   C1b-ii-b): a call in passes one then, and an internal call enters no
   such function (`NodeOK`'s call). -/
   resDest : a.resDest.isSome = retInMem L.target (L.comps a.unit) a.fn.type.ret.ty
+  /-- No call out of it has a pending result temporary
+  (`Act.outDest`): no function the units call returns a structure. -/
+  outDest : a.outDest = none
   /-- Its variadic areas (`vaBlocks`) are blocks of the memory, and no
   local is bound to one: they are the function's own scope's, beside the
   parameters' (`GoodKAt`), and a block entered later is fresh. -/
@@ -547,7 +550,7 @@ def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
       ((noAbiTy L.target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none) ∨
         (a.resDest.isSome ∧ RetMemOK L a v))
   | .wait stk m => MemOKAt fl vo L m [] stk
-  | .wrong | .envWrong | .halted | .trapped => True
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => SInvAt fl vo L s
 
 /-- `SInvAt` without the floats slice, at `vol := false`. -/

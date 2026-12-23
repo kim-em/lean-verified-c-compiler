@@ -1670,36 +1670,37 @@ theorem va_copy_unit_empty : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) mUnitEmp
       (by rw [show bytesAt mUnitEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
     rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
 
-/-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
-later `va_arg` (or `va_end`) on it has no step while the bytes it needs
-stay poisoned (C11 7.16.1.3p2; character picks of them, or a copy of
-saved bytes, can make the representation usable again). -/
+/-- **`va_end` keeps `ap`'s bytes** (#1378, docs/C-SEMANTICS.md, anchor
+`c17-1378-1`): its step clears only the mark (`Mem.vaLive`), as GCC's
+`va_end` changes nothing, so a read of the bytes after it gives the
+bytes from before it. -/
 theorem va_end_step :
-    Red X (endR ap) (apAt 8 0) (.val .void [])
-      (((apAt 8 0).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) :=
+    Red X (endR ap) (apAt 8 0) (.val .void []) ((apAt 8 0).setLive 0 0 false) :=
   .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes)
     (.inr ⟨_, _, _, _, get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
       .inl (fun _ h => nomatch h)⟩) rfl
 
-theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) ((apAt 8 0).setLive 0 0 true) (.val .void []) m₁)
-    (t : QualType) (r' : RExpr) (m' : Mem) : ¬ Red X (argR t ap) m₁ r' m' ∧ ¬ Red X (endR ap) m₁ r' m' := by
-  cases h with
-  | vaEnd hR _ _ _ =>
-    cases hR
-    refine ⟨fun h => ?_, fun h => ?_⟩
-    · cases h with
-      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-      | vaArgReg _ _ hg => exact get_undef (by decide) hg
-      | vaArgOvf _ _ hg => exact get_undef (by decide) hg
-      | vaArgSse _ _ hg => exact getFp_undef (by decide) hg
-      | vaArgSseOvf _ _ hg => exact getFp_undef (by decide) hg
-    · cases h with
-      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-      | vaEnd hR _ _ hl =>
-        cases hR
-        rcases hl with hl | ⟨_, _, _, _, hg, -⟩
-        · exact absurd hl (by decide)
-        · exact get_undef (by decide) hg
+/-- The memory after `va_end(ap)` (`va_end_step`). -/
+def mEnded : Mem := (apAt 8 0).setLive 0 0 false
+
+/-- **The 24 bytes after `va_end` are those from before it**, and its
+`reg_save_area`, at offset 16, still loads as the pointer to the
+register save area: what a foreign function that returned `ap`
+(`void *echo(va_list ap) { return ap; }`) lets the caller read after
+`va_end`, as GCC's code reads it (tests/run.sh, `va-echo`). -/
+theorem va_end_keeps_bytes :
+    bytesAt mEnded 0 0 24 = bytesAt (apAt 8 0) 0 0 24 ∧ mEnded.vaLive 0 0 = false ∧
+      mEnded.Load .ptr 8 (.blk 0 16 .whole) 0 16 mEnded (.ptr (.blk 1 0 .whole)) :=
+  ⟨rfl, by simp [mEnded, Mem.setLive],
+    loadPtr_of _ rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)⟩
+
+/-- **After `va_end`, `va_arg` reads the kept bytes** (a refinement:
+7.16.1.1p2 makes this undefined, GCC reads the next argument, here the
+first, 5). -/
+theorem va_arg_after_end : Red X (argR intTy ap) mEnded (.val (.int 5) []) (afterReg mEnded 16) :=
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩)
+    rfl (by writable_bytes) rfl (by va_shape)
 
 /-- **`va_end` of an initialised `va_list` steps whatever its bytes hold**
 (C11 7.16p3: after `ap` is passed to a function that applies `va_arg`
@@ -1708,8 +1709,54 @@ to it, the caller passes it to `va_end`): here a helper left its
 (`Mem.vaLive`). -/
 theorem va_end_live :
     Red X (endR ap) (apNull.setLive 0 0 true) (.val .void [])
-      ((((apNull.setLive 0 0 true).commit ap true).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) :=
+      (((apNull.setLive 0 0 true).commit ap true).setLive 0 0 false) :=
   .vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) (.inl rfl) rfl
+
+/-- **`va_copy` of an ended list copies its kept bytes** (c17-1378-1; a
+refinement, C17 7.16.1.2p2 and 7.16.1.3p2 make it undefined): from `va_end_step`'s
+result, `aq` (block 3) gets `ap`'s 24 bytes and the mark. -/
+theorem va_copy_after_end :
+    Red X (copyR (.blk 3 0 .whole) ap) mEnded (.val .void [])
+      (((mEnded.commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 8 0)).setLive 3 0 true) :=
+  .vaCopy (m := mEnded) (m₁ := mEnded) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+
+/-- **A second `va_end` on the ended list steps** (a refinement: C17
+7.16.1.3p2 makes it undefined): the mark is clear, but the kept bytes
+of `va_end_step`'s result still read as a started list (`VaStarted`),
+and the step leaves them, and the clear mark, as they were. -/
+theorem va_end_after_end :
+    Red X (endR ap) mEnded (.val .void []) (mEnded.setLive 0 0 false) ∧ mEnded.setLive 0 0 false = mEnded :=
+  ⟨.vaEnd (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes)
+    (.inr ⟨_, _, _, _, get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide),
+      .inl (fun _ h => nomatch h)⟩) rfl, by simp [mEnded, Mem.setLive]⟩
+
+/-- The memory after that `va_end` (`va_end_live`). -/
+def mNullEnded : Mem := ((apNull.setLive 0 0 true).commit ap true).setLive 0 0 false
+
+/-- **`va_end` clears the mark**: the list of `va_end_live`, whose bytes
+read as no `va_list`, cannot be ended a second time (C11 7.16.1.3p2). -/
+theorem va_end_clears_mark (r' : RExpr) (m' : Mem) : ¬ Red X (endR ap) mNullEnded r' m' := by
+  have hn : ∀ {b off m₁ gp ovf reg}, VaListGet mNullEnded (.blk 0 0 .whole) b off m₁ gp ovf reg →
+      ovf = .addr 0 ∧ reg = .addr 0 := by
+    intro b off m₁ gp ovf reg h
+    cases h with
+    | mk hR hb _ hf₂ hf₃ =>
+      cases hR
+      rw [getBytes_at hb, show bytesAt mNullEnded 0 8 8 = ptrFrags (.addr 0) by decide] at hf₂
+      rw [getBytes_at hb, show bytesAt mNullEnded 0 16 8 = ptrFrags (.addr 0) by decide] at hf₃
+      exact ⟨field_frags hf₂, field_frags hf₃⟩
+  intro h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | vaEnd hR _ _ hl =>
+    cases hR
+    rcases hl with hl | ⟨_, _, _, _, hg, hs⟩
+    · exact absurd hl (by simp [mNullEnded, Mem.setLive])
+    · obtain ⟨rfl, rfl⟩ := hn hg
+      exact hs.elim (· 0 rfl) (· 0 rfl)
+
 
 /-- **`va_copy(ap2, ap)` makes `ap2` read the same arguments from the same
 one on**: here `gp_offset` 16 (C11 7.16.1.2). -/
@@ -1759,6 +1806,47 @@ theorem va_copy_independent :
       (by decide) (by decide) (by decide))
     (.inl ⟨.blk rfl, rfl, (.inl (Linked.compatTy_none rfl))⟩) rfl (by writable_bytes) rfl (by va_shape),
    get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)⟩
+
+/-! #### A `va_list`'s cursor state is its 24 bytes (#1378)
+
+The 24 bytes hold the cursor: `va_start`, `va_arg` and `va_copy` read
+and write it only through them (`VaListGet`, `VaListGetFp`, `setAt`), and the
+argument slots they reach through its pointers (`Mem.vaSlots`, the
+areas', by location, not the list's). `va_start` and `va_copy` also
+set a separate mark, `Mem.vaLive`; of the four macros' rules only
+`va_end` reads it, as one of its two ways to step
+(the shared view also exposes it, `SharedView.vaLive`, and no contract
+reads it). So a copy of the bytes, in storage live and aligned for a
+`va_list` and while the argument areas it points into last, is a list
+wherever it is, and a pointer to one, while its object lives, reaches
+it from any function. Each case below is also run against GCC (tests/run.sh,
+`va-state`): `f(1, 5, ...)` reads 5. -/
+
+/-- The memory after `memcpy(aq, ap, sizeof ap)` from the started `ap`:
+`aq`, block 3, holds `ap`'s 24 bytes as they are (C17 7.24.2.1p2,
+`Red.memcpy` copies them), with no mark. -/
+def mMemcpy : Mem := (apAt 8 0).setAt 3 0 (apBytes 8 0)
+
+/-- **(i) `va_arg` on a byte copy reads as the original would**: 5, the
+first variadic argument, as GCC's code prints. -/
+theorem va_arg_memcpy_copy :
+    mMemcpy.vaLive 3 0 = false ∧
+      Red X (argR intTy (.blk 3 0 .whole)) mMemcpy (.val (.int 5) []) (mMemcpy.setAt 3 0 ((bytesOfInt 4 16).map .int)) :=
+  ⟨rfl, .vaArgReg (w := 1) rfl rfl
+    (get_of_at 3 (bytesOfInt 4 8) 8 (.blk 2 0 .whole) (.blk 1 0 .whole) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide))
+    (by decide) (ptrAdd_of (b := 1) 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of (b := 1) (off := 8) [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩) rfl (by writable_bytes) rfl (by va_shape)⟩
+
+/-- **(ii) `va_arg` through a `va_list *` in another function** of the
+unit: the activation has no variadic frame (`actNo`), and `va_arg(*pap,
+int)` on the pointer to `ap` reads 5, as GCC's code prints. -/
+theorem va_arg_other_function :
+    Red ⟨L, actNo⟩ (argR intTy ap) (apAt 8 0) (.val (.int 5) []) (afterReg (apAt 8 0) 16) :=
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (load_of [5, 0, 0, 0] 5 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)) (.inl ⟨.blk rfl, rfl, (ok_compatible _)⟩)
+    rfl (by writable_bytes) rfl (by va_shape)
 
 /-- **A program starts with no variadic argument slot and no initialised
 `va_list`** (`InitMem`): a `static va_list` is not initialised until a
@@ -2033,7 +2121,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
   | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp _ hnv _ => cases hs; exact hnv (hout _ _ _ _ _ _ _ _ hp)
-  | callPreUB hp hk _ hn hb _ hkd =>
+  | callPreUB hp hk _ hn hb _ hkd | callPreCompUB hp hk _ hn hb _ hkd =>
     cases hs
     obtain ⟨_, _, _, _, _, _, _, _, _, _, hk', -, hn', hb', -, -, hkd', -⟩ := hout _ _ _ _ _ _ _ _ hp
     rw [hk] at hk'; cases hk'

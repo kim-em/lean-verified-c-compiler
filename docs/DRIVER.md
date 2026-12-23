@@ -87,7 +87,7 @@ recognises (`IsAlloca`: lean-c-frontend#365's own node,
 `VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-8`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-9`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -134,8 +134,10 @@ docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
 theorems relate each unit to its source semantics under that profile
 (`Main.srcOf`). The edition (`std`) is, for a source compile, the one `-std=` selects
 (a frozen unit's is its manifest dialect's, *Frozen units*; *Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
-C18 modes and without `-std=`. Each choice field has one
-value today, the most defined one the semantics supports, so a flag
+C18 modes and without `-std=`. The trailing-array level (`flexArrays`)
+is the last `-fstrict-flex-arrays` spelling's, 0 with none (below), and
+is the one field a checked link's units must share. Each of the five
+choice fields has one value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
 compiler meets by refinement: the output is one of the behaviours the
 requested semantics allows.
@@ -154,6 +156,7 @@ requested semantics allows.
 | `-ftrapv` | `overflow` | signed `+`, `-`, `*` trap on overflow | rejected: no value of `overflow` traps |
 | `-fwrapv-pointer` | none | pointer addition and subtraction wrap around the address space | rejected: no profile field covers it |
 | `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
+| `-fstrict-flex-arrays=0`, `=1`, `=2` or `=3` (these four spellings exactly), `-fstrict-flex-arrays` (3), `-fno-strict-flex-arrays` (0) | `flexArrays` | which trailing array members are flexible-like (GCC's levels; 0 without a flag) | the same level, which only the link's well-formedness reads yet, one level per link (the trailing-array rules come with S2a; docs/design/SUBOBJECT-PTR.md, section 3.8); the last spelling wins, any other spelling is refused, even one GCC reads as a level (`=03`, `=0x3`), and the flag is not passed to the host's GCC |
 
 `-fno-wrapv-pointer` is accepted as a default: it keeps GCC's assumption
 that pointer addition and subtraction do not wrap around the address
@@ -161,12 +164,16 @@ space, which holds in the semantics (an address past the address space
 has no object); it selects no profile field.
 
 `restrict` has no flag: GCC always exploits it, and the semantics
-ignores it (`Restrict.ignored`), which is more defined. The standalone
-check and the replay of a unit record compile under the profile of their
-dialect: the standalone check's `-std=`, and the dialect the unit record
-carries (`CUnit.replayDriverOptions`); the choice fields need no record,
-each having one value. An AST record's profile names the edition too,
-and its check refuses one that is not its dialect's.
+ignores it (`Restrict.ignored`), which is more defined. The replay of a
+unit record, in a checked link and in the record-only standalone check,
+compiles under the profile of the dialect the unit record carries, at
+the trailing-array level it carries (`CUnit.replayDriverOptions`); the
+standalone check's explicit sources (`--c-unit=`) compile under its
+own command line's `-std=` and level, one setting for all of them (level
+0 without the flag); the choice fields need no record, each having one
+value. An AST record's profile names the edition and
+the level too, and its check refuses one that is not the unit record's
+(a frozen unit's level is 0, *Frozen units*).
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
@@ -844,7 +851,10 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 and `-fvisibility=hidden` or `-fvisibility=default`, for emission: it
 changes no elaborated unit; and `-fstack-clash-protection` or
 `-fno-stack-clash-protection`, the last given, off with neither, the
-setting under which the dynamic-allocation gate runs, *The rule*), given to `--check-image`, which replays
+setting under which the dynamic-allocation gate runs, *The rule*; and
+the trailing-array level, `-fstrict-flex-arrays=N` and its spellings,
+*The profile*, the last given, 0 with none, which the link check
+reads), given to `--check-image`, which replays
 them for every `--c-unit`, one common set for all of them (a check from
 the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`. Units compiled with different options (one with `-fPIC`,
@@ -854,7 +864,10 @@ an ordinary call can link alike), which checks the image's agreement
 with that set (for visibility, except a default definition a shared
 object has only as a local symbol, which is not compared: *Symbol
 visibility* in docs/TRUST.md); replaying each unit with its own recorded options is
-the record-only check (`--check-image=FILE` with no `--c-unit`).
+the record-only check (`--check-image=FILE` with no `--c-unit`), so
+only it checks each unit at its recorded trailing-array level: the
+explicit check compiles every `--c-unit` at its own command line's
+level, which is not compared with the units' notes.
 Without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them (#187's
 first and tenth reviews); with several, the last wins, as in a
@@ -891,7 +904,9 @@ takes no `-g`, so it reproduces only a compile without line rows; other units or
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles
-under C17's profile, `C.Profile.base`), other headers or include-path
+under C17's profile, `C.Profile.base`, at trailing-array level 0: it
+takes no `-fstrict-flex-arrays` either, and its assembly carries no
+unit note, which would name the level), other headers or include-path
 variables (`CPATH`, `C_INCLUDE_PATH`), another spelling of the source
 path (`__FILE__`, C17 6.10.8.1), any other translation-time input
 (*Determinism*, docs/LVCC-COMPILE.md), or a suffixed tag (the second of a
@@ -1090,6 +1105,25 @@ PR 21's fifth and tenth reviews). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.
+
+**The loader** (MUSL-SH-3). `--check-image=FILE --loader=musl` checks
+a dynamically linked image for musl 1.2.5's loader rather than glibc's,
+the default (`--loader=glibc`): a dynamically linked executable must name
+musl's interpreter `/lib/ld-musl-x86_64.so.1`, and an executable or a
+shared object is refused with a version table or count, an
+`R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH` table, a symbol name
+that musl's lookup would find otherwise than the reader's walk, or a
+name whose first entry is undefined with a nonzero value
+(`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
+loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
+loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
+checks the image and exits. Running an admitted dynamically linked
+executable by its interpreter, with its launch recorded
+(`--record=FILE`), is a separate invocation of `scripts/musl_run_guard.py`, which
+checks the executable and the interpreter against SHA-256 digests the
+caller supplies (that they are the checked files' digests is the
+caller's premise) and runs the program by its interpreter in a private
+mount namespace.
 
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in
@@ -1871,8 +1905,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-8`; a record of another format, such as an
-  older lean-cc's `vcc-unit-7`, which has no compilation directory or
+* a format word (`vcc-unit-9`; a record of another format, such as an
+  older lean-cc's `vcc-unit-8`, which has no trailing-array level,
+  `vcc-unit-7`, which has no compilation directory or
   debug prefix maps, `vcc-unit-6`, which has no debug setting,
   `vcc-unit-5`, which has no stack-clash setting, or
   `vcc-unit-4`, which has no level or no visibility
@@ -1894,7 +1929,8 @@ tag's logical inputs and no source fields: *Frozen units*):
   unless a map gives it the same mapped name, *Line tables*);
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
-* `-std=`, `-w`;
+* `-std=`, the trailing-array level (`0` to `3`, the profile's
+  `flexArrays`, which the replay compiles at again), `-w`;
 * the code model the compile predefined and compiled under: the PIE
   level (`Options.pieLevel`: 0, 1 or 2, from the last of the eight
   code-model flags, `-fpie` 1, `-fPIE` 2, the four `-fno-` forms 0, or,

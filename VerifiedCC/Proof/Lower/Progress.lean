@@ -91,11 +91,12 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       | none => exact ⟨_, _, .retSomeUB he⟩
       | some v => exact ⟨_, _, .retSome he⟩
   | trap => exact ⟨_, _, .trap⟩
-  | dynAlloc s n =>
-    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n) (kflat K).1 rfl)
-    by_cases h : ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧
-        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true)).1 pl
-    · obtain ⟨sz, h1, h2⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2⟩
+  | dynAlloc s n dims =>
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.1 (show (dynDecl a.fn.dyns s).isSome from hc (.dynAlloc s n dims) (kflat K).1 rfl)
+    by_cases h : ∃ sz ds t, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, C.Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl
+    · obtain ⟨sz, ds, t, h1, h2, h3, h4⟩ := h; exact ⟨_, _, .dynAlloc h1 hd h2 h3 h4⟩
     · exact ⟨_, _, .dynAllocUB hd h⟩
   | dynFree ss => exact (hc (.dynFree ss) (kflat K).1 rfl).elim
   | dynExit ss j => exact (hc (.dynExit ss j) (kflat K).1 rfl).elim
@@ -141,13 +142,15 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
   -- A supported external return (`noAbiTy` false) that some conversion
-  -- completes, but whose closure no conversion can share after `freeAll`,
-  -- is undefined (`Step.retOutShareUB`, issue #309).
+  -- completes at some choice of addresses, but whose closure no
+  -- conversion at any can share after `freeAll`, is undefined
+  -- (`Step.retOutShareUB`, issue #309, #1132).
   by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
       C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧
-      (∃ m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic
-        v m₁ r) ∧ ¬ ∃ m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
-          a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+      (∃ f m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
+        a.fn.type.ret.ty.nonAtomic v m₁ r) ∧ ¬ ∃ f m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit)
+          ((srcL ps).enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+          (m₁.freeAll k.scopes).ExposeClosure [v] m₃
   · obtain ⟨hne, hna, hto, hcl⟩ := hbad
     exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hd hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
@@ -158,36 +161,59 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     · exact .inr ⟨_, _, .retInternal hv⟩
   have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
     hin ⟨dst, k', a'', stk₀, h⟩
-  by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
-  · by_cases hx : ∃ m₁ r m₃ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
-        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
-    · obtain ⟨m₁, r, m₃, sn, h₁, h₂, h₃⟩ := hx
-      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃⟩
+  by_cases hr : ∃ f m₁ r, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r
+  · by_cases hx : ∃ m₁ r m₃ m₄ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
+    · obtain ⟨m₁, r, m₃, m₄, sn, h₁, h₂, h₃, h₄⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃ h₄⟩
+    by_cases hrf : (∃ f m₁ r m₃, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃) ∧ ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+    · obtain ⟨⟨f, m₁, r, m₃, h₁, h₂⟩, h₃⟩ := hrf
+      exact .inr ⟨_, _, .retOutRefused hn h₁ h₂ h₃⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
         have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none hd) hA.fn
+        -- C's conversions, at any choice of addresses, are `Lc`'s.
+        have toLc : ∀ {f m₁ r}, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
+            a.fn.type.ret.ty.nonAtomic v m₁ r → Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v (m₁.withExt m'.extDefs) r := by
+          intro f m₁ r h₁
+          rw [retTyR_nonAtomic hrt] at h₁
+          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
+          rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, C.Mem.withExt_withExt] at h₁'
+          exact h₁'
+        have toLc₀ : ∀ {m₁ r}, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
+            a.fn.type.ret.ty.nonAtomic v m₁ r → Cfg.ToAbiRet m' a'.fn.sig.ret v (m₁.withExt m'.extDefs) r := by
+          intro m₁ r h₁
+          rw [retTyR_nonAtomic hrt] at h₁
+          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
+          rwa [hm] at h₁'
         obtain ⟨s₂, l₂⟩ := s'
         obtain ⟨hs', -⟩ := hst
         dsimp only at hs'
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ _ h₁ h₂ h₃ =>
-          rw [retTyR_nonAtomic hrt] at h₁
-          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
-          rw [hm] at h₁'
+        | retOut _ _ h₁ h₂ h₃ h₄ =>
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
-          exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
+          exact hx ⟨_, _, _, _, _, toLc₀ h₁, h₂', h₃.ext m'.extDefs, h₄.ext m'.extDefs⟩
+        | retOutRefused _ _ h₁ h₂ h₃ =>
+          have h₂' := h₂.ext m'.extDefs
+          rw [freeAll_ext, hk] at h₂'
+          refine hrf ⟨⟨_, _, _, _, toLc h₁, h₂'⟩, fun ⟨m₁l, rl, m₃l, m₄l, g₁, g₂, g₃⟩ => h₃ ⟨m₁l.withExt m.extDefs, rl,
+            m₃l.withExt m.extDefs, m₄l.withExt m.extDefs, ?_, ?_, g₃.ext _⟩⟩
+          · rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (g₁.ext _)
+          · rw [hk, ← freeAll_ext]; exact g₂.ext _
         | retNoreturnUB h => exact hnr h
         | retOutShareUB hne' _ hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutMem _ h | retOutMemMissing _ h | retOutMemShareUB _ h | retOutMemMissingShareUB _ h
-          | retOutMemGone _ h => exact nomatch hd.symm.trans h
+          | retOutMemGone _ h | retOutMemRefused _ h | retOutMemMissingRefused _ h => exact nomatch hd.symm.trans h
         | retOutUB _ _ _ _ hno =>
-          obtain ⟨m₁, r, h⟩ := hr
-          refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
-          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
+          obtain ⟨f, m₁, r, h⟩ := hr
+          refine hno ⟨f, m₁.withExt m.extDefs, r, ?_⟩
+          rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
   · exact .inr ⟨_, _, .retOutUB hn hr⟩
 
 /-- The environment in control, with a frame on the stack, has a step. -/
@@ -202,8 +228,8 @@ theorem ms_progress {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : Re
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
-    SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
-      ∃ l t', Lc.Step us E log t l t' := by
+    SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨
+      (t = .trapped ∨ t = .refused) ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
   | stmt hA hX _ hs =>
     rcases hs.allOK (hA.slotsDecl hX) with h | h
@@ -214,7 +240,8 @@ theorem ms_progress {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : Re
     exact (ret_progress (i := i) hR (.ret hA hk hrv hs hdc hm) (hinv.retNoMem hU).2.2).imp_right (Or.imp_right .inr)
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
-  | trapped => exact .inr (.inr (.inl rfl))
+  | trapped => exact .inr (.inr (.inl (.inl rfl)))
+  | refused => exact .inr (.inr (.inl (.inr rfl)))
   | entry _ _ _ _ _ hb hS hex =>
     obtain ⟨ρ', m'', hi⟩ := hex
     rcases hS with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -228,16 +255,17 @@ theorem rel_progress (hR : RetsOKAt fl ps)
     {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) {i t s}
     (h : RelAt EM ps us fl vo E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
-      (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
+      (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, _⟩⟩ := h
   · exact .inl hb
   · dsimp only at hlog; subst hlog
-    rcases ms_progress hU hR hcode hms hinv hf with hb | hst | rfl | ⟨l, t', ht⟩
+    rcases ms_progress hU hR hcode hms hinv hf with hb | hst | (rfl | rfl) | ⟨l, t', ht⟩
     · obtain ⟨v, hv, hu⟩ := hb
       exact .inl ⟨v, hs.trans hv, hu⟩
     · exact .inr (.inl ⟨_, hs, hst⟩)
+    · exact .inr (.inr (.inr (.inl trivial)))
     · exact .inr (.inr (.inl trivial))
-    · exact .inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩))
+    · exact .inr (.inr (.inr (.inr ⟨l, (t', s.2 ++ l.toList), ht, rfl⟩)))
 
 end VerifiedCC.Proof.Lower

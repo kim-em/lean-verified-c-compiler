@@ -330,6 +330,7 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
       MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
+  | refused {i} : MSAt fl i .refused .refused
 
 /-- `MSAt` without the floats slice. -/
 abbrev MS := MSAt EM ps us false

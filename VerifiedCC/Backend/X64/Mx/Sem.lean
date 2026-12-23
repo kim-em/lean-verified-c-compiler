@@ -489,6 +489,8 @@ def baseVal (a : Act) : Base → Option (BitVec 64)
   | .reg r => some (a.regs r)
   | .slot s => (a.frame.slotOff s).map fun off => BitVec.ofNat 64 (a.base - off)
   | .sym g => (FL.symAddr (Cfg.symOfRef a.unit g)).map (BitVec.ofNat 64)
+  | .regSave => a.frame.vaOff.map fun r => BitVec.ofNat 64 (a.base - r)
+  | .inArgs => some (BitVec.ofNat 64 a.base)
 
 /-- The address of a memory operand, modulo `2 ^ 64`. -/
 def addrOf (a : Act) (x : Addr) : Option Nat :=

@@ -267,6 +267,14 @@ root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # -fcommon (each compiler is given it): gcc and clang link it; lean-cc
 # rejects the option by design, which the page shows as the `common`
 # unblocker. Not run: without game data it stops at startup.
+# Known undefined behaviour (fn-ptr F3e): net_main.c's
+# `pp->procedure(pp->arg)` passes one argument to poll procedures defined
+# `(void)`, which C17 6.5.2.2p6 leaves undefined, so the compiler's
+# guarantee for a safe source program (the safe-program corollary) does
+# not cover a run reaching it: in this build Slist_Send and Slist_Poll
+# (the slist command); under the drivers this row does not compile,
+# Test_Poll and Test2_Poll (net_dgrm.c, the test and test2 commands) and
+# IPX_PollProcedure (net_ipx.c).
 srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
         "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
@@ -643,6 +651,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["ticks.c"]
+link = true
+run = true
+
+[[program]]
+name = "vcount"
+title = "An event counter bumped by a handler (volatile read-modify-write)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vcount.c"]
 link = true
 run = true
 witness = "volatile"
