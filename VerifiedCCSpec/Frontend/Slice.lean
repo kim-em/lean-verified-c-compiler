@@ -1092,9 +1092,9 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
     else ok
   | _ => ok
 
-/-- The slice type of a value: `slice?`'s, or a pointer to volatile's
-(`volPtrTy`, by `sliceV?`), and a pointer to a function's whose
-signature has them (`CType.sliceV?`). -/
+/-- The slice type of a value: `sliceV?`'s for a pointer to volatile
+(`volPtrTy`) or a direct pointer to a function (its signature at
+`sliceV?`), and `slice?`'s for every other type. -/
 def QualType.sliceP? (q : QualType) : Option Ty :=
   if volPtrTy q || CType.isFnPtr q.ty then QualType.sliceV? q else QualType.slice? q
 

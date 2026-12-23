@@ -8307,34 +8307,34 @@ domain):
 * a compound assignment, `++` or `--` of a volatile lvalue (`C.VolRMW`;
   `Typed.node'` and `Slice.ExprNode.volForbidden?`, `slice.volatile`):
   lifted by a second flip after iii-3's lowering simulation;
-* <a id="volatile-pointers"></a>**pointers to volatile (#1190 (a)) are
-  admitted**: a non-volatile pointer, at any depth, to a volatile object
+* <a id="volatile-pointers"></a>**pointers to volatile (#1190 (a)), not a
+  limit, are admitted**: a non-volatile pointer, at any depth, to a volatile object
   type of the slice (`Slice.volObjTy`, `const volatile` included) or to
   `volatile void` (`Slice.volPtrTy`; `volatile int *`, `volatile int **`,
   `void volatile **`) types objects, parameters, results and expressions; the address
-  of a `volObjTy` object is one; and one is an operand wherever a
+  of an object with a volatile part of a `volObjTy` type is one; one is an operand wherever a
   pointer is, converted to and from other pointers, adding or removing
   `volatile` (`Slice.ExprNode.volForbidden?`, `Slice.ptrToPtrConv`,
-  `Typed.node'`'s `addrOf` and `pointerToPointer`). Forming `*p` or
-  `p[i]` makes no access (`&*p` cancels, 6.5.3.2p3); its lvalue
-  conversion or store is a volatile access (*Volatile accesses*), and an
-  ordinary access to an object defined `volatile` is undefined (6.7.3p6,
-  `RedUB.volObj`). Its alignment is its type's (`Slice.checkAlign`;
+  `Typed.node'`'s `addrOf` and `pointerToPointer`). Forming a designator (`*p`,
+  `p[i]`) accesses nothing (`&*p` cancels, 6.5.3.2p3); a load or store through a volatile scalar
+  lvalue is a volatile access (6.3.2.1p2, 6.7.3p8; `*pp` of `volatile int **pp` is an ordinary
+  slot), and an ordinary access to an object defined `volatile` is undefined (6.7.3p6), in
+  the storage the model tracks (`RedUB.volObj`; see above). Its alignment is its type's (`Slice.checkAlign`;
   `vol_ptr_align`). Tests: `vol_addr_admitted`,
   `vol_decay_conv_admitted`, `vol_decay_uses_admitted`,
   `vol_ptr_types_admitted`. Its completeness limits, each refused:
   * a read-modify-write through one (the item above;
     `vol_ptr_rmw_refused`);
-  * its conversion to an integer (`Typed.node'`'s `pointerToInt`,
-    `slice.conv`; `vol_decay_conv_refused`), and a nonzero integer's to
+  * its conversion to an integer (`Slice.ptrToIntConv`, at any depth, `slice.conv`;
+    `Typed.node'` checks the pointee; `vol_decay_conv_refused`), and a nonzero integer's to
     one (`(volatile int *)16`, 6.3.2.3p5);
   * a `__builtin_memcpy` operand that is one (`Slice.checkMemcpyPtr`, at
     any depth, `slice.volatile`), checked before its conversion to the
     parameter type: a destination cast to `void *` and a source cast to
     `const void *` are refused, a source cast to `void *` admitted
-    (`vol_ptr_memcpy`). With a positive count and valid, non-overlapping
-    buffers (7.24.1p2, 7.24.2.1p2) that copy is defined from an ordinary
-    object and undefined from one defined `volatile` (6.7.3p6,
+    (`vol_ptr_memcpy`). With a positive count, valid, non-overlapping
+    buffers (7.24.1p2, 7.24.2.1p2) and an ordinary destination, that copy is defined from an ordinary
+    object and undefined from one defined `volatile`, both ranges checked (6.7.3p6,
     `RedUB.volCopy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
     `memcpy_volPtr_volatile_ub`);
   * an overflow builtin storing through one (`Slice.checkBuiltinTy`,
@@ -8348,7 +8348,7 @@ domain):
   * under `vla`, a function's signatures and value uses are checked at
     `vol := false` (`Typed.func`'s `vla` clause,
     `usedDeclsOk (vol && !vla)`, c-2c's design), so a parameter of this type, or a value of
-    it used or stored, is refused where its plain twin is typed
+    it used, stored or cast (`(void)(volatile void *)p` too), is refused where its plain twin is typed
     (`vol_ptr_limits_refused`);
   * a volatile structure or union pointee (inherited qualifiers, #289),
     or a volatile floating, pointer, function-pointer or `_Bool` one

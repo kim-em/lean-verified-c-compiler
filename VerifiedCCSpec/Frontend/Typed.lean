@@ -601,8 +601,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `Slice.volPointee`).
   | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
       (isPtr e vo && (qIsPtr ty vo || qIsVoidPtr ty) || isFnPtrE e vo && qIsFnPtr ty vo) &&
-      (!Slice.volPointee e.ty || Slice.volPtrTy e.ty) && (!Slice.volPointee ty || Slice.volPtrTy ty)
-  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty)
+      (!Slice.volPointee e.ty || vo && Slice.volPtrTy e.ty) && (!Slice.volPointee ty || vo && Slice.volPtrTy ty)
+  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr e && (qIsVPtr ty || qIsVoidPtr ty && !Slice.volPointee ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar e vo && qIsBool ty vo
   -- A pointer to an object type of the slice to an integer type other
