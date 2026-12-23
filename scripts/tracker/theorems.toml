@@ -232,3 +232,13 @@ summary = "The squares below 100000 sum to 333328333350000"
 proofs = ["c_spec", "machine_spec"]
 math = "TrackerTheorems/Digits/Math.lean"
 fact = "output_line1"
+
+[[theorem]]
+program = "nauty-canon16"
+namespace = "TrackerTheorems.NautyCanon"
+ast = "TrackerTheorems/NautyCanon/Program.lean"
+file = "TrackerTheorems/NautyCanon/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "nauty tells the 4 x 4 rook's graph from the Shrikhande graph"
+world = "TrackerTheorems/NautyCanon/World.lean"
+libc = ["putchar", "malloc"]

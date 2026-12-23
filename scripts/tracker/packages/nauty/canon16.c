@@ -20,14 +20,12 @@
    Shrikhande graph has none), and nauty's canonical graph is always the
    input relabelled, so non-isomorphic graphs get different ones.
 
-   nauty_canon is the entry of nauty's general theorem (to come, over
-   TrackerTheorems/Graphs.lean's vocabulary): densenauty on any graph of
-   1 to 137438912 vertices (its nMax: densenauty's int work size
-   2*500*m stays in range), with the default options of the dense mode
+   nauty_canon is densenauty with the default options of the dense mode
    (DEFAULTOPTIONS_GRAPH: no automorphism output, no vertex invariant,
    schreier off, tc_level 100) and getcanon set, writing the canonical
-   labelling to lab and the canonical graph to h (m = SETWORDSNEEDED(n)
-   setwords a row: refine1 when m is 1, refine otherwise). */
+   labelling to lab and the canonical graph to h. nauty's general theorem
+   is about the same call, made by canonio.c beside this file on a graph
+   it reads (TrackerTheorems/NautyCanonIO/Canon.lean). */
 #include <stdio.h>
 #include "nauty.h"
 #include "canon16.h"
