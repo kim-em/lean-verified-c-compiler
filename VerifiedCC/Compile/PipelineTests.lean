@@ -284,8 +284,13 @@ def badFrees : Opt.Pass where
 
 `void *id(void *p) { return p; }` in `Lc`, `p` received in temporary 0
 rather than a slot: the middle end (linearisation, the prune, SSA, the
-passes of the level, the prune) keeps the parameter, and the unit passes
-the checks and compiles through x86-64's back end, at `-O0` and `-O2`. -/
+passes of the level, the prune) keeps the parameter and returns it, the
+selected code moves the first argument's register into the register it
+returns, and the unit passes the checks and compiles through x86-64's
+back end, at `-O0` and `-O2`, also with every virtual register spilled
+(`spillAll`), where the entry stores `rdi` to its spill slot and the
+return reloads it. `Lc.Func.check` and `Cfg.checkFunc` refuse a temp
+entry parameter in a variadic function, and take each alone. -/
 
 def idLc : Lc.Func := { name := ⟨"id", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [], resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret (some ⟨.ptr, .temp ⟨0⟩⟩) }
 
@@ -297,5 +302,42 @@ def idOpts (l : OptLevel) : Opts := { deadOpts with optLevel := l }
 #guard [OptLevel.O0, .O2].all fun l =>
   let g := middleAt (idOpts l) idUnit
   (do checkLinearised Backend.x64 g; let _ ← Backend.x64.emit (idOpts l) (Backend.x64.select (idOpts l) g); pure ()).isOk
+
+-- The middle end's output returns the temp entry parameter.
+#guard [OptLevel.O0, .O2].all fun l => (middleAt (idOpts l) idUnit).funcs.all fun f =>
+  match f.block f.entry with
+  | some { term := .ret (some ⟨.ptr, .temp t⟩) _, .. } => f.resParam == some ⟨.ptr, t⟩
+  | _ => false
+
+-- The selected code returns the register its entry moves `rdi` into.
+#guard [OptLevel.O0, .O2].all fun l => (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit)).funcs.all fun f =>
+  match f.block f.entry with
+  | some { body := [.mov .b64 v (.reg r)], term := .jmp e, .. } =>
+    r == Backend.X64.Select.paramReg 0 && match f.block e.target with
+      | some { term := .ret (some (.b64, v')), .. } => v == v'
+      | _ => false
+  | _ => false
+
+/-- `id`'s assembly with every virtual register spilled. -/
+def idSpilled (l : OptLevel) : Except String String :=
+  match Backend.X64.emit (idOpts l)
+      (Backend.X64.prepare (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit))) Backend.X64.spillAll with
+  | .ok o => .ok o.asm.print
+  | .error e => .error (reprStr e)
+
+def hasInfix (s pat : String) : Bool := (s.splitOn pat).length > 1
+
+#guard [OptLevel.O0, .O2].all fun l => match idSpilled l with
+  | .ok a => hasInfix a "movq %rdi, %rax\n\tmovq %rax, (%rsp)" && hasInfix a "movq (%rsp), %rax"
+  | .error _ => false
+
+/-- `idLc`, variadic. -/
+def idLcVa : Lc.Func := { idLc with va := some (0, 0, 0), sig := { idLc.sig with va := true } }
+
+#guard idLc.check && !idLcVa.check && { idLcVa with resParam := none, sig := { idLcVa.sig with params := [] } }.check
+
+#guard (middleAt (idOpts .O0) idUnit).funcs.length == 1 && (middleAt (idOpts .O0) idUnit).funcs.all fun F =>
+  Cfg.checkFunc F && !Cfg.checkFunc { F with va := some (0, 0, 0), sig := { F.sig with va := true } } &&
+  Cfg.checkFunc { F with resParam := none, va := some (0, 0, 0), sig := { F.sig with params := [], va := true } }
 
 end VerifiedCC.Compile.PipelineTests

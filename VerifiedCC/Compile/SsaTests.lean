@@ -514,7 +514,8 @@ instruction: the modulus reserves its index even when the body never
 mentions it, so no renamed definition lands on it; and `Ssa.check`
 counts its binding as a definition site, so a body that assigns it again
 fails, for a floating temporary (which construction does not rename)
-too. -/
+too; and an entry that is a loop's head passes the entry binding,
+version 0, from the added entry into the join. -/
 
 /-- A function whose temp entry parameter is `r`, at the start of its
 ABI parameter list. -/
@@ -552,6 +553,22 @@ def resOverI : Func :=
   resFn ax .cint [(0, blk [] [.op (.set x (c 1))] (.ret (some ⟨.cint, tx⟩)))]
 
 #guard Cfg.checkFunc resOverI && !Ssa.check resOverI && Ssa.check (ssaOf resOverI)
+
+/-- `resParam := ptr#0`; `0: if (y) { ptr#0 := null; goto 0 } return
+ptr#0`: the entry is the loop's head, so construction adds an entry
+that passes version 0, the entry binding, to the join's parameter. -/
+def resLoop : Func :=
+  resFn ⟨.ptr, p0⟩ .ptr
+    [(0, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+     (1, blk [] [.op (.set p0 .null)] (go 0)),
+     (2, blk [] [] (.ret (some ⟨.ptr, .temp p0⟩)))]
+
+#guard Cfg.checkFunc resLoop && !Ssa.check resLoop
+#guard (ssaOf resLoop).entry == 3 && (ssaOf resLoop).resParam == some ⟨.ptr, p0⟩
+#guard edgeArgIdx (ssaOf resLoop) 3 == [p0.idx] && idxs (paramsOf (ssaOf resLoop) 0) != [p0.idx]
+#guard (paramsOf (ssaOf resLoop) 0).length == 1 && (edgeArgIdx (ssaOf resLoop) 1).length == 1 &&
+  edgeArgIdx (ssaOf resLoop) 1 != [p0.idx]
+#guard Ssa.check (ssaOf resLoop)
 
 /-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
 
