@@ -263,7 +263,7 @@ theorem rm_asmOps {A mem rs} {m m' : Mem} {ops} (h : AsmOps A mem rs m ops m') :
 theorem rm_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds fps ts roots}
     (h : AsmArgs T cs es m items m' ins vals rs ds fps ts roots) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : m'.retMasks = m.retMasks := by
+theorem rm_asmStores {es : Array LeanCFrontend.Ast.EnumInfo} {T} {m m' : Mem} {ds vs} (h : AsmStores T es m ds vs m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 
 theorem rm_atomicRMWNew {T P A op} {m m' : Mem} {x y z} (h : AtomicRMWNew T P A op m x y m' z) :
@@ -275,13 +275,13 @@ theorem rm_atomicStep {X r acc r'} {m m' : Mem} (h : AtomicStep X r m acc r' m')
   induction h <;> rm_sat <;> rm_close
 theorem rm_red {X r r'} {m m' : Mem} (h : Red X r m r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_revealPick {T r} {m m' : Mem} (h : RevealPick T r m m') : m'.retMasks = m.retMasks := by
+theorem rm_revealPick {es : Array LeanCFrontend.Ast.EnumInfo} {T r} {m m' : Mem} (h : RevealPick T es r m m') : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
 theorem rm_redStar {X e e'} {m m' : Mem} (h : RedStar X e m e' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volRMW {T P r evs r'} {m m' : Mem} (h : VolRMW T P r m evs r' m') : m'.retMasks = m.retMasks := by
+theorem rm_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : m'.retMasks = m.retMasks := by
+theorem rm_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     m'.retMasks = m.retMasks := by
@@ -315,12 +315,12 @@ def RetAligned : State → List Event → Prop
   | .emit evs s, log => RetAligned s (log ++ evs)
   | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ | .refused, _ => True
 
-theorem ev_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : retOutB ev = false := by
+theorem ev_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : retOutB ev = false := by
   cases h <;> rfl
 theorem ev_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     retOutB ev = false := by
   cases h <;> rfl
-theorem ev_volRMW {T P r evs r'} {m m' : Mem} (h : VolRMW T P r m evs r' m') : retCount evs = 0 := by
+theorem ev_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : retCount evs = 0 := by
   cases h <;> rfl
 
 theorem callStep_aligned {L : Linked} {E : EnvSpec} {log e c k a stk m l s}

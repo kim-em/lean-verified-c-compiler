@@ -1190,8 +1190,8 @@ theorem fixed_ty {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
 for the redex's own read. -/
 theorem fixed_redUB {X : Ctx} {r : RExpr} {m m₂ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat}
     (hfix : PickFix m m₂ c al p b off)
-    (hrt : ∃ t, readTarget r = some (t, p) ∧ accessOf X.L.target t = some (c, al))
-    (hin : RedInSlice X.L.target r) (hno : ¬ ∃ r' m', Red X r m₂ r' m') : RedUB X r m := by
+    (hrt : ∃ t, readTarget r = some (t, p) ∧ accessOf X.L.target (X.L.enums X.act.unit) t = some (c, al))
+    (hin : RedInSlice X.L.target (X.L.enums X.act.unit) r) (hno : ¬ ∃ r' m', Red X r m₂ r' m') : RedUB X r m := by
   rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpick⟩
   · exact .placed hmore hin hno
   · obtain ⟨t, hrt, hacc⟩ := hrt

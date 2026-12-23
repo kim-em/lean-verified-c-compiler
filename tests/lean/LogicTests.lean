@@ -69,11 +69,11 @@ def frontendBody? : Option FunctionBody :=
 
 /-! ### The proof -/
 
-theorem hacc {L : Linked} (hT : L.target = Target.x86_64_linux) : accessOf L.target tInt = some (.int 4 true, 4) := by
+theorem hacc {L : Linked} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tInt = some (.int 4 true, 4) := by
   rw [hT]; rfl
 
-theorem hsize {L : Linked} (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
-    objSize L.target cs tInt.ty = some 4 := by
+theorem hsize {L : Linked} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
+    objSize L.target cs es tInt.ty = some 4 := by
   rw [hT]; rfl
 
 example (cs : Array Composite) : volFreeIn cs tInt = true := by rfl
@@ -99,7 +99,7 @@ theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target 
   obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom
   have hlv' : lv = lvS := by simp [Act.localVar, hb, twiceBody, lvN, lvS] at hlv; exact hlv.symm
   subst hlv'
-  change objSize _ _ tInt.ty = _ at hsz
+  change objSize _ _ _ tInt.ty = _ at hsz
   rw [hsize hT] at hsz; cases hsz
   refine exec_nullSeq ?_
   refine exec_init (b := m.next) (lv := lvS) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
@@ -154,7 +154,7 @@ theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target 
       subst hi
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rd, var, pureVal, hrS, hcs]
-  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type)
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) (L.enums a.unit) lvS) (L.declTy a.unit lvS.type)
         (.object true) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
       cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
@@ -170,7 +170,7 @@ theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.targe
   obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
   have hlv' : lv = lvS := by simp [Act.localVar, hb, twiceBody, lvN, lvS] at hlv; exact hlv.symm
   subst hlv'
-  change objSize _ _ tInt.ty = _ at hsz
+  change objSize _ _ _ tInt.ty = _ at hsz
   rw [hsize hT] at hsz; cases hsz
   have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
     simp [declVol, Act.localVar, Act.bind, hb, twiceBody, lvS, lvN, tInt]; rfl
@@ -182,8 +182,8 @@ theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.targe
     fun mm => readVal_eq rfl hdS hbS (hacc hT)
   have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
-  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
-  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (L.declTy a.unit lvS.type)
+  have hA : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) (L.enums a.unit) lvS) (L.declTy a.unit lvS.type)
       (.object true) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   c_exec using loop "loop" (inv := Inv bn m.next N) (variant := Var bn)
@@ -454,7 +454,7 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
       QualType.quals]
     rfl
   rw [a2E, pureVal.eq_3]
-  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := by rw [hT]; rfl
   simp [hv, hp, ha, hc]
   rfl
 
@@ -583,7 +583,7 @@ def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (p
 theorem rdP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp : BlockId} {q : Ptr}
     (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some q) :
     ptrVal ⟨L, a⟩ m rdP = some q := by
-  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tPInt = some (.ptr, 8) := by rw [hT]; rfl
   have ht : ptrTy tPInt = true := rfl
   simp [rdP, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
 
@@ -594,7 +594,7 @@ theorem derefP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_
     pureVal ⟨L, a⟩ m derefPE = some v := by
   have hv : volFree ⟨L, a⟩ (.mk (.deref rdP false) tInt .lvalue (posU 24)) = true := by
     simp [volFree, namedObj, ptrObj, rdP]
-  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := by rw [hT]; rfl
   rw [derefPE, pureVal.eq_3]
   simp [hv, rdP_val hT hbp hd hp, ha, hc]
   rfl
@@ -634,7 +634,7 @@ def incP : Stmt := .expr (.mk (.ptrIncDec false true (.mk (.var (.local "p")) tP
 theorem ptrRd_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat}
     {bp : BlockId} {q : Ptr} (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false)
     (hp : ptrCellAt m bp 0 8 = some q) : ptrVal ⟨L, a⟩ m (ptrRd x c) = some q := by
-  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tPInt = some (.ptr, 8) := by rw [hT]; rfl
   have ht : ptrTy tPInt = true := rfl
   simp [ptrRd, rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
 
@@ -666,7 +666,7 @@ theorem neV_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_
     pureVal ⟨L, a⟩ m neV = some (if x = v then 0 else 1) := by
   have hvf : volFree ⟨L, a⟩ (.mk (.deref (ptrRd "p" 50) false) tInt .lvalue (posU 49)) = true := by
     simp [volFree, namedObj, ptrObj, ptrRd, rdU]
-  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := by rw [hT]; rfl
   have hs : pureVal ⟨L, a⟩ m starP = some x := by
     rw [starP, pureVal.eq_3]
     simp [hvf, ptrRd_val hT hbp hdp hp, ha, hx]
@@ -905,7 +905,7 @@ theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = T
   obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom
   have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
   subst hlv'
-  change objSize _ _ tInt.ty = _ at hsz
+  change objSize _ _ _ tInt.ty = _ at hsz
   rw [hsize hT] at hsz; cases hsz
   refine exec_nullSeq ?_
   refine exec_init (b := m.next) (lv := lvSF) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
@@ -953,7 +953,7 @@ theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = T
       subst hi
       refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
       simp [rdF, varF, pureVal, hrS, hcs]
-  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) (L.enums a.unit) lvSF)
         (L.declTy a.unit lvSF.type) (.object true) Owner.unit (regLikeIn a.body lvSF)).1
         m.next 4 4 :=
       cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
@@ -972,7 +972,7 @@ theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
   obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
   have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
   subst hlv'
-  change objSize _ _ tInt.ty = _ at hsz
+  change objSize _ _ _ tInt.ty = _ at hsz
   rw [hsize hT] at hsz; cases hsz
   have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
     simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
@@ -984,8 +984,8 @@ theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdS hbS (hacc hT)
   have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
-  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
-  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+  have hA : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) (L.enums a.unit) lvSF)
       (L.declTy a.unit lvSF.type) (.object true) Owner.unit (regLikeIn a.body lvSF)).1
       m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
@@ -1069,7 +1069,7 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
   obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
   have hlv' : lv = lvSC := by simp [Act.localVar, hb, tcBody, lvNC, lvSC] at hlv; exact hlv.symm
   subst hlv'
-  change objSize _ _ tInt.ty = _ at hsz
+  change objSize _ _ _ tInt.ty = _ at hsz
   rw [hsize hT] at hsz; cases hsz
   have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
     simp [declVol, Act.localVar, Act.bind, hb, tcBody, lvSC, lvNC, tInt]; rfl
@@ -1081,8 +1081,8 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     fun mm => readVal_eq rfl hdS hbS (hacc hT)
   have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
     fun mm => readVal_eq rfl hdN hbN (hacc hT)
-  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
-  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSC)
+  have hA : accessOf L.target (L.enums a.unit) tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) (L.enums a.unit) lvSC)
       (L.declTy a.unit lvSC.type) (.object true) Owner.unit (regLikeIn a.body lvSC)).1
       m.next 4 4 :=
     cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
@@ -1190,8 +1190,8 @@ example {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} :
 /-- `int *e = <pure pointer>;` stores the pointer: its cell then reads it. -/
 example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
     {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} (hb : a.locals "e" = some b) (hlv : a.localVar "e" = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
     (hc : SlotAt m b 0 8 8) (hv : ptrVal ⟨L, a⟩ m e = some q) :
     Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q)
       (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
@@ -1202,8 +1202,8 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
 example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
     {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} {blk : Block} (hb : a.locals "e" = some b)
     (hlv : a.localVar "e" = some lv) (hcomp : holdsComp lv.type.ty = false)
-    (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
-    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
     (hblk : m.blocks b = some blk) (hok : ReadOK blk 0 8 8) (hro : blk.isWritable = false)
     (hv : ptrVal ⟨L, a⟩ m e = some q) :
     Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q ∧ ¬ SlotAt m b 0 8 8)
@@ -1247,7 +1247,7 @@ example : Exec L E log (fun st => st = .stmt .null k a stk m ∨
 before, or that with the object's 4 bytes (not fewer) made
 indeterminate. -/
 example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4) :
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some 4) :
     Exec L E log (fun st => st = .stmt .null k a stk m ∨ ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ 4 ≤ blk.size ∧
       st = .stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate 4 .undef))))
       (.stmt (.init "x" #[]) k a stk m) := by
@@ -1853,7 +1853,7 @@ example {e : Expr} (hv : (pureVal ⟨L, a⟩ m e).isSome)
 /-- The invariant is the caller's: its `m'` is the caller's memory, not
 the successor memory `int x;` introduces. -/
 example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
-    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4)
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some 4)
     {J : Mem → Mem → Prop} {m' : Mem} (hJ : ∀ x, J m' x) :
     Exec L E log (fun _ => True)
       (.stmt (.init "x" #[]) (.seq [.label "l" (.while (lit 0 1) .null)] k) a stk m) := by
@@ -1868,7 +1868,7 @@ example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" =
     Exec L E log (fun st => st = .stmt .null k a stk (storeMem m b 4 3))
       (.stmt (.expr (.mk (.compoundAssign .sub (.signed 32) (var "n" 1) (lit 4 1) tInt .usualArith .assign false)
         tInt .rvalue (pos 1))) k a stk m) := by
-  have hA := hacc (L := L) hT
+  have hA := hacc (L := L) (es := L.enums a.unit) hT
   have hb' : refBlock ⟨L, a⟩ (.local "n") = some b := hb
   have h7 : convInt L.target .int 7 = 7 := by rw [hT]; decide
   have h3 : convInt L.target .int 3 = 3 := by rw [hT]; decide
@@ -2023,7 +2023,7 @@ example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.
         st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
       (.expr (.src (.mk (.compoundAssign .add (.unsigned 64) (.mk (.var (.local "s")) tUL .lvalue (pos 8)) (castG gT gP)
         tUL .usualArith .assign false) tUL .rvalue (pos 9))) .discard K a stk m₀) := by
-  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) tUL = some (.int 8 false, 8) := by rw [hT]; rfl
   have h2 : convInt L.target .ulong 2 = 2 := by rw [hT]; decide
   have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
   have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
@@ -2048,7 +2048,7 @@ example [E.PreTrue] (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.
     Exec L E log (fun st => ∃ M fp, R m₀ M ∧ MemOK M ∧
         st = .expr (.val (.int 7) fp) .discard K a stk (storeMem M b 8 7))
       (.expr (.src cpdCallE) .discard K a stk m₀) := by
-  have hacc : accessOf L.target tUL = some (.int 8 false, 8) := by rw [hT]; rfl
+  have hacc : accessOf L.target (L.enums a.unit) tUL = some (.int 8 false, 8) := by rw [hT]; rfl
   have h5 : convInt L.target .ulong 5 = 5 := by rw [hT]; decide
   have h7 : convInt L.target .ulong 7 = 7 := by rw [hT]; decide
   have hcpd : CpdV ⟨L, a⟩ m₀ (.mk (.var (.local "s")) tUL .lvalue (posU 49)) .add (.unsigned 64) tUL .usualArith
@@ -2238,7 +2238,7 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                 LeanCFrontend.Ast.QualType.ty (LeanCFrontend.Ast.Expr.ty e) =
                     LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int →
                   VerifiedCC.C.scalarSize (VerifiedCC.C.Linked.target L)
-                        (LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int) =
+                        #[] (LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int) =
                       Option.some 4 →
                     LeanCFrontend.Target.isSigned (VerifiedCC.C.Linked.target L) LeanCFrontend.IntKind.int = Bool.true →
                       LeanCFrontend.Ast.CType.nonAtomic
@@ -2413,7 +2413,7 @@ def castBadE : Expr := .mk (.conv .cast (rdU "p" tPInt 2) true false []) tPCh .r
 theorem chRd_val (hT : L.target = Target.x86_64_linux) {x : String} {c : Nat} {bp : BlockId} {q : Ptr}
     (hbp : a.locals x = some bp) (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
     ptrVal ⟨L, a⟩ m (rdU x tPCh c) = some q := by
-  have ha : accessOf L.target tPCh = some (.ptr, 8) := by rw [hT]; rfl
+  have ha : accessOf L.target (L.enums a.unit) tPCh = some (.ptr, 8) := by rw [hT]; rfl
   have ht : ptrTy tPCh = true := rfl
   simp [rdU, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
 

@@ -43,12 +43,13 @@ theorem block_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {log i 
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
+  have hes : (srcL ps).enums a.unit = P.enums := CStep.enums_of_unit hA.prog
   have hlv : ∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv := fun x hx => by
     obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (hg.block.2.1 x hx)
     obtain ⟨lv, hlv, -⟩ := Progress.varTy_localVar hty
     exact ⟨lv, hlv⟩
-  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.E.slotOf a'.fn.slots a := by
-    rw [hS.units.target, hX, hcs]; exact hA.ok
+  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) X.E.slotOf a'.fn.slots a := by
+    rw [hS.units.target, hX, hcs, hes]; exact hA.ok
   have hr : SlotR X.E.slotOf a'.slots a.locals := by rw [hX]; exact hA.slots
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   cases h with

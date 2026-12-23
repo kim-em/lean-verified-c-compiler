@@ -67,7 +67,7 @@ theorem plugRed_val {v : Val} {fp : Footprint} {r₀ x r' : RExpr} (h : PlugRed 
 theorem not_redUB_val {X : Ctx} {v : Val} {fp : Footprint} {m : Mem} : ¬ RedUB X (.val v fp) m := by
   intro h
   cases h <;> simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed]
-  all_goals first | (cases ‹BFRedex _ _›) | skip
+  all_goals first | (cases ‹BFRedex _ _ _›) | skip
 
 theorem not_exprConflict_val {v : Val} {fp : Footprint} : ¬ ExprConflict (.val v fp) := by
   rintro ⟨n, ty, kids, r', e', hp, -⟩; cases (plug_val hp).1
@@ -81,7 +81,7 @@ theorem plugRet_src {e : Ast.Expr} {r₀ x r' : RExpr} (h : PlugRet (.src e) r�
 theorem not_redUB_src {X : Ctx} {e : Ast.Expr} {m : Mem} : ¬ RedUB X (.src e) m := by
   intro h
   cases h <;> simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed]
-  all_goals first | (cases ‹BFRedex _ _›) | skip
+  all_goals first | (cases ‹BFRedex _ _ _›) | skip
 
 theorem not_exprConflict_src {e : Ast.Expr} : ¬ ExprConflict (.src e) := by
   rintro ⟨n, ty, kids, r', e', hp, -⟩; cases (plug_src hp).1
@@ -97,7 +97,7 @@ theorem inert_val {L : Linked} {a : Act} {m : Mem} {v : Val} {fp : Footprint} : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intros; simp_all
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := not_redUB_val
   slice := by simp [RedInSlice]
@@ -115,7 +115,7 @@ theorem inert_src {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr}
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intros; simp_all
   notStmtExpr := by intro xs body v ty cat loc h; cases h; exact he xs body v ty cat loc rfl
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := not_redUB_src
   slice := by simp [RedInSlice]
@@ -134,10 +134,10 @@ macro "val_generic" : tactic => `(tactic| first
       | exact not_redUB_val ‹RedUB _ _ _›
       | (simp [RedInSlice, VolRedex, AtomicRedex, VolRMWRedex] at *; done)
       | (cases ‹AtomicUBSome _ _ _›; done)
-      | (cases ‹VolStep _ _ _ _ _ _›; done))
+      | (cases ‹VolStep _ _ _ _ _ _ _›; done))
   | (obtain ⟨h₁, -⟩ := plugRet_val ‹PlugRet (.val _ _) _ _ _›; subst h₁
      first | (cases ‹AtomicStep _ _ _ _ _ _›; done) | (cases ‹AtomicVolStep _ _ _ _ _ _ _›; done))
-  | (obtain ⟨h₁, -⟩ := plug_val ‹Plug2 (.val _ _) _ _ _ _ _›.plug; subst h₁; cases ‹VolRMW _ _ _ _ _ _ _›)
+  | (obtain ⟨h₁, -⟩ := plug_val ‹Plug2 (.val _ _) _ _ _ _ _›.plug; subst h₁; cases ‹VolRMW _ _ _ _ _ _ _ _›)
   | exact not_exprConflict_val ‹ExprConflict _›
   | exact not_callStep_val ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
   | (simp_all [truth]; done))

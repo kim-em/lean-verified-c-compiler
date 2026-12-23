@@ -302,7 +302,7 @@ function with volatile parameters (`C.volEntry`) reads. -/
 theorem func_volFacts {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (h : Typed.func T P f b fl false true = true) :
     ((b.params.toList.map (·.var) ++ b.locals.toList).map (·.name)).Nodup ∧
-      (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, (C.objSize T P.composites v.type.ty).isSome = true) ∧
+      (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, (C.objSize T P.composites P.enums v.type.ty).isSome = true) ∧
       ∀ p ∈ b.params.toList, (Slice.QualType.sliceV? p.var.type).isSome = true ∨ (Slice.QualType.flt? p.var.type).isSome = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
   · exact ⟨h.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => .inl (h.1.1.1.1.1.1.1.2 p hp)⟩

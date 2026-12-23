@@ -28,8 +28,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   impossible, no violation, and `extRet` does not take it),
   `callIn_enum_readable` (an `enum u` argument of 32 bits is readable,
   one of 64 bits is not);
-* `enum_toBool`: an enumerated result converts to `_Bool`, and its
-  conversion to `int` has no rule;
+* `enum_toBool`: an enumerated result converts to `_Bool`, and to `int`
+  as its compatible type;
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
   is passed as its compatible type's bits; an indeterminate one has no
   ABI value), `toAbiRet_missing_enum` (`ToAbiRet.missingEnum`: the
@@ -186,12 +186,13 @@ theorem callIn_enum_readable (m : Mem) :
   | cons h _ => exact (ofAbi_enum_width m _ _ 5 0 0).1 h
 
 /-- An enumerated result converts to `_Bool` (`Conv.toBool`, C17
-6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
-type has no rule (`Conv.int` asks an integer source type). -/
-theorem enum_toBool (m m' : Mem) (v : Val) :
+6.3.1.2: `_Bool f(void) { return get(); }`), and to an integer type as
+its compatible type does (`Conv.int` through `intKindIn`: `int f(void) {
+return get(); }`). -/
+theorem enum_toBool (m : Mem) (hP : enumKind P.enums 0 = some .uint) :
     Conv T P m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
-      ¬ Conv T P m .assign (.enum 0) (.int .int) (.int 7) m' v :=
-  ⟨.toBool (t := true) rfl, fun h => by cases h <;> simp_all⟩
+      Conv T P m .assign (.enum 0) (.int .int) (.int 7) m (.int (convInt T .int 7)) :=
+  ⟨.toBool (t := true) rfl, .int (k₁ := .uint) (.inr (.inr (.inr (.inl rfl)))) (by simp [intKindIn, hP]) rfl⟩
 
 /-! ### Passing an enumerated value (`ToAbi.enum`, `ToAbiRet.missingEnum`) -/
 
@@ -388,9 +389,9 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
     (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
+      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
     (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
-    (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
+    (hrm : retInMem L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.recordExt sym h ⟨act1.unit, fty, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
@@ -560,11 +561,11 @@ theorem enum_compat_ty :
   refine ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide),
     Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
   · rintro ⟨R, -, -, h⟩
-    simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [tyCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
   · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
   · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
   · rintro ⟨R, -, -, h⟩
-    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
 
 /-- Function types against `cb`'s `void (enum u)`: `void (unsigned)` is
 compatible with it (`Linked.CompatTy`, so pointers to them are too,

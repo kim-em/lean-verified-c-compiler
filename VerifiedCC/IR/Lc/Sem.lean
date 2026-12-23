@@ -109,9 +109,12 @@ def Act.setDst (a : Act) : Option ATemp → Val → Act
   | some d, v => { a with temps := a.temps.set d v }
   | none, _ => a
 
-/-- The activation at the entry of function `fn` of unit `u`, before its
-parameters are bound. -/
-def Act.start (u : Nat) (fn : Func) : Act := { unit := u, fn, slots := fun _ => none, temps := Cfg.Temps.init }
+/-- The activation at the entry of function `fn` of unit `u`, called with
+the arguments `vs`, before its slot parameters are bound: no temporary
+assigned but the temp entry parameter (`Func.resParam`), which holds the
+first argument (`Cfg.Temps.start`). -/
+def Act.start (u : Nat) (fn : Func) (vs : List Val) : Act :=
+  { unit := u, fn, slots := fun _ => none, temps := Cfg.Temps.start fn.resParam vs }
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -278,8 +281,10 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   the call's signature must fit the definition's (`IR.SigFits`: be it,
   6.5.2.2p9, the slice asking for identical types; for a variadic
   definition, start with it); no argument may be indeterminate (an
-  explicit restriction); the named parameters are allocated and assigned,
-  and, for a variadic definition, the rest laid out as
+  explicit restriction); the first argument initialises the temp entry
+  parameter (`Func.resParam`, `Act.start`), if the definition has one; of
+  the arguments after it (`Func.slotArgs`), the named parameters' are
+  allocated and assigned, and, for a variadic definition, the rest laid out as
   `C.CallStep.internalVa` lays them out (`IR.VaEntry`, whose blocks the
   activation's outermost scope holds after the parameters'). -/
   | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs va bva m''} :
@@ -287,10 +292,10 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → SigFits fn.va fn.sig sig →
       (∀ x ∈ vs, ¬ x.Indet) →
-      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ' m' bs →
-      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (namedArgs fn.va fn.params.length (fn.slotArgs vs)) σ' m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys ((fn.slotArgs vs).drop fn.params.length) m' bs va bva m'' →
       CallStep log a k stk m (.call dst f sig args) none
-        (.stmt fn.body (.scope bva .stop) { Act.start u fn with slots := σ', va } (.internal dst k a :: stk) m'')
+        (.stmt fn.body (.scope bva .stop) { Act.start u fn vs with slots := σ', va } (.internal dst k a :: stk) m'')
   /-- A call of a function of the environment: the arguments become ABI
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
@@ -367,7 +372,7 @@ theorem retShape_pending {f args hist rt dst k a stk} {r : Option AbiVal} (h : C
 be called, any arguments; at a function, its parameters' shapes. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
   (¬ ∃ u fn, CallInTarget us m fa u fn) ∨
-    ∃ u fn, CallInTarget us m fa u fn ∧ Cfg.ArgsFit (fn.params.map (·.2)) args
+    ∃ u fn, CallInTarget us m fa u fn ∧ Cfg.ArgsFit fn.paramTys args
 
 /-- The environment broke its contract with `ev`, after the trace `log`
 (`C.EnvViolation`). A response without the shapes of the pending call's
@@ -584,12 +589,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂.popView)
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
+        (.stmt fn.body (.scope bs .stop) { Act.start u fn vs with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   | exit_ {stk m s ops m₁} : ContractOK E log m stk (.exit s ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted

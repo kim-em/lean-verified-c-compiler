@@ -28,7 +28,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+  M.alloc 4 (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section

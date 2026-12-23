@@ -273,7 +273,6 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   induction h with
   | load _ _ hl => exact funBack_loadV hl
   | conv hc => exact funBack_conv hc
-  | convEnumFlt _ _ hc => exact funBack_conv hc
   | ptrRel _ _ hs => exact funBack_sameObj hs
   | ptrAdd => exact funBack_commitAdd _ _ _
   | member => exact funBack_commitAdd _ _ _
@@ -373,13 +372,13 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
   | ptr _ h _ => exact funBack_revealPtr h
   | f32 | f64 => exact .refl _
 
-theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
+theorem funBack_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') :
     FunBack m m' := by
   cases h with
   | load _ _ hl _ hr ht => exact (funBack_loadV hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
-theorem funBack_volRMW {T : Target} {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T P r m evs r' m') :
+theorem funBack_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') :
     FunBack m m' := by
   cases h with
   | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
@@ -528,7 +527,7 @@ theorem funBack_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds xs ws roots
   | inMem _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
 
 
-theorem funBack_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : FunBack m m' := by
+theorem funBack_asmStores {es : Array LeanCFrontend.Ast.EnumInfo} {T} {m m' : Mem} {ds vs} (h : AsmStores T es m ds vs m') : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | cons _ hs _ ih => exact (funBack_store hs).trans ih
@@ -539,8 +538,8 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
   induction h with
   | nil => exact ⟨.refl _, fun _ h => by cases h⟩
   | @cons a m x xs lv n a' m' bs _ _ _ _ ih =>
-    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 := funBack_alloc m _ _ _ _ _ _
-    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2] := by
+    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 := funBack_alloc m _ _ _ _ _ _
+    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type) (.object true) .unit (regLikeIn a.body lv)).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl

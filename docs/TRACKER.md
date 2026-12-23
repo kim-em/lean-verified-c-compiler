@@ -41,6 +41,7 @@ own page.
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/childenv.py` | the environment each program the tracker's checks launch gets (built from nothing: `PATH`, `HOME`, `LC_ALL=C` and what that program needs), and `bench/fetch.sh --verify-only` run in it, accepted only with its success output for the records named (`collect.py`'s verifications, `theorem-ast.py`'s) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `scripts/tracker/externals.toml` | the external theorems: this repository's statements proved in other repositories, each shown on its programs' pages with a status, current, stale, failed or unchecked (docs/design/EXTERNAL-PROOFS.md) |
 | `scripts/tracker/externals-results.json` | at most one check record per external theorem, written by `external-check.py` |
@@ -1010,10 +1011,13 @@ program has:
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
   link is well formed, the world fits it (`Common.WorldFits`: the
-  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  output functions `putchar`, `printf`, `puts` and `fputs`, `malloc`
+  and `free` (`free` only with `malloc`), and `getchar`, only, with
   glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
-  object `stdout`, which the units declare and do not define; no
-  `stdin`, `int main(void)` defined once, and a link whose startup the
+  object `stdout`, which the units declare and do not define; a `stdin`
+  exactly when `getchar` is listed, not `getchar` with `fputs`, and with
+  `getchar` no unit using or defining the object `stdin` (or
+  `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
   proofs construct, `Common.StartupClass`, an object no unit defines
   being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
@@ -1027,8 +1031,9 @@ program has:
   writes no byte of `stdout`, and for a program that may expose a block,
   `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
   nothing, from a startup that leaves room for the exposures,
-  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
-  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean`,
+  `VerifiedCCSpec/C/Libc/Stdio.lean` and
+  `VerifiedCCSpec/C/Libc/Alloc.lean`, trusted), no execution has undefined
   behaviour, every library call is to a function the world lists, with
   the conditions its contract cannot see (`Common.CallsOK`: argument
   types compatible with glibc's, `printf`'s promoted to its conversions',
@@ -1130,7 +1135,36 @@ program has:
   make; and in a world with `fputs`, the units may read the object
   `stdout`, which then holds the library's own open stream of byte or no
   orientation, whose control object the units do not use, and whose
-  buffer is not modeled memory;
+  buffer is not modeled memory. The memory management contracts
+  (`Libc.malloc` and `Libc.free`, `VerifiedCCSpec/C/Libc/Alloc.lean`)
+  inherit them too, and add: each call returns, with one response that
+  lists its whole effect (an allocation or a release) and nothing else;
+  `malloc(n)` for `n > 0` returns a non-null multiple of 16, the block
+  it announces fresh and indeterminate (memory enough: a null result is
+  outside the contract); `malloc(0)` returns null with no operation
+  (C17 lets the implementation choose; glibc returns a non-null pointer,
+  so a call of `malloc(0)` is outside the contract); the allocator's
+  own state (its chunk headers among it) is not modeled memory; and
+  `free` is called with a null pointer or with the start of a block,
+  by its provenance, whose last announcement was a `malloc` response's
+  and which has not been freed since (an interior pointer, a double
+  free, or a block `calloc` or foreign code announced is a call the
+  theorem shows the program does not make).
+  `getchar` (`Libc.getcharFrom`, reading
+  the world's `stdin`, the row's committed stdin file) inherits the
+  same premises on foreign code and the library's own state, and adds:
+  `stdin` is open for input, of byte or no orientation, at the start of
+  a file holding exactly the world's bytes, read unchanged, from which
+  only the units' calls of `getchar` take bytes (no other function of
+  the library is called on it; that no unit uses the object `stdin` is
+  checked, by `Common.StdinFits`); each call returns, with no read error before the end of the
+  bytes (an input failure is a premise, so the fact is "on this
+  input"); its buffer is not modeled memory; the `k`-th call, counting
+  from 0 the earlier calls that returned, returns the `k`-th byte as an
+  `unsigned char` converted to `int`, with that byte as its one input
+  operation, and every call after the last byte returns `EOF` with
+  none, a read error there being indistinguishable from the end of the
+  file;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1168,28 +1202,108 @@ that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
-fetched record's files, and a unit whose preprocessing read a fetched
-record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
-are that row's FAIL; a name is a fetched record's if, among the names
+fetched record's files, and, for a row of one unit (a row of several has
+its own rule, below), a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
+and one whose `__has_include`, `__has_include_next` or `__has_embed`
+found one
+(`source.lookups`, #1482: a found file is held to a read's rule; an
+absent lookup is accepted, the record keeping it; a record without the
+list, or with one not in its canonical form, docs/LVCC-COMPILE.md, *The
+record*, `source`, is refused) are that row's FAIL; a name is a fetched record's if, among the names
 the kernel passes through to open it (each component, and each
 component of a symbolic link's target in turn, `bench/run.py`'s
 `kernel_names`), one inside a bench cache is a symbolic link, as
-`bench/run.py` refuses such a name, or if it resolves into a cache; a
+`bench/run.py` refuses such a name, or if it resolves into a cache, the
+innermost root deciding when a cache contains the checkout (a file of
+the checkout there is the repository's, not fetched); a
 source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
-this repository, its module committed; a program built from a bench
+this repository, its module committed, or several units (below); a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
 to the operand: no level, no dialect) and no include directories,
 `FLAGS_STR` or libraries, the one rule the replay and the
 proof checker apply (`theoremrows.workload_recipe`), and programs.toml
-has one row of each name; rows of several units or of a
-fetched record's sources, whose modules are generated, come in a later
-PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
+has one row of each name.
+*A row of several units* (`theoremrows.units_recipe`, the one rule
+both scripts apply; docs/design/TRACKER-THEOREMS.md sections 3.6 and 7) is a
+programs.toml row with no `bench` whose `srcs` and `repo_srcs` name two
+or more sources, with no generation step and no libraries. Its units,
+in link order, are its `srcs` under its `root`, then its `repo_srcs`
+(collect.py's order), each named `NAME.c` with `NAME` a Lean identifier,
+no two alike; its include directories are its `repo_incs`, then its
+`incs` under its `root`; its defines are of the form above. Its `ast`
+module defines one constant per unit, `NAMESPACE.NAME`, in link order
+(each under `set_option maxRecDepth 200000`: `ast_document%`'s term nests
+a `let` for each entry of the unit's frontend type table, and a real
+program's unit has thousands, beyond Lean's default of 512), and its statements' units
+are the list of them in that order
+(`Common.CSpecOf [NAMESPACE.U1, …, NAMESPACE.Un] W FACT`); a list out of
+order, a unit missing or extra, or a constant of another name, or not
+declared in the `ast` module, refuses both statements. `theorem-ast.py`
+compiles each unit by collect.py's argument order (`-O1 -std=gnu17`, the
+include directories, the defines, `-c -x c`), from a scratch directory in
+which `repo` links to the repository and `cache` to the bench cache
+(`$BENCH_CACHE`), every path named through one of them, so each unit's
+document is the same wherever the checkout and the cache are; each
+unit's record must give the row's include directories and defines as its
+preprocessor arguments, and its compile runs without the include-path
+variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+`OBJC_INCLUDE_PATH`), its record required to say it read none. A fetched
+record's units are read from the bench cache once `bench/fetch.sh
+--verify-only` accepts the record, whatever its kind, against this
+checkout's `tests/MANIFEST` (whatever `BENCH_MANIFEST` says), and the
+record is verified again after the compiles, so a refresh of the cache
+in between fails the row. Every file a unit's preprocessing read must be
+this repository's (`repo/…`, resolving into it), its row's record's
+(`cache/…`, a driver of this repository including a fetched header
+included) or a host system header (an absolute name spelled under an
+absolute directory of `gcc`'s `#include <...>` search list, the host
+compiler `lean-cc`'s intake runs, and resolving under it, or one of the
+frontend's bundled headers in the private header cache the compiles are
+given); another record's file, a host file elsewhere (an absolute
+include of a local SDK's header, a link of the repository's or the
+record's pointing outside, an alias of a system header through a link
+outside the search list) and a file of the row's own by an absolute
+spelling are refused, as is an absolute name whose route passes through
+a symbolic link inside this repository. A file a unit's
+`__has_include`, `__has_include_next` or `__has_embed` found
+(`source.lookups`, #1482) is held to the same rule; an absent lookup is
+accepted, the record keeping it, and a record without a well-formed
+lookup list (each entry canonical, sorted by its JSON text, each once:
+docs/LVCC-COMPILE.md, *The record*, `source`) is refused. When the bench cache contains
+the checkout, the innermost of the two decides whether a file is the
+repository's, as in `collect.py`. The compiles, the search-list probe
+and `bench/fetch.sh` each get an environment built from nothing
+(`scripts/tracker/childenv.py`: `PATH`, `HOME`, `LC_ALL=C` and the
+variables that program needs: an absolute `TMPDIR`, the frontend's
+private header cache for the compiles, the pinned cache and manifest for
+`fetch.sh`), and `fetch.sh` counts only with its success output for the
+record. A unit whose document depends on the time of the replay
+(`__DATE__`, `__TIME__`) or on a source file's modification time
+(`__TIMESTAMP__`, which no digest covers) is not reproduced by the
+check unless those match. The frontend's own headers, named
+`<cfrontend-include>/…`, belong to the pinned frontend and are not
+listed. A row of several units the rule refuses is that row's FAIL, the
+other rows still checked; a record `tests/MANIFEST` does not name, or a
+cache entry for it that is not a real directory, is a FAIL, not a
+missing record's SKIP. The module records each unit's
+command, source digest and document digest, and lists the system headers
+of every unit's record once; its check fails, before any SKIP, if it is
+not the row's module (its units in order, their commands and sources,
+its namespace) or a unit of this repository is not the source it
+records; a record not in the bench cache is a SKIP (under `--gate`, a
+FAIL as a missing prerequisite), and a record that does not verify, or
+whose sources are not the ones the module records, a FAIL. Whether such
+a module, which reproduces a fetched record's text, is committed, and the
+page's attachment of its theorem to a result (`generate.py`'s
+`theorem_of` shows none for a result of several units), are for later
+PRs (section 3.6's replay). The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
-place applied to the row's unit, its world and a fact, the same for both
+place applied to the row's unit (or its units, above), its world and a fact, the same for both
 (`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
 `Common`, `TrackerTheorems/Exposes.lean`, the contracts, the world and
@@ -1217,8 +1331,11 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
-without the unit (its `libc` among `putchar`, `printf`, `puts` and
-`fputs`, and no `stdin`); whether the unit defines a fitting `main` is left to the proof.
+without the unit (its `libc` among `putchar`, `printf`, `puts`,
+`fputs`, `malloc`, `free` and `getchar`, `free` only with `malloc`, not
+`getchar` with `fputs`, and a `stdin` exactly when it lists `getchar`,
+the bytes of the row's programs.toml `stdin` file, a file git tracks,
+compared byte for byte); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run
@@ -1229,7 +1346,14 @@ no math module, a fact not declared in the named math module, a fact the
 proofs do not use, a math module importing the semantics, another world
 and an unsupported `libc`), each refused for that rule's reason, and on
 draft rows of scratch modules of `fib`'s program, written for the run and
-removed after: a world with a `stdin`, a world whose `libc` is not the
+removed after: for the first linked and run programs.toml row of several
+units, a scratch `ast` module of its units' constants whose statements list
+them in link order (two SKIPs), and lists out of order, with a unit missing
+or extra, or with a constant of another name (each refusing both
+statements); a world with a `stdin` for a row with no stdin file,
+getchar worlds of wc's row whose `stdin` differs from wc's file in its
+last byte or is absent (refused) or is exactly its bytes (accepted, a
+draft's SKIP), a world whose `libc` is not the
 row's, a machine statement whose fact differs from the C statement's in
 one literal only, a math module importing the frontend's interpreter
 (`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
@@ -1241,6 +1365,103 @@ file, textually and semantically; `scripts/Audit.lean` audits every
 `TrackerTheorems` module the named roots import. When lean-cc's unit for
 a program changes, regenerate its module with `theorem-ast.py` and fix
 the proofs.
+
+*General theorems.* A row with `kind = "general"` registers a theorem
+whose statement is not one sample run: which inputs it covers is what
+its proposition says, and a reader reviews that (below). nauty's
+canonical labelling for every graph its driver reads is the motivating
+case for this row format. That statement is not provable with today's
+generic statement, by conditions of the tracker's model, not of C17
+(which gives a hosted program a standard input stream, §7.21.3p7):
+`Common.WorldFits` requires the world's `stdin` to be `none` and admits
+only worlds whose `libc` lists output functions (`putchar`, `printf`,
+`puts`, `fputs`), and `Common.CallsOK` requires every external call an
+execution makes (`ExtCallAt`) to be to a function of that list, so a
+driver that reads its graph with `getchar` needs input contracts in the
+model first. Its `ast` module is generated and checked exactly as a
+sample row's (`theorem-ast.py`, rows of several units included), so a
+later change of where the module comes from applies to both kinds
+alike. Its `statements` are one or two distinct definitions of type
+`Prop` in its `file` (not theorems), with no universe parameters: the C
+theorem's, then, optionally, the machine-code corollary's. Each must
+name `NAMESPACE.General.units` and its place's generic statement
+(`Common.CSpecOf` in the first place, `Common.MachineSpecOf` in the
+second), and must be listed exactly once in
+`scripts/main-statements.txt` with the module of `file`, the module that
+declares it, not one that only imports it. Every reader of that list
+checks it against one grammar, `scripts/list_grammar.py` (fields
+separated by spaces and tabs, lines ending at a line feed; a line with
+any other whitespace or control character, such as a CRLF line end, or
+naming a statement twice, refuses the list): `scripts/main-theorems.sh`
+runs it before reading the list, and `theorem-proofs.py` reads the list
+with it. Once listed, `scripts/statement-deps.sh` requires its golden
+file in `tests/statement-deps/` and tracks what it depends on, and
+`scripts/check-axioms.sh` requires one of three things: a proof here (a
+theorem of exactly the statement in `scripts/main-proved.txt`; beside
+the statements of the compiler, a closed `Prop` is accepted only if the
+module defining it is under `TrackerTheorems`, whatever row, if any,
+registers it), a listing in `scripts/main-unproved.txt` (intentionally
+unproved), or a registration in `scripts/main-external.txt`
+(docs/design/EXTERNAL-PROOFS.md). A registration claims nothing: only a
+current record of `scripts/tracker/external-check.py` says an external
+proof checks. `theorem-proofs.py` checks the listing even for a row
+whose program module's check was a SKIP on this host (`--skip`),
+skipping only its Lean checks.
+
+The corollary is optional and, for now, no general row lists it. Its
+closure reaches `Compile.compileObj` and the compiler's code, so a change
+there to the structure the golden file fingerprints (not, for one, a
+bound variable's name) changes that file, and stales a current record of
+an external proof of it. A C-only row records the C
+theorem only: `Common.CSpecOf`, over the linked program `linkOf` of the
+units and the open C semantics' initial states. The machine-code
+guarantee, `Common.MachineSpecOf` (over the resolved link with foreign
+components and a loaded image's start), is not stated by it, and its
+transfer from the C theorem has premises of its own, which the sample
+rows' proofs discharge. If it must be tracked, it is to be stated over a
+compiler parameter, as the milestone-3 statements are. The generic
+statement `Common.CSpecOf` itself reaches only the compiler's option
+types, not its code; a particular statement's own world and fact may
+add dependencies of their own.
+
+`NAMESPACE.General.units` is a definition in `file`, with no universe
+parameters, whose value is, as written, the row's units in link order:
+`[NAMESPACE.U1, …, NAMESPACE.Un]` for a row of several units,
+`[NAMESPACE.program]` for one, each that constant, declared in the `ast`
+module. It lives in the child namespace `General`, so no unit's constant
+(`NAMESPACE.NAME`, `NAME` a plain identifier) can be it, whatever the
+units are called. A list out of order, or with a unit missing, extra or
+of another name, refuses every statement of the row. The checker does
+not check where in a statement the units and the generic statement
+occur, or any fact form: a general statement's world and fact may depend
+on the input (`worldOf G`). A reader reviews the statement's text and
+its golden file. So a general row has none of `proofs`, `world`, `libc`,
+`math` and `fact`, and any other `kind` is refused. Each statement that
+checks is a SKIP of `theorem-proofs.py`: its proof is not that script's.
+`--statements PATH` names another list, for that script's tests only;
+the verdicts then name that list. The page shows no general row in its
+Theorem column. An entry of `scripts/tracker/externals.toml` shows on
+the pages of the programs it names (its `programs`), with its status
+(current, stale, failed or unchecked), whether or not the statement is a
+general row's.
+
+The area tests this on scratch general rows, each with its own
+statements list. For the first linked and run row of several units whose
+units recipe is accepted, if there is one: both statements listed (two
+SKIPs), and the units out of order (both refused). For `fib`, a row of
+one unit, whatever the other rows: its C statement alone (one SKIP);
+the corollary not listed, listed with another module, naming the list
+of units rather than `General.units`, naming `Common.CSpecOf` in its
+place, or not listed on a row named with `--skip` (its FAIL beside the C
+statement's SKIP, under `--skip` one that says the listing was checked);
+a C statement that is a theorem, a predicate of a `Nat` or has a
+universe parameter (its FAIL); and a list of units naming another
+namespace's `program`, declared in the row's `ast` module (refused). A
+statements list naming a statement twice, or with CRLF line ends, is
+refused with no verdict. It also tests tables with a general row broken
+in one key, or in the pair `math` and `fact` (another `kind`, `proofs`,
+`world`, `libc`, `math` alone, `fact` alone, both, three statements, or
+one statement twice), each refused before any statement is checked.
 
 ## Deployment and security
 

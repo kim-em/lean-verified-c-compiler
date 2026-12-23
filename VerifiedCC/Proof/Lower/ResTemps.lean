@@ -223,9 +223,12 @@ def contWrites : Lc.Cont → List Nat
   | .loop b k => stWrites b ++ contWrites k
 
 /-- The function is lowered by `Lower.funcMem`, as far as `Lc` sees it: its
-body loads `resTemp` and then runs code that sets no `resTemp`. -/
+body loads `resTemp` and then runs code that sets no `resTemp`, and it
+has no temp entry parameter (`Func.resParam`), so `resTemp` starts
+`.undef` (`Lc.Act.start`). -/
 def MemBody (fn : Lc.Func) : Prop :=
-  ∃ s al bd, fn.body = .seq (.instr (.load resTemp (.slot s) al .plain)) bd ∧ resTemp.idx ∉ stWrites bd
+  ∃ s al bd, fn.body = .seq (.instr (.load resTemp (.slot s) al .plain)) bd ∧ resTemp.idx ∉ stWrites bd ∧
+    fn.resParam = none
 
 /-- When `fn` is `MemBody`, the continuation `K` of an activation of `fn`
 with temporaries `ρ` sets no `resTemp`, and either `S` sets none or
@@ -445,7 +448,7 @@ code after the entry load. -/
 theorem seek_memBody {fn : Lc.Func} (hm : MemBody fn) {J : Lc.JumpTo} {fs t}
     (h : Lc.seek J fn.body = some (fs, t)) :
     resTemp.idx ∉ pathWrites fs ∧ resTemp.idx ∉ stWrites t := by
-  obtain ⟨s, al, bd, hb, hr⟩ := hm
+  obtain ⟨s, al, bd, hb, hr, -⟩ := hm
   rw [hb] at h
   simp only [Lc.seek] at h
   obtain ⟨h₁, h₂⟩ := seek_writes h
@@ -484,7 +487,7 @@ theorem ActRes.seq {fn ρ s₁ s₂ K} (h : ActRes fn ρ (.seq s₁ s₂) K) : A
   obtain ⟨hk, hs | ⟨hu, hs | ⟨s, al, hs⟩⟩⟩ := h hm
   · simp only [stWrites, List.mem_append, not_or] at hs
     exact ⟨by simp [contWrites, hs.2, hk], .inl hs.1⟩
-  · obtain ⟨s, al, bd, hb, hr⟩ := hm
+  · obtain ⟨s, al, bd, hb, hr, -⟩ := hm
     rw [hb] at hs
     cases hs
     exact ⟨by simp [contWrites, hr, hk], .inr ⟨hu, .inr ⟨s, al, rfl⟩⟩⟩
@@ -532,7 +535,8 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
   case retNone | retSome => exact ⟨fun hm => (h.1 hm).1, h.2⟩
   case call hc =>
     cases hc
-    · exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, h.1.call, h.2⟩
+    · exact ⟨fun ⟨_, _, _, _, _, hr⟩ => ⟨by simp [contWrites], .inr ⟨by simp only [Lc.Act.start] at hr ⊢; rw [hr, Cfg.Temps.start_none]; rfl, .inl rfl⟩⟩,
+        h.1.call, h.2⟩
     · exact ⟨h.1.call, h.2⟩
     · trivial
   case switchV hsel he =>
@@ -557,7 +561,9 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     rw [setDst_fn]
     exact ⟨fun hm => ⟨(h.1 hm).1, .inl (by simp [stWrites])⟩, h.2⟩
   case retOut => exact framesRes_recordEv _ h.2
-  case callIn => exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, framesRes_recordEv _ h⟩
+  case callIn =>
+    exact ⟨fun ⟨_, _, _, _, _, hr⟩ => ⟨by simp [contWrites], .inr ⟨by simp only [Lc.Act.start] at hr ⊢; rw [hr, Cfg.Temps.start_none]; rfl, .inl rfl⟩⟩,
+      framesRes_recordEv _ h⟩
   case envIdle | envStep => exact h
 
 /-- A volatile access sets at most its destination. -/

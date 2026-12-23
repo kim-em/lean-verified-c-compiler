@@ -263,7 +263,7 @@ theorem vol_wrong : ¬ RetainedOK (LV 0) := by
   intro h
   obtain ⟨-, hs⟩ := h 0 V0 rfl gVA (List.mem_singleton_self _) (by decide)
   obtain ⟨n, hn⟩ := hs (by decide)
-  have h0 : C.objSize (LV 0).target ((LV 0).comps 0) gVA.type.ty = none := by decide +kernel
+  have h0 : C.objSize (LV 0).target ((LV 0).comps 0) ((LV 0).enums 0) gVA.type.ty = none := by decide +kernel
   rw [h0] at hn; cases hn
 
 /-! ### Unit 0 retains `x`, and nothing is retained -/

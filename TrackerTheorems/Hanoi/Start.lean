@@ -41,8 +41,8 @@ theorem objDefs_moves : (linked o).objDefs ⟨some 0, "moves"⟩ = [(0, staticDe
 
 theorem objDefs_check : (linked o).objDefs ⟨some 0, "check"⟩ = [(0, staticDef "check")] := by rfl
 
-theorem objSize_static (name : String) (h : name = "moves" ∨ name = "check") :
-    objSize (linked o).target ((linked o).comps 0) (staticDef name).type.ty = some 8 := by
+theorem objSize_static {es : Array LeanCFrontend.Ast.EnumInfo} (name : String) (h : name = "moves" ∨ name = "check") :
+    objSize (linked o).target ((linked o).comps 0) es (staticDef name).type.ty = some 8 := by
   rcases h with rfl | rfl <;> rfl
 
 theorem initBytes_static (name : String) (h : name = "moves" ∨ name = "check") :

@@ -178,19 +178,19 @@ theorem fnSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x8
   obtain ⟨l₀, lz, lc, li, lx, lb, lm, r₁, r₂, hbody⟩ := fnBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["h", "i"], ∃ lv n al, (fAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (fAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (fAct u m.next).unit) (L.enums (fAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 4, 4, rfl, (fLV_h_int hT).obj.local _⟩
-    · exact ⟨_, 4, 4, rfl, (fLV_i_int hT).obj.local _⟩
+    · exact ⟨_, 4, 4, rfl, (fLV_h_int hT).obj.local _ _⟩
+    · exact ⟨_, 4, 4, rfl, (fLV_i_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal ?_
   have hch₁ : CellAt M₁ (m.next + 1) 4 4 := by
-    simpa using hc₁ 0 (by decide) rfl ((fLV_h_int hT).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((fLV_h_int hT).obj.local _ _)
   have hci₁ : CellAt M₁ (m.next + 2) 4 4 := by
-    have := hc₁ 1 (by decide) rfl ((fLV_i_int hT).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((fLV_i_int hT).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hpriv : ∀ {X : Mem}, Pushed (fnEntry L u m key) X 2 → ∀ c', m.next + 1 ≤ c' → c' < m.next + 3 →
       ∀ blk, X.blocks c' = some blk → blk.shared = false := by

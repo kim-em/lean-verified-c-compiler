@@ -95,7 +95,7 @@ the object holding 7. -/
 def pState : C.State := .expr pLoad .discard (.endBlock [] .stop) pAct [] (mem 8 seven vI2)
 
 /-- The read is a volatile scalar load (`VolOK`). -/
-theorem pLoad_volOK : Progress.VolOK LP.target (.conv .lvalue (vDeref) false false []) C.SemTestsVolatile.intTy :=
+theorem pLoad_volOK : Progress.VolOK LP.target (LP.enums pAct.unit) (.conv .lvalue (vDeref) false false []) C.SemTestsVolatile.intTy :=
   ⟨rfl, ⟨_, rfl, rfl⟩, rfl, id⟩
 
 theorem pLoad_gr : Progress.GR LP pAct pLoad :=
@@ -128,7 +128,7 @@ theorem pState_tInv : TInvAt [pUnit] true true pState :=
 
 /-- Its volatile step: the read of 7, with the event of address 20. -/
 theorem pLoad_volStep :
-    C.VolStep LP pLoad (mem 8 seven vI2) (.vol false 20 (.mk 32 7))
+    C.VolStep LP pAct pLoad (mem 8 seven vI2) (.vol false 20 (.mk 32 7))
       (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven vI2) := by
   unfold pLoad
   exact C.VolStep.load (L := LP) (e := vDeref) (fp := []) (m := mem 8 seven vI2) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl

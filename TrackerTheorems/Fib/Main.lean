@@ -118,7 +118,7 @@ end
 theorem exec_initNone' {L : Linked} {E : EnvSpec} {log : List Event} {x : String} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
-    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) :
+    (hn : objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n) :
     Exec L E log (fun st => ∃ m', ResetOf m b n m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
   exec_initNone hb hlv hcomp hn fun m' hr => .done ⟨m', hr, rfl⟩
 

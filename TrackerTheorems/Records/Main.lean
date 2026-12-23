@@ -90,8 +90,8 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
     have hold := hp₁.old
     have hc0 : CellAt M₁ m₀.next 48 16 := by
       simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) (mLV_recs_obj hT hL.comps)
-    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_s_int hT).obj.local _)
-    have hc2 : CellAt M₁ (m₀.next + 2) 4 4 := hc₁ 2 (by decide) (mLV_eq u (.inr (.inr rfl))) ((mLV_i_int hT).obj.local _)
+    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_s_int hT).obj.local _ _)
+    have hc2 : CellAt M₁ (m₀.next + 2) 4 4 := hc₁ 2 (by decide) (mLV_eq u (.inr (.inr rfl))) ((mLV_i_int hT).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hbo₀
     obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := hck₀
     obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := hpc₀

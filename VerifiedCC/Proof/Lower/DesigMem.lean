@@ -312,7 +312,6 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vmCompoundHeld _ _ hb _ ih => exact (setBytes hb _ _).trans ih
   | load _ _ hl => exact loadV hl
   | conv hc => exact conv hc
-  | convEnumFlt _ _ hc => exact conv hc
   | ptrRel _ _ hs => exact sameObj hs
   | ptrAdd => exact commitAdd _ _ _
   | member => exact commitAdd _ _ _
@@ -383,7 +382,7 @@ theorem volAbi {T : Target} {m m' : C.Mem} {t v av} (h : C.VolAbi T m t v m' av)
 
 /-- A volatile load or assignment (`C.VolStep`) keeps every block's
 declared type and size. -/
-theorem volStep {L : C.Linked} {r r' : C.RExpr} {m m' : C.Mem} {ev} (h : C.VolStep L r m ev r' m') : TyKeep m m' := by
+theorem volStep {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} {ev} (h : C.VolStep L a r m ev r' m') : TyKeep m m' := by
   cases h with
   | load _ _ hl _ hr ha => exact (loadV hl).trans ((reveal hr).trans (volAbi ha))
   | store _ _ _ hs _ hr ha => exact (store hs).trans ((reveal hr).trans (volAbi ha))
@@ -669,7 +668,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
       rcases (hA _ _ hP).globals g hg (Bool.or_eq_true_iff.2 (.inl hdef)) with hgood | hv
       · refine .inl (IR.NoVolTy.block ?_)
         rw [hty]
-        have : WellTyped.Good (L.comps u) g.type := by rw [CStep.comps_of_unit hP]; exact hgood
+        have : WellTyped.Good (L.comps u) (L.enums u) g.type := by rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]; exact hgood
         exact noVolTy_good this _ _ _
       · exact .inr hv
     | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
@@ -682,12 +681,12 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
         rw [hdty]
         obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
         obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
-        have hgv : WellTyped.Good P₀.composites d₀.2.type ∨ hasVolatile d₀.2.type = true := by
+        have hgv : WellTyped.Good P₀.composites P₀.enums d₀.2.type ∨ hasVolatile d₀.2.type = true := by
           rcases hk₀ with hk₀ | hk₀
           · exact (hA _ _ hP₀).globals _ hg₀ hk₀
           · exact (hk _ _ hP₀ _ hg₀ hk₀).1
         rcases hgv with hgood | hv
-        · have hgood : WellTyped.Good (L.comps d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀]; exact hgood
+        · have hgood : WellTyped.Good (L.comps d₀.1) (L.enums d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀, CStep.enums_of_unit hP₀]; exact hgood
           obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
           have hq := congrArg Quals.volatile hcvr
           refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _

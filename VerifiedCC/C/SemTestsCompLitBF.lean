@@ -100,7 +100,7 @@ theorem frontend_lit_bf_steps : True := by
 def one : Ast.Expr := SemTests.ex (.intConst 1)
 
 /-- `a`'s layout in `struct bfs`, `bfA`. -/
-theorem bfs_a : bfSubobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy [.member 5 0] =
+theorem bfs_a : bfSubobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) bfsTy [.member 5 0] =
     some (0, bfA) := rfl
 
 theorem el_bfs : (XV bfsTy).act.localVar litName = some { lvOf bfsTy with align := 1 } := rfl
@@ -138,7 +138,7 @@ theorem noFlex_bfs : ¬ FlexPart ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy 
     · cases hm; cases hv
     · cases hm
 
-theorem noMis_bfs : ¬ MisalignedPart (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy := by
+theorem noMis_bfs : ¬ MisalignedPart (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) bfsTy := by
   intro h
   cases h with
   | @here _ _ _ d i mb al hd hm hbf hal hne =>
@@ -147,7 +147,7 @@ theorem noMis_bfs : ¬ MisalignedPart (XV bfsTy).L.target ((XV bfsTy).L.comps (X
     rcases i with _ | _ | i
     · simp [SemTestsCompLit.bfsComp] at hm; subst hm; cases hbf
     · simp [SemTestsCompLit.bfsComp] at hm; subst hm
-      have e2 : objAlign (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) intTy.ty = some 4 := rfl
+      have e2 : objAlign (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) intTy.ty = some 4 := rfl
       rw [e2] at hal; cases hal
       revert hne; decide
     · simp [SemTestsCompLit.bfsComp] at hm
@@ -243,7 +243,7 @@ field is found through `inner`, at offset 8, picked and written there,
 with its footprint at offset 8; `c` (`'x'`, byte 0) and `inner.a` (7, in
 the byte of `b`) are unchanged. -/
 theorem lit_bf_nested_store :
-    bfSubobject T SemTestsBitfields.cs outerTy [.member 2 1, .member 0 1] = some (8, bfB) ∧
+    bfSubobject T SemTestsBitfields.cs #[] outerTy [.member 2 1, .member 0 1] = some (8, bfB) ∧
     Red (XB outerTy) (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy
         [.val .void [], litOpen litName outerTy]) (memO [120, 0, 0, 0, 0, 0, 0, 0, 7])
       (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy
@@ -302,7 +302,7 @@ theorem lit_bf_indet_copied :
 
 /-- No step of a literal's store at `a` but the bit-field rules: `a` is
 no subobject. -/
-theorem bfs_a_sub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy [.member 5 0] = none :=
+theorem bfs_a_sub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) bfsTy [.member 5 0] = none :=
   rfl
 
 /-- A held value written by the bit-field rules, at `a`: no step from
@@ -372,7 +372,7 @@ theorem lit_bf_conv_waits (fp : Footprint) :
   intro h
   cases h with
   | @litPick x steps hs ty fp m lv path e off sty i hlv hst =>
-    have hsub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) lv.type
+    have hsub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) lv.type
         [.member 5 0] = some (off, sty) := by assumption
     cases hlv
     exact bfNone hsub bfs_a_sub
@@ -441,7 +441,7 @@ theorem lit_bf_store_bounds_ub :
 /-- **A zero step whose unit is beyond the object is stuck**, as
 `Step.initZeroBF` is: not in the slice, and no step. -/
 theorem lit_bf_zero_bounds_stuck :
-    ¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void [], o]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void [], o]) ∧
       ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void [], o]) memSmall r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
@@ -482,7 +482,7 @@ theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .vo
     cases hl.symm.trans (rfl : (XV bfsTy).act.locals litName = some 0)
     exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
   | _ => first
-    | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
+    | (cases ‹BFRedex _ _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
     | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
 
 /-- **No `RedUB` of the literal in `SemTestsBitfields.memOob`** (see
@@ -498,7 +498,7 @@ theorem lit_bf_zero_oob_not_ub :
     cases hl.symm.trans (rfl : (XV bfsTy).act.locals litName = some 0)
     exact SemTestsBitfields.memOob_frags (hfr _ rfl)
   | _ => first
-    | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
+    | (cases ‹BFRedex _ _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
     | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
 
 /-! ### Outside the domain, and sequencing -/
@@ -511,7 +511,7 @@ none for it; its write would be a volatile access, *Volatile accesses*),
 and the node is not in the slice: stuck, not undefined. (Such a literal
 has no start either, `VolPart`.) -/
 theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
-    ¬ RedInSlice T (.op (litN #[.store #[.member 1 0] e]) s1VolTy [.val .void [], litOpen litName s1VolTy]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[.store #[.member 1 0] e]) s1VolTy [.val .void [], litOpen litName s1VolTy]) ∧
       ¬ ∃ r' m', Red (XB s1VolTy) (.op (litN #[.store #[.member 1 0] e]) s1VolTy
         [.val .void [], litOpen litName s1VolTy]) m r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
@@ -592,11 +592,11 @@ is not: `struct F`'s 4 bytes are covered by its store, so are those of
 it), and of `struct bfs`'s literal `(struct bfs){.a = 1}` only `b`'s
 bytes. -/
 theorem lit_bf_cover :
-    (List.range 4).map (stepsCover T #[fComp] fTy [.store #[.member 0 0] one]) = [true, true, true, true] ∧
-      (List.range 8).map (stepsCover T #[fComp, gComp] (.mk (.composite 1) {} none)
+    (List.range 4).map (stepsCover T #[fComp] #[] fTy [.store #[.member 0 0] one]) = [true, true, true, true] ∧
+      (List.range 8).map (stepsCover T #[fComp, gComp] #[] (.mk (.composite 1) {} none)
         [.store #[.member 1 0] one, .store #[.member 1 1, .member 0 0] one]) =
         [true, false, false, false, true, true, true, true] ∧
-      (List.range 8).map (stepsCover (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy stA.toList) =
+      (List.range 8).map (stepsCover (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) ((XV bfsTy).L.enums (XV bfsTy).act.unit) bfsTy stA.toList) =
         [false, false, false, false, true, true, true, true] := by
   decide
 
@@ -630,7 +630,7 @@ theorem noFlex_f : ¬ FlexPart (XF.L.comps XF.act.unit) fTy := by
     · cases hm; cases hv
     · cases hm
 
-theorem noMis_f : ¬ MisalignedPart XF.L.target (XF.L.comps XF.act.unit) fTy := by
+theorem noMis_f : ¬ MisalignedPart XF.L.target (XF.L.comps XF.act.unit) (XF.L.enums XF.act.unit) fTy := by
   intro h
   cases h with
   | @here _ _ _ d i mb al hd hm hbf =>
@@ -664,7 +664,7 @@ theorem lit_bf_reeval_full :
     (blk := litBlk fTy 4 (fun _ => .int 1) true LF) rfl rfl rfl noVol_f (.inr noConst_f) rfl rfl rfl (by decide)
     noMis_f (SemTestsCompLit.noRange1 _ fun _ _ h => by cases h; intro _ _ _ _ _ h; cases h) noFlex_f
   have e : ((List.range 4).map fun j =>
-      if stepsCover XF.L.target (XF.L.comps XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j ||
+      if stepsCover XF.L.target (XF.L.comps XF.act.unit) (XF.L.enums XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j ||
         (litBlk fTy 4 (fun _ => .int 1) true LF).contents j != .undef then
         (litBlk fTy 4 (fun _ => .int 1) true LF).contents j else .int 0) = List.replicate 4 (.int 1) := by
     decide
@@ -779,7 +779,7 @@ theorem noFlex_h : ¬ FlexPart (XH.L.comps XH.act.unit) hTy := by
     · cases hm; cases hv
     · cases hm
 
-theorem noMis_h : ¬ MisalignedPart XH.L.target (XH.L.comps XH.act.unit) hTy := by
+theorem noMis_h : ¬ MisalignedPart XH.L.target (XH.L.comps XH.act.unit) (XH.L.enums XH.act.unit) hTy := by
   intro h
   cases h with
   | @here _ _ _ d i mb al hd hm hbf hal hne =>
@@ -787,7 +787,7 @@ theorem noMis_h : ¬ MisalignedPart XH.L.target (XH.L.comps XH.act.unit) hTy := 
     rw [e] at hd; cases hd
     rcases i with _ | _ | i
     · simp [hComp] at hm; subst hm
-      have e2 : objAlign XH.L.target (XH.L.comps XH.act.unit) intTy.ty = some 4 := rfl
+      have e2 : objAlign XH.L.target (XH.L.comps XH.act.unit) (XH.L.enums XH.act.unit) intTy.ty = some 4 := rfl
       rw [e2] at hal; cases hal
       revert hne; decide
     · simp [hComp] at hm; subst hm; cases hbf
@@ -823,7 +823,7 @@ theorem lit_bf_pick_after_start :
 read of any of its bytes does not conflict with its initialisation
 (`bfInitFoot`, the model choice of `lit_bf_full_byte_char_defined`). -/
 theorem lit_bf_mixed_bytes :
-    (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
+    (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] #[] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
       ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
       ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧

@@ -197,14 +197,14 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
     have h₁ : RS m o n f j P₁ := h.of_blocks (h.rb.observed ho) (by rw [ho.blocks]) (by rw [ho.blocks])
       (by rw [ho.blocks])
     -- The pass's block: `t` allocated.
-    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
       intro x hx
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx
-      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _⟩
+      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _ _⟩
     obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc h₁.rb.ok
     have hcd₁ : CellAt M₁ P₁.next 1 1 := by
-      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _)
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _ _)
     refine exec_block hal (exec_nullSeq ?_)
     generalize hD : P₁.next = D at hcd₁ hp₁
     have hDn : m.next + 4 ≤ D := hD ▸ h₁.rb.next
@@ -363,20 +363,20 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   obtain ⟨l2, lc₁, lc₂, ll, a, c, d, lw, lt, lsl, lsh, a₁, lhl, l₁, l₂, a₂, i₁, i₂, d₁, d₂, hbody⟩ := rvBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["lo", "hi"], ∃ lv n al, (rvAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (rvAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (rvAct u m.next).unit) (L.enums (rvAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _⟩
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal (exec_nullSeq ?_)
   have hA : RvA u m.next (rvBAct u m.next) := rvA_start
   have hclo : CellAt M₁ (m.next + 2) 8 8 := by
-    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _)
   have hchi : CellAt M₁ (m.next + 3) 8 8 := by
-    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hold : ∀ c, c < m.next + 2 → M₁.blocks c = (rvEntry L u m o n).blocks c := fun c hc =>
     hp₁.old c (by rw [hEn]; exact hc)

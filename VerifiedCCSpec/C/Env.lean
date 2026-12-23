@@ -619,16 +619,16 @@ preserve (one of a laid-out type, `LaidOut`, not padding, `PadAt`) is
 it (C17 6.2.6.1p6), and an indeterminate byte stays `.undef`, which the
 conversion may pass as any byte (C-SEMANTICS `c17-1312`, #1312; the
 completions fill both, `argViewFill`). -/
-noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (t : LeanCFrontend.Ast.CType) : Val → ArgView
   | .agg bs => .agg (bs.mapIdx fun i x =>
-      if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x)
+      if LaidOut T cs es t ∧ ¬ PadAt T cs es t i then m.byteViewRes x else m.byteView x)
   | v => m.argView v
 
 /-- The arguments `vs`, of the types `ts`, as `argViewAt` presents them. -/
-noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
-  (ts.zip vs).map fun tv => m.argViewAt T cs tv.1 tv.2
+  (ts.zip vs).map fun tv => m.argViewAt T cs es tv.1 tv.2
 
 open Classical in
 /-- **An argument of type `t` at a completion** (#1294 round 4): as
@@ -645,19 +645,19 @@ no layout here, whose padding is not known, each byte is `.int v` where
 conversion could give it is admitted (#1294 round 5). The completions
 of the argument views, as `viewCompletion` is of the shared view; the
 view at a resolution (`argViewAt`) does not fill them (#1312). -/
-noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (d : Nat → Option (BitVec 8)) (t : LeanCFrontend.Ast.CType) : Val → ArgView
   | .agg bs => .agg (bs.mapIdx fun i x =>
-      if LaidOut T cs t then
-        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x
+      if LaidOut T cs es t then
+        if x = .undef ∨ PadAt T cs es t i then .int ((d i).getD 0) else m.byteViewRes x
       else (d i).elim (m.byteViewRes x) .int)
   | v => m.argView v
 
 /-- The arguments `vs`, of the types `ts`, as `argViewFill` presents
 them, the `k`-th with the bytes `d k`. -/
-noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (d : Nat → Nat → Option (BitVec 8)) (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
-  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs (d tvk.2) tvk.1.1 tvk.1.2
+  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs es (d tvk.2) tvk.1.1 tvk.1.2
 
 /-- **The shared view of `m`** (`SharedView`): its live shared blocks
 and their bytes, masked where the source has no integer value, and the

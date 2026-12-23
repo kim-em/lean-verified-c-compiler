@@ -2,17 +2,22 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 #
 # scripts/tracker/theorems.toml: the tracker's sample theorems
-# (docs/TRACKER.md, Theorems; issue #698), one row per program.
+# (docs/TRACKER.md, Theorems; issue #698), and its general theorems, one
+# row per program.
 #
 # [[theorem]]
 #   program     a programs.toml name, built from one bench/run.py
 #               workload of one source of this repository, or a classic
 #               that is no workload, one source of this repository
 #               compiled with no other argument (theorem-ast.py's
-#               repo_source)
+#               repo_source), or a row of several units
+#               (theoremrows.units_recipe: srcs under root, then
+#               repo_srcs, with incs, repo_incs and defs)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
-#               (scripts/tracker/theorem-ast.py writes it)
+#               (scripts/tracker/theorem-ast.py writes it): `program`,
+#               or, for a row of several units, one constant per unit,
+#               named after its source, in link order
 #   file        the Lean file with the theorem statements
 #   statements  the statements the page links to, in that file, each a
 #               definition in `namespace`: the C theorem's, then the machine-code
@@ -34,6 +39,26 @@
 #   math, fact  the module of the featured fact, and its theorem's name in
 #               `namespace`, which both proofs use (required with
 #               `proofs`; docs/design/TRACKER-THEOREMS.md section 10.1)
+#
+#   kind        optional: "general" (the only value), for a row whose
+#               statements are not of one run but about the inputs of the
+#               program they say (a sample row has no kind). Its ast module is generated
+#               and checked as a sample row's; its statements are one or
+#               two (the C theorem's, then optionally the corollary's,
+#               which no row lists yet: docs/TRACKER.md, General theorems),
+#               distinct, each a definition of type Prop (not a theorem)
+#               with no universe parameters declared in `file` naming `NAMESPACE.General.units`
+#               (a definition in `file` whose value is the row's units in
+#               link order as written, `[NAMESPACE.program]` for one
+#               unit) and its place's generic statement (Common.CSpecOf
+#               first, Common.MachineSpecOf second), and each listed
+#               exactly once in scripts/main-statements.txt with the
+#               module of `file` (so statement-deps.sh tracks it and
+#               check-axioms.sh requires it proved, unproved or
+#               external); no fact form is checked, and the row has none
+#               of proofs, world, libc, math and fact. The page does not
+#               show it; an entry of externals.toml shows on the pages of
+#               the programs it names
 #
 # The page's Theorem column shows the summary, linked to the C
 # statement's lines of `file` at the revision published (when the
