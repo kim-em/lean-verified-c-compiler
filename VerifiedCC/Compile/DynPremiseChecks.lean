@@ -393,7 +393,10 @@ def wfFields (L : Linked) : List (String × Bool) := [
                                     volRanges L.target (L.comps d'.fst) n d'.snd.type =
                                       volRanges L.target (L.comps d.fst) n d.snd.type)),
     ("noreturnNames", decide (
-      L.noreturnNamesOK = true))]
+      L.noreturnNamesOK = true)),
+    ("flexLevel", decide (
+      ∀ u < L.units.length, ∀ u' < L.units.length,
+        (L.profile u).flexArrays = (L.profile u').flexArrays))]
 
 def wfB (L : Linked) : Bool := (wfFields L).all (·.2)
 
@@ -402,7 +405,7 @@ theorem wfB_sound {L : Linked} (h : wfB L = true) : L.WF := by
   simp only [wfB, wfFields, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at h
   obtain ⟨htarget, honeDef, honeKind, hsameObjType, hsameFunType, hknrProto, hlocalDef, hobjTypes, hdefTypes,
     hsameSize, htlsAgree, htlsNoAddr, htlsNoRef, hnoObjAttrs, hnoFunAttrs, hvisDef, hnoInlineOnly, halignDef,
-    hinitOK, hcommons, hnoreturnNames⟩ := h
+    hinitOK, hcommons, hnoreturnNames, hflexLevel⟩ := h
   refine { target := of_decide_eq_true htarget
            oneDef := of_decide_eq_true honeDef
            oneKind := of_decide_eq_true honeKind
@@ -417,6 +420,7 @@ theorem wfB_sound {L : Linked} (h : wfB L = true) : L.WF := by
            initOK := of_decide_eq_true hinitOK
            commons := of_decide_eq_true hcommons
            noreturnNames := of_decide_eq_true hnoreturnNames
+           flexLevel := of_decide_eq_true hflexLevel
            sameObjType := fun s hs d hd d' hd' => ?_
            sameFunType := fun s hs d hd d' hd' => ?_
            knrProto := fun s hs d hd hk d' hd' hp => ?_
