@@ -34,18 +34,22 @@ variable {X : ECtx} {Y : Typed.Ctx} {fl vo : Bool}
 flag `vo` (`vol`): a value of the lowered type of its type's
 `sliceAt? vo` (`ValOkAt`). -/
 abbrev IH (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) (fl vo : Bool) : Prop :=
-  Typed.expr Y e fl false vo = true → Succ (rvalue X e fl) (ValOkAt vo e.ty)
+  Typed.expr Y e fl false vo = true → Succ (rvalue X e fl) (ValOkAt Y.P.enums vo e.ty)
 
 abbrev IHL (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) (fl vo : Bool) : Prop :=
   Typed.lvalue Y e fl false vo = true → Succ (lvalue X e fl) (fun _ => True)
 
-theorem succ_styOfAt {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
-  subst hT; unfold styOf; rw [styOf?_sliceAtFl h]; exact Succ.pure rfl
+/-- The lowering's and the typing's unit tables agree (`Compat.P`). -/
+theorem Compat.enums {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) : X.P.enums = Y.P.enums := by
+  rw [hc.P]; rfl
 
-theorem succ_alignOfQAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (alignOfQ T es q) (fun _ => True) := by
-  subst hT; unfold alignOfQ
+theorem succ_styOfAt {es es' : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) (hE : es = es') {q : QualType} {τ : Ty} {fl : Bool}
+    (h : Slice.QualType.sliceAt? es' vo q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
+  subst hT hE; unfold styOf; rw [styOf?_sliceAtFl h]; exact Succ.pure rfl
+
+theorem succ_alignOfQAt {T : Target} {es es' : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) (hE : es = es') {q : QualType} {τ : Ty}
+    (h : Slice.QualType.sliceAt? es' vo q = some τ) : Succ (alignOfQ T es q) (fun _ => True) := by
+  subst hT hE; unfold alignOfQ
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (alignOf_sliceAt h)
   rw [ha]; exact Succ.pure trivial
 
@@ -78,6 +82,13 @@ theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠
 
 /-- A read through an lvalue whose chunk is not a function pointer's
 (`C.Chunk.fnPtr`) is not read as one (`readKind`). -/
+theorem chunkOf_enum_ne_fnPtr {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {e : Nat} :
+    C.chunkOf T es (.enum e) ≠ some .fnPtr := by
+  simp only [C.chunkOf]
+  split
+  · split <;> simp
+  · simp
+
 theorem readKind_ne_fnPtr {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : C.chunkOf T es q.ty ≠ some .fnPtr) :
     readKind T es q ≠ .fnPtr := by
   unfold readKind C.accessOf
@@ -94,7 +105,7 @@ integer or a pointer to an object, never floating (`sliceAt_ne_flt`) nor
 a pointer to a function (`Slice.volOkTy`, #1370: `sliceV?` refuses a
 volatile one). At `vo := false` no slice type is volatile. -/
 theorem volOk_sliceAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : q.quals.volatile = true → volOk (sty τ) (readKind T es q) = true := by
+    (h : Slice.QualType.sliceAt? es vo q = some τ) : q.quals.volatile = true → volOk (sty τ) (readKind T es q) = true := by
   subst hT
   intro hv
   cases vo
@@ -109,16 +120,18 @@ theorem volOk_sliceAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT :
       simp only [QualType.quals] at hv
       simp only [Slice.sliceQualsAt, hv, Bool.not_true, Bool.or_false, Bool.and_eq_true] at hq
       exact hq.1.1
-    obtain ⟨t', qs', w', he, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> cases he
+    obtain ⟨t', qs', w', he, ⟨k, -, hk', rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> cases he
     · refine volOk_of (fun f h => ?_) (readKind_ne_fnPtr ?_)
       · cases k <;> simp [sty] at h
-      · cases k <;> simp [C.chunkOf, QualType.ty]
+      · rcases hk' with rfl | ⟨e, rfl, -⟩
+        · cases k <;> simp [C.chunkOf, QualType.ty]
+        · exact chunkOf_enum_ne_fnPtr
     · refine volOk_of (fun f h => by simp [sty] at h) (readKind_ne_fnPtr ?_)
       obtain ⟨u, uq, uw⟩ := q'
       cases u <;> simp_all [Slice.volOkTy, C.chunkOf, QualType.ty]
 
-theorem succ_checkKindAt {T : Target} {k : ArithKind} {q : QualType} {τ : Ty}
-    (hτ : Slice.QualType.sliceAt? vo q = some τ) (hk : Typed.arithOk k (some τ) = true) :
+theorem succ_checkKindAt {es : Array EnumInfo} {T : Target} {k : ArithKind} {q : QualType} {τ : Ty}
+    (hτ : Slice.QualType.sliceAt? es vo q = some τ) (hk : Typed.arithOk k (some τ) = true) :
     Succ (checkKind T k (sty τ)) (fun _ => True) := by
   have hnb := hk
   obtain ⟨ik, rfl, rfl⟩ := kindR_of_arithOk hk
@@ -127,45 +140,45 @@ theorem succ_checkKindAt {T : Target} {k : ArithKind} {q : QualType} {τ : Ty}
   cases ik <;> simp [Slice.intKindOk] at hok hnb <;> exact Succ.pure trivial
 
 /-- Lower an operand of slice type `τ` (at the flag `vo`) as a value. -/
-theorem Succ.bindValAt {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOkAt vo ty))
-    (hτ : Slice.QualType.sliceAt? vo ty = some τ) {f : AExpr → LM β} {P : β → Prop}
+theorem Succ.bindValAt {es : Array EnumInfo} {β : Type} {x : LM (Option AExpr)} {ty : QualType} {τ : Ty} (hx : Succ x (ValOkAt es vo ty))
+    (hτ : Slice.QualType.sliceAt? es vo ty = some τ) {f : AExpr → LM β} {P : β → Prop}
     (hf : ∀ v : AExpr, v.1 = sty τ → Succ (f v) P) : Succ (x >>= fun r => needVal r >>= f) P :=
   Succ.bind hx fun r hr => by
     obtain ⟨v, rfl, hv⟩ := hr τ hτ
     exact Succ.bind (succ_needVal rfl) fun _ h => h ▸ hf v hv
 
 theorem node_intConst (hc : Compat X Y) {ty : QualType} {v : Int} (h : Typed.node' Y ty (.intConst v) fl false vo = true) :
-    Succ (rvalueNode X ty (.intConst v) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.intConst v) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   rw [rvalueNode]
-  refine Succ.bind (succ_styOfAt hc.T hk) fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hk) fun t ht => ?_
   subst ht
   exact Succ.pure (valOkAt_sty hk _)
 
 theorem node_sizeofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} {e} (h : Typed.node' Y ty (.sizeofType t v e) fl false vo = true) :
-    Succ (rvalueNode X ty (.sizeofType t v e) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.sizeofType t v e) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   rw [rvalueNode]
-  refine Succ.bind (succ_styOfAt hc.T hk) fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hk) fun t ht => ?_
   subst ht
   exact Succ.pure (valOkAt_sty hk _)
 
 theorem node_alignofType (hc : Compat X Y) {ty : QualType} {t} {v : Nat} {e} (h : Typed.node' Y ty (.alignofType t v e) fl false vo = true) :
-    Succ (rvalueNode X ty (.alignofType t v e) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.alignofType t v e) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   rw [rvalueNode]
-  refine Succ.bind (succ_styOfAt hc.T hk) fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hk) fun t ht => ?_
   subst ht
   exact Succ.pure (valOkAt_sty hk _)
 
 /-- The right operand of `op` (`Typed.rightOk`): of an integer type, the
 left operand's unless `op` is a shift. -/
-theorem rightOk_ty {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice.QualType.sliceAt? vo a.ty = some (.int ka))
-    (h : Typed.rightOk op a b vo = true) :
-    ∃ kb, Slice.QualType.sliceAt? vo b.ty = some (.int kb) ∧ (shiftOf op = none → kb = ka) := by
+theorem rightOk_ty {es : Array EnumInfo} {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice.QualType.sliceAt? es vo a.ty = some (.int ka))
+    (h : Typed.rightOk es op a b vo = true) :
+    ∃ kb, Slice.QualType.sliceAt? es vo b.ty = some (.int kb) ∧ (shiftOf op = none → kb = ka) := by
   cases op
   case shl | shr =>
     obtain ⟨kb, hkb⟩ := intTyAt_of h
@@ -175,7 +188,7 @@ theorem rightOk_ty {op : ArithOp} {a b : Ast.Expr} {ka : IntKind} (ha : Slice.Qu
     exact ⟨ka, (h.trans ha : _), fun _ => rfl⟩
 
 theorem node_arith {fe : Bool} {ty : QualType} {op k a b} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.arith op k a b fe) fl false vo = true) : Succ (rvalueNode X ty (.arith op k a b fe) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.arith op k a b fe) fl false vo = true) : Succ (rvalueNode X ty (.arith op k a b fe) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, ha, hb, hia, hib, hty⟩ := h
   obtain ⟨ka, hka⟩ := intTyAt_of hia
@@ -191,30 +204,30 @@ theorem node_arith {fe : Bool} {ty : QualType} {op k a b} (iha : IH X Y a fl vo)
     refine Succ.bind (succ_arithExpr op rfl (isIntSty_sty ka) (hvb ▸ isIntSty_sty kb)
       (fun hs => by rw [hvb, hkb' hs]; rfl)) fun e he => ?_
     exact Succ.map (succ_setFresh e) fun r hr => valOkAt_some fun τ hτ => by
-      rw [show Slice.QualType.sliceAt? vo ty = _ from hty, tyOf_eq, hka] at hτ; cases hτ; exact hr.trans he
+      rw [show Slice.QualType.sliceAt? Y.P.enums vo ty = _ from hty, tyOf_eq, hka] at hτ; cases hτ; exact hr.trans he
 
 theorem node_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e} (ih : IHL X Y e fl vo)
-    (h : Typed.node' Y ty (.conv .lvalue e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .lvalue e cf fe rp) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.conv .lvalue e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .lvalue e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hl, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalarAt_of hs
-  have hτ' : Slice.QualType.sliceAt? vo ty = some τ := hty.trans hτ
+  have hτ' : Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := hty.trans hτ
   rw [rvalueNode]
   refine Succ.bind (ih hl) fun _ _ => ?_
-  refine Succ.bind (succ_styOfAt hc.T hτ') fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hτ') fun t ht => ?_
   subst ht
-  refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => ?_
+  refine Succ.bind (succ_alignOfQAt hc.T hc.enums hτ) fun _ _ => ?_
   -- At `vol := true` a volatile lvalue is read by `vload` (`ldInstr`),
   -- which the lowering makes for its type (`volOk_sliceAt`).
-  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadIAt _ _ _ _ (volOk_sliceAt hc.T hτ)) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadIAt _ _ _ _ (volOk_sliceAt hc.T (hc.enums ▸ hτ))) fun _ _ => ?_
   exact Succ.pure (valOkAt_sty hτ' _)
 
-theorem valOk_congr {ty ty' : QualType} {r : Option AExpr}
-    (h : Slice.QualType.slice? ty' = Slice.QualType.slice? ty) (hr : ValOk ty r) : ValOk ty' r :=
+theorem valOk_congr {es : Array EnumInfo} {ty ty' : QualType} {r : Option AExpr}
+    (h : Slice.QualType.slice? es ty' = Slice.QualType.slice? es ty) (hr : ValOk es ty r) : ValOk es ty' r :=
   fun τ hτ => hr τ (h ▸ hτ)
 
 theorem node_convArray {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e fl vo)
-    (h : Typed.node' Y ty (.conv .arrayDecay e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .arrayDecay e cf fe rp) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.conv .arrayDecay e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .arrayDecay e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOkAt_ptr h.2 _)
@@ -223,20 +236,20 @@ theorem node_convArray {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e f
 array does. -/
 theorem node_convFun {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IHL X Y e fl vo)
     (h : Typed.node' Y ty (.conv .functionDecay e cf fe rp) fl false vo = true) :
-    Succ (rvalueNode X ty (.conv .functionDecay e cf fe rp) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.conv .functionDecay e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1.1.1) fun _ _ => Succ.pure (valOkAt_fnPtr h.1.2 _)
 
 theorem node_convVoid {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo)
-    (h : Typed.node' Y ty (.conv .toVoid e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .toVoid e cf fe rp) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.conv .toVoid e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .toVoid e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   exact Succ.bind (ih h.1) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void h.2))
 
 theorem node_convNull {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo)
     (h : Typed.node' Y ty (.conv .nullToPointer e cf fe rp) fl false vo = true) :
-    Succ (rvalueNode X ty (.conv .nullToPointer e cf fe rp) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.conv .nullToPointer e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   rw [rvalueNode]
   refine Succ.bind (ih h.1.1) fun r _ => ?_
@@ -248,7 +261,7 @@ theorem node_convNull {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl 
 
 theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo)
     (h : Typed.node' Y ty (.conv .pointerToPointer e cf fe rp) fl false vo = true) :
-    Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   replace h := h.1.1
   obtain ⟨he, h⟩ := h
@@ -268,21 +281,21 @@ theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl v
 
 theorem node_convPtrInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl vo)
     (h : Typed.node' Y ty (.conv .pointerToInt e cf fe rp) fl false vo = true) :
-    Succ (rvalueNode X ty (.conv .pointerToInt e cf fe rp) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.conv .pointerToInt e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hp, hint, -⟩ := h
   obtain ⟨τ, hτ⟩ := ptrAt_of hp
   obtain ⟨k, hk⟩ := sliceAt_intTy hint
   rw [rvalueNode]
   refine Succ.bindValAt (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
-  refine Succ.bind (succ_styOfAt hc.T hk) fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hk) fun t ht => ?_
   subst ht
   cases k <;> exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
     Succ.pure (valOkAt_sty hk _)
 
 theorem node_convIntPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo)
     (h : Typed.node' Y ty (.conv .intToPointer e cf fe rp) fl false vo = true) :
-    Succ (rvalueNode X ty (.conv .intToPointer e cf fe rp) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.conv .intToPointer e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hint, hty⟩ := h
   obtain ⟨k, hk⟩ := intTyAt_of hint
@@ -291,12 +304,12 @@ theorem node_convIntPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e f
   exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_ptr hty _)
 
 theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e fl vo) (hk : Typed.intConv k = true)
-    (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv k e cf fe rp) fl) (ValOkAt vo ty) := by
-  have key : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true) ∨
-      ∃ τ, Slice.QualType.sliceAt? vo e.ty = some (.ptr τ) ∧ Slice.QualType.sliceAt? vo ty = some (.ptr τ)) := by
-    have h' : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧
-        Typed.qIsBool ty vo = false) ∨ (Slice.identityPtrCast k e.ty ty = true ∧ Typed.isPtr e vo = true ∧
-        Typed.qIsPtr ty vo = true)) := by
+    (h : Typed.node' Y ty (.conv k e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv k e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
+  have key : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy Y.P.enums e vo = true ∧ Typed.qIsIntTy Y.P.enums ty vo = true) ∨
+      ∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some (.ptr τ) ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = some (.ptr τ)) := by
+    have h' : Typed.expr Y e fl false vo = true ∧ ((Typed.isIntTy Y.P.enums e vo = true ∧ Typed.qIsIntTy Y.P.enums ty vo = true ∧
+        Typed.qIsBool Y.P.enums ty vo = false) ∨ (Slice.identityPtrCast Y.P.enums k e.ty ty = true ∧ Typed.isPtr Y.P.enums e vo = true ∧
+        Typed.qIsPtr Y.P.enums ty vo = true)) := by
       cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
     refine ⟨h'.1, ?_⟩
     rcases h'.2 with ⟨ha, hb, -⟩ | ⟨hid, hp, hq⟩
@@ -315,7 +328,7 @@ theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e}
     cases fl <;> cases k <;> simp [Typed.intConv] at hk <;> rw [rvalueNode] <;> first
       | (refine Succ.bindValAt (ih he) hke fun ⟨t, x⟩ hv => ?_
          dsimp only at hv; subst hv
-         refine Succ.bind (succ_styOfAt hc.T hkt) fun t ht => ?_
+         refine Succ.bind (succ_styOfAt hc.T hc.enums hkt) fun t ht => ?_
          subst ht; dsimp only [sty_intK]
          exact Succ.map (succ_convFresh (isIntSty_sty ke) (isIntSty_sty kt)) fun r hr =>
            valOkAt_some fun τ hτ => by rw [hkt] at hτ; cases hτ; exact hr)
@@ -323,13 +336,13 @@ theorem node_convInt {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {k e}
   · cases fl <;> cases k <;> simp [Typed.intConv] at hk <;> rw [rvalueNode] <;> first
       | (refine Succ.bindValAt (ih he) hτ fun ⟨t, x⟩ hv => ?_
          dsimp only at hv; subst hv
-         refine Succ.bind (succ_styOfAt hc.T hτ') fun t ht => ?_
+         refine Succ.bind (succ_styOfAt hc.T hc.enums hτ') fun t ht => ?_
          subst ht; dsimp only [sty_ptr]
          exact Succ.pure (valOkAt_some fun τ'' h'' => by rw [hτ'] at h''; cases h''; rfl))
       | (intro h; exact nomatch h)
 
 theorem node_unary {ty : QualType} {op k e} (ih : IH X Y e fl vo)
-    (h : Typed.node' Y ty (.unary op k e) fl false vo = true) : Succ (rvalueNode X ty (.unary op k e) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.unary op k e) fl false vo = true) : Succ (rvalueNode X ty (.unary op k e) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hk, he, hi, hty⟩ := h
   obtain ⟨ke, hke⟩ := intTyAt_of hi
@@ -342,7 +355,7 @@ theorem node_unary {ty : QualType} {op k e} (ih : IH X Y e fl vo)
     subst hw hs
     refine Succ.bind (succ_checkKindAt hke hk') fun _ _ => ?_
     exact Succ.map (succ_setFresh _) fun r hr => valOkAt_some fun τ hτ => by
-      rw [show Slice.QualType.sliceAt? vo ty = _ from hty, tyOf_eq, hke] at hτ; cases hτ; exact hr
+      rw [show Slice.QualType.sliceAt? Y.P.enums vo ty = _ from hty, tyOf_eq, hke] at hτ; cases hτ; exact hr
 
 /-- The operand of a byte swap or bit count the typing accepts is
 unsigned, of the builtin's width (`BitOps.widthOf`), and the result type
@@ -380,7 +393,7 @@ theorem bitBuiltinOk_spec {b : Builtin} {k : IntKind} {res : Option Ty}
 pointer, then the instruction; no value. -/
 theorem node_va {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e fl vo) (hb : b = .vaStart ∨ b = .vaEnd)
     (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   rcases hb with rfl | rfl <;>
   · simp only [Typed.node', Bool.and_eq_true] at h
     obtain ⟨⟨he, hp⟩, hv⟩ := h
@@ -390,11 +403,11 @@ theorem node_va {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e f
       Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void hv))
 
 theorem node_builtin {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e fl vo)
-    (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   by_cases hva : b = .vaStart ∨ b = .vaEnd
   · exact node_va ih hva h
   have hT : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo =
-      (Typed.expr Y e fl false vo && Typed.bitBuiltinOk b (Typed.tyOf e vo) (Slice.QualType.sliceAt? vo ty)) := by
+      (Typed.expr Y e fl false vo && Typed.bitBuiltinOk b (Typed.tyOf Y.P.enums e vo) (Slice.QualType.sliceAt? Y.P.enums vo ty)) := by
     cases vo <;> cases b <;> first | exact absurd (Or.inl rfl) hva | exact absurd (Or.inr rfl) hva | rfl
   rw [hT] at h
   simp only [Bool.and_eq_true] at h
@@ -432,7 +445,7 @@ theorem ovfCode_stOk {n es wk sk rk ep al} : ∀ st ∈ Overflow.code n es wk sk
 
 theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {o a b p} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
     (ihp : IH X Y p fl vo) (h : Typed.node' Y ty (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hp, hia, hib, hpp, hok, hty⟩ := h
   unfold Typed.ovfTargetOk at hok
@@ -469,8 +482,8 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
       obtain ⟨_, ea⟩ := va; simp only at hva; subst hva
       exact Succ.pure ⟨ea, eb, ep, rfl⟩
   obtain ⟨ea, eb, ep, rfl⟩ := hvs
-  refine Succ.bind (succ_styOfAt (vo := false) hc.T hok) fun t ht => ?_
-  refine Succ.bind (succ_alignOfQAt (vo := false) hc.T hok) fun al _ => ?_
+  refine Succ.bind (succ_styOfAt (vo := false) hc.T hc.enums hok) fun t ht => ?_
+  refine Succ.bind (succ_alignOfQAt (vo := false) hc.T hc.enums hok) fun al _ => ?_
   subst ht
   simp only [sty_intK]
   intro s hs
@@ -485,7 +498,7 @@ theorem node_overflow {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType
   simp only [StateT.run_bind, StateT.run_get, pure_bind, hes, StateT.run_modify, hrun]
   rfl
 
-theorem memcpyPtrOk_eq {e : Ast.Expr} (h : Typed.memcpyPtrOk e = true) :
+theorem memcpyPtrOk_eq {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.memcpyPtrOk es e = true) :
     ∃ e' cf fe rp t c l, e = .mk (.conv .pointerToPointer e' cf fe rp) t c l := by
   unfold Typed.memcpyPtrOk at h
   split at h
@@ -503,20 +516,20 @@ theorem rvalue_ptrConv_out {e : Ast.Expr} {cf fe : Bool} {rp} {t c l s r s'}
   exact ⟨p, (run_pure k₃).1⟩
 
 theorem succ_memcpyPtr {a : Ast.Expr} (ih : IH X Y a fl vo) (ha : Typed.expr Y a fl false vo = true)
-    (hm : Typed.memcpyPtrOk a = true) : Succ (rvalue X a fl) (fun r => ∃ p, r = some ⟨.ptr, p⟩) := by
+    (hm : Typed.memcpyPtrOk Y.P.enums a = true) : Succ (rvalue X a fl) (fun r => ∃ p, r = some ⟨.ptr, p⟩) := by
   obtain ⟨e, cf, fe, rp, t, c, l, rfl⟩ := memcpyPtrOk_eq hm
   intro s hs
   obtain ⟨r, s', hr, ho, -⟩ := ih ha s hs
   exact ⟨r, s', hr, ho, rvalue_ptrConv_out hr⟩
 
-theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
+theorem node_memcpy {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {a b k : Ast.Expr} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
     (h : Typed.node' Y ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, -, hma, hmb, hlen, hty⟩ := h
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hlen
   rw [rvalueNode]
-  simp only [hv]
+  simp only [hc.enums, hv]
   refine Succ.bind (succ_memcpyPtr iha ha hma) fun r hr => ?_
   obtain ⟨pd, rfl⟩ := hr
   refine Succ.bind (Succ.pure (P := fun w : AExpr => w.1 = .ptr) rfl) fun w hw => ?_
@@ -531,14 +544,14 @@ theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr}
 /-- A builtin with three operands: an overflow-checking one or `memcpy`. -/
 theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
     (ihp : IH X Y p fl vo) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩ nm fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   cases bi
   case overflow o => exact node_overflow hc iha ihb ihp h
-  case memcpy => exact node_memcpy iha ihb h
+  case memcpy => exact node_memcpy hc iha ihb h
   all_goals simp [Typed.node'] at h
 
 theorem node_unreachable {nm : String} {fe : Bool} {ty : QualType} {b}
-    (h : Typed.node' Y ty (.builtin b ⟨[]⟩ nm fe) fl false vo = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩ nm fe) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.builtin b ⟨[]⟩ nm fe) fl false vo = true) : Succ (rvalueNode X ty (.builtin b ⟨[]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   obtain ⟨hb, hv⟩ := h
   cases b <;> try cases hb
@@ -548,7 +561,7 @@ theorem node_unreachable {nm : String} {fe : Bool} {ty : QualType} {b}
     | exact Succ.bind (succ_emit _ ⟨fun _ _ => rfl, rfl, rfl, rfl⟩) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void hv))
 
 theorem node_logNot {ty : QualType} {e} (ih : IH X Y e fl vo)
-    (h : Typed.node' Y ty (.logNot e) fl false vo = true) : Succ (rvalueNode X ty (.logNot e) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.logNot e) fl false vo = true) : Succ (rvalueNode X ty (.logNot e) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalarAt_of hs
@@ -561,7 +574,7 @@ theorem node_logNot {ty : QualType} {e} (ih : IH X Y e fl vo)
 /-- A conversion to `_Bool`: as `!`, on the truth value of its operand
 (`condOf`). -/
 theorem node_toBool {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo)
-    (h : Typed.node' Y ty (.conv .toBool e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .toBool e cf fe rp) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.conv .toBool e cf fe rp) fl false vo = true) : Succ (rvalueNode X ty (.conv .toBool e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨he, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalarAt_of hs
@@ -572,11 +585,11 @@ theorem node_toBool {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl vo
     rw [sliceAt_bool hty] at hτ; cases hτ; exact hr
 
 theorem node_cmpPtr {fe : Bool} {ty : QualType} {op a b} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.cmp op .pointer a b fe) fl false vo = true) : Succ (rvalueNode X ty (.cmp op .pointer a b fe) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.cmp op .pointer a b fe) fl false vo = true) : Succ (rvalueNode X ty (.cmp op .pointer a b fe) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hp, hty⟩ := h
-  obtain ⟨⟨τa, hτa⟩, ⟨τb, hτb⟩⟩ : (∃ τ, Slice.QualType.sliceAt? vo a.ty = some (.ptr τ)) ∧
-      ∃ τ, Slice.QualType.sliceAt? vo b.ty = some (.ptr τ) := by
+  obtain ⟨⟨τa, hτa⟩, ⟨τb, hτb⟩⟩ : (∃ τ, Slice.QualType.sliceAt? Y.P.enums vo a.ty = some (.ptr τ)) ∧
+      ∃ τ, Slice.QualType.sliceAt? Y.P.enums vo b.ty = some (.ptr τ) := by
     rcases Bool.or_eq_true_iff.1 hp with hp | hp
     · have hp := Bool.and_eq_true_iff.1 hp
       exact ⟨ptrAt_of hp.1, ptrAt_of hp.2⟩
@@ -588,9 +601,9 @@ theorem node_cmpPtr {fe : Bool} {ty : QualType} {op a b} (iha : IH X Y a fl vo) 
   exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_int hty _)
 
 theorem node_cmpInt {fe : Bool} {ty : QualType} {op k a b} (hk : k ≠ .pointer) (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo = true) : Succ (rvalueNode X ty (.cmp op k a b fe) fl) (ValOkAt vo ty) := by
-  have key : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true ∧ Typed.isIntTy a vo = true ∧
-      Typed.tyOf b vo = Typed.tyOf a vo ∧ Typed.qIsInt ty vo = true := by
+    (h : Typed.node' Y ty (.cmp op k a b fe) fl false vo = true) : Succ (rvalueNode X ty (.cmp op k a b fe) fl) (ValOkAt Y.P.enums vo ty) := by
+  have key : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true ∧ Typed.isIntTy Y.P.enums a vo = true ∧
+      Typed.tyOf Y.P.enums b vo = Typed.tyOf Y.P.enums a vo ∧ Typed.qIsInt Y.P.enums ty vo = true := by
     cases k <;> simp_all [Typed.node']
   obtain ⟨ha, hb, hia, hib, hty⟩ := key
   obtain ⟨ka, hka⟩ := intTyAt_of hia
@@ -608,7 +621,7 @@ theorem node_cmpInt {fe : Bool} {ty : QualType} {op k a b} (hk : k ≠ .pointer)
          rw [sliceAt_int hty] at hτ; cases hτ; exact hr)
 
 theorem node_ptrAdd {ty : QualType} {p i sz sub} (ihp : IH X Y p fl vo) (ihi : IH X Y i fl vo)
-    (h : Typed.node' Y ty (.ptrAdd p i sz sub) fl false vo = true) : Succ (rvalueNode X ty (.ptrAdd p i sz sub) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.ptrAdd p i sz sub) fl false vo = true) : Succ (rvalueNode X ty (.ptrAdd p i sz sub) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨hp, hi, hpp, hii, hty, -⟩ := h
   obtain ⟨τ, hτ⟩ := ptrAt_of hpp
@@ -621,7 +634,7 @@ theorem node_ptrAdd {ty : QualType} {p i sz sub} (ihp : IH X Y p fl vo) (ihi : I
 /-- Pointer subtraction: both pointers, one `ptrDiff`, its `Sty.offset`
 result taken at `ptrdiff_t` (`long`), which is `Sty.offset`. -/
 theorem node_ptrDiff (hc : Compat X Y) {ty : QualType} {a b sz} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.ptrDiff a b sz) fl false vo = true) : Succ (rvalueNode X ty (.ptrDiff a b sz) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.ptrDiff a b sz) fl false vo = true) : Succ (rvalueNode X ty (.ptrDiff a b sz) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨ha, hb, hpa, hpb, hty, -⟩ := h
   obtain ⟨τa, hτa⟩ := ptrAt_of hpa
@@ -630,13 +643,13 @@ theorem node_ptrDiff (hc : Compat X Y) {ty : QualType} {a b sz} (iha : IH X Y a 
   refine Succ.bindValAt (iha ha) hτa fun va hva => Succ.bind (succ_asTy hva) fun _ _ => ?_
   refine Succ.bindValAt (ihb hb) hτb fun vb hvb => Succ.bind (succ_asTy hvb) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
-  refine Succ.bind (succ_styOfAt hc.T hty) fun t ht => ?_
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hty) fun t ht => ?_
   subst ht
   refine Succ.bind (succ_asTy rfl) fun _ _ => Succ.pure (valOkAt_some fun τ hτ => ?_)
-  rw [show Slice.QualType.sliceAt? vo ty = _ from hty] at hτ; cases hτ; rfl
+  rw [show Slice.QualType.sliceAt? Y.P.enums vo ty = _ from hty] at hτ; cases hτ; rfl
 
 theorem node_logAnd {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.logAnd a b) fl false vo = true) : Succ (rvalueNode X ty (.logAnd a b) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.logAnd a b) fl false vo = true) : Succ (rvalueNode X ty (.logAnd a b) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hsa, hsb, hty⟩ := h
   obtain ⟨τa, hτa⟩ := scalarAt_of hsa
@@ -650,7 +663,7 @@ theorem node_logAnd {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b
     fun _ _ => Succ.pure (valOkAt_int hty _)
 
 theorem node_logOr {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.logOr a b) fl false vo = true) : Succ (rvalueNode X ty (.logOr a b) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.logOr a b) fl false vo = true) : Succ (rvalueNode X ty (.logOr a b) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
   obtain ⟨ha, hb, hsa, hsb, hty⟩ := h
   obtain ⟨τa, hτa⟩ := scalarAt_of hsa
@@ -664,7 +677,7 @@ theorem node_logOr {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b 
     fun _ _ => Succ.pure (valOkAt_int hty _)
 
 theorem node_comma {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.comma a b) fl false vo = true) : Succ (rvalueNode X ty (.comma a b) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.comma a b) fl false vo = true) : Succ (rvalueNode X ty (.comma a b) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨ha, hb, ⟨hv, -⟩ | ⟨-, hty⟩⟩ := h
   · rw [rvalueNode]
@@ -674,11 +687,11 @@ theorem node_comma {ty : QualType} {a b} (iha : IH X Y a fl vo) (ihb : IH X Y b 
     exact Succ.bind (iha ha) fun _ _ => Succ.mono (ihb hb) fun _ hr => valOkAt_congr hty.symm hr
 
 theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c fl vo) (iha : IH X Y a fl vo) (ihb : IH X Y b fl vo)
-    (h : Typed.node' Y ty (.cond c a b) fl false vo = true) : Succ (rvalueNode X ty (.cond c a b) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.cond c a b) fl false vo = true) : Succ (rvalueNode X ty (.cond c a b) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
   obtain ⟨hcc, hsc, ha, hb, ⟨hv, -, -⟩ | ⟨hs, hta, htb⟩⟩ := h
   · obtain ⟨τc, hτc⟩ := scalarAt_of hsc
-    have hvoid := sliceAt_void (vo := vo) hv
+    have hvoid := sliceAt_void (es := Y.P.enums) (vo := vo) hv
     obtain ⟨t, qs, w⟩ := ty
     cases t <;> simp [Slice.isVoidTy] at hv
     rw [rvalueNode]
@@ -690,9 +703,9 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c fl v
     rw [hτ] at hta htb
     rw [rvalueNode]
     refine Succ.bindValAt (ihc hcc) hτc fun vc hvc => Succ.bind (succ_condOf (hvc ▸ sty_scalar τc)) fun _ _ => ?_
-    obtain ⟨t, qs, w, rfl, ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ <;>
+    obtain ⟨t, qs, w, rfl, ⟨_, -, (rfl | ⟨_, rfl, -⟩), rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ <;>
     · dsimp only [QualType.ty]
-      refine Succ.bind (succ_styOfAt hc.T hτ) fun t ht => ?_
+      refine Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
       subst ht
       refine Succ.bind (succ_fresh _) fun _ _ => ?_
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (iha ha) hta fun va hva =>
@@ -702,7 +715,7 @@ theorem node_cond (hc : Compat X Y) {ty : QualType} {c a b} (ihc : IH X Y c fl v
       exact Succ.bind (succ_emit _ (stOk_ite hra.2 hrb.2)) fun _ _ => Succ.pure (valOkAt_sty hτ _)
 
 theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl vo)
-    (h : Typed.node' Y ty (.addrOf e) fl false vo = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.addrOf e) fl false vo = true) : Succ (rvalueNode X ty (.addrOf e) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   replace h := h.1
   rw [rvalueNode]
@@ -714,7 +727,7 @@ theorem node_addrOf {ty : QualType} {e} (ih : IHL X Y e fl vo)
     exact valOkAt_fnPtr h.1.2 _
 
 /-- A composite type has no slice type. -/
-theorem slice_comp {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.QualType.slice? q = none := by
+theorem slice_comp {es : Array EnumInfo} {q : QualType} {c : Nat} (h : q.ty = .composite c) : Slice.QualType.slice? es q = none := by
   obtain ⟨t, qs, w⟩ := q
   simp only [QualType.ty] at h; subst h
   simp [Slice.QualType.slice?, Slice.CType.slice?]
@@ -741,8 +754,8 @@ flag `vol`: `Typed`'s scalar facts (`Typed.aggAssignOk` asks a
 structure). -/
 theorem node'_assignScalarAt {Y : Typed.Ctx} {fl vo : Bool} {ty : QualType} {lv rv : Ast.Expr}
     (h : Typed.node' Y ty (.assign lv rv) fl false vo = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
-    Typed.lvalue Y lv fl false vo = true ∧ Typed.isScalar lv vo = true ∧ Typed.expr Y rv fl false vo = true ∧
-      Typed.tyOf rv vo = Typed.tyOf lv vo ∧ Slice.QualType.sliceAt? vo ty = Typed.tyOf lv vo := by
+    Typed.lvalue Y lv fl false vo = true ∧ Typed.isScalar Y.P.enums lv vo = true ∧ Typed.expr Y rv fl false vo = true ∧
+      Typed.tyOf Y.P.enums rv vo = Typed.tyOf Y.P.enums lv vo ∧ Slice.QualType.sliceAt? Y.P.enums vo ty = Typed.tyOf Y.P.enums lv vo := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
   rcases h.2 with h' | h'
   · exact ⟨h.1, h'.1.1.1, h'.1.1.2, h'.1.2, h'.2⟩
@@ -766,18 +779,18 @@ theorem copyOk_size {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composit
 
 theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl vo) (ihr : IH X Y r fl vo)
     (ihe : ∀ e cf fe rp rty c lc, r = .mk (.conv .lvalue e cf fe rp) rty c lc → IHL X Y e fl vo)
-    (h : Typed.node' Y ty (.assign l r) fl false vo = true) : Succ (rvalueNode X ty (.assign l r) fl) (ValOkAt vo ty) := by
+    (h : Typed.node' Y ty (.assign l r) fl false vo = true) : Succ (rvalueNode X ty (.assign l r) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h
   obtain ⟨hl, h | h⟩ := h
   · simp only [Bool.and_eq_true, and_assoc, beq_iff_eq] at h
     obtain ⟨hs, hr, hrl, hty⟩ := h
     obtain ⟨τ, hτ⟩ := scalarAt_of hs
-    have hτr : Slice.QualType.sliceAt? vo r.ty = some τ := hrl.trans hτ
+    have hτr : Slice.QualType.sliceAt? Y.P.enums vo r.ty = some τ := hrl.trans hτ
     rw [rvalueNode_assign fun _ hcomp => by rw [sliceAt_comp hcomp] at hτ; cases hτ]
-    refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfAt hc.T hτ) fun t ht => ?_
+    refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
     subst ht
     refine Succ.bindValAt (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
-    refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => Succ.bind (succ_storeIAt _ _ _ _ _ (volOk_sliceAt hc.T hτ)) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQAt hc.T hc.enums hτ) fun _ _ => Succ.bind (succ_storeIAt _ _ _ _ _ (volOk_sliceAt hc.T (hc.enums ▸ hτ))) fun _ _ => ?_
     exact Succ.pure (valOkAt_sty (hty.trans hτ) _)
   · -- A structure assignment: the two designators' addresses, then the copy.
     unfold Typed.aggAssignOk at h
@@ -802,7 +815,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl 
 
 theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k l r ct a b} (ihl : IHL X Y l fl vo) (ihr : IH X Y r fl vo)
     (h : Typed.node' Y ty (.compoundAssign op k l r ct a b fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.compoundAssign op k l r ct a b fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.compoundAssign op k l r ct a b fe) fl) (ValOkAt Y.P.enums vo ty) := by
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
@@ -810,7 +823,7 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
   obtain ⟨kl, hkl⟩ := intTyAt_of hil
   obtain ⟨kc, hkc⟩ := sliceAt_intTy hct
   have hk' : Typed.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
-  obtain ⟨kr, hkr, hkr'⟩ : ∃ kr, Slice.QualType.sliceAt? vo r.ty = some (.int kr) ∧ (shiftOf op = none → kr = kc) := by
+  obtain ⟨kr, hkr, hkr'⟩ : ∃ kr, Slice.QualType.sliceAt? Y.P.enums vo r.ty = some (.int kr) ∧ (shiftOf op = none → kr = kc) := by
     cases op
     case shl | shr =>
       obtain ⟨kb, hkb⟩ := intTyAt_of hir
@@ -822,10 +835,10 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
   cases fl <;> rw [rvalueNode] <;>
   · refine Succ.bind (ihl hl) fun _ _ => ?_
     refine Succ.bindValAt (ihr hr) hkr fun vr hvr => ?_
-    refine Succ.bind (succ_styOfAt hc.T hkl) fun tl htl => ?_
-    refine Succ.bind (succ_styOfAt hc.T hkc) fun tc htc => ?_
+    refine Succ.bind (succ_styOfAt hc.T hc.enums hkl) fun tl htl => ?_
+    refine Succ.bind (succ_styOfAt hc.T hc.enums hkc) fun tc htc => ?_
     subst htl htc
-    refine Succ.bind (succ_alignOfQAt hc.T hkl) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQAt hc.T hc.enums hkl) fun _ _ => ?_
     refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (hvol)) fun _ _ => ?_
     dsimp only [sty_intK]
     refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
@@ -835,11 +848,11 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
     refine Succ.bind (succ_setFresh e) fun z hz => ?_
     refine Succ.bind (succ_convFresh (hz.trans he ▸ isIntSty_sty kc) (isIntSty_sty kl)) fun z' hz' => ?_
     exact Succ.bind (succ_storeI _ _ _ _ (hvol)) fun _ _ => Succ.pure (valOkAt_some fun τ hτ => by
-      rw [show Slice.QualType.sliceAt? vo ty = _ from hty, tyOf_eq, hkl] at hτ; cases hτ; exact hz')
+      rw [show Slice.QualType.sliceAt? Y.P.enums vo ty = _ from hty, tyOf_eq, hkl] at hτ; cases hτ; exact hz')
 
 theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (ihl : IHL X Y l fl vo) (ihi : IH X Y i fl vo)
     (h : Typed.node' Y ty (.ptrCompoundAssign l i sz sub) fl false vo = true) :
-    Succ (rvalueNode X ty (.ptrCompoundAssign l i sz sub) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.ptrCompoundAssign l i sz sub) fl) (ValOkAt Y.P.enums vo ty) := by
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
@@ -849,14 +862,14 @@ theorem node_ptrCompoundAssign (hc : Compat X Y) {ty : QualType} {l i sz sub} (i
   refine Succ.bind (ihl hl) fun _ _ => ?_
   obtain ⟨ki, hki⟩ := intTyAt_of hii
   refine Succ.bindValAt (ihi hi) hki fun vi hvi => ?_
-  refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => ?_
+  refine Succ.bind (succ_alignOfQAt hc.T hc.enums hτ) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (hvol)) fun _ _ => ?_
   refine Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.bind (succ_storeI _ _ _ _ (hvol)) fun _ _ => ?_
   exact Succ.pure (valOkAt_sty (τ := .ptr τ) (hty.trans hτ) _)
 
 theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k ct} (ihl : IHL X Y l fl vo)
     (h : Typed.node' Y ty (.incDec pre inc l k ct fe) fl false vo = true) :
-    Succ (rvalueNode X ty (.incDec pre inc l k ct fe) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.incDec pre inc l k ct fe) fl) (ValOkAt Y.P.enums vo ty) := by
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
@@ -867,10 +880,10 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
   -- With the flag, an integer object takes the integer arithmetic.
   cases fl <;> rw [rvalueNode] <;>
   · refine Succ.bind (ihl hl) fun _ _ => ?_
-    refine Succ.bind (succ_styOfAt hc.T hkl) fun tl htl => ?_
-    refine Succ.bind (succ_styOfAt hc.T hkc) fun tc htc => ?_
+    refine Succ.bind (succ_styOfAt hc.T hc.enums hkl) fun tl htl => ?_
+    refine Succ.bind (succ_styOfAt hc.T hc.enums hkc) fun tc htc => ?_
     subst htl htc
-    refine Succ.bind (succ_alignOfQAt hc.T hkl) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQAt hc.T hc.enums hkl) fun _ _ => ?_
     refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (hvol)) fun _ _ => ?_
     dsimp only [sty_intK]
     refine Succ.bind (succ_convFresh (isIntSty_sty kl) (isIntSty_sty kc)) fun y hy => ?_
@@ -881,14 +894,14 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
     refine Succ.bind (succ_setFresh _) fun z hz => ?_
     refine Succ.bind (succ_convFresh (hz ▸ isIntSty_int _ _) (isIntSty_sty kl)) fun z' hz' => ?_
     refine Succ.bind (succ_storeI _ _ _ _ (hvol)) fun _ _ => Succ.pure (valOkAt_some fun τ hτ => ?_)
-    rw [show Slice.QualType.sliceAt? vo ty = _ from hty, tyOf_eq, hkl] at hτ; cases hτ
+    rw [show Slice.QualType.sliceAt? Y.P.enums vo ty = _ from hty, tyOf_eq, hkl] at hτ; cases hτ
     cases pre
     · rfl
     · exact hz'
 
 theorem node_ptrIncDec (hc : Compat X Y) {ty : QualType} {pre inc l sz} (ihl : IHL X Y l fl vo)
     (h : Typed.node' Y ty (.ptrIncDec pre inc l sz) fl false vo = true) :
-    Succ (rvalueNode X ty (.ptrIncDec pre inc l sz) fl) (ValOkAt vo ty) := by
+    Succ (rvalueNode X ty (.ptrIncDec pre inc l sz) fl) (ValOkAt Y.P.enums vo ty) := by
   have hvol : l.ty.quals.volatile = false := by
     have h' := h; simp only [Typed.node', Bool.and_eq_true] at h'; simpa using h'.2
   simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
@@ -896,7 +909,7 @@ theorem node_ptrIncDec (hc : Compat X Y) {ty : QualType} {pre inc l sz} (ihl : I
   obtain ⟨τ, hτ⟩ := ptrAt_of hpl
   rw [rvalueNode]
   refine Succ.bind (ihl hl) fun _ _ => ?_
-  refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => ?_
+  refine Succ.bind (succ_alignOfQAt hc.T hc.enums hτ) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadI _ _ _ _ (hvol)) fun _ _ => ?_
   refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
   exact Succ.bind (succ_storeI _ _ _ _ (hvol)) fun _ _ => Succ.pure (valOkAt_sty (τ := .ptr τ) (hty.trans hτ) _)
