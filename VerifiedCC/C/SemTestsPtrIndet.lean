@@ -164,8 +164,13 @@ theorem fill_qBytes_ints (m : Mem) {x : BitVec 8} {xs : List (BitVec 8)} (hx : x
   simp [Mem.intBytes, Mem.intByte, Mem.fragAddr, Mem.norm, Mem.ptrAddr, List.range, List.range.loop]
 
 theorem qBlk_set_bytes (bs : List AByte) (hb : bs.length = 8) : Mem.getBytes (Mem.setBytes qBlk 0 bs) 0 8 = bs := by
-  match bs, hb with
-  | [_, _, _, _, _, _, _, _], _ => simp [Mem.getBytes, Mem.setBytes, List.range, List.range.loop]
+  apply List.ext_getElem
+  · simp [Mem.getBytes, hb]
+  · intro i h1 h2
+    simp only [Mem.getBytes, List.length_map, List.length_range] at h1
+    simp only [Mem.getBytes, List.getElem_map, List.getElem_range, Mem.setBytes, hb, Nat.zero_add,
+      Nat.sub_zero, Nat.zero_le, true_and, h1, ↓reduceIte, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2,
+      Option.getD_some]
 
 /-- **Since #839 no read of them gives `mixed`** (`Mem.LoadV`, the lvalue
 conversion's), at either pointer chunk: `q`'s block is not
