@@ -252,16 +252,18 @@ theorem isFnPtr_ptr_obj {τ : Ty} (h : ∀ r ps, τ ≠ .fn r ps) : (Ty.ptr τ).
   cases τ <;> first | rfl | exact absurd rfl (h _ _)
 
 /-- The lowering's scalar type of an integer kind of the slice. -/
-theorem styOf?_int {k : IntKind} (hk : Slice.intKindOk k = true) :
-    styOf? Target.x86_64_linux (.int k) = some (sty (.int k)) := by
+theorem styOf?_int {es : Array EnumInfo} {k : IntKind} (hk : Slice.intKindOk k = true) :
+    styOf? es Target.x86_64_linux (.int k) = some (sty (.int k)) := by
   cases k <;> first | rfl | cases hk
 
 /-- The lowering's scalar type of a slice type. -/
 theorem styOf?_slice {es : Array EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) :
-    styOf? Target.x86_64_linux q.ty = some (sty τ) := by
+    styOf? es Target.x86_64_linux q.ty = some (sty τ) := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  rcases ctype_slice ht with ⟨k, hk, rfl | ⟨e, rfl, he⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · exact styOf?_int hk
+  · simp only [QualType.ty, styOf?, he, Option.bind_some]
+    cases k <;> first | exact absurd rfl (Slice.enumSliceKind?_ne_bool he) | rfl | cases hk
   · rfl
 
 theorem alignOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) :
@@ -280,9 +282,10 @@ with it on every slice type (`slice_not_float`), and `sigOf?` agrees on
 every signature with `Typed.funTypeOk f false = true`, the typing
 without the floats slice (`sigOf?_fl`). -/
 
-theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
+theorem styOf?_true {es : Array EnumInfo} {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? es T c true = styOf? es T c := by
   cases c with
   | int k => cases k <;> rfl
+  | enum e => rfl
   | float k => exact absurd rfl (h k)
   | _ => rfl
 
@@ -294,13 +297,13 @@ theorem slice_not_float {es : Array EnumInfo} {q : QualType} {τ : Ty} (h : Slic
 
 /-- `styOf?` of a slice type, with or without `floats`. -/
 theorem styOf?_sliceFl {es : Array EnumInfo} {q : QualType} {τ : Ty} {fl : Bool} (h : Slice.QualType.slice? es q = some τ) :
-    styOf? Target.x86_64_linux q.ty fl = some (sty τ) := by
+    styOf? es Target.x86_64_linux q.ty fl = some (sty τ) := by
   cases fl
   · exact styOf?_slice h
   · rw [styOf?_true (slice_not_float h), styOf?_slice h]
 
 theorem succ_styOf {es : Array EnumInfo} {q : QualType} {τ : Ty} {fl : Bool} (h : Slice.QualType.slice? es q = some τ) :
-    Succ (styOf Target.x86_64_linux q fl) (· = sty τ) := by
+    Succ (styOf es Target.x86_64_linux q fl) (· = sty τ) := by
   unfold styOf; rw [styOf?_sliceFl h]; exact Succ.pure rfl
 
 theorem succ_alignOfQ {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) :
@@ -528,7 +531,7 @@ store. -/
 theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
     rvalueNode X ty (.assign l r) fl = (do
       let a ← lvalue X l fl
-      let t ← styOf X.T l.ty fl
+      let t ← styOf X.P.enums X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
       storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
       pure (some ⟨t, v⟩)) := by
@@ -555,7 +558,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
   · rename_i hc; exact absurd h (hc k)
 
 /-- The left operand of a structure assignment has no lowered scalar type. -/
-theorem styOf?_comp {T : Target} {k : Nat} {fl : Bool} : styOf? T (.composite k) fl = none := by
+theorem styOf?_comp {es : Array EnumInfo} {T : Target} {k : Nat} {fl : Bool} : styOf? es T (.composite k) fl = none := by
   cases fl <;> rfl
 
 theorem valOk_none {es : Array EnumInfo} {ty : QualType} (h : Slice.QualType.slice? es ty = none) : ValOk es ty none :=
@@ -582,7 +585,7 @@ structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
 
 theorem succ_styOf' {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
-    (h : Slice.QualType.slice? es q = some τ) : Succ (styOf T q fl) (· = sty τ) := by
+    (h : Slice.QualType.slice? es q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
   subst hT; exact succ_styOf h
 
 theorem succ_alignOfQ' {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
@@ -596,29 +599,29 @@ theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
   rw [show Y.P.view.linkage s = C.declLinkage Y.P s from rfl, hl]; exact Succ.pure trivial
 
-theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
-    f.params.mapM (fun q => styOf? T q.ty fl) = some sig.params := by
+theorem sigOf?_params {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es T f fl = some sig) :
+    f.params.mapM (fun q => styOf? es T q.ty fl) = some sig.params := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · cases h; rfl
-    · cases hs : styOf? T f.ret.ty fl <;> rw [hs] at h <;> cases h; rfl
+    · cases hs : styOf? es T f.ret.ty fl <;> rw [hs] at h <;> cases h; rfl
 
 /-- The lowered result type of a function type of a result other than
 `void`, at either flag: the lowered type of its result type. -/
-theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? T f.ret.ty fl := by
+theorem sigOf?_ret_of {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es T f fl = some sig)
+    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? es T f.ret.ty fl := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
-    cases hs : styOf? T f.ret.ty fl with
+    cases hs : styOf? es T f.ret.ty fl with
     | none => rw [hs] at h; cases h
     | some t => rw [hs] at h; cases h; rfl
 
@@ -626,11 +629,11 @@ theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : si
 structure or union (`styOf?` has no aggregate type). The lowering of a
 definition returning its result in memory (`Lower.funcMem`) takes the
 signature of its `entryType`, not of its own type. -/
-theorem sigOf?_notComp {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
+theorem sigOf?_notComp {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es T f fl = some sig) :
     ∀ k, f.ret.ty ≠ .composite k := by
   intro k hk
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -638,12 +641,12 @@ theorem sigOf?_notComp {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : s
     cases fl <;> simp [styOf?] at h
 
 theorem sigOf?_ok {es : Array EnumInfo} {f : FunType} (h : Typed.funTypeOk es f = true) :
-    ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
+    ∃ sig, sigOf? es Target.x86_64_linux f = some sig ∧
       ∀ τ, Slice.QualType.slice? es f.ret = some τ → sig.ret = some (sty τ) := by
   simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   obtain ⟨⟨-, hps⟩, hret⟩ := h
   have key : ∀ l : List QualType, (∀ q ∈ l, (Slice.QualType.slice? es q).isSome = true) →
-      ∃ ps, l.mapM (fun q => styOf? Target.x86_64_linux q.ty) = some ps := by
+      ∃ ps, l.mapM (fun q => styOf? es Target.x86_64_linux q.ty) = some ps := by
     intro l hl
     induction l with
     | nil => exact ⟨[], rfl⟩
@@ -660,7 +663,8 @@ theorem sigOf?_ok {es : Array EnumInfo} {f : FunType} (h : Typed.funTypeOk es f 
     have hs := styOf?_slice hτ
     obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
     rw [hq] at hs ⊢
-    rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+    rcases ctype_slice ht with ⟨k, hk, rfl | ⟨e, rfl, he⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+    · simp only [QualType.ty] at hs ⊢; simp [hs]
     · simp only [QualType.ty] at hs ⊢; simp [hs]
     · rfl
   · refine ⟨{ params := ps, ret := none, fnParams := fnMarks f.params }, ?_, fun τ' hτ' => by rw [slice_void hret] at hτ'; cases hτ'⟩
@@ -675,13 +679,13 @@ theorem void_not_float {q : QualType} (h : Slice.isVoidTy q = true) : ∀ k, q.t
   simp [Slice.isVoidTy] at h
 
 theorem sigOf?_fl {es : Array EnumInfo} {T : Target} {f : FunType} (h : Typed.funTypeOk es f = true) {fl : Bool} :
-    sigOf? T f fl = sigOf? T f := by
+    sigOf? es T f fl = sigOf? es T f := by
   cases fl
   · rfl
   simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   obtain ⟨⟨-, hps⟩, hret⟩ := h
   have key : ∀ l : List QualType, (∀ q ∈ l, (Slice.QualType.slice? es q).isSome = true) →
-      l.mapM (fun q => styOf? T q.ty true) = l.mapM (fun q => styOf? T q.ty) := by
+      l.mapM (fun q => styOf? es T q.ty true) = l.mapM (fun q => styOf? es T q.ty) := by
     intro l hl
     induction l with
     | nil => rfl
@@ -700,43 +704,43 @@ theorem sigOf?_fl {es : Array EnumInfo} {T : Target} {f : FunType} (h : Typed.fu
   | _ => simp only [styOf?_true hr]
 
 /-- A type the flag-off lowering takes, the flag-on one takes alike. -/
-theorem styOf?_mono {T : Target} {c : CType} {x : Sty} (h : styOf? T c = some x) :
-    styOf? T c true = some x := by
+theorem styOf?_mono {es : Array EnumInfo} {T : Target} {c : CType} {x : Sty} (h : styOf? es T c = some x) :
+    styOf? es T c true = some x := by
   cases c with
   | int k => cases k <;> simpa [styOf?] using h
   | _ => simp [styOf?] at h ⊢ <;> exact h
 
 /-- A function type's signature records no trailing argument type (a
 call's does, `Sig.vaTys`). -/
-theorem sigOf?_vaTys {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.vaTys = [] := by
+theorem sigOf?_vaTys {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) : s.vaTys = [] := by
   unfold sigOf? at h
-  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  cases hp : f.params.mapM fun q => styOf? es T q.ty fl with
   | none => simp [hp] at h
   | some ps =>
     simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · cases h; rfl
-    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+    · cases hr : styOf? es T f.ret.ty fl <;> simp [hr] at h
       cases h; rfl
 
 /-- A function type's signature is not a call's through a variadic
 prototype (`Sig.va`). -/
-theorem sigOf?_va {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) : s.va = false := by
+theorem sigOf?_va {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) : s.va = false := by
   unfold sigOf? at h
-  cases hp : f.params.mapM fun q => styOf? T q.ty fl with
+  cases hp : f.params.mapM fun q => styOf? es T q.ty fl with
   | none => simp [hp] at h
   | some ps =>
     simp only [hp, Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · cases h; rfl
-    · cases hr : styOf? T f.ret.ty fl <;> simp [hr] at h
+    · cases hr : styOf? es T f.ret.ty fl <;> simp [hr] at h
       cases h; rfl
 
 /-- A call's signature with its trailing argument types dropped is the
 signature of the function type it passes its arguments at. -/
-theorem sigOf?_call {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s)
+theorem sigOf?_call {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s)
     (tys : List CType) (b : Bool) :
-    sigOf? T f fl = some { ({ s with vaTys := tys, va := b } : Sig) with vaTys := [], va := false } := by
+    sigOf? es T f fl = some { ({ s with vaTys := tys, va := b } : Sig) with vaTys := [], va := false } := by
   have hv := sigOf?_vaTys h
   have hb := sigOf?_va h
   rw [h]; cases s; simp only at hv hb; subst hv hb; rfl
@@ -765,11 +769,11 @@ theorem vaTysOf_nil {fty : FunType} {args : Array Ast.Expr} (h : fty.prototyped 
   · rw [h hp]; rfl
 
 /-- A signature at either flag is the flag-on one. -/
-theorem sigOf?_atTrue {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
-    sigOf? T f true = some s := by
+theorem sigOf?_atTrue {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
+    sigOf? es T f true = some s := by
   cases fl
-  · have key : ∀ (l : List QualType) r, l.mapM (fun q => styOf? T q.ty) = some r →
-        l.mapM (fun q => styOf? T q.ty true) = some r := by
+  · have key : ∀ (l : List QualType) r, l.mapM (fun q => styOf? es T q.ty) = some r →
+        l.mapM (fun q => styOf? es T q.ty true) = some r := by
       intro l
       induction l with
       | nil => intro r h; exact h

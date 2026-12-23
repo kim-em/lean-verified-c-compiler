@@ -192,4 +192,15 @@ theorem enumSliceKind?_enumKind {es : Array EnumInfo} {e : Nat} {k : IntKind} (h
     · cases h
   · cases h
 
+/-- An enumerated type's slice kind is wider than a byte, so not `_Bool`. -/
+theorem enumSliceKind?_ne_bool {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    k ≠ .bool := by
+  rintro rfl
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact absurd hk.1.2 (by decide)
+    · cases h
+  · cases h
+
 end VerifiedCC.Frontend.Slice
