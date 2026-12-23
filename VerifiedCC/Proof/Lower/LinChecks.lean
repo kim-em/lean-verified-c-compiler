@@ -1105,7 +1105,7 @@ theorem stmt_ret {fl vo : Bool} {ret e} (h : Typed.stmt Y ret (.ret (some e)) fl
     exact h.1.1
 
 mutual
-theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty ≠ .composite k) :
+theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmt Y ret st fl false vo = true → s.Every (IOkAt vo N) (COk N) (ROk N)
   | _, _, _, _, _, .expr hl, hN, ht => by
@@ -1119,7 +1119,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty �
     · next body' hv' =>
       rw [hv] at hv'; cases hv'
       simp only [Bool.and_eq_true, stmts_toList] at ht
-      exact every_seqList' (lowSL_ok hRet hl hN ht.2)
+      exact every_seqList' (lowSL_ok hl hN ht.2)
     · next hn => rw [hv] at hn; cases hn
   | _, _, _, _, _, .init hsl _ his, hN, ht => by
     simp only [Typed.stmt] at ht
@@ -1129,30 +1129,35 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty �
     · cases ht
   | _, _, _, _, _, .block _ hl, hN, ht => by
     simp only [Typed.stmt, Bool.and_eq_true, stmts_toList] at ht
-    exact every_seqList' (lowSL_ok hRet hl hN ht.2)
+    exact every_seqList' (lowSL_ok hl hN ht.2)
   | _, _, _, _, _, .ite hc ht' he, hN, ht => by
     have hh := stmt_ite ht
     have h1 := condS_ok hN hc hh.1
-    exact ⟨h1.1, h1.2, lowS_ok hRet ht' hN hh.2.1, lowS_ok hRet he hN hh.2.2⟩
+    exact ⟨h1.1, h1.2, lowS_ok ht' hN hh.2.1, lowS_ok he hN hh.2.2⟩
   | _, _, _, _, _, .while hc hb, hN, ht => by
     have hh := stmt_while ht
-    have hb' := lowS_ok hRet hb hN hh.2.2
+    have hb' := lowS_ok hb hN hh.2.2
     exact ⟨testS_ok hN hc hh.1, hb'⟩
   | _, _, _, _, _, .doWhile hb hc, hN, ht => by
     have hh := stmt_doWhile ht
-    have hb' := lowS_ok hRet hb hN hh.2.2
+    have hb' := lowS_ok hb hN hh.2.2
     exact ⟨hb', testS_ok hN hc hh.1⟩
   | _, _, _, _, _, .forTest hc hb hs, hN, ht => by
     have hh := stmt_for ht
-    have hb' := lowS_ok hRet hb hN hh.2.2
+    have hb' := lowS_ok hb hN hh.2.2
     exact ⟨testS_ok hN hc (hh.1 _ rfl).1, hb', lowStep_ok hN hs hh.2.1⟩
   | _, _, _, _, _, .forNone hb hs, hN, ht => by
     have hh := stmt_for ht
-    have hb' := lowS_ok hRet hb hN hh.2.2
+    have hb' := lowS_ok hb hN hh.2.2
     exact ⟨trivial, hb', lowStep_ok hN hs hh.2.1⟩
   | _, _, _, _, _, .brk _, _, _ => trivial
   | _, _, _, _, _, .cont _, _, _ => trivial
-  | _, _, _, _, _, .retMem hty _ _ _, _, ht => absurd hty (ret_notComp_of_typedAt ht hRet _)
+  | _, _, _, _, _, .retMem _ _ _ hl, hN, _ => by
+    -- `return x;` in memory: the slot of `x`, and `resTemp`.
+    cases hl
+    rename_i hs
+    have := hN _ _ hs
+    simp [Lc.Stmt.Every, seqList, IOkAt, scaleOkB, instrSlots, exprSlots, ROk, SlotsLt, Cfg.isVol, this]
   | _, _, _, _, _, .retSome hne hl, hN, ht => by
     have := lowR_ok hN hl (stmt_ret ht hne)
     exact ⟨every_seqList' this.1, this.2⟩
@@ -1166,19 +1171,19 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty �
       have hx := h1.2 _ rfl
       exact ⟨every_seqList' h1.1, ⟨by simpa [COk, SlotsLt, exprSlots] using hx,
         fun lo hi => by simpa [COk, SlotsLt, exprSlots, Compile.Linearise.caseTest] using hx⟩,
-        lowS_ok hRet hb hN ht.1.2⟩
+        lowS_ok hb hN ht.1.2⟩
   | _, _, _, _, _, .case hb, hN, ht | _, _, _, _, _, .dflt hb, hN, ht | _, _, _, _, _, .label _ hb, hN, ht => by
-    have := lowS_ok hRet hb hN (by simpa [Typed.stmt] using ht)
+    have := lowS_ok hb hN (by simpa [Typed.stmt] using ht)
     exact this
   | _, _, _, _, _, .goto _, _, _ => trivial
 
-theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} (hRet : ∀ k, ret.ty ≠ .composite k) :
+theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → Typed.stmtList Y ret ss fl false vo = true → CodeOkAt vo N sts
   | _, _, _, _, _, .nil, _, _ => by simp
   | _, _, _, _, _, .cons h hs, hN, ht => by
     simp only [Typed.stmtList, Bool.and_eq_true] at ht
-    exact codeOk_cons.2 ⟨lowS_ok hRet h hN ht.1, lowSL_ok hRet hs hN ht.2⟩
+    exact codeOk_cons.2 ⟨lowS_ok h hN ht.1, lowSL_ok hs hN ht.2⟩
 end
 
 end stmts
@@ -1207,35 +1212,70 @@ theorem typed_func' (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body 
     Typed.func Target.x86_64_linux p f b true false true = true := by
   have := ht.funcs f hf; rw [hb] at this; exact this
 
-/-- **The body of a lowered `Typed` function**, for `every_blocks`. -/
+/-- **The body of a lowered `Typed` function**, for `every_blocks`: its
+slots are the function's objects' and, by `funcMem`, the result slot,
+which the entry's load reads. -/
 theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
-    fn.body.Every (BodyI (funcVars b).length) (BodyC (funcVars b).length) (BodyR (funcVars b).length fn.sig.ret) := by
-  obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
+    fn.body.Every (BodyI fn.slots.length) (BodyC fn.slots.length) (BodyR fn.slots.length fn.sig.ret) := by
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
-  have hRet : ∀ k, f.type.ret.ty ≠ .composite k := by
-    have := sigOf?_notComp (func_inv hfn).2.1; rwa [Frontend.Slice.defType_ret] at this
-  have h1 := lowS_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-    hRet hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
+  have h1 : fn.body.Every (IOkAt true fn.slots.length) (COk fn.slots.length) (ROk fn.slots.length) := by
+    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
+      rw [slots_length hfn hm]
+      exact lowS_ok (vo := true) (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+        hl (fun x s hs => slotOf_lt hs) htf.1.1.1.2
+    · obtain ⟨rs, hrs, hlen, -, hid, -⟩ := SF.funcMem_resSlot hfn hm
+      obtain ⟨rs', bd, hrs', hbody, n, hl⟩ := funcMem_body hfn hm
+      rw [hrs] at hrs'; cases hrs'
+      rw [hlen, hbody]
+      refine ⟨?_, lowS_ok (vo := true) (N := (funcVars b).length + 1)
+        (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+        hl (fun x s hs => Nat.lt_succ_of_lt (slotOf_lt hs)) htf.1.1.1.2⟩
+      simp [IOkAt, scaleOkB, instrSlots, exprSlots, Cfg.isVol, hid]
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
 
-/-- A slot number below the number of objects is declared. -/
-theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {s : SlotId} (hs : s < (funcVars b).length) :
-    s ∈ fn.slots.map (·.id) := by
-  obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hs)
-  exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
+/-- The result slot of a lowering by `funcMem` at x86-64: a pointer's
+size and alignment (`Lower.resSlot`). -/
+theorem resSlot_x64 {f : FunctionDecl} {n : Nat} {rs : SlotDecl} (h : Lower.resSlot Target.x86_64_linux f n = .ok rs) :
+    rs.size = 8 ∧ rs.align = 8 := by
+  cases h; exact ⟨rfl, rfl⟩
 
-/-- A slot declaration of a lowered function is that of one of its objects. -/
+/-- A slot number below the number of slots is declared. -/
+theorem slot_declared (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {s : SlotId} (hs : s < fn.slots.length) :
+    s ∈ fn.slots.map (·.id) := by
+  by_cases hlt : s < (funcVars b).length
+  · obtain ⟨d, hd, -, hid, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
+    exact List.mem_map.2 ⟨d, List.mem_of_getElem? hd, hid⟩
+  · cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    · rw [slots_length hfn hm] at hs; exact absurd hs hlt
+    · obtain ⟨rs, -, hlen, hrs, hid, -⟩ := SF.funcMem_resSlot hfn hm
+      have : s = (funcVars b).length :=
+        Nat.le_antisymm (Nat.lt_succ_iff.1 (by rw [hlen] at hs; exact hs)) (Nat.not_lt.1 hlt)
+      subst this
+      exact List.mem_map.2 ⟨rs, List.mem_of_getElem? hrs, hid⟩
+
+/-- A slot declaration of a lowered function is that of one of its
+objects, or `funcMem`'s result slot, of a pointer's size and alignment. -/
 theorem slot_of_mem (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {d : SlotDecl} (hd : d ∈ fn.slots) :
-    ∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧ d.align = C.localAlign Target.x86_64_linux p.composites v := by
+    (∃ v ∈ funcVars b, C.objSize Target.x86_64_linux p.composites v.type.ty = some d.size ∧
+      d.align = C.localAlign Target.x86_64_linux p.composites v) ∨ (d.size = 8 ∧ d.align = 8) := by
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
-  obtain ⟨v, hv⟩ := some_of_length (slots_length hfn) hi
-  obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn hv
-  rw [hi] at hd'; cases hd'
-  exact ⟨v, List.mem_of_getElem? hv, hsz, hal⟩
+  by_cases hlt : i < (funcVars b).length
+  · obtain ⟨d', hd', hsz, -, hal, -⟩ := func_slot hfn (List.getElem?_eq_getElem hlt)
+    rw [hi] at hd'; cases hd'
+    exact .inl ⟨_, List.getElem_mem hlt, hsz, hal⟩
+  · have hil := (List.getElem?_eq_some_iff.1 hi).1
+    cases hm : C.retInMem Target.x86_64_linux p.composites f.type.ret.ty
+    · rw [slots_length hfn hm] at hil; exact absurd hil hlt
+    · obtain ⟨rs, hrs, hlen, hrs', -, -⟩ := SF.funcMem_resSlot hfn hm
+      have : i = (funcVars b).length := by omega
+      subst this
+      rw [hi] at hrs'; cases hrs'
+      exact .inr (resSlot_x64 hrs)
 
 theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   cases t with
@@ -1293,10 +1333,13 @@ large as their types. -/
 theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = some b)
     (hfn : func Target.x86_64_linux p.view f b true = .ok fn) {q : SlotId × Sty} (hq : q ∈ fn.params) :
     paramOkB (lineariseFunc fn) q = true := by
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq
-  obtain ⟨prm, hprm⟩ := some_of_length (params_length hfn) hi
-  obtain ⟨t, ht', hst⟩ := func_param hfn hprm
-  rw [hi] at ht'; cases ht'
+  rcases SF.func_params_cases hfn hq with ⟨hm, rfl⟩ | ⟨i, prm, hprm, hi, hst⟩
+  · -- The result slot's pointer.
+    obtain ⟨rs, hrs, -, hrs', hid, -⟩ := SF.funcMem_resSlot hfn hm
+    simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+    exact ⟨rs, List.mem_of_getElem? hrs', hid, by rw [(resSlot_x64 hrs).1]; decide⟩
+  obtain ⟨q₁, t⟩ := q
+  dsimp only at hi hst; subst hi
   obtain ⟨d, hd, hsz, hid, -⟩ := func_slot hfn (funcVars_param hprm)
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at htf
@@ -1380,7 +1423,6 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_volScope hgy)
     (fun d hd b hb r hr =>
       SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) r hr)
-    (SliceCheck.noSret_of_check hc)
     fun g hg hk => by
       obtain ⟨y, -, hgy⟩ := Proof.Iface.mem_of_global hu hg hk
       exact Proof.Iface.global_constCommon hgy
@@ -1456,10 +1498,11 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
     refine ⟨fun d hd => ?_, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
-    · obtain ⟨v, hv, hsz, hal⟩ := slot_of_mem hlow hd
-      obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
-      have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
-      exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
+    · rcases slot_of_mem hlow hd with ⟨v, hv, hsz, hal⟩ | ⟨hsz, hal⟩
+      · obtain ⟨hpos, ha1, ha2⟩ := var_facts ht hf hfb hv
+        have hla := CStep.localAlign_ok (T := Target.x86_64_linux) (cs := p.composites) ha1 ha2
+        exact ⟨hpos _ hsz, by rw [hal]; exact hla.1, by rw [hal]; exact hla.2⟩
+      · rw [hsz, hal]; decide
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => exact this.2

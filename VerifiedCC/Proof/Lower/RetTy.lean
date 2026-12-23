@@ -52,7 +52,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
   have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
-    have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
+    have := sigOf?_notComp (func_inv hA.fn hA.scalar).2.1; rwa [Frontend.Slice.defType_ret] at this
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.
@@ -62,7 +62,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
       cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
     obtain ⟨he, hs, hty⟩ := h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-    have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
+    have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn hA.scalar).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     have hty' : Slice.QualType.sliceAt? vo e.ty = some τ := (tyOf_eq e vo).symm.trans (hty.trans hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOkAt hT e hl he τ hty'
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
@@ -77,7 +77,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     obtain ⟨he, hs, hsl, hfl⟩ := h'
     have hsl' : Slice.QualType.sliceAt? vo a.fn.type.ret = Slice.QualType.sliceAt? vo e.ty := hsl.symm
     have hok := valOkTAt_congr hsl' hfl.symm (lowR_valOkTAt hT e hl he)
-    have hsig := sigOf?_ret_of (func_inv hA.fn).2.1
+    have hsig := sigOf?_ret_of (func_inv hA.fn hA.scalar).2.1
     rcases hs with hs | hs
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hτ' : Slice.QualType.sliceAt? vo a.fn.type.ret = some τ := hτ

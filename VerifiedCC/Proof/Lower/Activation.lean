@@ -54,6 +54,10 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   /-- The variadic frame is C's (`Lc.Act.va`, `C.Act.va`): what the
   lowered `vaStart` writes is what `Red.vaStart` writes. -/
   va : a'.va = a.va
+  /-- The function does not return its result in memory (`C.retInMem`),
+  so it is lowered by `funcScalar` (`func_eq_scalar`). Quake Q5 PR
+  C1b-ii-b 2c-ii relates the activations of `funcMem` too. -/
+  scalar : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = false
 
 /-- The lowered function's object tables, in the activation's unit, give
 the C semantics' declared types. -/
@@ -98,7 +102,7 @@ theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : Lo
 /-- Setting temporaries keeps the relation. -/
 theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :
     ActRAt fl ps us P a { a' with temps := ρ } :=
-  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va⟩
+  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.scalar⟩
 
 theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val) :
     ActRAt fl ps us P a (a'.setDst dst v) := by
@@ -138,6 +142,7 @@ theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.A
   slots := hb ▸ hs
   ok := hb ▸ hr.ok.congr hb
   va := hva ▸ hr.va
+  scalar := hfn ▸ hr.scalar
 
 /-! ### Entering a function -/
 
@@ -270,13 +275,14 @@ structure EntryOK (T : Target) (P : Program) (d : FunctionDecl) (body : Function
 theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl
 
-/-- **Entering a definition.** The lowered binding of the parameters is
-the C binding, and the activations are related, at the flag `fl` of the
-definition's lowering. -/
+/-- **Entering a definition** whose result is not returned in memory
+(`retInMem … = false`; `funcScalar`). The lowered binding of the
+parameters is the C binding, and the activations are related, at the
+flag `fl` of the definition's lowering. -/
 theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
-    {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
+    (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
       ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
@@ -285,6 +291,6 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
   obtain ⟨a', hb, hr, hfn, hbd, hu, hva⟩ :=
     bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
-    by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl⟩, hbd⟩
+    by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn]; exact hm⟩, hbd⟩
 
 end VerifiedCC.Proof.Lower

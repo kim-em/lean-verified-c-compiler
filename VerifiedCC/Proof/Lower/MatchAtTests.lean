@@ -81,7 +81,7 @@ theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit.view dblFn dblAc
 `double`'s. -/
 example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) :
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
-  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h
+  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h (by decide)
   refine ⟨hb, ?_⟩
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   rw [this] at hsig; rw [← Option.some.inj hsig]
@@ -98,6 +98,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view
   ok := ⟨fun x _ s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx,
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
   va := rfl
+  scalar := by decide
 
 /-- `return 1.0;` typed at the flag. -/
 theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] true vo (.expr (.src oneD) .ret .stop dblAct [] m) :=
@@ -116,7 +117,7 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.v
   refine ⟨exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret hl (.stop rfl rfl)), ?_⟩
   have hr := retR_start hA rfl (ret_tinv (vo := vo) m) hl
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
-  have hsig := (func_inv h).2.1
+  have hsig := (func_inv h (by decide)).2.1
   rw [this] at hsig
   exact hr.1.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
 

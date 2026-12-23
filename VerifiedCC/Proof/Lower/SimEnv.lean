@@ -853,12 +853,12 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         fun ⟨_, _, _, h₃⟩ => noReadList_none hno (by
           have h₃ := (h₃.scalar_of_notComp hok.retNotComp).1; rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩))⟩),
         .inr (.inl rfl)⟩
-    obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
+    obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (C.retInMem_of_notComp hok.retNotComp) (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hnv : C.hasVolParam body = false := by
       obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hU hdef
     have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
       (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) .none hnv hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
-    obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
+    obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf (C.retInMem_of_notComp hok.retNotComp)
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
       (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩

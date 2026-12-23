@@ -63,13 +63,14 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 
 /-! ### Hypotheses -/
 
-/-- The C result type of every function the units lower lowers to its
+/-- The C result type of every function the units lower whose result is
+not returned in memory (`retInMem … = false`) lowers to its
 lowering's, at the flag `fl` (`RetTyRAt fl`, through `AbiTyRAt`, a
 pointer to a function included since fn-ptr F3b-i, its result marked
 as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
 def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
-  ∀ (u : Nat) P d body fn, ps[u]? = some P →
+  ∀ (u : Nat) P d body fn, ps[u]? = some P → C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false →
     Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
@@ -94,7 +95,7 @@ theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ d b _ _ hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf).2.1
+  fun _ _ d b _ _ hm hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -191,7 +192,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
       (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) m₄.recordRet) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
     have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
       rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
@@ -217,7 +218,7 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoV
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .refused := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
     have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
         a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
       rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
@@ -246,7 +247,7 @@ theorem retOutUB_step {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : 
     MatchedAt EM ps us fl vo E log (.ret v k a stk m) none .wrong := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
-    have hrt := hR _ _ _ _ _ hA.prog hA.fn
+    have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
     obtain ⟨hna, hnc, hnd⟩ := hinv.retNoMem hU
     refine ⟨_, .retOutUB (hs.notInternal hn) hnd (.inl hna) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩

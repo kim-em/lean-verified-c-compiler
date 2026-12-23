@@ -311,7 +311,7 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         | retMem hty _ _ _ =>
           obtain ⟨_, _, ht, -⟩ := hinv.typed.1
           have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := by
-            have := sigOf?_notComp (func_inv hA.fn).2.1; rwa [Frontend.Slice.defType_ret] at this
+            have := sigOf?_notComp (func_inv hA.fn hA.scalar).2.1; rwa [Frontend.Slice.defType_ret] at this
           exact absurd hty (ret_notComp_of_typedAt ht hRet _)
         | retNone => exact retNone_run hA hk (by simpa [flatS] using hc) hm hstk hd hst h
         | null => exact null_run hS ih hA hX hV hk (by simpa [flatS] using hc) hm hi hstk hd hle hinv hst h

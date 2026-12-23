@@ -362,7 +362,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
     rw [hd]; rfl
   refine ⟨hsl, fun x l hxl => ?_⟩
   rw [hX] at hxl
-  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn hA.scalar
   have hx : x ∈ Frontend.Typed.labelNames a.body.body := by
     rw [labelNames_eq]
     have hxl' : (labs a.body.body).idxOf? (some x) = some l := hxl

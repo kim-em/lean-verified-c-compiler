@@ -174,7 +174,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
-        have hrt := hR _ _ _ _ _ hA.prog hA.fn
+        have hrt := hR _ _ _ _ _ hA.prog hA.scalar hA.fn
         -- C's conversions, at any choice of addresses, are `Lc`'s.
         have toLc : ∀ {f m₁ r}, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
             a.fn.type.ret.ty.nonAtomic v m₁ r → Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v (m₁.withExt m'.extDefs) r := by
