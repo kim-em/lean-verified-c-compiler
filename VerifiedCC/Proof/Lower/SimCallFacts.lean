@@ -55,7 +55,7 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
     (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
-      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl vo = true := by
+      Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true := by
   obtain ⟨ht, -⟩ := hinv.typed
   rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
   rotate_left
@@ -148,35 +148,37 @@ theorem entryVal_intK {es : Array LeanCFrontend.Ast.EnumInfo} {k k' : IntKind} (
 /-- A received type that is, up to typedef names (`CType.erase`), a
 declared type of the slice at the flag `vo` is of its shape: the same
 integer type, or a pointer. -/
-theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.erase = v.ty.erase)
-    (hτ : Slice.QualType.sliceAt? vo v = some τ) :
+theorem incoming_shape {es : Array EnumInfo} {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.erase = v.ty.erase)
+    (hτ : Slice.QualType.sliceAt? es vo v = some τ) (hne : Slice.CType.enumHeld v.ty = false) :
     (∃ K, Slice.intKindOk K = true ∧ q.ty = .int K ∧ τ = .int K) ∨ ∃ q' τ', q.ty = .pointer q' ∧ τ = .ptr τ' := by
   obtain ⟨t, qs, w⟩ := q
   change t.erase = v.ty.erase at he
-  obtain ⟨t', qs', w', rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
+  obtain ⟨t', qs', w', rfl, ⟨k, hk, rfl | ⟨e, rfl, -⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
   · cases t <;> simp [CType.erase, QualType.ty] at he
     subst he
     exact .inl ⟨_, hk, rfl, rfl⟩
+  · simp [Slice.CType.enumHeld, QualType.ty] at hne
   · cases t <;> simp [CType.erase, QualType.ty] at he
     exact .inr ⟨_, _, rfl, rfl⟩
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es es' es₀ : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
-      Pw (AbiTyRAt es fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
+      Pw (AbiTyRAt (L.enums u₁) fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux ccs es slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
+      (∀ p ∈ params, (Slice.QualType.sliceAt? es₀ vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
       (∀ p ∈ params, p.incoming.ty.erase = p.var.type.ty.erase) →
-      (∀ p ∈ params, Typed.qIsBool p.var.type vo = false) →
+      (∀ p ∈ params, Typed.qIsBool es₀ p.var.type vo = false) →
+      (∀ p ∈ params, Slice.CType.enumHeld p.var.type.ty = false) →
       Pw (EntryId Target.x86_64_linux es') params vs
-  | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
+  | [], _, _, _, _, _, _, _, hargs, _, _, _, _ => by
     cases hargs with
     | nil => exact .nil
     | extra h => cases h
-  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps, hsl, hnb => by
+  | p :: params, _, _, _, _, hab, hfit, hpar, hargs, hps, hsl, hnb, hne => by
     simp only [List.map_cons] at hargs
     cases hargs with
     | @cons c cs _ _ v vs hc hargs' =>
@@ -187,7 +189,8 @@ theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.En
           cases hpar with
           | cons hp hp' =>
             refine .cons ?_ (entryIds_call hab' hf' hp' hargs' (fun q hq => hps q (List.mem_cons_of_mem _ hq))
-              (fun q hq => hsl q (List.mem_cons_of_mem _ hq)) (fun q hq => hnb q (List.mem_cons_of_mem _ hq)))
+              (fun q hq => hsl q (List.mem_cons_of_mem _ hq)) (fun q hq => hnb q (List.mem_cons_of_mem _ hq))
+              (fun q hq => hne q (List.mem_cons_of_mem _ hq)))
             unfold EntryId
             rcases hps p (List.mem_cons_self ..) with hτ | hτ
             rotate_left
@@ -200,7 +203,7 @@ theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.En
               split <;> first | rfl | simp_all
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hτ
-            rcases incoming_shape (hsl p (List.mem_cons_self ..)) hτ with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
+            rcases incoming_shape (hsl p (List.mem_cons_self ..)) hτ (hne p (List.mem_cons_self ..)) with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
               cases v with
               | int z =>
@@ -217,17 +220,22 @@ theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.En
                 rcases hc with hc | ⟨-, hx | ⟨-, hx⟩⟩
                 · -- `c` is the parameter's integer type.
                   obtain ⟨R, -, -, hc⟩ := hc
-                  have hcint : c = .int K := by
+                  -- An integer argument of the parameter's type, or an
+                  -- enumerated one of the caller's table compatible with it.
+                  have : t = sty (.int K) := by
                     cases c with
                     | int k =>
                       simp only [C.tyCompatIn] at hc
-                      obtain rfl := IntKind.eq_of_beq' hc; rfl
-                    | enum e => exact absurd hab₁.1 (by simp [styOf?])
+                      obtain rfl := IntKind.eq_of_beq' hc
+                      have := hab₁.1
+                      rw [styOf?_int hK] at this; cases this; rfl
+                    | enum e =>
+                      simp only [C.tyCompatIn, C.Linked.enumRel, C.Linked.enumInt] at hc
+                      obtain ⟨info, -, -, hk, hs⟩ := styOf?_enum_inv hab₁.1
+                      rw [Frontend.Slice.enumSliceKind?_enumKind hk] at hc
+                      have hck : info.compatible = K := IntKind.eq_of_beq' (by simpa using hc)
+                      rw [hck, styOf?_int hK] at hs; cases hs; rfl
                     | _ => simp [C.tyCompatIn] at hc
-                  subst hcint
-                  have : t = sty (.int K) := by
-                    have := hab₁.1
-                    rw [styOf?_int hK] at this; cases this; rfl
                   subst this
                   refine inRange_of_argFits hK ?_ hf
                   rintro rfl
@@ -242,8 +250,8 @@ theorem entryIds_call {es : Array EnumInfo} {es es' : Array LeanCFrontend.Ast.En
               | _ => rfl
             · rw [hpi]; rfl
 
-theorem toAbiList_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_lc {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt te fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb te m (cs.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
@@ -251,8 +259,8 @@ theorem toAbiList_lc {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array 
     cases h with
     | cons h1 h2 => exact .cons (toAbiAt_lc ht h1) (toAbiList_lc hts h2)
 
-theorem toAbiList_c {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt es fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
+theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt te fl T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
       C.ToAbiList T tb te m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
@@ -262,11 +270,11 @@ theorem toAbiList_c {es : Array EnumInfo} {fl : Bool} {T : Target} {tb : Array C
 
 /-- The call's C result type lowers to its signature's, at the flag `fl`
 (a floating one at `true`), and either flag `vol`. -/
-theorem retTyR_of_sig {es : Array EnumInfo} {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)
+theorem retTyR_of_sig {es : Array EnumInfo} {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk es fty fl vo = true)
     (hsig : sigOf? es Target.x86_64_linux fty fl = some sig) : RetTyRAt es fl Target.x86_64_linux fty.ret sig.ret := by
   by_cases hv : fty.ret.ty = .void
   · exact .inl ⟨hv, sigOf?_voidTy hsig hv⟩
-  have hr : (Slice.QualType.sliceAt? vo fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
+  have hr : (Slice.QualType.sliceAt? es vo fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
       Slice.isVoidTy fty.ret = true := by
     cases fl with
     | false =>
@@ -280,17 +288,31 @@ theorem retTyR_of_sig {es : Array EnumInfo} {fl vo : Bool} {fty : FunType} {sig 
       · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
-  have hret : sig.ret = styOf? _ Target.x86_64_linux fty.ret.ty fl := by
+  have hne : ∀ e, fty.ret.ty ≠ .enum e := by
+    intro e he
+    rcases hr with hr | hr | hr
+    · cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
+      · rcases hft.2 with h | h
+        · simp [Typed.sigTyOk, he, Slice.CType.enumHeld] at h
+        · have := void_of_isVoidTy h; rw [he] at this; cases this
+      · rcases hft.2 with (h | h) | h
+        · simp [Typed.sigTyOk, he, Slice.CType.enumHeld] at h
+        · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; have := flt?_ty hk; rw [he] at this; cases this
+        · have := void_of_isVoidTy h; rw [he] at this; cases this
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hr; have := flt?_ty hk; rw [he] at this; cases this
+    · have := void_of_isVoidTy hr; rw [he] at this; cases this
+  have hret : sig.ret = styOf? es Target.x86_64_linux fty.ret.ty fl := by
+    rw [← sigStyOf?_notEnum hne]
     unfold sigOf? at hsig
-    cases hm : fty.params.mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) with
+    cases hm : fty.params.mapM (fun q => sigStyOf? es Target.x86_64_linux q.ty fl) with
     | none => rw [hm] at hsig; cases hsig
     | some ps =>
       rw [hm] at hsig
       simp only [Option.bind_eq_bind, Option.bind_some] at hsig
-      cases hs : styOf? _ Target.x86_64_linux fty.ret.ty fl with
+      cases hs : sigStyOf? es Target.x86_64_linux fty.ret.ty fl with
       | none => rw [hs] at hsig; cases hsig
       | some t => rw [hs] at hsig; cases hsig; rfl
-  cases ht : styOf? _ Target.x86_64_linux fty.ret.ty fl with
+  cases ht : styOf? es Target.x86_64_linux fty.ret.ty fl with
   | none =>
     rcases hr with hr | hr | hr
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
