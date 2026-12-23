@@ -211,6 +211,7 @@ import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
 import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Frontend.IntKindFacts

@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.ElemFacts
 
 /-!
 # The lowering of expressions does not fail on `Typed` expressions
@@ -174,10 +175,12 @@ theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
   | array e n =>
     cases n with
     | fixed n =>
-      simp only [Slice.QualType.elem?] at h
-      split at h
-      · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
-      · cases h
+      rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hc
+      · rw [Slice.elem_arr_comp] at h; split at h <;> cases h
+      · rw [Slice.elem_arr hc] at h
+        split at h
+        · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
+        · cases h
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
   | float k =>
     cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h <;> cases h

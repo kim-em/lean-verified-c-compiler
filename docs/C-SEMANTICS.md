@@ -1321,7 +1321,11 @@ intake checks still applying (since #361's P2, which removed
 `Slice.checkBackCast`, the bare decay `(struct S *)buf` is in too, the
 same value as the variable spelling: an added spelling of this row, a
 settled note of that PR): the type checks
-(a pointer to an array of structures stays `slice.type`), `slice.pun`
+(a pointer to a `va_list` object stays out, `slice.va-list-ptr` where
+`Slice.typeReject` refuses it; conversions to other pointers to arrays
+of structures are in since the arrays-of-structures unblocker's PR 1,
+this entry's case at their row structure's alignment, also in a static
+initialiser: `(struct S (*)[2])raw` for an `unsigned char raw[8]`), `slice.pun`
 and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
 loses this entry's case and no other: a value some permitted placement
 misaligns has no step at the conversion (SemTestsR1
@@ -2761,8 +2765,9 @@ static one is flattened data, as before. A step whose path ends before
 such a member is not refused (`struct T { struct S s; int x; } t = {.x
 = 1};` zeroes `t.s` whole). An array of arrays of structures or unions
 is not an object type of the slice as an object's own type
-(`Slice.QualType.object?`; as a member, see above), nor is a pointer to
-an array of them a slice type (`Slice.QualType.elem?`).
+(`Slice.QualType.object?`; as a member, see above); a pointer to an
+array (of arrays) of them is a slice type since the arrays-of-structures
+unblocker's PR 1 (`Slice.QualType.elem?`), its rows' decay still refused.
 **No objects of incomplete array type.** An array of unknown length
 (`extern int a[];`, `extern int m[][3];`, `extern struct S s[];`) is not
 a declared type of the semantics (`DeclTypeOK` asks a size, `objSize`;
@@ -17519,10 +17524,12 @@ refusal.
   a conversion to a structure or union pointer is admitted now
   (`checkBackCast`, which refused some forms, is gone since #361's P2),
   and judged by the semantics
-  at the value (`c17-129`), while a pointer to an array of them stays
-  `slice.type`, having lost only that extra diagnostic; the enumerated, atomic,
-  complex and x87 pointees, and pointers to arrays of structures, stay
-  outside the slice. The other exemption stays a model choice: a
+  at the value (`c17-129`), and so, since the arrays-of-structures
+  unblocker's PR 1, is a conversion to a pointer to an array of them
+  (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
+  case, as for a structure pointer), a pointer to a `va_list` object
+  excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
+  enumerated, atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
   the entry on `void *` round trips below).

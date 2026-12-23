@@ -242,7 +242,7 @@ theorem slice_of_sliceAt_local {fl vo : Bool} {fn : String} {v : LocalVar}
     obtain ⟨t, qs, w, hq, ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape (q := v.type) hτ <;>
       rw [hq] at hs h1 <;> cases fl <;>
       simp [Slice.checkObjTy, Slice.QualType.object?, Slice.QualType.compObject?, hs, Slice.CType.fnTyOut,
-        Slice.QualType.flt?, Slice.typeReject, reject_ne, QualType.ty] at h1
+        Slice.QualType.flt?, reject_ne, QualType.ty] at h1
     all_goals (cases hf : Slice.CType.fnTyOut (CType.pointer q') <;> simp [hf, Slice.reject] at h1)
 
 /-- **A local `Slice.checkLocal` admits of a slice type at either flag

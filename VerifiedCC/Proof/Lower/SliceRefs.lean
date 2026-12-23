@@ -127,12 +127,12 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
                 split at hr
                 · next t ht => simp [ht] at hc
                 · split at hr
-                  · exact nomatch hr
+                  · simp [reject] at hr
                   · split at hr
                     · split at hr
                       · next hs => simp [hs] at hc
-                      · exact nomatch hr
-                    · exact nomatch hr
+                      · simp [reject] at hr
+                    · simp [reject] at hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
@@ -507,7 +507,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.1.1.1.2, h.1.1.1.1.1.2⟩
+  exact ⟨h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
