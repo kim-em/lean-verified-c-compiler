@@ -48,6 +48,10 @@ bytes (without one), and gives `saved` in the event the low byte of the
 address the waiting memory records for `small`
 (`retMem_resolved_every`, `retMemMissing_resolved_every`).
 
+Neither return is undefined, with any label (`retMem_never_wrong`):
+the empty choice of addresses gives the shape `Step.retOutMemShareUB`
+asks to have no choice for.
+
 `mG` is `mH` without the result object: a return with a value can only
 be the environment's violation (`gone_only_envWrong`, by
 `Step.retOutMemGone`, whatever the placement), while one without a
@@ -491,6 +495,38 @@ theorem retMem_refused_fault (E : EnvSpec) (log : List Event) :
     (openLTS LS E).step (.ret (.agg bs24) .stop aS [] mH, log) none (.refused, log) ∧
       (openLTS LS E).fault (.refused, log) ∧ ¬ (openLTS LS E).ub (.refused, log) :=
   ⟨⟨retMem_refused E log, by simp⟩, trivial, id⟩
+
+/-! ### Never undefined -/
+
+/-- **The return with a result object is never undefined**, from a
+memory like `mH` or like `mB` (any dead block 3) with the result object
+in place, with any label: there is room for the result
+(`Step.retOutMemGone` does not apply), and the empty choice of
+addresses (`f = fun _ => none`) gives the store, the exposure of the
+stored bytes, the address's conversion and the sharing closure, so the
+premise of `Step.retOutMemShareUB`, that no choice gives them, fails.
+Where the shared bytes then cannot be resolved (`mH`) the return is
+refused (`retMem_only_refused`), where they can (`mB`) it takes
+`Step.retOutMem` (`retMem_resolved_step`). -/
+theorem retMem_never_wrong {E : EnvSpec} {log : List Event} {m : Mem} {d : Block} (hm : LikeR m d)
+    (hd : d.alive = false) (hb : m.blocks 1 = some bufBlk) {l : Option Event} :
+    ¬ Step LS E log (.ret (.agg bs24) .stop aS [] m) l .wrong := by
+  intro h
+  cases h with
+  | retOutUB _ hd' | retOutShareUB _ hd' => exact nomatch resDest_aS.symm.trans hd'
+  | retNoreturnUB h => exact absurd h not_noreturn
+  | retOutMemShareUB _ hd' hv hn hal hps hst hne =>
+    rw [resDest_aS] at hd'; cases hd'; cases hv
+    rw [objSize_t] at hn; cases hn; rw [objAlign_t] at hal; cases hal
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq t_nopad hps
+    obtain rfl := store_inv hb hst
+    exact hne ⟨fun _ => none, _, _, _, _, by rw [Mem.withAddrs_none]; exact exposeFrags_bs24 _,
+      toAbi_at (stored_blocks1 m) rfl rfl, likeR_expose_done (likeR_stored hm) hd _⟩
+
+example : ∀ {E : EnvSpec} {log : List Event} {l : Option Event},
+    ¬ Step LS E log (.ret (.agg bs24) .stop aS [] mH) l .wrong ∧
+      ¬ Step LS E log (.ret (.agg bs24) .stop aS [] mB) l .wrong :=
+  ⟨retMem_never_wrong likeR_mH rfl rfl, retMem_never_wrong likeR_mB rfl rfl⟩
 
 /-! ### The resolution -/
 
