@@ -78,33 +78,34 @@ lowering's, at the flag `fl` (`RetTyRAt fl`, through `AbiTyRAt`, a
 pointer to a function included since fn-ptr F3b-i, its result marked
 as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
-def RetsOKAt (es : Array EnumInfo) (fl : Bool) (ps : List Program) : Prop :=
+def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ (u : Nat) P d body fn, ps[u]? = some P → C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false →
-    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt es fl Target.x86_64_linux d.type.ret fn.sig.ret
+    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt (unitEnums ps u) fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
-abbrev RetsOK (es : Array EnumInfo) := RetsOKAt es false
+abbrev RetsOK := RetsOKAt false
 
 /-- **A lowered function's result type**, at either flag, on x86-64. -/
 theorem retTyR_ofAt {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es Target.x86_64_linux f fl = some sig) :
     RetTyRAt es fl Target.x86_64_linux f.ret sig.ret := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? _ Target.x86_64_linux q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es Target.x86_64_linux q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
-    · cases hs : styOf? _ Target.x86_64_linux f.ret.ty fl with
+    · cases hs : sigStyOf? es Target.x86_64_linux f.ret.ty fl with
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noAbiTy_of_styOfAt hs⟩
+        have hs' := (sigStyOf?_some hs).1
+        exact .inr ⟨t, rfl, hs', noAbiTy_of_styOfAt hs'⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
-theorem retsOKAt {es : Array EnumInfo} (fl : Bool) (ps : List Program) : RetsOKAt es fl ps :=
-  fun _ _ d b _ _ hm hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
+theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
+  fun _ _ d b _ hP hm hf => unitEnums_of hP ▸ Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -198,7 +199,7 @@ is `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
 through the closing `}`): C returns any INTEGER
 bits (`retOutMemMissing`), as `Lc` returns at the pointer result type
 (`ToAbiRet.missing`). -/
-theorem retOut_step {es : Array EnumInfo} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt es fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
+theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -247,7 +248,7 @@ theorem retOut_step {es : Array EnumInfo} (hU : Progress.UnitsAt fl vo (srcL ps)
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
-theorem retOutRefused_step {es : Array EnumInfo} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt es fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
+theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -302,7 +303,7 @@ cannot either, and goes wrong. With a result object there is no such
 value: the value is `.void` (`MSAt.ret`'s condition; in supported typed
 source, a fall through the closing `}`), and `Lc` returns any bits at
 the pointer result type (`ToAbiRet.missing`). -/
-theorem retOutUB_step {es : Array EnumInfo} {vo : Bool} (hR : RetsOKAt es fl ps) {i v k a stk m K a' stk' m'}
+theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ f m₁ r, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) :
@@ -328,7 +329,7 @@ theorem retOutUB_step {es : Array EnumInfo} {vo : Bool} (hR : RetsOKAt es fl ps)
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
-theorem ret_step {es : Array EnumInfo} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt es fl ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hlr : LcRes (.ret v K a' stk' m'))
