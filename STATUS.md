@@ -67,7 +67,7 @@ Targets that are not PLAN.md milestones (estimates, from about 14:00 on
 | nauty: geng, dreadnaut sparse, dreadnaut dense compile | 4 | done; on the page |
 | nauty: a theorem through the external-proof mechanism | 14 | mechanism PR 24–25 Dec, after ledger 209; nauty statements 26–28 Dec; proof late Jan, low confidence |
 | Quake Q7 (`.comm`, commons) | 5 | 24–26 Dec |
-| Quake Q5 (structure results in memory) | 4 | 27–29 Dec, low confidence |
+| Quake Q5 (structure results in memory) | 4 | 28–30 Dec, low confidence |
 | Subobject pointers S2a (design #1037) | none named | P1 on main (#1411); P4 24–26 Dec |
 | #243: lean-cc as Lake's C compiler | 9 (atomics, for `lean.h`) | 20–31 Jan, low confidence |
 | #245: symbol visibility, shared objects | 12 (the `-shared` slice) | 24 Jan – 7 Feb, low confidence |
@@ -121,10 +121,12 @@ lean-cc refuses `-fcommon`.
   (`__DATE__`/`__TIME__` replay) are local. #1446 holds the remaining
   test obligations. Estimate 24–26 Dec.
 - **Q5, structure results in memory.** The C chain (#1030, #1201, #1294,
-  #1043) and C1b-ii (#1360, #1397, #1408, #1434) are on main. The 2c
-  chain, with #1445, is in train 6; then 3, the call-site temporaries
-  (C2-int) and PR 4.
-  Estimate 27–29 Dec, low confidence.
+  #1043) and C1b-ii (#1360, #1397, #1408, #1434) are on main. Main's
+  #1132 rework of placement and refusals changed the return rules the 2c
+  layers prove against, so the 2c chain is being ported (2c-i, then
+  2c-ii-a) and #1445's trusted change redesigned, for train 7. Then 3,
+  the call-site temporaries (C2-int) and PR 4. Estimate 28–30 Dec, low
+  confidence.
 - **Arrays of structures:** PRs 1 and 2 are in train 6, not yet PRs. PR 2
   makes `r_aclip.c` and `r_draw.c` compile.
 
@@ -134,11 +136,13 @@ goes in a tracker note; it is not a guarantee item.
 
 ## Work in flight
 
-- **Train 6, being gathered:** the Quake Q5 2c chain with #1445; the Q7
+- **Train 6, being gathered:** the Q7
   stack (#1119 … #1442); Enums (#1280 → #1332 → #1351); #1190(a)-1
   (pointers to volatile); the volatile c-2c reachability work; arrays of
   structures PRs 1 and 2; #1447 (Theorem 2D statement). Items without a
   number are local, not yet PRs.
+- **Train 7:** the Quake Q5 2c chain, being ported onto main's #1132
+  rework, and #1445, being redesigned.
 - **#1190(a)-2:** local, Codex round 2.
 - **External-proof mechanism E1 (nauty):** local, review round 8; its PR
   waits for ledger 209.
