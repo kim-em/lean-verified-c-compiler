@@ -266,7 +266,10 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
       MSAt fl i (.wait stk' m') (.wait stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
-  | refused {i} : MSAt fl i .refused .refused
+  /-- A refusal of the target matches every C state: the target has
+  stopped with a fault (`Sem.LTS.fault`), which C need not match; the
+  index is free, for a stutter (`RelAt.refused_step`). -/
+  | refused {i s} : MSAt fl i .refused s
 
 /-- `MSAt` without the floats slice. -/
 abbrev MS := MSAt EM ps us false
@@ -332,6 +335,46 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_wrong _)⟩, .inl hp⟩
     · exact .inr ⟨i, _, ⟨rfl, .inl (silentBad_envWrong _)⟩, .inl hp⟩
     · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv'⟩⟩, .inl hp⟩
+
+/-- **A refusal of the target** (a silent step to `.refused`, such as a
+failed exposure, `Lc.Step.exposeRefused`) is matched by no C step: the
+refused state matches every C state (`MSAt.refused`), at the index `0`,
+below every positive index. -/
+theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl vo E i (t, log) s) (hi : 0 < i) :
+    ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
+      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
+  obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
+  · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
+  · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv⟩⟩, .inr ⟨.refl _, hi⟩⟩
+
+/-- The index of a matched statement state is positive: it bounds the
+statement's measure (`meas`), which is. -/
+theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
+    (h : MSAt EM ps us fl i (.stmt S K a' stk' m') s) : 0 < i := by
+  have hS : ∀ S : St, 0 < stSize S := fun S => by cases S <;> simp only [stSize] <;> omega
+  cases h with
+  | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+  | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
+
+/-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
+is matched as `Sem.BSim.step` asks, by no C step at the index `0`: C has
+gone wrong, or the index, which bounds the statement's measure, is
+positive (`MSAt.stmt_pos`). -/
+theorem RelAt.refused_stmt {fl : Bool} {i : Nat} {S K a' stk' m'} {log : List C.Event} {s : C.State × List C.Event}
+    (h : RelAt EM ps us fl vo E i (.stmt S K a' stk' m', log) s) :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
+      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
+  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
+  · exact .inl hb
+  · exact .inr (RelAt.refused_step ⟨hlog, .inr ⟨s₁, hs, hms, hinv⟩⟩ hms.stmt_pos)
+
+/-- A silent C step, to a state with the invariants, matches a refusal
+of the target (for `RelAt.step`, at the index `0`, whatever the target's). -/
+theorem MatchedAt.refused {fl : Bool} {log : List C.Event} {s s' : C.State}
+    (hst : C.Step (srcL ps) E log s none s') (hinv : InvAt fl vo ps s') :
+    MatchedAt EM ps us fl vo E log s none .refused :=
+  ⟨s', hst, .inr (.inr ⟨0, .refused, hinv⟩)⟩
 
 /-- **Undefined behaviour of the target** is matched: no state of `Lc`
 that matches is undefined, so C has gone wrong. -/
