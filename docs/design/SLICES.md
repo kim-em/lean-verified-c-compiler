@@ -360,16 +360,16 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   docs/C-SEMANTICS.md `c17-149`; a copied pointer fragment reads as
   the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
-  checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
+  checks (`memberOk`: no const, volatile, `_Bool`, atomic or complex member, and no enumerated one outside the slice, `memberEnumOk`, since docs/design/ENUMS.md E3-i), is admitted unless it holds a union by
   value at any depth or is `register`-like
   (`checkCompInit`; since the aggregates unblocker's PR A,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
   integer reads of its members with a byte holding `.undef`);
   no structure or union reachable from the type of a
   global or function the unit defines or uses (of a definition, the
-  type it is entered at, `defType`, so a K&R parameter's type counts,
-  `knr-enum-member.c`), through pointer members
-  too, has an enumerated member or a member holding a complex or
+  type it is entered at, `defType`, so a K&R parameter's type counts),
+  through pointer members
+  too, has an enumerated member outside the slice or a member holding a complex or
   atomic type (`checkLinkReach`, `linkFree`; of an unused
   declaration of a symbol another unit contributes, the driver's link
   check refuses it, `CLinkCheck.enumOK`);
@@ -439,8 +439,9 @@ keeps only the effective alignment), uninitialised automatic unions, structures 
 every member of the union covers all of it, `Slice.unionFull`), and
 `register`-like structures (`struct-union-uninit.c`,
 `struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
-enumerated members reached through a pointer member
-(`struct-enum-through-pointer.c`), and compound literals.
+and compound literals. (Enumerated members of the slice, also reached
+through a pointer member or a K&R parameter's type, are in since
+docs/design/ENUMS.md E3-i: `tests/intake/accept/enums-objects.c`.)
 
 **Step 2: copies.** The C semantics is in: assignment (a byte copy of
 `objSize` bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3),
