@@ -857,12 +857,15 @@ end E2E
 
 /-! ### Volatile automatic objects (c-2a-iii-2d)
 
-The initialisation of a volatile scalar subobject of an automatic object
-by a `.store` step is a `vstore` into its slot (`Lower.initI`;
-`C.Step.initVol`, a volatile write with its event), in the order of the
-initialiser's steps; reads and writes through the object's
-volatile-qualified scalar lvalues are `vload` and `vstore`; a
-non-volatile scalar subobject's initialiser is `init` as before. The
+For the scalar types the lowering supports (`volOk`: integers and object
+pointers), the initialisation of a volatile scalar subobject of an
+automatic object by a `.store` step is a `vstore` into its slot
+(`Lower.initI`; `C.Step.initVol`, a volatile write with its event), in
+the order of the initialiser's steps, and reads and writes through the
+object's volatile-qualified scalar lvalues are `vload` and `vstore`;
+other volatile scalar types (floating, function pointers) are refused,
+as the fixtures below show. A non-volatile scalar subobject's
+initialiser is `init` as before. The
 object's slot keeps its declared type, `volatile` included
 (`SlotDecl.type`), which is what makes a plain access to it undefined in
 Lc (`NoVolHit`). The intake still refuses these objects
@@ -878,12 +881,13 @@ def leafVol : Ast.QualType → Bool
   | .mk (.array e _) _ _ => leafVol e
   | q => q.quals.volatile
 
-/-- The slots of the source's lowered functions (`Lower.unit`, with
-floats): each one's id, whether its declared type is volatile itself, and
-its innermost element's qualifier (`leafVol`). -/
-def slotVol (src : String) : List (Nat × Bool × Bool) := match parse src with
+/-- The slots of the source's lowered functions (`Lower.unit`), at the
+floats flag `fl := false` and at `fl := true`: each one's id, whether its
+declared type is volatile itself, and its innermost element's qualifier
+(`leafVol`). -/
+def slotVol (src : String) : List (List (Nat × Bool × Bool)) := match parse src with
   | .error _ => []
-  | .ok p => match Lower.unit Target.x86_64_linux p true with
+  | .ok p => [false, true].map fun fl => match Lower.unit Target.x86_64_linux p fl with
     | .ok u => u.funcs.flatMap fun fn => fn.slots.map fun d => (d.id, d.type.quals.volatile, leafVol d.type)
     | .error _ => []
 
@@ -897,13 +901,16 @@ def slotVol (src : String) : List (Nat × Bool × Bool) := match parse src with
    "t7 := ptrAdd &slot0 t6 x4 whole none", "t8 := vload i32 @t7 al4 char", "ret t8", "end"]
 -- The slots keep `volatile`: on the scalar's type, and on the array's
 -- element (the array type itself carries none, C17 6.7.3p10); the
--- non-volatile control's slot has none.
-#guard slotVol "int f(void) { volatile int x = 3; return x; }" = [(0, true, true)]
-#guard slotVol "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [(0, false, true)]
-#guard slotVol "int f(void) { int x = 3; return x; }" = [(0, false, false)]
--- The stores follow the initialiser's steps, not the elements' offsets,
--- each just after its value's evaluation (C17 6.7.9p19, p23): `a[1]`'s
--- call and store, then `a[0]`'s. (The source predicates refuse the
+-- non-volatile control's slot has none; at both floats flags.
+#guard slotVol "int f(void) { volatile int x = 3; return x; }" = List.replicate 2 [(0, true, true)]
+#guard slotVol "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = List.replicate 2 [(0, false, true)]
+#guard slotVol "int f(void) { int x = 3; return x; }" = List.replicate 2 [(0, false, false)]
+-- The stores follow the initialiser's steps, not the elements' offsets
+-- (C17 6.7.9p19 orders the explicit initialisations), and each store
+-- comes just after its value's evaluation, which is this lowering's
+-- choice (p23 leaves the evaluations' order unspecified, so `h()` could
+-- be evaluated first and its value held): `a[1]`'s call and store, then
+-- `a[0]`'s. (The source predicates refuse the
 -- designators; `Lower.unit` does not check them.)
 #guard accBoth "int g(void); int h(void); int f(void) { volatile int a[2] = {[1] = g(), [0] = h()}; return 0; }" =
   ["scope [0]", "t0 := call g()", "t1 := ptrAdd &slot0 4:i64 x1 whole none", "vstore i32 @t1 t0 al4", "t2 := call h()",
@@ -925,9 +932,19 @@ def slotVol (src : String) : List (Nat × Bool × Bool) := match parse src with
 #guard accBoth "void g(void); int f(void) { void (*volatile p)(void) = g; return 0; }" =
   ["internal: a volatile initialisation outside the lowering's scalar types"]
 -- A volatile floating object's initialisation is refused, as its
--- accesses are (`volOk`); `Typed` refuses it at every flag.
+-- accesses are (`volOk`); `Typed` refuses it at every flag (below).
 #guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
   ["internal: a volatile initialisation outside the lowering's scalar types"]
+-- A function whose result is in memory: the hidden result pointer's load
+-- at entry (temporary 0, kept for the `return`), then the volatile
+-- object's `vstore`, then the result object's initialisation (a whole
+-- zero, then its members).
+#guard accBoth "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
+  ["t0 := load ptr @&slot2 al8", "scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
+   "if (t1 < 24:i64)", "else", "exit 0", "end", "t2 := ptrAdd &slot1 t1 x1 whole none", "init u8 @t2 0:u8 al1",
+   "t1 := (t1 + 1:i64)", "end", "t3 := i64(1:i32)", "init i64 @&slot1 t3 al8", "t4 := i64(2:i32)",
+   "t5 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t5 t4 al8", "t6 := i64(3:i32)",
+   "t7 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t7 t6 al8", "instr", "instr", "ret t0", "end"]
 
 /-- Whether `Typed` accepts `src`, with floats, at `vol := false` and at
 `vol := true`. -/
@@ -943,15 +960,25 @@ def typedV (src : String) : List Bool := match parse src with
 #guard typedV "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [false, true]
 #guard typedV "int f(void) { volatile int a[3] = {1}; return a[2]; }" = [false, false]
 #guard typedV "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }" = [false, false]
+-- The result-in-memory function above is typed at `vol := true`.
+#guard typedV "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
+  [false, true]
+-- A volatile `double`'s initialiser alone is refused at both flags; a
+-- plain one is typed (both with floats).
+#guard typedV "void f(void) { volatile double d = 1.0; }" = [false, false]
+#guard typedV "void f(void) { double d = 1.0; }" = [true, true]
 
 /-- A subobject path, by its element indices and member numbers. -/
 def pathS (p : Array Ast.SubobjectStep) : String :=
   toString (p.toList.map fun | .element i => s!"[{i}]" | .member _ i => s!".{i}")
 
-/-- Each initialiser step of the source's definitions (`C.initPre`'s,
-with an aggregate's leading whole zero), and whether `Typed.initStep`
-accepts it, with floats, at `vol := false` and at `vol := true`. -/
-def initTyped (src : String) : List (String × List Bool) := match parse src with
+/-- Each initialiser step of the source's definitions, and whether
+`Typed.initStep` accepts it at the floats flag `fl`, at `vol := false` and
+at `vol := true`. Only the `.init` statements directly in a function's
+body block are visited (enough for the fixtures here), with their steps
+as `C.initPre` gives them: a leading whole zero for a structure, a union
+or an array containing one, none for an array of scalars. -/
+def initTyped (src : String) (fl : Bool) : List (String × List Bool) := match parse src with
   | .ok p => (p.functions.toList.filterMap (·.body)).flatMap fun b =>
       let X : Frontend.Typed.Ctx := { P := p, vars := b.params.toList.map (·.var) ++ b.locals.toList }
       match b.body with
@@ -962,7 +989,7 @@ def initTyped (src : String) : List (String × List Bool) := match parse src wit
                 | .store p _ => s!"store {pathS p}"
                 | .zero p => s!"zero {pathS p}"
                 | .string p _ n => s!"string {pathS p} {n}",
-               [false, true].map fun vo => Frontend.Typed.initStep X ty st true false vo)
+               [false, true].map fun vo => Frontend.Typed.initStep X ty st fl false vo)
           | none => []
         | _ => []
       | _ => []
@@ -979,13 +1006,15 @@ def initTyped (src : String) : List (String × List Bool) := match parse src wit
 -- has no rule for the string). `C.hasVolatile` does not look through
 -- structure members, so this does not cover an omitted member with a
 -- volatile field; the intake excludes such objects today, and the third
--- flip must keep them out (docs/design/VOLATILE.md).
-#guard initTyped "void f(void) { volatile int a[3] = {1}; }" =
+-- flip must keep them out (docs/design/VOLATILE.md). At both floats flags.
+#guard [false, true].map (initTyped "void f(void) { volatile int a[3] = {1}; }") = List.replicate 2
   [("store [[0]]", [false, true]), ("zero [[1]]", [false, false]), ("zero [[2]]", [false, false])]
-#guard initTyped "void f(void) { int a[3] = {1}; }" =
+#guard [false, true].map (initTyped "void f(void) { int a[3] = {1}; }") = List.replicate 2
   [("store [[0]]", [true, true]), ("zero [[1]]", [true, true]), ("zero [[2]]", [true, true])]
-#guard initTyped "void f(void) { volatile char s[3] = \"ab\"; }" = [("string [] 3", [false, false])]
-#guard initTyped "void f(void) { char s[3] = \"ab\"; }" = [("string [] 3", [true, true])]
+#guard [false, true].map (initTyped "void f(void) { volatile char s[3] = \"ab\"; }") = List.replicate 2
+  [("string [] 3", [false, false])]
+#guard [false, true].map (initTyped "void f(void) { char s[3] = \"ab\"; }") = List.replicate 2
+  [("string [] 3", [true, true])]
 
 /-- For each array local of the source's definitions: `noArrVol` and `leafVol`. -/
 def arrVol (src : String) : List (Bool × Bool) := match parse src with

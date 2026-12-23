@@ -332,7 +332,9 @@ C17 6.7.3p8 choice that it is an access, evaluated as 5.1.2.3p6
 requires), else `init` (`C.Step.initV`). The `vstore` checks
 writability (`Mem.Store`, where `init` makes `Mem.Initialise`), so it
 is wrong for a `const volatile` object, which C17 lets be initialised;
-the lowering emits it for one regardless, and only the intake's refusal
+for a type `volOk` admits (`const volatile int x = 3`) the lowering emits
+it regardless (`initI` refuses the others, `const volatile double`
+among them), and only the intake's refusal
 of `const volatile` automatic objects (`Slice.checkLocal`, and R2 of the
 third flip, docs/design/VOLATILE.md) keeps such an object from reaching
 it. -/
@@ -1251,9 +1253,10 @@ decreasing_by
   simp only [List.length_drop]; omega
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
-`ty`). A store into a volatile scalar subobject is a `vstore`
-(`initI`): the initialisation of a volatile object is a volatile write
-(`C.Step.initVol`), made in the steps' order. The zero and string steps
+`ty`). A `.store` into a volatile scalar subobject, if it succeeds, is a
+`vstore` (`initI`, which refuses the types outside `volOk`: floating
+types and function pointers): the initialisation of a volatile object is
+a volatile write (`C.Step.initVol`), made in the steps' order. The zero and string steps
 lower to plain `init`s whatever the subobject's qualifiers. For a
 volatile scalar or array subobject, `Typed.initStep` refuses them
 (`C.hasVolatile`, `Slice.strArrOk`). `C.hasVolatile` does not look

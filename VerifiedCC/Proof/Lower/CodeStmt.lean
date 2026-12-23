@@ -137,9 +137,11 @@ scalar types with `volatile` admitted (`sliceV?`, of which `slice?` is a
 part), and with the floats slice also `float` and `double` with the
 qualifiers `flt?` admits. The lowering itself
 (`LowIAt.store`) has no such guard; its store is `initInstr` at the
-subobject's volatility (a `vstore` into a volatile one). The object
-initialised is not volatile, from the intake's `AutoNoVol`, not from
-this type (`done_init`). -/
+subobject's volatility (a `vstore` into a volatile one), and a raw
+volatile initialisation can meet both this guard and `LowIAt.store`
+with a `vstore`. Only the simulation (`done_init`) takes the object to
+be non-volatile, from the current intake's `AutoNoVol`, not from this
+type. -/
 def initTy : Bool → QualType → Bool
   | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
   | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
