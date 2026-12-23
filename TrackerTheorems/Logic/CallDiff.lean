@@ -99,10 +99,10 @@ theorem inert_ptrDiff_blk {L : Linked} {a₀ : Act} {m : Mem} {a b : Ast.Expr} {
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, Mem.RevealMore m m₁ → RedInSlice L.target (.op (.ptrDiff a b sz) ty [k₁, k₂]) →
+    have hred : ∀ m₁, Mem.RevealMore m m₁ → RedInSlice L.target (L.enums a₀.unit) (.op (.ptrDiff a b sz) ty [k₁, k₂]) →
         ∃ r' m', Red ⟨L, a₀⟩ (.op (.ptrDiff a b sz) ty [k₁, k₂]) m₁ r' m' := by
       intro m₁ hm hs
       simp only [RedInSlice, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
@@ -414,11 +414,11 @@ theorem exec_initDiffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Eve
       Exec L E log Q (.stmt .null k a stk (storeMem M b n (((o₁ : Int) - o₂) / sz)))) :
     Exec L E log Q (.stmt (.init x #[.store #[] (diffCE rg tg lvg pTg lfg es ftyg geng tyg catg lg q sz ty cat loc)])
       k a stk m₀) := by
-  refine exec_initEnter hb hlv hiv.not_comp (hiv.no_bf _)
+  refine exec_initEnter hb hlv hiv.not_comp (hiv.no_bf _ _)
     ((exec_diffCall notAsm_init hs hI hok₀ hbg hv hq hbk hl hsz hmod hk hr).bind ?_)
   rintro _ ⟨M, fp, hk', hok, rfl⟩
   obtain ⟨blk, hblk, hcok⟩ := hcb
-  exact exec_initValInt (s := sg) hiv.not_comp hiv.access hiv.not_vol ⟨blk, by rw [KeepsP.old hk' hbl]; exact hblk, readOK_of_cellOK hcok⟩
+  exact exec_initValInt (s := sg) hiv.not_comp (hiv.access _) hiv.not_vol ⟨blk, by rw [KeepsP.old hk' hbl]; exact hblk, readOK_of_cellOK hcok⟩
     (h M hk' hok)
 
 end VerifiedCC.Logic

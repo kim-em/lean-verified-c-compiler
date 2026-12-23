@@ -38,11 +38,11 @@ namespace Driver.CLinkCheck
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
-def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
-  (objSize T cs t).isSome
+def declTypeOKB (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) : Bool :=
+  (objSize T cs es t).isSome
 
-theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
-    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := h
+theorem declTypeOKB_sound {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType}
+    (h : declTypeOKB T cs es t = true) : DeclTypeOK T cs es t := h
 
 /-- `C.Linked.DeclUsed`, decided. -/
 def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=
@@ -690,14 +690,14 @@ lengths (`itemLen`), in time linear in the number of items, not in the
 object's size: a tentative definition's zeros and an initialiser's zero
 runs are not expanded (PR 21's fifth review). -/
 def initOKB (L : Linked) (d : Nat × GlobalVar) : Bool :=
-  match objSize L.target (L.comps d.1) d.2.type.ty with
+  match objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty with
   | some n => match d.2.init with
     | some i => (i.flat.toList.mapM (itemLen L d.1)).map List.sum == some n
     | none => true
   | none => true
 
 theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = true) :
-    ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
+    ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
   intro n hn
   unfold initOKB at h
   rw [hn] at h
@@ -769,7 +769,7 @@ volatile bytes). -/
 def commonsBaseB (L : Linked) (s : Sym) : Bool :=
   let cs := commonDecls L s
   cs.all (fun (d, u) => decide (d.2.status = .tentative) && d.2.init.isNone &&
-      (objSize L.target u d.2.type.ty).isSome) &&
+      (objSize L.target u (L.enums d.1) d.2.type.ty).isSome) &&
     match cs with
     | [] => true
     | (d0, _) :: rest => rest.all fun (d, _) => decide (d.2.align = d0.2.align)
@@ -777,7 +777,7 @@ def commonsBaseB (L : Linked) (s : Sym) : Bool :=
 /-- Two common definitions of `s` have different known sizes (for the
 diagnostic: `sameSize`, in `symOKPre`, refuses them first). -/
 def commonSizesDifferB (L : Linked) (s : Sym) : Bool :=
-  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u d.2.type.ty) with
+  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u (L.enums d.1) d.2.type.ty) with
   | [] => false
   | n :: rest => rest.any (· != n)
 
@@ -813,14 +813,14 @@ def commonsOKB (L : Linked) (s : Sym) : Bool :=
   match cs with
   | [] => true
   | (d0, u0) :: rest =>
-    match objSize L.target u0 d0.2.type.ty with
+    match objSize L.target u0 (L.enums d0.1) d0.2.type.ty with
     | none => false
     | some n =>
       rest.isEmpty || (!volPartB u0 d0.2.type &&
-        let r := volRanges L.target u0 n d0.2.type
-        rest.all fun (d, u) => decide (objSize L.target u d.2.type.ty = some n) &&
+        let r := volRanges L.target u0 (L.enums d0.1) n d0.2.type
+        rest.all fun (d, u) => decide (objSize L.target u (L.enums d.1) d.2.type.ty = some n) &&
           decide (d.2.align = d0.2.align) && !volPartB u d.2.type &&
-          decide (volRanges L.target u n d.2.type = r))
+          decide (volRanges L.target u (L.enums d.1) n d.2.type = r))
 
 theorem mem_commonDecls {L : Linked} {s : Sym} {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s)
     (hc : d.2.common = true) : (d, L.comps d.1) ∈ commonDecls L s :=
@@ -835,9 +835,9 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     ∀ d ∈ L.objDecls s, d.2.common = true →
       d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
         (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
+          volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type := by
   intro d hd hc
   unfold commonsOKB at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
@@ -880,7 +880,7 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
           rw [List.mem_singleton] at hm hm'
           cases hm; cases hm'; exact ⟨rfl, rfl⟩
         · have key : ∀ q ∈ (d0, L.comps d0.1) :: rest, q.1.2.align = d0.2.align ∧
-              volRanges L.target q.2 n q.1.2.type = volRanges L.target (L.comps d0.1) n d0.2.type := by
+              volRanges L.target q.2 (L.enums q.1.1) n q.1.2.type = volRanges L.target (L.comps d0.1) (L.enums d0.1) n d0.2.type := by
             intro q hq
             rcases List.mem_cons.1 hq with rfl | hq
             · exact ⟨rfl, rfl⟩
@@ -911,10 +911,10 @@ def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bo
           (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) &&
         d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
-  (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
-  (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
+  (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) &&
+  (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
+    match objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty, objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty with
     | some n, some n' => n == n'
     | _, _ => true) &&
   (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
@@ -1053,24 +1053,24 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
           L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
           d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
-    (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
-    (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) ∧
+    (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
-      objSize L.target (L.comps d.1) d.2.type.ty = some n →
-      objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n') ∧
+      objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
+      objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n' → n = n') ∧
     (∀ d ∈ L.objDecls s, d.2.threadLocal = false) ∧
     (∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
-    (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
+    (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
     (∀ d ∈ L.objDecls s, d.2.common = true →
       d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
         (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
+          volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type) := by
   simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
@@ -1427,7 +1427,7 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked)
       -- A used declaration whose type the semantics gives no size, such
       -- as an array of unknown size (`C.DeclTypeOK`, #1107): not a
       -- disagreement between declarations.
-      else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) d.2.type.ty) then
+      else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) then
         s!"a used declaration of '{s.name}' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>

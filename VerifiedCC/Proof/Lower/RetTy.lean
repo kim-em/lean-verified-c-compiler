@@ -67,7 +67,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
   have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := ret_notComp_of_val h hnc
-  have hrm : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = false := C.retInMem_of_notComp hRet
+  have hrm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = false := C.retInMem_of_notComp hRet
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.

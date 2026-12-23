@@ -49,7 +49,7 @@ variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E 
 copy, is C's exposure of the stored bytes. -/
 theorem retMem_expose_c {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL ρ m₁}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL)
     (h : InstrStep (a'.ctx us) a'.temps (.exposeFrags (.temp resTemp) n) mL ρ m₁) :
     ρ = a'.temps ∧ mS.ExposeFrags bs' (m₁.withExt mS.extDefs) := by
@@ -69,7 +69,7 @@ theorem retMem_expose_c {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL ρ
 /-- C's exposure of the stored bytes is a step of `Lc`'s `exposeFrags`. -/
 theorem retMem_expose_lc {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL M}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL) (hef : mS.ExposeFrags bs' M) :
     InstrStep (a'.ctx us) a'.temps (.exposeFrags (.temp resTemp) n) mL a'.temps (M.withExt mL.extDefs) := by
   obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := retMem_pinned hinv hp hn hst (PickKeep.refl _) hm
@@ -86,7 +86,7 @@ C's exposure of the stored bytes has no witness, `Lc`'s exposure fails
 (`Cfg.ExposeFails`), at the result object, a live object holding them. -/
 theorem retMem_exposeFails {vo : Bool} {bs k a stk m a' P p n al bs' b off mS mL}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hst : m.StoreAgg n al p bs' b off mS) (hm : MemEq mS mL) (hno : ¬ ∃ M, mS.ExposeFrags bs' M) :
     Cfg.ExposeFails (fun e => e.eval (a'.ctx us) a'.temps) mL (.exposeFrags (.temp resTemp) n) := by
   obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := retMem_pinned hinv hp hn hst (PickKeep.refl _) hm
@@ -118,9 +118,9 @@ completes (`exposeClosure_ptr_agg`), and resolves the shared bytes as
 theorem retMem_retOut_c {L : C.Linked} {E : C.EnvSpec} {log bs k a stk m p n al bs' b off mS mX mL}
     {K : Lc.Cont} {m₁ r m₃ m₄ sn}
     (hne : ∀ e c k' a'' stk₀, stk ≠ .internal e c k' a'' :: stk₀) (hp : a.resDest = some p)
-    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
-    (hal : C.objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al)
-    (hps : C.PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs')
+    (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
+    (hal : C.objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hsc : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
     (hm : MemEq mX mL) (hr : Cfg.ToAbiRet mL (some .ptr) (.ptr p) m₁ r)
     (hx : (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃) (hrs : m₃.RevealShared m₄) (hsn : m₄.SnapOK sn) :
@@ -156,9 +156,9 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
     off mS K mX mL}
     (hne : ∀ e c k' a'' stk₀, stk ≠ .internal e c k' a'' :: stk₀)
     (hn' : ∀ dst K' a'' stk₀, stk' ≠ .internal dst K' a'' :: stk₀) (hp : a.resDest = some p)
-    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
-    (hal : C.objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al)
-    (hps : C.PadStore L.target (L.comps a.unit) a.fn.type.ret.ty bs bs')
+    (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
+    (hal : C.objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hsig : a'.fn.sig.ret = some .ptr) (hsc : K.scopes = k.scopes)
     (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL)
     (hsh : ∃ f m₁ r m₃, Cfg.ToAbiRet (mL.withAddrs f) (some .ptr) (.ptr p) m₁ r ∧
@@ -193,9 +193,9 @@ memory** (`MSAt.retMem`, `RetWin`). -/
 theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps)
     {log i t l t' bs k a stk m a' stk' P p n al bs' b off mS}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n)
-    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al)
-    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs')
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hw : RetWin p n k.scopes bs' mS a' stk' i t) (h : Lc.Step us E log t l t') :
     ReachAt fl EM ps us E i (.ret (.agg bs) k a stk m, log) l t' := by
@@ -258,7 +258,7 @@ conversion's value are of the result's type. -/
 theorem typed_retMem_facts {Y : Typed.Ctx} {ret : QualType} {x : String} {xt : QualType} {xc xl cf fe rp}
     {t : QualType} {tc tl}
     (h : Typed.retMem Y ret (.mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl) = true) :
-    C.retInMem Y.T Y.P.composites ret.ty = true ∧ (∃ vt, Y.varTy x = some vt ∧ vt.ty = ret.ty) ∧ t.ty = ret.ty := by
+    C.retInMem Y.T Y.P.composites Y.P.enums ret.ty = true ∧ (∃ vt, Y.varTy x = some vt ∧ vt.ty = ret.ty) ∧ t.ty = ret.ty := by
   simp only [Typed.retMem, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
   obtain ⟨⟨⟨⟨h1, h2⟩, -⟩, -⟩, h5⟩ := h
   obtain ⟨vt, hvt, hv⟩ := (Option.any_eq_true _ _).1 h2
@@ -284,10 +284,10 @@ object only exactly, and neither touches a volatile byte (`LocalNoVol`,
 theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.UnitsAt fl vo (srcL ps))
     {log i S K a' stk' m' v xt xc xl fc fe rp ty c l k a stk m l' t' P X n₀ code ad n₁ L B kk sz}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites ty.ty = some sz)
+    (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some sz)
     (hl : LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n₀ code ad n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) ad sz
-        (aggPad X.E.T X.E.P.composites kk sz))) (.seq (.instr (.exposeFrags (.temp resTemp) sz))
+        (aggPad X.E.T X.E.P.composites X.E.P.enums kk sz))) (.seq (.instr (.exposeFrags (.temp resTemp) sz))
           (.ret (some ⟨.ptr, .temp resTemp⟩))))) ++ L, B))
     (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hinv : InvAt fl vo ps (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
@@ -303,6 +303,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   obtain ⟨-, hact, P', B', hP', hg, hk'⟩ := hinv.sinv
   replace hk' := Progress.goodK_of hk' (by nostop)
   have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
+  have hes : (srcL ps).enums a.unit = P.enums := CStep.enums_of_unit hA.prog
   have hPP : P' = P := by
     have h₁ := hA.prog; rw [show ps[a.unit]? = some P' from hP'] at h₁; cases h₁; rfl
   subst hPP
@@ -320,20 +321,20 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   obtain ⟨hlo, -, hal₀, hnv, hcopy⟩ := Progress.act_memFacts hU hact hsm
   obtain ⟨al, hal⟩ := Option.isSome_iff_exists.1 hal₀
   rw [hX] at hsz
-  have hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some sz := by
-    rw [hcs, ← htyr]; exact hsz
+  have hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some sz := by
+    rw [hcs, hes, ← htyr]; exact hsz
   obtain ⟨bx, hbxk, hbx⟩ := Progress.GoodKAt.bound hk' v hxB
   obtain ⟨lv, blkx, hlv, hblkx, hszx⟩ := hact.bound v bx hbx
   obtain ⟨lv', hlv', hlvt⟩ := Progress.varTy_localVar hvt
   rw [hlv] at hlv'; cases hlv'
   rw [hlvt, hvty, hn] at hszx; cases hszx
   have h16 : 16 < blkx.size := C.objSize_gt16_of_retInMem (T := (srcL ps).target) (cs := (srcL ps).comps a.unit)
-    (by rw [hcs]; exact hrim) hn
+    (es := (srcL ps).enums a.unit) (by rw [hcs, hes]; exact hrim) hn
   -- C's run to the return state.
   have hxty : xt.ty = .composite cc := hxt.trans hcc
-  have hage : Progress.AggOK (srcL ps).target ((srcL ps).comps a.unit) (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp)
+  have hage : Progress.AggOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp)
       ty :=
-    ⟨hxv, hnv xt hxt hxv, ⟨cc, hxty⟩, by show (C.objSize _ _ xt.ty).isSome = true; rw [hxt, hn]; rfl⟩
+    ⟨hxv, hnv xt hxt hxv, ⟨cc, hxty⟩, by show (C.objSize _ _ _ xt.ty).isSome = true; rw [hxt, hn]; rfl⟩
   have hrs : RStar (srcL ps) a (.src (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)) m
       (.op (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty [.loc (.blk bx 0 .whole) []]) m :=
     (RStar.single (RStep.red (C.Red.unfold rfl))).trans
@@ -350,7 +351,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   cases hr with
   | @loadAgg _ _ _ _ _ _ _ _ _ _ bS oS _ _ _ hv hnvl hc' hn' hal' hla hcl => ?_
   | load _ hacc =>
-    have hacc' : C.accessOf Target.x86_64_linux xt = _ := hacc
+    have hacc' : C.accessOf Target.x86_64_linux _ xt = _ := hacc
     rw [Progress.accessOf_composite hxty] at hacc'; cases hacc'
   | loadNullptr _ ht =>
     have ht' : xt.ty = .nullptr := ht
@@ -359,7 +360,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   | defer hs => simp [C.storeLhs] at hs
   cases hla with
   | @mk blkS hres hblkS =>
-  have hn'' : C.objSize (srcL ps).target ((srcL ps).comps a.unit) xt.ty = some _ := hn'
+  have hn'' : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) xt.ty = some _ := hn'
   rw [hxt, hn] at hn''; cases hn''
   cases hres with
   | blk hbS hlive hobj hsz1 hagn =>
@@ -401,22 +402,22 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   obtain ⟨b, off, blk, hR, hB, hW⟩ := hw
   -- The padding.
   have hkk : a.fn.type.ret.ty = .composite kk := htyr.symm.trans hty
-  have hpad : ∀ o, o ∈ aggPad X.E.T X.E.P.composites kk blkx.size ↔
-      o < blkx.size ∧ C.PadAt (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty o := by
+  have hpad : ∀ o, o ∈ aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size ↔
+      o < blkx.size ∧ C.PadAt (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty o := by
     intro o
-    rw [hX, mem_aggPad, hkk, hcs]
-    rw [hcs, hkk] at hcopy
+    rw [hX, mem_aggPad, hkk, hcs, hes]
+    rw [hcs, hes, hkk] at hcopy
     exact and_congr_right fun _ => Frontend.padB_iff _ _ _ hcopy
   have hlen : (C.Mem.getBytes blkx 0 blkx.size).length = blkx.size := by simp [C.Mem.getBytes]
-  have hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty (C.Mem.getBytes blkx 0 blkx.size)
-      (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) := by
+  have hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty (C.Mem.getBytes blkx 0 blkx.size)
+      (zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) := by
     refine Frontend.padStore_of hlo (zeroPad_length _ _) fun j hj => ?_
     rw [zeroPad_getElem?, List.getElem?_eq_getElem hj]
-    by_cases hpj : C.PadAt (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty j
+    by_cases hpj : C.PadAt (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty j
     · exact .inr ⟨hpj, by simp [(hpad j).2 ⟨by omega, hpj⟩]⟩
-    · exact .inl ⟨hpj, by simp [show j ∉ aggPad X.E.T X.E.P.composites kk blkx.size from fun h => hpj ((hpad j).1 h).2]⟩
+    · exact .inl ⟨hpj, by simp [show j ∉ aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size from fun h => hpj ((hpad j).1 h).2]⟩
   have hst := C.Mem.StoreAgg.mk (m := m) (n := blkx.size) (al := al) (p := p)
-    (bs := zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) hR hB hW
+    (bs := zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)) hR hB hW
     (by rw [zeroPad_length, hlen])
   have hsc : B.scopes = k.scopes := (lowK_scopes hk).symm
   -- The `copy`'s premises.
@@ -443,19 +444,19 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
       exact .inr (.inr (.inr (by omega)))
     · exact .inl hbb
   have hmS : MemEq ((m.commit p true).update b (C.Mem.setBytes blk off
-        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size))))
+        (zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size))))
       (((m'.commit p true).commit (.blk bx 0 .whole) true).update b (C.Mem.setBytes blk off
-        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) :=
+        (zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) :=
     memEq_upd (memEq_commit hm p true) b _
   have hcopyL : ∀ {sl}, X.E.slotOf v = some sl → InstrStep (a'.ctx us) a'.temps (.copy (.temp resTemp) (.slot sl) blkx.size
-      (aggPad X.E.T X.E.P.composites kk blkx.size)) m' a'.temps
+      (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size)) m' a'.temps
       (((m'.commit p true).commit (.blk bx 0 .whole) true).update b (C.Mem.setBytes blk off
-        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) := fun hsl =>
+        (zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) := fun hsl =>
     .copy (by omega) (fun o ho => ((hpad o).1 ho).1) hevd (hevs hsl) (by rw [hnorm]; exact hRL (resolve_align1 hR))
       (hRL (resolve_align1 (.blk hblkx hlive hobj hsz1 hagn))) (by rw [hmb]; exact hB) hW (by rw [hmb]; exact hblkx)
       hdisj hdst hsrc
   have hreach : ∀ {M}, MemEq ((m.commit p true).update b (C.Mem.setBytes blk off
-        (zeroPad (aggPad X.E.T X.E.P.composites kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) M →
+        (zeroPad (aggPad X.E.T X.E.P.composites X.E.P.enums kk blkx.size) (C.Mem.getBytes blkx 0 blkx.size)))) M →
       ReachAt fl EM ps us E i (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l)))
         k a stk m, log) none (.stmt .skip K a' stk' M) := fun hM =>
     .inr ⟨_, _, .inl hrun, .inl (.retMem hp hA hn hal hps hst hstk hd

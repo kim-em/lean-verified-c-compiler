@@ -786,7 +786,7 @@ alias is a declaration of its target's entity). -/
 theorem alias_type_mismatch_unlinkable : ¬ (LAlLong.resolveWith LinkEnv.plain noInl).WF := by
   intro h
   have hm : ((LAlLong.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩).map
-      (fun d => objSize T ((LAlLong.resolveWith LinkEnv.plain noInl).comps d.1) d.2.type.ty) = [some 8, some 4] := by
+      (fun d => objSize T ((LAlLong.resolveWith LinkEnv.plain noInl).comps d.1) ((LAlLong.resolveWith LinkEnv.plain noInl).enums d.1) d.2.type.ty) = [some 8, some 4] := by
     decide
   obtain ⟨d, hd, hdt⟩ := List.mem_map.1 (hm ▸ List.mem_cons_self : some 8 ∈ _)
   obtain ⟨d', hd', hdt'⟩ := List.mem_map.1 (hm ▸ List.mem_cons_of_mem _ List.mem_cons_self : some 4 ∈ _)
@@ -3485,11 +3485,11 @@ theorem lp'_wf : LP'.WF := by
         decide
        intro d hd d' hd'; exact ⟨(key d hd d' hd').1, Linked.compatTy_none (key d hd d' hd').2⟩)
     | (intro d hd _
-       have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) d.2.type.ty).isSome := by
+       have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, (objSize LP'.target (LP'.comps d.1) (LP'.enums d.1) d.2.type.ty).isSome := by
          decide
        exact key d hd)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
-          objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
+          objSize LP'.target (LP'.comps d.1) (LP'.enums d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) (LP'.enums d'.1) d'.2.type.ty := by
         decide
        intro d hd d' hd' n n' h1 h2; rw [key d hd d' hd', h2] at h1; exact (Option.some.inj h1).symm)
     | (intro d _ i _ sym off _ b s' _ hb d' hd'
