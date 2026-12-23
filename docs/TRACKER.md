@@ -882,7 +882,9 @@ byte view of an integer variable written inline (#361 P1,
 type-changing pointer conversion written inline, as expat's
 `SB_BYTE_TYPE` reads it, and `bytetype.c`, once the intake took those
 (#599 C2), by `membyte.c`, a byte view of an array element member
-written inline; and `gcdkr.c`, the `functions` demo until the
+written inline, and `membyte.c`, once the intake took reads in place
+(the `slice.pun` read lift), by `memflip.c`, a store through such a
+view; and `gcdkr.c`, the `functions` demo until the
 intake took static definitions without a prototype (PR B), by
 `powkr.c`, external ones, and `powkr.c`, once the intake took those, by
 `fwdcall.c`, calls through `T f();` declarations of later

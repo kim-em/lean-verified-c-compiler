@@ -1194,9 +1194,15 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
   int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"
 -- c17-144: a character read of a pointer object's own byte after its
--- pointee dies is refused inline (`slice.pun`) and admitted through a
--- character pointer held in a variable.
+-- pointee dies is admitted inline (a read in place, the `slice.pun` read
+-- lift; an added spelling of the entry) and through a character pointer
+-- held in a variable; the inline store and the inline address stay
+-- `slice.pun`.
 #guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
+  some []
+#guard ids? "static int *p; void f(void) { { int x; p = &x; } ((unsigned char *)&p)[0] = 0; }" ==
+  some ["slice.pun"]
+#guard ids? "static int *p; unsigned char *f(void) { return &((unsigned char *)&p)[0]; }" ==
   some ["slice.pun"]
 #guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
 -- Its direct spellings, admitted since #440 PR 3: a union's character
