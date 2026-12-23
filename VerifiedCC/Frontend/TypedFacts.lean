@@ -21,13 +21,13 @@ open LeanCFrontend LeanCFrontend.Ast
 variable {p : Program}
 
 /-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
-theorem Typed.sigTyOk_slice {q : QualType} (h : Typed.sigTyOk q = true) :
-    (Slice.QualType.slice? q).isSome = true := h
+theorem Typed.sigTyOk_slice {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q = true) :
+    (Slice.QualType.slice? es q).isSome = true := h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
-theorem Typed.sigTyOk_or_slice {q : QualType}
-    (h : (Typed.sigTyOk q || (Slice.QualType.flt? q).isSome) = true) :
-    ((Slice.QualType.slice? q).isSome || (Slice.QualType.flt? q).isSome) = true := by
+theorem Typed.sigTyOk_or_slice {es : Array EnumInfo} {q : QualType}
+    (h : (Typed.sigTyOk es q || (Slice.QualType.flt? q).isSome) = true) :
+    ((Slice.QualType.slice? es q).isSome || (Slice.QualType.flt? q).isSome) = true := by
   simp only [Bool.or_eq_true] at h ⊢
   exact h.imp_left Typed.sigTyOk_slice
 
@@ -77,7 +77,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
   have hs := h.1.1.1.1.1.1.1.2
   simp only [C.hasVolParam, List.any_eq_false]
   intro q hq hv
-  have key : ∀ t : QualType, (Slice.QualType.slice? t).isSome = true → t.quals.volatile = false := by
+  have key : ∀ t : QualType, (Slice.QualType.slice? p.enums t).isSome = true → t.quals.volatile = false := by
     rintro ⟨t, qs, w⟩ h
     simp only [Slice.QualType.slice?] at h
     split at h
@@ -152,7 +152,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
     have hs := h.1.1.1.1.1.1.1.1.2
     simp only [C.hasVolParam, List.any_eq_false]
     intro q hq hv
-    have key : ∀ t : QualType, ((Slice.QualType.slice? t).isSome || (Slice.QualType.flt? t).isSome) = true →
+    have key : ∀ t : QualType, ((Slice.QualType.slice? p.enums t).isSome || (Slice.QualType.flt? t).isSome) = true →
         t.quals.volatile = false := by
       rintro ⟨t, qs, w⟩ h
       simp only [Bool.or_eq_true] at h

@@ -148,7 +148,7 @@ of the value view (`Slice.QualType.sliceP?`) but not of the strict one
 (`slice?`). The library's `memcpy`, whose source parameter is a
 `const void *`, is called. -/
 theorem voidptr_qualified : True := by
-  run_tac expectEq (Slice.QualType.slice? volVoidPtrTy, Slice.QualType.sliceP? volVoidPtrTy) (none, some (.ptr .void))
+  run_tac expectEq (Slice.QualType.slice? #[] volVoidPtrTy, Slice.QualType.sliceP? #[] volVoidPtrTy) (none, some (.ptr .void))
   run_tac expectEq (rejections "void f(volatile void *p) { }") []
   run_tac expectEq (rejections "void f(const volatile void *p) { }") []
   run_tac expectEq (rejections "int f(const void *p) { return *(const unsigned char *)p; }") []

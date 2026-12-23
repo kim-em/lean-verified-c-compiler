@@ -28,40 +28,40 @@ theorem notComp_or (e : QualType) : (∃ c q w, e = .mk (.composite c) q w) ∨ 
   case composite c => exact .inl ⟨c, q, w, rfl⟩
   all_goals exact .inr (fun c h => by cases h)
 
-theorem elem_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.elem? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem elem_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.elem? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.elem?]
 
-theorem elem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.elem? (.mk (.array e (.fixed n)) q w) =
-      if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none := by
+theorem elem_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.elem? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQuals q && n > 0 then (QualType.elem? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
   all_goals simp only [QualType.elem?]
 
-theorem elemV_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.elemV? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem elemV_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.elemV? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQualsAt true q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.elemV?]
 
-theorem elemV_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.elemV? (.mk (.array e (.fixed n)) q w) =
-      if sliceQualsAt true q && n > 0 then (QualType.elemV? e).map (.arr · n) else none := by
+theorem elemV_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.elemV? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQualsAt true q && n > 0 then (QualType.elemV? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
   all_goals simp only [QualType.elemV?]
 
-theorem vmElem_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.vmElem? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem vmElem_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.vmElem? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.vmElem?]
 
-theorem vmElem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.vmElem? (.mk (.array e (.fixed n)) q w) =
-      if sliceQuals q && n > 0 then (QualType.vmElem? e).map (.arr · n) else none := by
+theorem vmElem_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.vmElem? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQuals q && n > 0 then (QualType.vmElem? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
@@ -70,26 +70,26 @@ theorem vmElem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h :
 /-- A bare structure or union is no element type: `QualType.elem?`
 never returns a bare `Ty.comp` (it occurs under `Ty.arr`, here, or under
 `Ty.ptr`, `CType.slice?`'s pointer to a structure). -/
-@[simp] theorem elem_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.elem? (.mk (.composite c) q w) = none := by
+@[simp] theorem elem_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.elem? es (.mk (.composite c) q w) = none := by
   simp [QualType.elem?, CType.slice?]
 
-@[simp] theorem vmElem_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.vmElem? (.mk (.composite c) q w) = none := by
+@[simp] theorem vmElem_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.vmElem? es (.mk (.composite c) q w) = none := by
   simp [QualType.vmElem?, CType.vmSlice?]
 
-@[simp] theorem elemV_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.elemV? (.mk (.composite c) q w) = none := by
+@[simp] theorem elemV_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.elemV? es (.mk (.composite c) q w) = none := by
   simp [QualType.elemV?, CType.sliceV?]
 
 /-- `typeReject` rejects, whichever of its codes it gives
 (`slice.va-list-ptr`, `slice.vla` or `slice.type`). -/
-@[simp] theorem typeReject_ne (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
-    (typeReject loc what q scope).rejections.isEmpty = false := by
+@[simp] theorem typeReject_ne {es : Array EnumInfo} (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
+    (typeReject es loc what q scope).rejections.isEmpty = false := by
   unfold typeReject; split <;> rfl
 
-@[simp] theorem typeReject_rejections_ne (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
-    (typeReject loc what q scope).rejections ≠ #[] := by
+@[simp] theorem typeReject_rejections_ne {es : Array EnumInfo} (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
+    (typeReject es loc what q scope).rejections ≠ #[] := by
   unfold typeReject; split <;> simp [reject]
 
 /-! ### `QualType.compObject?` at any depth (the arrays-of-structures unblocker's PR 2)

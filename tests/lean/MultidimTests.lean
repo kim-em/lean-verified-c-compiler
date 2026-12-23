@@ -70,19 +70,19 @@ the scalar element and the number of scalar elements, in all dimensions
 and scalars as before. Not an array of arrays of structures, of length
 0 in any dimension, or volatile at any depth. -/
 theorem object_multidim : True := by
-  run_tac expectEq (Slice.QualType.object? mat) (some (.int .int, 6))
-  run_tac expectEq (Slice.QualType.object? cube) (some (.int .int, 24))
-  run_tac expectEq (Slice.QualType.object? row3) (some (.int .int, 3))
-  run_tac expectEq (Slice.QualType.object? (arrQ row3 1)) (some (.int .int, 3))
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 1) 2)) (some (.int .int, 2))
-  run_tac expectEq (Slice.QualType.object? intQ) (some (.int .int, 1))
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ (ptrQ intQ) 2) 5)) (some (.ptr (.int .int), 10))
-  run_tac expectEq (Slice.QualType.object? smat) none
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 0) 2)) none
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3) 0)) none
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ (intQ { volatile := true }) 3) 2)) none
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3 { volatile := true }) 2)) none
-  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3) 2 { volatile := true })) none
+  run_tac expectEq (Slice.QualType.object? #[] mat) (some (.int .int, 6))
+  run_tac expectEq (Slice.QualType.object? #[] cube) (some (.int .int, 24))
+  run_tac expectEq (Slice.QualType.object? #[] row3) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ row3 1)) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ intQ 1) 2)) (some (.int .int, 2))
+  run_tac expectEq (Slice.QualType.object? #[] intQ) (some (.int .int, 1))
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ (ptrQ intQ) 2) 5)) (some (.ptr (.int .int), 10))
+  run_tac expectEq (Slice.QualType.object? #[] smat) none
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ intQ 0) 2)) none
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ intQ 3) 0)) none
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ (intQ { volatile := true }) 3) 2)) none
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ intQ 3 { volatile := true }) 2)) none
+  run_tac expectEq (Slice.QualType.object? #[] (arrQ (arrQ intQ 3) 2 { volatile := true })) none
   trivial
 
 /-- **Pointers to arrays** (`Slice.QualType.elem?`, `Slice.Ty.arr`):
@@ -94,37 +94,37 @@ pointer to an array of unknown length, of length 0, of volatile
 elements or of volatile structures, and an array is still no value's
 type. -/
 theorem ptr_to_array_types : True := by
-  run_tac expectEq (Slice.QualType.slice? (ptrQ row3)) (some (.ptr (.arr (.int .int) 3)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 1))) (some (.ptr (.arr (.int .int) 1)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ mat)) (some (.ptr (.arr (.arr (.int .int) 3) 2)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { const := true }) 3))) (some (.ptr (.arr (.int .int) 3)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (.mk (.array intQ .incomplete) {} none))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 0))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 0) {} none) 2))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) {} none) 2))) (some (.ptr (.arr (.comp 1) 2)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (arrQ (.mk (.composite 1) {} none) 2) 3))) (some (.ptr (.arr (.arr (.comp 1) 2) 3)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) { const := true } none) 2))) (some (.ptr (.arr (.comp 1) 2)))
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) { volatile := true } none) 2))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 1) {} none) 0))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (arrQ (.mk (.composite 0) {} none) 1) 2))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ row3)) (some (.ptr (.arr (.int .int) 3)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ intQ 1))) (some (.ptr (.arr (.int .int) 1)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ mat)) (some (.ptr (.arr (.arr (.int .int) 3) 2)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (intQ { const := true }) 3))) (some (.ptr (.arr (.int .int) 3)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (.mk (.array intQ .incomplete) {} none))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ intQ 0))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (.mk (.composite 0) {} none) 2))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (.mk (.composite 1) {} none) 2))) (some (.ptr (.arr (.comp 1) 2)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (arrQ (.mk (.composite 1) {} none) 2) 3))) (some (.ptr (.arr (.arr (.comp 1) 2) 3)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (.mk (.composite 1) { const := true } none) 2))) (some (.ptr (.arr (.comp 1) 2)))
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (.mk (.composite 1) { volatile := true } none) 2))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (.mk (.composite 1) {} none) 0))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (arrQ (.mk (.composite 0) {} none) 1) 2))) none
   -- The views at `vol := true` and with variable lengths, each on its own.
-  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
-  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 2 { volatile := true })) (some (.arr (.comp 1) 2))
-  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) { volatile := true } none) 2)) none
-  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 0) {} none) 1)) none
-  run_tac expectEq (Slice.QualType.elemV? (arrQ (.mk (.composite 1) {} none) 0)) none
-  run_tac expectEq (Slice.QualType.vmElem? (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
-  run_tac expectEq (Slice.QualType.vmElem? (arrQ (.mk (.composite 0) {} none) 1)) none
-  run_tac expectEq (Slice.QualType.vmElem? (.mk (.array (arrQ (.mk (.composite 1) {} none) 3) (.variable "n")) {} none)) (some (.vla (.arr (.comp 1) 3)))
-  run_tac expectEq (Slice.QualType.vmElem? (.mk (.array (arrQ (.mk (.composite 0) {} none) 1) (.variable "n")) {} none)) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { volatile := true }) 3))) none
-  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 3 { volatile := true }))) none
-  run_tac expectEq (Slice.QualType.slice? mat) none
-  run_tac expectEq (Slice.QualType.slice? row3) none
+  run_tac expectEq (Slice.QualType.elemV? #[] (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.elemV? #[] (arrQ (.mk (.composite 1) {} none) 2 { volatile := true })) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.elemV? #[] (arrQ (.mk (.composite 1) { volatile := true } none) 2)) none
+  run_tac expectEq (Slice.QualType.elemV? #[] (arrQ (.mk (.composite 0) {} none) 1)) none
+  run_tac expectEq (Slice.QualType.elemV? #[] (arrQ (.mk (.composite 1) {} none) 0)) none
+  run_tac expectEq (Slice.QualType.vmElem? #[] (arrQ (.mk (.composite 1) {} none) 2)) (some (.arr (.comp 1) 2))
+  run_tac expectEq (Slice.QualType.vmElem? #[] (arrQ (.mk (.composite 0) {} none) 1)) none
+  run_tac expectEq (Slice.QualType.vmElem? #[] (.mk (.array (arrQ (.mk (.composite 1) {} none) 3) (.variable "n")) {} none)) (some (.vla (.arr (.comp 1) 3)))
+  run_tac expectEq (Slice.QualType.vmElem? #[] (.mk (.array (arrQ (.mk (.composite 0) {} none) 1) (.variable "n")) {} none)) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ (intQ { volatile := true }) 3))) none
+  run_tac expectEq (Slice.QualType.slice? #[] (ptrQ (arrQ intQ 3 { volatile := true }))) none
+  run_tac expectEq (Slice.QualType.slice? #[] mat) none
+  run_tac expectEq (Slice.QualType.slice? #[] row3) none
   trivial
 
 /-- Whether the intake admits the decay of `src` to `dst`. -/
-def decayOk (src dst : QualType) : Bool := (Slice.checkConv default .arrayDecay src dst).rejections.isEmpty
+def decayOk (src dst : QualType) : Bool := (Slice.checkConv #[] default .arrayDecay src dst).rejections.isEmpty
 
 /-- **The decay of an array of arrays** (`Slice.checkConv`, C17
 6.3.2.1p3): `int [2][3]` decays to `int (*)[3]`, not to `int *` or to

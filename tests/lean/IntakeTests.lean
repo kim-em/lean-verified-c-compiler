@@ -833,10 +833,10 @@ or an `int` constant converted to `size_t` as if by assignment (a
 literal `16`) or by a cast; not a negative one, one above 4096, or one
 under another conversion. -/
 theorem memcpy_sizes :
-    [memcpyLen? (ulc 0), memcpyLen? (ulc 4096), memcpyLen? (ulc 4097), memcpyLen? (ulc (-1)),
-      memcpyLen? (sizeofQ 8), memcpyLen? (sizeofQ 4097),
-      memcpyLen? (convUl .assign 16), memcpyLen? (convUl .cast 4096 true), memcpyLen? (convUl .assign 4097),
-      memcpyLen? (convUl .intPromotion 16), memcpyLen? u0] =
+    [memcpyLen? #[] (ulc 0), memcpyLen? #[] (ulc 4096), memcpyLen? #[] (ulc 4097), memcpyLen? #[] (ulc (-1)),
+      memcpyLen? #[] (sizeofQ 8), memcpyLen? #[] (sizeofQ 4097),
+      memcpyLen? #[] (convUl .assign 16), memcpyLen? #[] (convUl .cast 4096 true), memcpyLen? #[] (convUl .assign 4097),
+      memcpyLen? #[] (convUl .intPromotion 16), memcpyLen? #[] u0] =
       [some 0, some 4096, none, none, some 8, none, some 16, some 4096, none, none, none] := by
   decide +kernel
 
@@ -883,9 +883,9 @@ integer type of the slice, `const` or not (issue #28: the judgement also
 admits an enumerated, `__int128` or `volatile` one, which `Typed` does
 not and the frontend never gives a literal). -/
 theorem memcpy_size_const_type :
-    [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
-      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none)),
-      memcpyLen? (convOf (.mk (.int .int) { volatile := true } none))] =
+    [memcpyLen? #[] (convOf intQ), memcpyLen? #[] (convOf (.mk (.enum 0) {} none)),
+      memcpyLen? #[] (convOf (.mk (.int .int128) {} none)), memcpyLen? #[] (convOf (.mk (.int .int) { const := true } none)),
+      memcpyLen? #[] (convOf (.mk (.int .int) { volatile := true } none))] =
       [some 16, none, none, some 16, none] := by
   decide +kernel
 
@@ -2437,10 +2437,10 @@ pointer-to-integer conversion to `_Bool` is not one (`toBool` is), an
 integer-to-pointer conversion needs an integer operand, and each admits
 its ordinary case. -/
 theorem conv_ptr_int_edges :
-    ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .bool) {} none) = false ∧
-      intToPtrConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false ∧
-      ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .long) {} none) = true ∧
-      intToPtrConv (.mk (.int .long) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = true := by
+    ptrToIntConv #[] (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .bool) {} none) = false ∧
+      intToPtrConv #[] (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false ∧
+      ptrToIntConv #[] (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .long) {} none) = true ∧
+      intToPtrConv #[] (.mk (.int .long) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = true := by
   decide
 -- An aligned typedef (`Quals.align`).
 #guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
@@ -2491,7 +2491,7 @@ theorem asm_shared_rejected :
     ((ExprNode.forbidden? (.var (.global "s" (some "y")))).map (·.1),
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode #[] (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
-      idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
+      idsOf (checkCallee #[] (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
         (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
@@ -2577,8 +2577,8 @@ and `const int *` have one slice type but are not compatible (C17
 6.7.3p10); and a result type in the slice: `int (*)[]` is compatible with
 `int (*)[2]` (6.7.6.2p6) but outside the slice. -/
 theorem identity_cast_compat :
-    (identityPtrCast .cast ipQ ipQ, identityPtrCast .cast ipQ cipQ,
-      identityPtrCast .cast a2pQ a2pQ, identityPtrCast .cast a2pQ aupQ) =
+    (identityPtrCast #[] .cast ipQ ipQ, identityPtrCast #[] .cast ipQ cipQ,
+      identityPtrCast #[] .cast a2pQ a2pQ, identityPtrCast #[] .cast a2pQ aupQ) =
       (true, false, true, false) := by
   decide +kernel
 
@@ -2595,7 +2595,7 @@ theorem identity_cast_int :
 (`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
 `(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
 theorem intToPtr_pun :
-    (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
+    (tcIn #[] (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
       (true, true) := by
   decide
 
@@ -2765,7 +2765,7 @@ theorem qualified_types :
       idsOf (check (unitG #[{ mkGlob "v" (.mk (.int .int) { volatile := true } none) with align := 4 }] #[])),
       idsOf (check (unitG #[{ mkGlob "w" (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)
           with align := 8 }] #[])),
-      (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)).isNone) =
+      (VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)).isNone) =
       ([], [], [], true) := by
   decide +kernel
 
@@ -3132,8 +3132,8 @@ theorem range_float_op_rejected : True := by
 #guard [QualType.mk (.float .double) { align := 16 } none,
     .mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none,
     .mk (.pointer dblQ) { align := 16 } none].all fun q => [true, false].all fun fl =>
-  let t := (checkTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
-  let o := (checkObjTy (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  let t := (checkTy #[] (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
+  let o := (checkObjTy #[] (at_ "t.c") "x" q fl).rejections.toList.map (·.message)
   !t.isEmpty && !o.isEmpty &&
     (t ++ o).all (·.endsWith "not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)") &&
     t.all (!·.contains "to any depth, of them") && o.all (·.contains "to any depth, of them")
@@ -3392,13 +3392,13 @@ theorem float_unit_rejected :
 and since #870 `const double *`; `long double *` and `volatile double *`
 are not. -/
 theorem flt_ptr_slice :
-    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer dblQ) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice?
+    (VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer dblQ) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[]
         (.mk (.pointer (.mk (.pointer (.mk (.float .float) {} none)) {} none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { volatile := true } none)) {} none)) =
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .double) { volatile := true } none)) {} none)) =
       (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none,
         some (.ptr (.flt .double)), none) := by
   decide
@@ -3407,11 +3407,11 @@ theorem flt_ptr_slice :
 are object types (`QualType.object?`'s floating cases), a scalar `double`
 and `long double [2]` are not. -/
 theorem flt_array_object :
-    (VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array dblQ (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+    (VerifiedCC.Frontend.Slice.QualType.object? #[] (.mk (.array dblQ (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object? dblQ,
-      VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
+      VerifiedCC.Frontend.Slice.QualType.object? #[] dblQ,
+      VerifiedCC.Frontend.Slice.QualType.object? #[] (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
       (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
   decide
 
@@ -3427,26 +3427,26 @@ theorem flt_quals_slice :
       (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { volatile := true } none)).isNone &&
       (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { align := 16 } none)).isNone &&
       (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, align := 16 } none)).isNone) = true ∧
-    (VerifiedCC.Frontend.Slice.QualType.object?
+    (VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .float) { volatile := true } none) (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .double) { volatile := true } none) (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { const := true } none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { volatile := true } none)) {} none)) =
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .float) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .float) { volatile := true } none)) {} none)) =
       (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) ∧
-    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { align := 16 } none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+    (VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? #[] (.mk (.pointer (.mk (.float .float) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .double) { align := 16 } none) (.fixed 2)) {} none)) =
       (some (.ptr (.flt .double)), none, none, none) ∧
-    (VerifiedCC.Frontend.Slice.QualType.object?
+    (VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .float) { const := true } none) (.fixed 3)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 3)) {} none) (.fixed 2)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.object?
+      VerifiedCC.Frontend.Slice.QualType.object? #[]
         (.mk (.array (.mk (.float .float) { align := 16 } none) (.fixed 2)) {} none)) =
       (some (.flt .float, 3), some (.flt .double, 6), none) := by
   exact ⟨by decide, by decide, by decide, by decide⟩
@@ -3456,10 +3456,10 @@ whose alignment `checkAlign` checks) has its element's alignment, or 16
 from 16 bytes (`checkAlign`, reading `Ty.size` of `Ty.flt`, #869); an
 array member's offset is its structure's layout's, not this. -/
 theorem flt_array_align :
-    ((checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 8 true).rejections.isEmpty,
-      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 2)) {} none) 16 true).rejections.isEmpty,
-      (checkAlign (at_ "t.c") "a" (.mk (.array (.mk (.float .float) {} none) (.fixed 1)) {} none) 4 true).rejections.isEmpty,
-      (checkAlign (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 4 true).rejections.isEmpty) =
+    ((checkAlign #[] (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 8 true).rejections.isEmpty,
+      (checkAlign #[] (at_ "t.c") "a" (.mk (.array dblQ (.fixed 2)) {} none) 16 true).rejections.isEmpty,
+      (checkAlign #[] (at_ "t.c") "a" (.mk (.array (.mk (.float .float) {} none) (.fixed 1)) {} none) 4 true).rejections.isEmpty,
+      (checkAlign #[] (at_ "t.c") "a" (.mk (.array dblQ (.fixed 1)) {} none) 4 true).rejections.isEmpty) =
       (true, true, true, false) := by
   decide
 
@@ -3520,9 +3520,9 @@ private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
 in registers, sixteen on the stack); 23 are `slice.call`
 (`Slice.maxCallArgs`). -/
 theorem variadic_stack_args :
-    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0, i0, l0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0)).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections) =
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0, i0, l0, i0]).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections) =
     ([], [], ["slice.call"]) := by
   decide +kernel
 
@@ -3534,12 +3534,12 @@ other floating types); a
 trailing structure is `slice.type` (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
-    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
-      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
+      idsOf (checkVaArgs #[] (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
     ([], ["slice.call"], ["slice.type"], [], ["slice.type"], []) := by
   decide +kernel
 
@@ -3547,20 +3547,20 @@ theorem variadic_call_checked :
 C17 6.5.2.2p7) and a trailing `long double` are `slice.type`
 (`checkVaArgTy`: only `double` among the floating types, #868). -/
 theorem variadic_float_trailing :
-    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.float .float) {} none) .rvalue (at_ "t.c")]
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.float .float) {} none) .rvalue (at_ "t.c")]
         true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, ld0] true).rejections) =
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy #[i0, ld0] true).rejections) =
     (["slice.type"], ["slice.type"]) := by
   decide +kernel
 
 /-- Six fixed parameters and six arguments (none trailing) are accepted,
 and with sixteen more, trailing; a 23rd is `slice.call`. -/
 theorem variadic_six_fixed :
-    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         #[i0, i0, i0, i0, i0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         (Array.replicate 22 i0)).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
@@ -3570,10 +3570,10 @@ since #868 a trailing `double` is not either, and the two count together
 against the eight SSE ones: a named `double` and eight trailing ones are
 `slice.call`. -/
 theorem variadic_named_double :
-    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 8 d0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 9 d0) true).rejections) =
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (Array.replicate 9 d0) true).rejections) =
     ([], [], [], ["slice.call"]) := by
   decide +kernel
 
@@ -3582,19 +3582,19 @@ theorem variadic_named_double :
 accepted, as are eight named `double`s and 22 `int`s; a ninth named
 `double` is `slice.call`, and so is a 23rd `int` next to the `double`. -/
 theorem variadic_per_class :
-    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 22 i0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 22 i0) true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
         (Array.replicate 8 d0 ++ Array.replicate 22 i0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 9 dblQ) true true)
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ (List.replicate 9 dblQ) true true)
         (Array.replicate 9 d0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 23 i0) true).rejections) =
+      idsOf (checkCallee #[] (at_ "t.c") vaFn (.mk intQ [dblQ] true true) (#[d0] ++ Array.replicate 23 i0) true).rejections) =
     ([], [], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
 -- A trailing `long double` counts as INTEGER (`Slice.sseTy` is `float` and
 -- `double` only): 21 trailing `int`s after the fixed one and a `long double`
 -- make 23, so the count's refusal and the type's both come.
-#guard ((checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
+#guard ((checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push ld0) true).rejections.toList.map
       fun r => (r.id, decide ((r.message.splitOn "passes 23 arguments counted as of class INTEGER").length > 1))) ==
       [("slice.call", true), ("slice.type", false)]
 
@@ -3602,16 +3602,16 @@ theorem variadic_per_class :
 eight trailing `double`s (22 INTEGER, eight SSE) are accepted; a 23rd
 INTEGER is `slice.call`, and so, apart, is a ninth SSE. -/
 theorem variadic_joint_ceilings :
-    (idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 8 d0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 ++ Array.replicate 8 d0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 9 d0) true).rejections) =
+    (idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 9 d0) true).rejections) =
     ([], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
 /-- 23 `int` arguments and a trailing `long double` (floats on) get both
 refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push ld0) true).rejections =
+    idsOf (checkCallee #[] (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 |>.push ld0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 
@@ -3619,7 +3619,7 @@ theorem variadic_call_both_refusals :
 -- ninth SSE one) and a trailing `long double` (floats on) get all three
 -- refusals: the INTEGER count's, then the SSE count's (both `slice.call`,
 -- told apart by their messages' classes), then the trailing type's.
-#guard ((checkCallee (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
+#guard ((checkCallee #[] (at_ "t.c") vaFn (.mk intQ (List.replicate 8 dblQ) true true)
         (Array.replicate 8 d0 ++ Array.replicate 23 i0 |>.push d0 |>.push ld0) true).rejections.toList.map
       fun r => (r.id, decide ((r.message.splitOn "of class INTEGER").length > 1),
         decide ((r.message.splitOn "of class SSE").length > 1))) ==
@@ -3727,20 +3727,20 @@ F3e one without a prototype that lists no parameter types (`T (*)()`,
 (`Slice.plainQuals`: the frontend removes those, C17 6.7.6.3p15) is
 not. -/
 theorem fnptr_slice_types :
-    QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
-      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
-      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = some (.ptr (.fn (.int .int) .nil)) ∧
-      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
+    QualType.slice? #[] (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
+      QualType.slice? #[] (fnPtrQ (.mk intQ [intQ] true true)) = some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
+      QualType.slice? #[] (fnPtrQ (.mk intQ [] false false)) = some (.ptr (.fn (.int .int) .nil)) ∧
+      QualType.slice? #[] (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) .nil))) ∧
-      QualType.slice? (fnPtrQ (.mk (fnPtrQ (fnTy [])) [] false true)) =
+      QualType.slice? #[] (fnPtrQ (.mk (fnPtrQ (fnTy [])) [] false true)) =
         some (.ptr (.fn (.ptr (.fn (.int .int) .nil)) .nil)) ∧
-      QualType.slice? (fnPtrQ (fnTy [sPtrQ])) = some (.ptr (.fn (.int .int) (.cons (.ptr (.comp 0)) .nil))) ∧
-      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [sPtrQ])])) =
+      QualType.slice? #[] (fnPtrQ (fnTy [sPtrQ])) = some (.ptr (.fn (.int .int) (.cons (.ptr (.comp 0)) .nil))) ∧
+      QualType.slice? #[] (fnPtrQ (fnTy [fnPtrQ (fnTy [sPtrQ])])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.ptr (.comp 0)) .nil))) .nil))) ∧
-      QualType.slice? (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none ∧
-      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
+      QualType.slice? #[] (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none ∧
+      QualType.slice? #[] (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.int .int) 3)) .nil))) ∧
-      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
+      QualType.slice? #[] (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
         some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) 3)) .nil))) := by
   decide +kernel
 
@@ -3753,39 +3753,39 @@ theorem fnptr_slice_types :
 -- is no part at all. The qualified entries are built directly: in a
 -- declared function type a parameter's qualifier is not part of the type
 -- (C17 6.7.6.3p15), so these check the representation only.
-#guard QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)) = some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil)))
-#guard QualType.slice? (fnPtrQ (fnTy [dblQ])) = some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil)))
-#guard QualType.slice? (fnPtrQ (.mk (.mk (.float .float) {} none) [.mk (.float .float) {} none] false true)) =
+#guard QualType.slice? #[] (fnPtrQ (.mk dblQ [intQ] false true)) = some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil)))
+#guard QualType.slice? #[] (fnPtrQ (fnTy [dblQ])) = some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil)))
+#guard QualType.slice? #[] (fnPtrQ (.mk (.mk (.float .float) {} none) [.mk (.float .float) {} none] false true)) =
   some (.ptr (.fn (.flt .float) (.cons (.flt .float) .nil)))
-#guard QualType.slice? (fnPtrQ (.mk (.mk (.float .float) { const := true } none) [intQ] false true)) =
+#guard QualType.slice? #[] (fnPtrQ (.mk (.mk (.float .float) { const := true } none) [intQ] false true)) =
   some (.ptr (.fn (.flt .float) (.cons (.int .int) .nil)))
-#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone
-#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .longDouble) {} none]))).isNone
-#guard (QualType.slice? (fnPtrQ (.mk (.mk (.float .longDouble) {} none) [] false true))).isNone
-#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { volatile := true } none]))).isNone
+#guard (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone
+#guard (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.float .longDouble) {} none]))).isNone
+#guard (QualType.slice? #[] (fnPtrQ (.mk (.mk (.float .longDouble) {} none) [] false true))).isNone
+#guard (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.float .double) { volatile := true } none]))).isNone
 
 -- The signature's reason names what `sliceParams?` and `fnRet?` refuse:
 -- a qualified parameter, a qualified `void` result (`fnSigWhy`).
-#guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "which is qualified").length > 1
-#guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "though its function type").length == 1
-#guard ((fnSigWhy 4 (.mk (.mk .void { const := true } none) [] false true)).splitOn "a qualified 'void'").length > 1
-#guard ((fnSigWhy 4 (.mk (.mk .void {} none) [] false true)).splitOn "though its function type").length > 1
+#guard ((fnSigWhy #[] 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "which is qualified").length > 1
+#guard ((fnSigWhy #[] 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "though its function type").length == 1
+#guard ((fnSigWhy #[] 4 (.mk (.mk .void { const := true } none) [] false true)).splitOn "a qualified 'void'").length > 1
+#guard ((fnSigWhy #[] 4 (.mk (.mk .void {} none) [] false true)).splitOn "though its function type").length > 1
 -- A `volatile` pointer before a fixed-length array of `int` is not
 -- blamed on the element (`CType.arrHeld`: `int (*volatile *)[2]`), and a
 -- `volatile` element is.
-#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) { volatile := true } none)) {} none])).splitOn "whose element type").length == 1
-#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)) {} none])).splitOn "whose element type").length > 1
+#guard ((fnSigWhy #[] 4 (fnTy [.mk (.pointer (.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) { volatile := true } none)) {} none])).splitOn "whose element type").length == 1
+#guard ((fnSigWhy #[] 4 (fnTy [.mk (.pointer (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)) {} none])).splitOn "whose element type").length > 1
 -- An aligned array typedef (`typedef int A[2] __attribute__((aligned(32)))`)
 -- is not blamed on its `int` element either, and the same array without
 -- the alignment is in the slice.
-#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) { align := 32 } none)) {} none])).splitOn "whose element type").length == 1
-#guard (QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none]))).isSome
+#guard ((fnSigWhy #[] 4 (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) { align := 32 } none)) {} none])).splitOn "whose element type").length == 1
+#guard (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) {} none]))).isSome
 
 /-- An identity cast of a pointer to a function of the slice stays
 refused (`Slice.identityPtrCast`, #808's, admits object pointers only),
 as an identity cast of an object pointer is not. -/
 theorem identity_cast_fn :
-    (identityPtrCast .cast (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [intQ])), identityPtrCast .cast ipQ ipQ) =
+    (identityPtrCast #[] .cast (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [intQ])), identityPtrCast #[] .cast ipQ ipQ) =
       (false, true) := by
   decide +kernel
 
@@ -3795,28 +3795,28 @@ function pointer and `void *` is not, a refusal by type, whatever the
 value (C17 defines it for a null pointer alone, 6.3.2.3p4; of any other
 value it is no C17 conversion, 6.3.2.3p1, p8). -/
 theorem fnptr_conv :
-    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = true ∧
-      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
-      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false ∧
-      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false := by
+    ptrToPtrConv #[] (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = true ∧
+      ptrToPtrConv #[] (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
+      ptrToPtrConv #[] (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false ∧
+      ptrToPtrConv #[] (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false := by
   decide +kernel
 
 /-- A function type taking and returning a function pointer is admitted
 (`checkFunType`, fn-ptr F3b-i), and so, since fn-ptr F3b-ii, is one
 taking a pointer to a function taking a pointer to a structure. -/
 theorem fnptr_sig :
-    (idsOf (checkFunType (at_ "t.c") "f" (.mk (fnPtrQ (fnTy [intQ])) [fnPtrQ (fnTy [intQ])] false true)).rejections,
-      idsOf (checkFunType (at_ "t.c") "f" (.mk intQ [fnPtrQ (fnTy [sPtrQ])] false true)).rejections) =
+    (idsOf (checkFunType #[] (at_ "t.c") "f" (.mk (fnPtrQ (fnTy [intQ])) [fnPtrQ (fnTy [intQ])] false true)).rejections,
+      idsOf (checkFunType #[] (at_ "t.c") "f" (.mk intQ [fnPtrQ (fnTy [sPtrQ])] false true)).rejections) =
     ([], []) := by
   decide +kernel
 
 /-- A call through a function pointer of the slice is accepted, at most
 `maxCallArgs` parameters: one with more is `slice.call`. -/
 theorem fnptr_callee_checked :
-    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
+    (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
+      idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
         (Array.replicate 22 i0)).rejections,
-      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
+      idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
         (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
@@ -3825,11 +3825,11 @@ theorem fnptr_callee_checked :
 them: one with 9 is `slice.call`; and without the flag its floating
 parameter is refused (`checkFunType`). -/
 theorem fnptr_callee_sse :
-    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 8 dblQ))) (fnTy (List.replicate 8 dblQ))
+    (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 8 dblQ))) (fnTy (List.replicate 8 dblQ))
         (Array.replicate 8 i0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 9 dblQ))) (fnTy (List.replicate 9 dblQ))
+      idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 9 dblQ))) (fnTy (List.replicate 9 dblQ))
         (Array.replicate 9 i0) true).rejections,
-      (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [dblQ])) (fnTy [dblQ]) #[i0]).rejections).isEmpty) =
+      (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy [dblQ])) (fnTy [dblQ]) #[i0]).rejections).isEmpty) =
       ([], ["slice.call"], false) := by
   decide +kernel
 
@@ -3838,12 +3838,12 @@ flag and refused without it (`checkFunType`); the total stays at most
 `maxCallArgs` (22) whatever the classes: 21 `int`s and a `double` pass,
 22 and a `double` do not. -/
 theorem fnptr_callee_sse_mixed :
-    (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[] true).rejections,
-      (idsOf (checkCallee (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[]).rejections).contains
+    (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[] true).rejections,
+      (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (.mk fltQ' [] false true)) (.mk fltQ' [] false true) #[]).rejections).contains
         "slice.type") = ([], true) ∧
-    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 21 intQ ++ [dblQ])))
+    (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 21 intQ ++ [dblQ])))
         (fnTy (List.replicate 21 intQ ++ [dblQ])) (Array.replicate 22 i0) true).rejections,
-      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ ++ [dblQ])))
+      idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ ++ [dblQ])))
         (fnTy (List.replicate 22 intQ ++ [dblQ])) (Array.replicate 23 i0) true).rejections) = ([], ["slice.call"]) := by
   decide +kernel
 
@@ -3855,13 +3855,13 @@ and 9 SSE (within the total) are refused once, for the SSE count; 15
 `int`s and 9 SSE twice. -/
 theorem fnptr_callee_sse_total :
     let ft (n k : Nat) := fnTy (List.replicate n intQ ++ List.replicate 4 dblQ ++ List.replicate k fltQ')
-    let ids (n k : Nat) := idsOf (checkCallee (at_ "t.c") (fnPtrE (ft n k)) (ft n k) (Array.replicate (n + 4 + k) i0) true).rejections
+    let ids (n k : Nat) := idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (ft n k)) (ft n k) (Array.replicate (n + 4 + k) i0) true).rejections
     (ids 14 4, ids 5 5, ids 15 4, ids 14 5) = ([], ["slice.call"], ["slice.call"], ["slice.call", "slice.call"]) := by
   decide +kernel
 
 private def vt : FunType := .mk intQ [intQ] true true
 private def vids (ft : FunType) (as : Array Expr) (fl : Bool) : List String :=
-  idsOf (checkCallee (at_ "t.c") (fnPtrE ft) ft as fl).rejections
+  idsOf (checkCallee #[] (at_ "t.c") (fnPtrE ft) ft as fl).rejections
 
 /-- A call through a pointer to a variadic function (fn-ptr F3d) has its
 trailing arguments checked as a direct variadic call's (`checkVaArgs`,
@@ -3900,15 +3900,15 @@ theorem fnptr_callee_va_classes :
 /-- `CType.vmSlice?` (the variably modified view) keeps the `, ...` as
 `CType.slice?` does (fn-ptr F3d). -/
 theorem fnptr_va_vm :
-    CType.vmSlice? (fnPtrQ (.mk intQ [intQ] true true)).ty =
+    CType.vmSlice? #[] (fnPtrQ (.mk intQ [intQ] true true)).ty =
         some (.ptr (.fn (.int .int) (.cons (.int .int) .va))) ∧
-      CType.vmSlice? (fnPtrQ (fnTy [intQ])).ty = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) := by
+      CType.vmSlice? #[] (fnPtrQ (fnTy [intQ])).ty = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) := by
   decide +kernel
 
 /-- The message of a trailing-argument bound through a pointer names the
 pointer, not a function. -/
 theorem fnptr_callee_va_msg :
-    ((checkCallee (at_ "t.c") (fnPtrE (.mk intQ [intQ] true true)) (.mk intQ [intQ] true true)
+    ((checkCallee #[] (at_ "t.c") (fnPtrE (.mk intQ [intQ] true true)) (.mk intQ [intQ] true true)
         (Array.replicate 23 i0)).rejections.toList.map (·.message)) =
       ["a call of a pointer to a variadic function passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22"] := by
   decide +kernel
@@ -3918,10 +3918,10 @@ from the non-variadic one with the same named parameters (C17
 6.7.6.3p15: not compatible), its parameters ending in `TyList.va`
 (`TyList.vaEnd`). -/
 theorem fnptr_va_types :
-    QualType.slice? (fnPtrQ (.mk intQ [intQ, dblQ] true true)) =
+    QualType.slice? #[] (fnPtrQ (.mk intQ [intQ, dblQ] true true)) =
         some (.ptr (.fn (.int .int) (.cons (.int .int) (.cons (.flt .double) .va)))) ∧
-      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) ≠ QualType.slice? (fnPtrQ (fnTy [intQ])) ∧
-      QualType.slice? (fnPtrQ (.mk (fnPtrQ (.mk intQ [intQ] true true)) [] false true)) =
+      QualType.slice? #[] (fnPtrQ (.mk intQ [intQ] true true)) ≠ QualType.slice? #[] (fnPtrQ (fnTy [intQ])) ∧
+      QualType.slice? #[] (fnPtrQ (.mk (fnPtrQ (.mk intQ [intQ] true true)) [] false true)) =
         some (.ptr (.fn (.ptr (.fn (.int .int) (.cons (.int .int) .va))) .nil)) := by
   decide +kernel
 
@@ -3929,10 +3929,10 @@ theorem fnptr_va_types :
 (fn-ptr F3c, `sigPart?`), as `Ty.flt`, a result or an unqualified
 parameter; a `const` parameter is not. -/
 theorem fnptr_float_parts :
-    (QualType.slice? (fnPtrQ (.mk dblQ [intQ] false true)), QualType.slice? (fnPtrQ (fnTy [dblQ])),
-      QualType.slice? (fnPtrQ (.mk fltQ' [fltQ'] false true)),
-      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone,
-      (QualType.slice? (fnPtrQ (fnTy [.mk (.float .float) { const := true } none]))).isNone) =
+    (QualType.slice? #[] (fnPtrQ (.mk dblQ [intQ] false true)), QualType.slice? #[] (fnPtrQ (fnTy [dblQ])),
+      QualType.slice? #[] (fnPtrQ (.mk fltQ' [fltQ'] false true)),
+      (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.float .double) { const := true } none]))).isNone,
+      (QualType.slice? #[] (fnPtrQ (fnTy [.mk (.float .float) { const := true } none]))).isNone) =
       (some (.ptr (.fn (.flt .double) (.cons (.int .int) .nil))),
         some (.ptr (.fn (.int .int) (.cons (.flt .double) .nil))),
         some (.ptr (.fn (.flt .float) (.cons (.flt .float) .nil))), true, true) := by
@@ -3948,7 +3948,7 @@ the stack), so a seven-parameter call is admitted by both and a
 INTEGER and one SSE pass `Bounds` and not the slice,
 `fnptr_callee_sse_mixed`). -/
 theorem fnptr_call_bounds :
-    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
+    (idsOf (checkCallee #[] (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
         (Array.replicate 7 i0)).rejections,
       idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
         (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
@@ -4663,16 +4663,16 @@ when the type lists no parameter (`T (*)()`), not when its
 frontend does not produce (`CType.slice?`, and
 `CType.vmSlice?` alike; `fnSigWhy`'s reason). -/
 theorem unproto_ptr_slice :
-    ((QualType.slice? fpQ).isSome, (QualType.slice? fppQ).isSome,
-      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
-      (QualType.vmSlice? fpQ).isSome,
-      (QualType.vmSlice? (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
-      (QualType.slice? (.mk (.pointer (.mk (.function (.mk intQ [] true false)) {} none)) {} none)).isSome) =
+    ((QualType.slice? #[] fpQ).isSome, (QualType.slice? #[] fppQ).isSome,
+      (QualType.slice? #[] (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
+      (QualType.vmSlice? #[] fpQ).isSome,
+      (QualType.vmSlice? #[] (.mk (.pointer (.mk (.function (.mk intQ [intQ] false false)) {} none)) {} none)).isSome,
+      (QualType.slice? #[] (.mk (.pointer (.mk (.function (.mk intQ [] true false)) {} none)) {} none)).isSome) =
     (true, true, false, true, false, false) := by
   decide +kernel
 
-#guard ((fnSigWhy 4 (.mk intQ [intQ] false false)).splitOn "without a prototype that lists").length > 1
-#guard ((fnSigWhy 4 unprotoTy).splitOn "without a prototype").length == 1
+#guard ((fnSigWhy #[] 4 (.mk intQ [intQ] false false)).splitOn "without a prototype that lists").length > 1
+#guard ((fnSigWhy #[] 4 unprotoTy).splitOn "without a prototype").length == 1
 
 /-- `void g(void (*)(int));` then `void g(q cb) { }`, a definition with
 a prototype whose parameter `cb` is declared with the type `q`: the
@@ -4693,8 +4693,8 @@ void g(void (*cb)()) { }`: compatible, C17 6.7.6.3p15, with different
 slice types), is refused (`Slice.checkProtoParams`); with the same
 parameter type it is not. -/
 theorem unproto_param_merge_checked :
-    (idsOf (checkProtoParams (mergedFn vfpQ) ((mergedFn vfpQ).body.getD default)).rejections,
-      idsOf (checkProtoParams (mergedFn (mergedFn fpQ).type.params.head!) ((mergedFn (mergedFn fpQ).type.params.head!).body.getD default)).rejections) =
+    (idsOf (checkProtoParams #[] (mergedFn vfpQ) ((mergedFn vfpQ).body.getD default)).rejections,
+      idsOf (checkProtoParams #[] (mergedFn (mergedFn fpQ).type.params.head!) ((mergedFn (mergedFn fpQ).type.params.head!).body.getD default)).rejections) =
     (["slice.function"], []) := by
   decide +kernel
 
@@ -4713,8 +4713,8 @@ which has no strict slice type, so that a strict comparison would exempt
 the pair, is refused (`Slice.checkProtoParams` compares `sliceV?`); the
 agreeing pair is not. -/
 theorem unproto_param_merge_checked_vol :
-    (idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpQ) ((mergedFnAt vfpVolQ vfpQ).body.getD default)).rejections,
-      idsOf (checkProtoParams (mergedFnAt vfpVolQ vfpVolQ) ((mergedFnAt vfpVolQ vfpVolQ).body.getD default)).rejections) =
+    (idsOf (checkProtoParams #[] (mergedFnAt vfpVolQ vfpQ) ((mergedFnAt vfpVolQ vfpQ).body.getD default)).rejections,
+      idsOf (checkProtoParams #[] (mergedFnAt vfpVolQ vfpVolQ) ((mergedFnAt vfpVolQ vfpVolQ).body.getD default)).rejections) =
     (["slice.function"], []) := by
   decide +kernel
 
@@ -5264,24 +5264,24 @@ private def incomplete (q : QualType) : QualType := .mk (.array q .incomplete) {
 
 -- `int (*)[n]` and its `[*]` view are one type, a pointer to a run-time
 -- length, which `slice?` does not have; `int (*)` is unchanged.
-#guard QualType.vmSlice? (ptrTo vlaN) == some (.ptr (.vla (.int .int)))
-#guard QualType.vmSlice? (ptrTo vlaStar) == some (.ptr (.vla (.int .int)))
-#guard QualType.slice? (ptrTo vlaN) == none
-#guard QualType.vmSlice? (ptrTo intQ) == QualType.slice? (ptrTo intQ)
-#guard QualType.vmSlice? (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2))
+#guard QualType.vmSlice? #[] (ptrTo vlaN) == some (.ptr (.vla (.int .int)))
+#guard QualType.vmSlice? #[] (ptrTo vlaStar) == some (.ptr (.vla (.int .int)))
+#guard QualType.slice? #[] (ptrTo vlaN) == none
+#guard QualType.vmSlice? #[] (ptrTo intQ) == QualType.slice? #[] (ptrTo intQ)
+#guard QualType.vmSlice? #[] (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2))
 -- A VLA object: `int a[n]`, `int a[2][n][3]`; not `[*]`, nor a fixed array.
-#guard QualType.vlaObject? vlaN == some (.vla (.int .int))
-#guard QualType.vlaObject? (arrOf (.mk (.array (arrOf intQ 3) (.variable "b")) {} none) 2) ==
+#guard QualType.vlaObject? #[] vlaN == some (.vla (.int .int))
+#guard QualType.vlaObject? #[] (arrOf (.mk (.array (arrOf intQ 3) (.variable "b")) {} none) 2) ==
   some (.arr (.vla (.arr (.int .int) 3)) 2)
-#guard QualType.vlaObject? vlaStar == none
-#guard QualType.vlaObject? (arrOf intQ 2) == none
+#guard QualType.vlaObject? #[] vlaStar == none
+#guard QualType.vlaObject? #[] (arrOf intQ 2) == none
 -- A lifted declaration's erased type: a pointer to an incomplete row, and a
 -- fixed array of them.
-#guard QualType.liftedSlice? (ptrTo (incomplete intQ)) == some (.ptr (.vla (.int .int)))
-#guard QualType.liftedObject? (arrOf (ptrTo (incomplete intQ)) 2) == some (.ptr (.vla (.int .int)), 2)
-#guard QualType.vmSlice? (ptrTo (incomplete intQ)) == none
+#guard QualType.liftedSlice? #[] (ptrTo (incomplete intQ)) == some (.ptr (.vla (.int .int)))
+#guard QualType.liftedObject? #[] (arrOf (ptrTo (incomplete intQ)) 2) == some (.ptr (.vla (.int .int)), 2)
+#guard QualType.vmSlice? #[] (ptrTo (incomplete intQ)) == none
 -- The holdback.
-#guard !QualType.vmHeld intQ && QualType.vmHeld (ptrTo vlaStar) && QualType.vmHeld vlaN
+#guard !QualType.vmHeld #[] intQ && QualType.vmHeld #[] (ptrTo vlaStar) && QualType.vmHeld #[] vlaN
 
 -- A unit whose only VLA is a variably modified prototype is still
 -- refused, for the type (`slice.vla`), not `slice.type`.
@@ -5338,10 +5338,10 @@ private def bothScoped (s : Stmt) : Bool × Bool :=
 -- the VLA recognisers admit is `slice.vla` (`typeReject`), in `checkTy`
 -- and `checkObjTy`, where it was `slice.type`; any other type outside the
 -- slice is still `slice.type`.
-#guard ((checkTy (at_ "t.c") "x" (ptrTo vlaN)).rejections.toList.map (·.id)) == ["slice.vla"]
-#guard ((checkTy (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
-#guard ((checkObjTy (at_ "t.c") "x" vlaN).rejections.toList.map (·.id)) == ["slice.vla"]
-#guard ((checkObjTy (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
+#guard ((checkTy #[] (at_ "t.c") "x" (ptrTo vlaN)).rejections.toList.map (·.id)) == ["slice.vla"]
+#guard ((checkTy #[] (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
+#guard ((checkObjTy #[] (at_ "t.c") "x" vlaN).rejections.toList.map (·.id)) == ["slice.vla"]
+#guard ((checkObjTy #[] (at_ "t.c") "x" ldQ).rejections.toList.map (·.id)) == ["slice.type"]
 
 -- Units with no VLA keep their verdicts, of `Slice.check` and of
 -- `Typed.check` (which stays at `vla := false`): an accepted unit, and
@@ -5383,19 +5383,19 @@ private def protoVm : String := "int g(int (*)[*]);\nint f(void) { return g(0); 
 #guard [false, true].all fun fl => idsWith? fl protoVm "the null pointer constant" 2 == some ["slice.vla"]
 #guard [false, true].all fun fl => idsWith? fl protoVm "" 1 == some ["slice.vla"]
 #guard [false, true].all fun fl =>
-  idsOf (checkFunType (at_ "t.c") "g" (.mk intQ [ptrTo vlaStar] false true) fl).rejections == ["slice.vla"] &&
-  idsOf (checkFunType (at_ "t.c") "g" (.mk intQ [iptrQ] false true) fl).rejections == []
+  idsOf (checkFunType #[] (at_ "t.c") "g" (.mk intQ [ptrTo vlaStar] false true) fl).rejections == ["slice.vla"] &&
+  idsOf (checkFunType #[] (at_ "t.c") "g" (.mk intQ [iptrQ] false true) fl).rejections == []
 
 -- The direct holdback, in both float modes, in `checkTy` and
 -- `checkObjTy`: the VLA object and the pointer to one (`[n]` and `[*]`)
 -- are `slice.vla`; `long double` and a pointer to an incomplete array
 -- `int (*)[]` (no `vmHeld`) are `slice.type`.
 #guard [false, true].all fun fl => [ptrTo vlaN, ptrTo vlaStar, vlaN].all fun q =>
-  idsOf (checkTy (at_ "t.c") "x" q fl).rejections == ["slice.vla"] &&
-  idsOf (checkObjTy (at_ "t.c") "x" q fl).rejections == ["slice.vla"]
+  idsOf (checkTy #[] (at_ "t.c") "x" q fl).rejections == ["slice.vla"] &&
+  idsOf (checkObjTy #[] (at_ "t.c") "x" q fl).rejections == ["slice.vla"]
 #guard [false, true].all fun fl => [ldQ, aupQ].all fun q =>
-  idsOf (checkTy (at_ "t.c") "x" q fl).rejections == ["slice.type"] &&
-  idsOf (checkObjTy (at_ "t.c") "x" q fl).rejections == ["slice.type"]
+  idsOf (checkTy #[] (at_ "t.c") "x" q fl).rejections == ["slice.type"] &&
+  idsOf (checkObjTy #[] (at_ "t.c") "x" q fl).rejections == ["slice.type"]
 
 -- The projections' boundaries: a fixed dimension is positive (C17
 -- 6.7.6.2p1); `vlaArr?` sizes no `[*]` nor `[]` at any depth (p4); the
@@ -5403,23 +5403,23 @@ private def protoVm : String := "int g(int (*)[*]);\nint f(void) { return g(0); 
 -- explicit alignment on the pointer, the array or its element; and a
 -- lifted `[*][*]` backing type is a pointer to rows of run-time
 -- lengths, held back (`slice.vla`, not the `slice.type` of `int (*)[]`).
-#guard QualType.vmSlice? (ptrTo (arrOf vlaN 0)) == none && QualType.vlaObject? (arrOf vlaN 0) == none &&
-  QualType.liftedObject? (arrOf (ptrTo vlaN) 0) == none
-#guard QualType.vlaObject? (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
-  QualType.liftedObject? (arrOf (ptrTo vlaN) 2) == some (.ptr (.vla (.int .int)), 2)
-#guard QualType.vlaObject? (.mk (.array vlaStar (.variable "b")) {} none) == none &&
-  QualType.vlaObject? (.mk (.array (incomplete intQ) (.variable "b")) {} none) == none &&
-  QualType.vlaObject? (.mk (.array vlaN (.variable "b")) {} none) == some (.vla (.vla (.int .int)))
+#guard QualType.vmSlice? #[] (ptrTo (arrOf vlaN 0)) == none && QualType.vlaObject? #[] (arrOf vlaN 0) == none &&
+  QualType.liftedObject? #[] (arrOf (ptrTo vlaN) 0) == none
+#guard QualType.vlaObject? #[] (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
+  QualType.liftedObject? #[] (arrOf (ptrTo vlaN) 2) == some (.ptr (.vla (.int .int)), 2)
+#guard QualType.vlaObject? #[] (.mk (.array vlaStar (.variable "b")) {} none) == none &&
+  QualType.vlaObject? #[] (.mk (.array (incomplete intQ) (.variable "b")) {} none) == none &&
+  QualType.vlaObject? #[] (.mk (.array vlaN (.variable "b")) {} none) == some (.vla (.vla (.int .int)))
 private def volQ : Quals := { volatile := true }
 private def alQ : Quals := { align := 16 }
 #guard [volQ, alQ].all fun q =>
-  QualType.vmSlice? (.mk (.pointer vlaN) q none) == none &&
-  QualType.vmSlice? (ptrTo (.mk (.array intQ (.variable "b")) q none)) == none &&
-  QualType.vmSlice? (ptrTo (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none)) == none &&
-  QualType.vlaObject? (.mk (.array intQ (.variable "b")) q none) == none &&
-  QualType.vlaObject? (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none) == none
+  QualType.vmSlice? #[] (.mk (.pointer vlaN) q none) == none &&
+  QualType.vmSlice? #[] (ptrTo (.mk (.array intQ (.variable "b")) q none)) == none &&
+  QualType.vmSlice? #[] (ptrTo (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none)) == none &&
+  QualType.vlaObject? #[] (.mk (.array intQ (.variable "b")) q none) == none &&
+  QualType.vlaObject? #[] (.mk (.array (.mk (.int .int) q none) (.variable "b")) {} none) == none
 private def starStar : QualType := ptrTo (.mk (.array vlaStar .unspecified) {} none)
-#guard QualType.liftedSlice? starStar == some (.ptr (.vla (.vla (.int .int)))) && QualType.vmHeld starStar
+#guard QualType.liftedSlice? #[] starStar == some (.ptr (.vla (.vla (.int .int)))) && QualType.vmHeld #[] starStar
 #guard (elab? "int f(int n) { static int (*p)[n][n]; return 0; }").any fun p => p.globals.map (·.type) == #[starStar]
 
 -- Typed positives for each VLA node, with `vla`, each unit having the
@@ -5558,28 +5558,28 @@ private def outInS (s : Array Stmt) : (Bool × Bool) × (Bool × Bool) :=
 #guard [false, true].all fun fl =>
   idsWith? fl "int f(int n) { int (*p[1])[n]; return 0; }" "'p' in 'f'" == some ["slice.vla"] &&
   idsWith? fl "int f(int n) { static int (*p[2])[n][n]; return 0; }" "the global 'p'" == some ["slice.vla"]
-#guard QualType.vmHeld (arrOf (ptrTo vlaN) 2) && QualType.vmHeld (arrOf (arrOf (ptrTo vlaStar) 2) 3) &&
-  !QualType.vmHeld (arrOf (ptrTo (incomplete intQ)) 2) && !QualType.vmHeld (arrOf (ptrTo vlaN) 0) &&
-  !QualType.vmHeld (arrOf iptrQ 2)
-#guard [false, true].all fun fl => idsOf (checkObjTy (at_ "t.c") "x" (arrOf (ptrTo vlaN) 2) fl).rejections == ["slice.vla"] &&
-  idsOf (checkObjTy (at_ "t.c") "x" (arrOf aupQ 2) fl).rejections == ["slice.type"]
+#guard QualType.vmHeld #[] (arrOf (ptrTo vlaN) 2) && QualType.vmHeld #[] (arrOf (arrOf (ptrTo vlaStar) 2) 3) &&
+  !QualType.vmHeld #[] (arrOf (ptrTo (incomplete intQ)) 2) && !QualType.vmHeld #[] (arrOf (ptrTo vlaN) 0) &&
+  !QualType.vmHeld #[] (arrOf iptrQ 2)
+#guard [false, true].all fun fl => idsOf (checkObjTy #[] (at_ "t.c") "x" (arrOf (ptrTo vlaN) 2) fl).rejections == ["slice.vla"] &&
+  idsOf (checkObjTy #[] (at_ "t.c") "x" (arrOf aupQ 2) fl).rejections == ["slice.type"]
 -- An ordinary pointer is not held back.
-#guard !QualType.vmHeld (ptrTo intQ)
+#guard !QualType.vmHeld #[] (ptrTo intQ)
 
 -- The qualifiers at each branch of the projections: a fixed outer
 -- dimension of `vmElem?` and `vlaArr?`, the pointer and the incomplete
 -- array of `liftedSlice?`, and `liftedObject?`'s fixed array; each
 -- `volatile` or aligned, beside its unqualified control.
 #guard [volQ, alQ].all fun q =>
-  QualType.vmSlice? (ptrTo (arrOf vlaN 2 q)) == none &&
-  QualType.vlaObject? (arrOf vlaN 2 q) == none &&
-  QualType.liftedSlice? (.mk (.pointer (incomplete intQ)) q none) == none &&
-  QualType.liftedSlice? (ptrTo (.mk (.array intQ .incomplete) q none)) == none &&
-  QualType.liftedObject? (arrOf aupQ 2 q) == none
-#guard QualType.vmSlice? (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2)) &&
-  QualType.vlaObject? (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
-  QualType.liftedSlice? aupQ == some (.ptr (.vla (.int .int))) &&
-  QualType.liftedObject? (arrOf aupQ 2) == some (.ptr (.vla (.int .int)), 2)
+  QualType.vmSlice? #[] (ptrTo (arrOf vlaN 2 q)) == none &&
+  QualType.vlaObject? #[] (arrOf vlaN 2 q) == none &&
+  QualType.liftedSlice? #[] (.mk (.pointer (incomplete intQ)) q none) == none &&
+  QualType.liftedSlice? #[] (ptrTo (.mk (.array intQ .incomplete) q none)) == none &&
+  QualType.liftedObject? #[] (arrOf aupQ 2 q) == none
+#guard QualType.vmSlice? #[] (ptrTo (arrOf vlaN 2)) == some (.ptr (.arr (.vla (.int .int)) 2)) &&
+  QualType.vlaObject? #[] (arrOf vlaN 2) == some (.arr (.vla (.int .int)) 2) &&
+  QualType.liftedSlice? #[] aupQ == some (.ptr (.vla (.int .int))) &&
+  QualType.liftedObject? #[] (arrOf aupQ 2) == some (.ptr (.vla (.int .int)), 2)
 
 -- The marker's backing global (`vmBacks`): its type is the marker's,
 -- constructor by constructor, the variable dimensions erased, and it is
@@ -5902,9 +5902,9 @@ private def dQ (q : Quals := {}) : QualType := .mk (.float .double) q none
 -- one to `const volatile double *` from `double *` (outside the slice,
 -- `sameButQuals`); one from `int *` to `double *` is.
 private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
-#guard !startsTC cipQ (ex (.var (.local "p")) ipQ)
-#guard !startsTC (dpQ { const := true, volatile := true }) (ex (.var (.local "p")) (dpQ))
-#guard startsTC (dpQ) (ex (.var (.local "p")) ipQ)
+#guard !startsTC #[] cipQ (ex (.var (.local "p")) ipQ)
+#guard !startsTC #[] (dpQ { const := true, volatile := true }) (ex (.var (.local "p")) (dpQ))
+#guard startsTC #[] (dpQ) (ex (.var (.local "p")) ipQ)
 
 -- A complex compound assignment names its complex computation type,
 -- though the frontend converts the left operand to `double`.

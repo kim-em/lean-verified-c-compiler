@@ -807,8 +807,8 @@ theorem comp_arr1_align :
 /-- `Slice.checkAlign` (of every global and local): a structure or union
 object has an alignment of at most 16. -/
 theorem comp_align_le_16 :
-    (Slice.checkAlign pos0 "x" sQ 16).rejections.isEmpty = true ∧
-      (Slice.checkAlign pos0 "x" sQ 32).rejections.isEmpty = false := by
+    (Slice.checkAlign #[] pos0 "x" sQ 16).rejections.isEmpty = true ∧
+      (Slice.checkAlign #[] pos0 "x" sQ 32).rejections.isEmpty = false := by
   decide
 
 /-! ### Linking: the sizes of an object's declarations agree -/

@@ -190,11 +190,11 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   /-- The size of `__builtin_memcpy` (`Slice.memcpyLen?`), taken from the
   literal: no code, and the constant as a `size_t`. -/
-  | memcpyLen {fl e n v} : Frontend.Slice.memcpyLen? e = some v →
+  | memcpyLen {fl e n v} : Frontend.Slice.memcpyLen? X.P.enums e = some v →
       LowRAt X fl e n [] (some ⟨.int .b64 false, constOf .b64 false v⟩) n
   /-- `__builtin_memcpy(d, s, n)`: the pointers, then the `copy` of the
   constant size; the value is `d`. -/
-  | memcpy {fl d s k ty c l n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+  | memcpy {fl d s k ty c l n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? X.P.enums k = some v →
       LowArgsAt X fl [d, s, k] n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
       LowRAt X fl (.mk (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty c l) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
         (some ⟨.ptr, pd⟩) n₁

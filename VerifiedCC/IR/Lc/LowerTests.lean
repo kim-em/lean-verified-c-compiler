@@ -1513,7 +1513,7 @@ theorem typed_callArity_per_class :
   decide +kernel
 
 theorem typed_funType_proto :
-    (Frontend.Typed.funTypeOk (.mk intTy [] false true), Frontend.Typed.funTypeOk (.mk intTy [] false false)) =
+    (Frontend.Typed.funTypeOk #[] (.mk intTy [] false true), Frontend.Typed.funTypeOk #[] (.mk intTy [] false false)) =
       (true, false) := by
   decide
 
@@ -1581,7 +1581,7 @@ theorem typed_fnptr_callee :
     (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFp,
       Frontend.Typed.calleeCompat ctxG (.mk intTy [] false true) calleeFp,
       Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFp,
-      Frontend.Typed.isPtr calleeFp, Frontend.Typed.qIsPtr fnPtrTyI, Frontend.Typed.isFnPtrE calleeFp) =
+      Frontend.Typed.isPtr #[] calleeFp, Frontend.Typed.qIsPtr #[] fnPtrTyI, Frontend.Typed.isFnPtrE #[] calleeFp) =
       (true, false, false, false, false, true) := by
   decide +kernel
 
@@ -2271,38 +2271,38 @@ theorem typed_vol_fcompound_strict :
 
 /-- The intake's refusal of `_Bool` reads a `volatile _Bool` as `_Bool`
 (`Slice.notBoolTy`), and not a `volatile int`. -/
-theorem slice_notBool_vol : Frontend.Slice.notBoolTy (volTy .bool) = false ∧ Frontend.Slice.notBoolTy (volTy .int) = true := by decide
+theorem slice_notBool_vol : Frontend.Slice.notBoolTy #[] (volTy .bool) = false ∧ Frontend.Slice.notBoolTy #[] (volTy .int) = true := by decide
 
 -- The selectors at `vol := true` (`sliceV?`, `elemV?`): a fixed array of
 -- volatile elements, nested; no zero-length row; a volatile `double`
 -- element refused (`QualType.flt?`'s qualifiers); a GNU type alignment
 -- (`Quals.align`) refused; at `vol := false`, the strict views.
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) =
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) =
   some (.ptr (.arr (.arr (.int .int) 3) 2))
-#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 2)) {} none) = some (.arr (.int .int) 2)
-#guard Frontend.Slice.QualType.elemAt? false (.mk (.array (volTy .int) (.fixed 2)) {} none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) (.fixed 0)) {} none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.array (volTy .int) .incomplete) {} none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) { volatile := true } none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .double) {} none) = some (.flt .double)
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .int) { volatile := true, align := 8 } none) = none
-#guard Frontend.Slice.QualType.sliceAt? true (volTy .int) = some (.int .int)
-#guard Frontend.Slice.QualType.sliceAt? false (volTy .int) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] false (.mk (.pointer (.mk (.array (.mk (.array (volTy .int) (.fixed 3)) {} none) (.fixed 2)) {} none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.array (volTy .int) (.fixed 2)) {} none) = some (.arr (.int .int) 2)
+#guard Frontend.Slice.QualType.elemAt? #[] false (.mk (.array (volTy .int) (.fixed 2)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.array (volTy .int) (.fixed 0)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.array (volTy .int) .incomplete) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.float .double) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.float .double) {} none) = some (.flt .double)
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.int .int) { volatile := true, align := 8 } none) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] true (volTy .int) = some (.int .int)
+#guard Frontend.Slice.QualType.sliceAt? #[] false (volTy .int) = none
 -- A pointer to `volatile void` and to a volatile composite (`sliceV?`'s
 -- two pointer-target arms); `float` as `double` (`QualType.flt?`); the
 -- integer kinds outside `intKindOk` (`__int128`, `unsigned __int128`,
 -- a bit-field's), refused volatile too, against `long`.
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = some (.ptr .void)
-#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = none
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = some (.ptr (.comp 0))
-#guard Frontend.Slice.QualType.sliceAt? false (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .float) { volatile := true } none) = none
-#guard Frontend.Slice.QualType.elemAt? true (.mk (.float .float) {} none) = some (.flt .float)
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .int128) { volatile := true } none) = none
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .uint128) { volatile := true } none) = none
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int (.bits true 3)) { volatile := true } none) = none
-#guard Frontend.Slice.QualType.sliceAt? true (.mk (.int .long) { volatile := true } none) = some (.int .long)
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = some (.ptr .void)
+#guard Frontend.Slice.QualType.sliceAt? #[] false (.mk (.pointer (.mk .void { volatile := true } none)) {} none) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = some (.ptr (.comp 0))
+#guard Frontend.Slice.QualType.sliceAt? #[] false (.mk (.pointer (.mk (.composite 0) { volatile := true } none)) {} none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.float .float) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.elemAt? #[] true (.mk (.float .float) {} none) = some (.flt .float)
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.int .int128) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.int .uint128) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.int (.bits true 3)) { volatile := true } none) = none
+#guard Frontend.Slice.QualType.sliceAt? #[] true (.mk (.int .long) { volatile := true } none) = some (.int .long)
 
 /-- `int (*)(int)`, a pointer to a function of the slice (fn-ptr F3a). -/
 def fnIntPtrTy : Ast.QualType :=
@@ -2313,8 +2313,8 @@ F3a): `sliceV?` gives one with no pointer to volatile in its signature
 `slice?`'s type, so `vol := true` keeps every function pointer
 `vol := false` has. -/
 theorem slice_sliceV_fnptr :
-    Frontend.Slice.QualType.sliceAt? true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? false fnIntPtrTy ∧
-      (Frontend.Slice.QualType.sliceAt? false fnIntPtrTy).isSome = true := by
+    Frontend.Slice.QualType.sliceAt? #[] true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? #[] false fnIntPtrTy ∧
+      (Frontend.Slice.QualType.sliceAt? #[] false fnIntPtrTy).isSome = true := by
   decide
 
 -- Calls through, comparisons of and null constants for function
@@ -2378,19 +2378,19 @@ function: `Lower.volOk`). A volatile object pointer to a function
 pointer, `void (**volatile)(void)`, keeps its type at `vol := true`: the
 refusal is of the volatile function pointer object only. -/
 theorem sliceV_volFnPtr_refused :
-    Frontend.Slice.QualType.sliceAt? true volFnPtrTy = none ∧
-      Frontend.Slice.QualType.elemAt? true volFnPtrTy = none ∧
-      Frontend.Slice.QualType.sliceAt? true (.mk (.pointer volFnPtrTy) {} none) = none ∧
-      Frontend.Slice.QualType.sliceAt? false volFnPtrTy = none ∧
-      Frontend.Slice.QualType.sliceAt? false (.mk (.pointer volFnPtrTy) {} none) = none ∧
-      (Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy).isSome = true ∧
-      Frontend.Slice.QualType.sliceAt? true fnVoidPtrTy =
-        Frontend.Slice.QualType.sliceAt? false fnVoidPtrTy ∧
-      (Frontend.Slice.QualType.elemAt? true fnVoidPtrTy).isSome = true ∧
-      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) {} none)).isSome = true ∧
-      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrTy) { volatile := true } none)).isSome = true ∧
-      Frontend.Slice.QualType.sliceAt? true (.mk (.pointer volFnPtrArrTy) {} none) = none ∧
-      (Frontend.Slice.QualType.sliceAt? true (.mk (.pointer fnVoidPtrArrTy) {} none)).isSome = true := by
+    Frontend.Slice.QualType.sliceAt? #[] true volFnPtrTy = none ∧
+      Frontend.Slice.QualType.elemAt? #[] true volFnPtrTy = none ∧
+      Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer volFnPtrTy) {} none) = none ∧
+      Frontend.Slice.QualType.sliceAt? #[] false volFnPtrTy = none ∧
+      Frontend.Slice.QualType.sliceAt? #[] false (.mk (.pointer volFnPtrTy) {} none) = none ∧
+      (Frontend.Slice.QualType.sliceAt? #[] true fnVoidPtrTy).isSome = true ∧
+      Frontend.Slice.QualType.sliceAt? #[] true fnVoidPtrTy =
+        Frontend.Slice.QualType.sliceAt? #[] false fnVoidPtrTy ∧
+      (Frontend.Slice.QualType.elemAt? #[] true fnVoidPtrTy).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer fnVoidPtrTy) {} none)).isSome = true ∧
+      (Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer fnVoidPtrTy) { volatile := true } none)).isSome = true ∧
+      Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer volFnPtrArrTy) {} none) = none ∧
+      (Frontend.Slice.QualType.sliceAt? #[] true (.mk (.pointer fnVoidPtrArrTy) {} none)).isSome = true := by
   decide
 
 -- The read of `fp` alone, refused at every flag, against the same read,
@@ -2455,9 +2455,9 @@ which moves its statement-deps fingerprint; written out, at the strict
 view `QualType.slice?`, the body is main's (with fn-ptr F3a's exclusion
 of a pointer to a function), by `rfl`. -/
 theorem convOk_body_pin (k : Ast.ConvKind) (e : Ast.Expr) :
-    Proof.Progress.convOk k e =
+    Proof.Progress.convOk #[] k e =
       !(Frontend.Typed.intConv k && k != .cast &&
-        (match Frontend.Slice.QualType.slice? e.ty with
+        (match Frontend.Slice.QualType.slice? #[] e.ty with
           | some (.ptr (.fn _ _)) => false
           | some (.ptr _) => true
           | _ => false)) := rfl
