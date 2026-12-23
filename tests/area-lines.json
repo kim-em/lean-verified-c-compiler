@@ -2266,14 +2266,14 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "17c473e69aaa0adc9e3d6e38a51b9ca336415950dd8ac3e82f94b33363344480",
+  "digest": "e1c1ee4a669b93cd9834d773af4acc943af6ebaffff0e94901e35098f659d5df",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
    "#        tests/run.sh --list",
-   "\"tracker: tests/tracker_test.py\"",
+   "\"tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)\"",
    "\"visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)\"",
    "\"emit: tests/emit/smoke.sh\"",
    "\"lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table\"",

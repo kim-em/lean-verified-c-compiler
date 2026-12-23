@@ -42,7 +42,12 @@ own page.
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
+| `scripts/tracker/externals.toml` | the external theorems: this repository's statements proved in other repositories, each shown on its programs' pages with a status, current, stale, failed or unchecked (docs/design/EXTERNAL-PROOFS.md) |
+| `scripts/tracker/externals-results.json` | at most one check record per external theorem, written by `external-check.py` |
+| `scripts/tracker/externalrows.py` | the rows of `externals.toml` and their records, validated once for `scripts/check-axioms.sh`, `external-check.py` and `generate.py`, and the status the page shows |
+| `scripts/tracker/external-check.py` | checks one external theorem: that the other repository's lvcc pin is on main and its toolchain the pin's, then builds it at its commit and checks the theorem's exact type, its declarations again in the kernel, and its axioms (`scripts/ExternalProbe.lean`), and the statement's listing (local or opt-in, never on the merge path) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
+| `tests/externals_test.py` | the external theorems' unit tests, the checker's against local fixture repositories (run by `tests/run.sh`, tracker area) |
 
 ## Collecting
 
