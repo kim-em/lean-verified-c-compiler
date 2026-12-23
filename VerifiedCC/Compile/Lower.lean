@@ -225,14 +225,23 @@ def isFnPtr : CType → Bool
 are pointers to functions (`isFnPtr`). -/
 def fnMarks (ps : List QualType) : List Bool := ps.map fun q => isFnPtr q.ty
 
+/-- The lowered type of a parameter or result: `styOf?`'s, but none for
+an enumerated type, whose passing and returning the lowering leaves to
+docs/design/ENUMS.md E3-ii (the intake refuses them,
+`Slice.enumSigReject`, `Typed.sigTyOk`). -/
+def sigStyOf? (es : Array EnumInfo) (T : Target) (c : CType) (floats : Bool := false) : Option Sty :=
+  match c with
+  | .enum _ => none
+  | c => styOf? es T c floats
+
 /-- The signature of a function type, with its pointers to functions
 marked (`Sig.fnParams`, `Sig.fnRet`). -/
 def sigOf? (es : Array EnumInfo) (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := do
-  let ps ← f.params.mapM fun q => styOf? es T q.ty floats
+  let ps ← f.params.mapM fun q => sigStyOf? es T q.ty floats
   let fns := fnMarks f.params
   match f.ret.ty with
   | .void => pure { params := ps, ret := none, fnParams := fns }
-  | t => pure { params := ps, ret := some (← styOf? es T t floats), fnParams := fns, fnRet := isFnPtr t }
+  | t => pure { params := ps, ret := some (← sigStyOf? es T t floats), fnParams := fns, fnRet := isFnPtr t }
 
 /-- The C types of a call's trailing arguments through the function type
 `fty`, past its named parameters, for a variadic prototype `fty`
