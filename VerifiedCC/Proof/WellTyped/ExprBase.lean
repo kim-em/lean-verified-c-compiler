@@ -104,7 +104,7 @@ The object and value types of the invariant at the flag `vo`: those of
 the slice (`ObjTy`, `ValTy`), and with `vo`, the volatile objects of the
 slice (`volObjTy`, with a volatile part) and the pointers to them that an
 array's decay or pointer arithmetic on it gives (`VolPtrTy`). The slice
-admits them (`Slice.volObjTy`, `Slice.volDecay`); an operand its volatile
+admits them (`Slice.volObjTy`, `Slice.sliceP?`); an operand its volatile
 check asks free of volatile parts (`freeOps`) has the strict facts
 (`Res.strictIn`). -/
 
@@ -738,18 +738,11 @@ theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
     · rw [ho] at h; simp [reject_append_ne'] at h
     · exact .inr (.inl ⟨rfl, ho⟩)
 
-/-- A pointer, with the slice's qualifiers, to a volatile object of the
-slice is a pointer to volatile. -/
-theorem volPtr_of_obj {p : QualType} {qs : Quals} {w : Option String} (hq : Slice.sliceQuals qs = true)
-    (hv : C.hasVolatile p = true) (ho : Slice.volObjTy p = true) : VolPtrTy (.mk (.pointer p) qs w) := by
-  obtain ⟨t, pq, pw⟩ := p
-  cases t <;> simp_all [VolPtrTy, Lower.volPtrG, Slice.volObjTy]
-
 /-- **What `checkExpr` says of one node** other than a floating constant:
 its form is in the slice, its operands' checks (`checkNode`) find
 nothing, and it has a slice type, a floating type or `void`, or, a
-designator, an object type of the slice, or (c-2c) a volatile object of the slice
-or a volatile array's decay (`Slice.volDecay`). -/
+designator, an object type of the slice, or (c-2c) a volatile object of the slice,
+or a pointer to volatile or to a function (`ScalV`, through `sliceP?`). -/
 theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
