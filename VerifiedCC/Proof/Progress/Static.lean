@@ -36,28 +36,9 @@ theorem slice_ty {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Slice
   · cases h
 
 theorem ctype_slice {es : Array EnumInfo} {t : CType} {τ : Slice.Ty} (h : Slice.CType.slice? es t = some τ) :
-    (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
-  unfold Slice.CType.slice? at h
-  split at h
-  · rename_i k
-    split at h
-    · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
-    · cases h
-  · split at h
-    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-    · cases h
-  · split at h
-    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-    · cases h
-  · split at h
-    · split at h
-      · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-      · cases h
-    · cases h
-  · rename_i q _ _ _
-    obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
-    exact .inr ⟨q, σ, rfl, h.symm⟩
-  · cases h
+    (∃ k, Slice.intKindOk k = true ∧ (t = .int k ∨ ∃ e, t = .enum e ∧ Slice.enumSliceKind? es e = some k) ∧ τ = .int k) ∨
+      ∃ q τ', t = .pointer q ∧ τ = .ptr τ' :=
+  Lower.ctype_slice h
 
 /-! ### The shapes of `sliceV?` (volatile part (c), c-2a-iii)
 
@@ -74,27 +55,9 @@ theorem sliceV_tyP {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Sli
   · cases h
 
 theorem ctype_sliceVP {es : Array EnumInfo} {t : CType} {τ : Slice.Ty} (h : Slice.CType.sliceV? es t = some τ) :
-    (∃ k, Slice.intKindOk k = true ∧ t = .int k ∧ τ = .int k) ∨ ∃ q τ', t = .pointer q ∧ τ = .ptr τ' := by
-  unfold Slice.CType.sliceV? at h
-  split at h
-  · rename_i k
-    split at h
-    · cases h; exact .inl ⟨k, by assumption, rfl, rfl⟩
-    · cases h
-  · split at h
-    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-    · cases h
-  · split at h
-    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-    · cases h
-  · split at h
-    · split at h
-      · cases h; exact .inr ⟨_, _, rfl, rfl⟩
-      · cases h
-    · cases h
-  · obtain ⟨σ, -, h⟩ := Option.map_eq_some_iff.1 h
-    exact .inr ⟨_, σ, rfl, h.symm⟩
-  · cases h
+    (∃ k, Slice.intKindOk k = true ∧ (t = .int k ∨ ∃ e, t = .enum e ∧ Slice.enumSliceKind? es e = some k) ∧ τ = .int k) ∨
+      ∃ q τ', t = .pointer q ∧ τ = .ptr τ' :=
+  Lower.ctype_sliceV h
 
 theorem scalar_access {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) :
     q.quals.volatile = false ∧ (accessOf Target.x86_64_linux es q).isSome = true := by
@@ -102,8 +65,9 @@ theorem scalar_access {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h 
   obtain ⟨t, qs, w, rfl, hn, ht⟩ := slice_ty hτ
   refine ⟨?_, ?_⟩
   · exact hn
-  · rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  · rcases ctype_slice ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
+    · rw [Slice.accessOf_enum_slice hes]; cases k <;> first | rfl | simp [Slice.intKindOk] at hk
     · obtain ⟨t', _, _⟩ := q'
       cases t' <;> rfl
 
@@ -113,7 +77,10 @@ theorem slice_isScalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q :
     (h : (Slice.QualType.slice? es q).isSome = true) : IsScalar T es q.ty := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> trivial
+  rcases ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩
+  · trivial
+  · simp [IsScalar, QualType.ty, Slice.enumSliceKind?_enumKind hes]
+  · trivial
 
 /-- An integer type has its own kind in any enum table (`intKindIn`). -/
 theorem intKindIn_of {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : ∃ k, t = .int k) :
@@ -124,7 +91,7 @@ theorem intKindIn_of {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} (h : �
 theorem slice_notFlt {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) : isFltTy q.ty = false := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> rfl
+  rcases ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> rfl
 
 /-- The arguments of a typed call have slice types, none floating. -/
 theorem argList_notFlt {X : Typed.Ctx} :
@@ -142,7 +109,7 @@ theorem argList_notFlt {X : Typed.Ctx} :
 theorem slice_notComp {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) : ∀ c, q.ty ≠ .composite c := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
+  rcases ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
 
 /-- Nor is a slice type at the flag `vo` (`Slice.QualType.sliceV?` at
 `true`, which admits `volatile`). -/
@@ -157,26 +124,19 @@ theorem sliceAt_notComp {es : Array EnumInfo} {vo : Bool} {q : QualType}
     subst hc
     simp [Slice.QualType.sliceV?, Slice.CType.sliceV?] at h
 
-/-- Nor of enumerated type. -/
-theorem slice_notEnum {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) :
-    ∀ e, q.ty.nonAtomic ≠ .enum e := by
-  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro e he <;> cases he
-
 /-- Nor floating, atomic or not. -/
 theorem slice_notFltKind {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) :
     ∀ fk, q.ty.nonAtomic ≠ .float fk := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro fk he <;> cases he
+  rcases ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro fk he <;> cases he
 
 /-- Nor of atomic complex type. -/
 theorem slice_notAtomicCplx {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) :
     ∀ fk sz al, q.ty ≠ .atomic (.complex fk) sz al := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro fk sz al he <;> cases he
+  rcases ctype_slice ht with ⟨k, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro fk sz al he <;> cases he
 
 /-- Nor are the arguments of a typed call. -/
 theorem argList_notComp {X : Typed.Ctx} :
@@ -236,12 +196,17 @@ theorem flt_isFlt {k : FloatKind} (hk : k = .float ∨ k = .double) : IsFlt Targ
 
 /-- An integer type of the slice has at most 64 bits on x86-64. -/
 theorem sliceInt_inv {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {k : IntKind}
-    (h : Slice.QualType.slice? es q = some (.int k)) : q.ty = .int k ∧ IsInt64 Target.x86_64_linux es q.ty := by
+    (h : Slice.QualType.slice? es q = some (.int k)) : intKindIn es q.ty = some k ∧ IsInt64 Target.x86_64_linux es q.ty := by
   obtain ⟨t, qs, w, rfl, -, hs⟩ := slice_ty h
-  rcases ctype_slice hs with ⟨k', hk, rfl, he⟩ | ⟨q', τ', -, he⟩
+  rcases ctype_slice hs with ⟨k', hk, rfl | ⟨eId, rfl, hes⟩, he⟩ | ⟨q', τ', -, he⟩
   · cases he
     refine ⟨rfl, ?_⟩
     simp only [QualType.ty, IsInt64, intKindIn]
+    cases k <;> simp_all [Slice.intKindOk] <;> decide
+  · cases he
+    have hi := Slice.intKindIn_enum_slice hes
+    refine ⟨hi, ?_⟩
+    simp only [QualType.ty, IsInt64, hi]
     cases k <;> simp_all [Slice.intKindOk] <;> decide
   · cases he
 
@@ -283,7 +248,7 @@ theorem dstInt_int64 {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType}
       rw [hq] at h
       obtain ⟨ht, h64⟩ := sliceInt_inv hq
       refine ⟨h64, ?_⟩
-      rw [ht]; intro he; simp only [intKindIn, Option.some.injEq] at he; subst he; exact absurd h (by decide)
+      rw [ht]; intro he; simp only [Option.some.injEq] at he; subst he; exact absurd h (by decide)
     | _ => rw [hq] at h; cases h
 
 /-- The conversions of the floats slice are the semantics'. -/
@@ -321,12 +286,14 @@ theorem fltQ_notComp {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q =
 /-- A slice type has a `va_list` class and a chunk (`vaClass`,
 `chunkOf`): an integer type of the slice is at most 8 bytes, a pointer
 is 8. -/
-theorem slice_va {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true) :
+theorem slice_va {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.slice? es q).isSome = true)
+    (hne : ∀ e, q.ty ≠ .enum e) :
     (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] q.ty).isSome = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
+  rcases ctype_slice ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩
   · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, rfl⟩
+  · exact absurd rfl (hne eId)
   · obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> exact ⟨rfl, rfl⟩
 
@@ -343,21 +310,24 @@ admits `volatile` at every level; both are integer kinds of the slice
 or pointers (`sliceAt_tyCases`). -/
 
 theorem sliceAt_tyCases {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
-    (∃ k, Slice.intKindOk k = true ∧ q.ty = .int k) ∨ ∃ q', q.ty = .pointer q' := by
+    (∃ k, Slice.intKindOk k = true ∧ (q.ty = .int k ∨ ∃ e, q.ty = .enum e ∧ Slice.enumSliceKind? es e = some k)) ∨
+      ∃ q', q.ty = .pointer q' := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   cases vo
   · obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
-    · exact .inl ⟨k, hk, rfl⟩
+    rcases ctype_slice ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩
+    · exact .inl ⟨k, hk, .inl rfl⟩
+    · exact .inl ⟨k, hk, .inr ⟨eId, rfl, hes⟩⟩
     · exact .inr ⟨q', rfl⟩
   · obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
-    rcases ctype_sliceVP ht with ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩
-    · exact .inl ⟨k, hk, rfl⟩
+    rcases ctype_sliceVP ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, -⟩
+    · exact .inl ⟨k, hk, .inl rfl⟩
+    · exact .inl ⟨k, hk, .inr ⟨eId, rfl, hes⟩⟩
     · exact .inr ⟨q', rfl⟩
 
 theorem sliceAt_notFlt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     isFltTy q.ty = false := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> rfl
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨_, ht, -⟩⟩ | ⟨q', ht⟩ <;> rw [ht] <;> rfl
 
 theorem sliceAt_noAbi {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     noAbiTy Target.x86_64_linux q.ty = false :=
@@ -365,32 +335,40 @@ theorem sliceAt_noAbi {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Sli
 
 theorem sliceAt_notCompNA {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     ∀ c, q.ty.nonAtomic ≠ .composite c := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro c hc <;> cases hc
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨_, ht, -⟩⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro c hc <;> cases hc
 
-theorem sliceAt_notEnum {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
+theorem sliceAt_notEnum {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true)
+    (hne : ∀ e, q.ty ≠ .enum e) :
     ∀ e, q.ty.nonAtomic ≠ .enum e := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro e he <;> cases he
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨e', ht, -⟩⟩ | ⟨q', ht⟩
+  · rw [ht]; intro e he; cases he
+  · exact absurd ht (hne e')
+  · rw [ht]; intro e he; cases he
 
 theorem sliceAt_notAtomicCplx {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     ∀ fk sz al, q.ty ≠ .atomic (.complex fk) sz al := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro fk sz al he <;> cases he
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨_, ht, -⟩⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro fk sz al he <;> cases he
 
 /-- A slice type at the flag `vo` has an access (`accessOf`). -/
 theorem sliceAt_access {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     (accessOf Target.x86_64_linux es q).isSome = true := by
   obtain ⟨t, qs, w⟩ := q
-  rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> simp only [QualType.ty] at ht <;> subst ht
+  rcases sliceAt_tyCases h with ⟨k, hk, ht | ⟨e, ht, hes⟩⟩ | ⟨q', ht⟩ <;> simp only [QualType.ty] at ht <;> subst ht
   · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
+  · rw [Slice.accessOf_enum_slice hes]; cases k <;> first | rfl | simp [Slice.intKindOk] at hk
   · obtain ⟨t', _, _⟩ := q'
     cases t' <;> rfl
 
 /-- A slice type at the flag `vo` has a `va_list` class and a chunk, as
 `slice_va`. -/
-theorem sliceAt_va {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
+theorem sliceAt_va {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true)
+    (hne : ∀ e, q.ty ≠ .enum e) :
     (vaClass Target.x86_64_linux q.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] q.ty).isSome = true := by
-  rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩ <;> rw [ht]
-  · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, rfl⟩
-  · obtain ⟨t', qs', w'⟩ := q'
+  rcases sliceAt_tyCases h with ⟨k, hk, ht | ⟨e, ht, -⟩⟩ | ⟨q', ht⟩
+  · rw [ht]; cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, rfl⟩
+  · exact absurd ht (hne e)
+  · rw [ht]
+    obtain ⟨t', qs', w'⟩ := q'
     cases t' <;> exact ⟨rfl, rfl⟩
 
 /-- The result type of a well-formed function type, at the flags `fl`
@@ -402,12 +380,12 @@ theorem funType_ret {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf : Typ
   | false =>
     simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
     rcases hf.2 with h | h
-    · exact .inl h
+    · exact .inl h.2
     · exact .inr (.inr h)
   | true =>
     simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
     rcases hf.2 with (h | h) | h
-    · exact .inl h
+    · exact .inl h.2
     · exact .inr (.inl h)
     · exact .inr (.inr h)
 
@@ -496,7 +474,7 @@ theorem argList_noAbiAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List
 theorem int_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsInt es q = true) : ∃ k, q.ty = .int k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, h'⟩
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
   · exact ⟨_, rfl⟩
   · cases h'
 
@@ -505,7 +483,7 @@ theorem intTy_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsIntTy es q =
   split at h
   · rename_i τ hτ
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, h'⟩
+    rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
     · exact ⟨_, rfl⟩
     · cases h'
   · cases h
@@ -521,7 +499,7 @@ theorem isIntTy_q {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isIntTy es e =
 theorem ptrTy_ty {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? es q = some (.ptr τ)) :
     ∃ p, q.ty = .pointer p := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+  rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
   · cases h'
   · exact ⟨_, rfl⟩
 
@@ -550,7 +528,7 @@ theorem ptr_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsPtr es q = tru
   · cases h
   · rename_i τ hτ
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+    rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
     · cases h'
     · exact ⟨_, rfl⟩
   · cases h
@@ -559,7 +537,7 @@ theorem fnPtr_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIs
   have h' : (Slice.QualType.sliceAt? es vo q).any Slice.Ty.isFnPtr = true := by cases vo <;> exact h
   obtain ⟨τ, hτ⟩ := Proof.Lower.fnPtrTy_ptr h'
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP (Proof.Lower.sliceV_of_sliceAt hτ)
-  rcases ctype_sliceVP ht with ⟨_, -, rfl, hx⟩ | ⟨q', τ', rfl, -⟩
+  rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, hx⟩ | ⟨q', τ', rfl, -⟩
   · cases hx
   · exact ⟨_, rfl⟩
 
@@ -605,7 +583,7 @@ theorem intTyAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.q
     split at h
     · rename_i τ hτ
       obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
-      rcases ctype_sliceVP ht with ⟨_, -, rfl, -⟩ | ⟨q', τ', rfl, h'⟩
+      rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
       · exact ⟨_, rfl⟩
       · cases h'
     · cases h
@@ -626,7 +604,7 @@ theorem ptrAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIs
     · cases h
     · rename_i τ _ hτ
       obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
-      rcases ctype_sliceVP ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+      rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
       · cases h'
       · exact ⟨_, rfl⟩
     · cases h
@@ -648,11 +626,14 @@ theorem ptrConvAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : (Type
 /-- A slice type at the flag `vo` is a scalar type, not complex. -/
 theorem sliceAt_isScalar {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     IsScalar T es q.ty := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> trivial
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨_, ht, hes⟩⟩ | ⟨q', ht⟩ <;> rw [ht]
+  · trivial
+  · simp [IsScalar, Slice.enumSliceKind?_enumKind hes]
+  · trivial
 
 theorem sliceAt_notCplx {es : Array EnumInfo} {T : Target} {vo : Bool} {q : QualType} (h : (Slice.QualType.sliceAt? es vo q).isSome = true) :
     ¬ IsCplx T q.ty := by
-  rcases sliceAt_tyCases h with ⟨k, -, ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> exact id
+  rcases sliceAt_tyCases h with ⟨k, -, ht | ⟨_, ht, -⟩⟩ | ⟨q', ht⟩ <;> rw [ht] <;> exact id
 
 /-- **An access at `vo` of a volatile lvalue is a volatile access**
 (`VolOK`'s facts): at `vo := false` none is typed (`slice?` refuses a
@@ -663,7 +644,7 @@ theorem volOK_facts {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty q : 
     q.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es q = some τ) ∧
       (accessOf Target.x86_64_linux es q).isSome = true ∧ ¬ IsCplx Target.x86_64_linux q.ty := by
   cases vo with
-  | false => rw [(scalar_access (es := #[]) hs).1] at hv; cases hv
+  | false => rw [(scalar_access hs).1] at hv; cases hv
   | true =>
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
     exact ⟨hv, ⟨τ, he.trans hτ, hτ⟩, sliceAt_access hs, sliceAt_notCplx hs⟩
