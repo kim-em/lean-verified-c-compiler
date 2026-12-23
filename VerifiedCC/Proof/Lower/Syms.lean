@@ -915,7 +915,7 @@ theorem funDefIn_of_funcInAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R
 theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} {k : List String} (h : Lower.unit T P fl k = .ok U) :
     U.decls = P.functions.toList.filterMap fun f =>
       if f.body.isNone && (C.usedSyms P).contains f.symbol then
-        (Lower.sigOf? T f.type fl).map fun sig =>
+        (Lower.sigOf? P.enums T f.type fl).map fun sig =>
           ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := Lower.declVariadic f.type } : Lc.FuncDecl)
       else none := by
   unfold Lower.unit at h

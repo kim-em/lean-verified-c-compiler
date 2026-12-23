@@ -34,8 +34,8 @@ def VolNode : ExprNode → Prop
   | _ => False
 
 /-- A type the slice or the floats slice has a value of is not volatile. -/
-theorem qual_nonvol {q : QualType}
-    (h : (Slice.QualType.slice? q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
+theorem qual_nonvol {es : Array EnumInfo} {q : QualType}
+    (h : (Slice.QualType.slice? es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
     q.quals.volatile = false := by
   obtain ⟨t, qs, w⟩ := q
   rcases h with h | h
@@ -46,16 +46,16 @@ theorem qual_nonvol {q : QualType}
   · unfold Slice.QualType.flt? at h
     split at h <;> (try split at h) <;> simp_all [Slice.sliceQuals, QualType.quals]
 
-theorem scalar_nonvol {e : Ast.Expr} (h : Typed.isScalar e = true) : e.ty.quals.volatile = false :=
+theorem scalar_nonvol {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isScalar es e = true) : e.ty.quals.volatile = false :=
   qual_nonvol (.inl h)
 
 theorem flt_nonvol {e : Ast.Expr} (h : Typed.isFlt e = true) : e.ty.quals.volatile = false :=
   qual_nonvol (.inr h)
 
-theorem intTy_nonvol {e : Ast.Expr} (h : Typed.isIntTy e = true) : e.ty.quals.volatile = false := by
+theorem intTy_nonvol {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isIntTy es e = true) : e.ty.quals.volatile = false := by
   obtain ⟨_, hk⟩ := intTy_of h; exact slice_nonvol hk
 
-theorem ptr_nonvol {e : Ast.Expr} (h : Typed.isPtr e = true) : e.ty.quals.volatile = false := by
+theorem ptr_nonvol {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isPtr es e = true) : e.ty.quals.volatile = false := by
   obtain ⟨_, hk⟩ := ptr_of h; exact slice_nonvol hk
 
 /-- **A typed expression accesses no object through a volatile lvalue.** -/
