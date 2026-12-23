@@ -399,7 +399,11 @@ inductive TouchKind where
   /-- An access whose object the semantics cannot determine: through an
   lvalue that does not name its object from a declared one (`rootedLv`),
   on bytes that two members of one union may share in the block's
-  declared layout (`SharedBytes`). Such an access may be to any of the
+  declared layout, or where that layout is not known for certain
+  (`SharedBytes`, `unionShared`, which then answer `true` even in a
+  block with no union). Recorded so by the scalar and aggregate
+  producers (`touchKindAt`, `aggKindAt`); inline-asm operands and direct
+  bit-field accesses keep their kind. Such an access may be to any of the
   union's members there, distinct objects (C17 6.2.5p20), so it is not
   taken for the same scalar object as any other access (`Touch.Same`):
   more defined than C17 where it is in fact to the same member
@@ -515,12 +519,14 @@ member of such an lvalue (6.5.2.3p3), an element of an array such an
 lvalue designates (`a[k]`, `*a`: 6.5.2.1p2, 6.3.2.1p3), a part of a
 complex such an lvalue designates (`__real__ z`, a GNU extension whose
 part is an element of the complex object, 6.2.5p13), or `*&a` for such
-an `a` (6.5.3.2p3). The object designated is then fixed by the
+an `a` (6.5.3.2p3). An index is recognised in the form `.ptrAdd` of an
+array decay only: a `.vmPtrAdd` (a row of a variably modified array) is
+not rooted. The object designated is then fixed by the
 lvalue, a member of a union included, whatever the union holds: for a
 C17-valid access, an index within the array (6.5.6p8). Anything else is
 not: below a dereference of a pointer read from an object or returned
 by a call, a conversion, a conditional, a comma or an assignment, pointer
-arithmetic other than an index into a designated array, or a statement
+arithmetic other than that `.ptrAdd` index, or a statement
 expression (all classified as not rooted, conservatively: an access that
 is not rooted may only become `TouchKind.opaque`, which removes
 conflicts). -/
@@ -553,11 +559,14 @@ covers, or a structure's padding, is not. Wherever the layout is not
 known for certain, the answer is `true`: a composite missing from the
 table, a member of unknown extent (a flexible array member), a union
 with a bit-field member, an array element of unknown or zero size, and fuel
-running out (it bounds the composite and array nesting together). A
-structure's bit-fields are left out: a bit-field is of integer type and
-the structure's members do not overlap, so its bytes lie in that one
-member chain, and any sharing comes from an enclosing union, which that
-union's own level answers (`true` for a union with a bit-field member).
+running out (a traversal budget for the composite and array nesting
+together). A
+structure's bit-fields are left out: adjacent bit-fields may share a
+byte (6.7.2.1p11), but a bit-field is of integer type, so it contains no
+union, and the structure's members are distinct objects, not members of
+one union; any union sharing of those bytes comes from an enclosing
+union, which that union's own level answers (`true` for a union with a
+bit-field member).
 An
 answer of `true` only removes conflicts (`TouchKind.opaque`). -/
 def unionShared (T : Target) (cs : Array Composite) : Nat → CType → Nat → Bool
@@ -585,10 +594,10 @@ def unionShared (T : Target) (cs : Array Composite) : Nat → CType → Nat → 
 
 /-- Whether one of the `n` bytes at offset `off` of block `b` in `m` may lie
 in two members of a union in the block's declared layout (`unionShared`,
-with fuel the composite table's size plus the block's size plus one, which
-bounds its nesting in every layout the intake admits; running out answers
-`true`). A block whose declared type does not have its size answers
-`true`. Storage with no declared type, or whose declaration is not
+with fuel the composite table's size plus the block's size plus one: a
+traversal budget, which nesting can exceed (`unsigned char a[1][1][1][1]`
+needs more than its fuel of 2), and running out answers `true`). A block
+whose declared type does not have its size answers `true`. Storage with no declared type, or whose declaration is not
 available (`untyped`, `unknown`), and a block that is not there, answer
 `false`: the semantics does not know their layout, and keeps the
 syntactic classification there (docs/C-SEMANTICS.md, *Not yet kept out*). -/
@@ -2662,8 +2671,10 @@ format has no rule). -/
   included (6.2.6.1p6). Undefined if the access is: a dead object, out of
   bounds, misaligned for the type, empty provenance. An object with a
   volatile part (`VolIn`) is left out. The footprint reads its bits
-  (`aggBits`), then its bytes (`aggTouches`), last, where `aggSrc` finds
-  them. Undefined too if the designator's evaluation has a side effect on
+  (`aggBitsAt`, as `aggBits`), then its bytes (`aggTouchesAt`, as
+  `aggTouches`), last, where `aggSrc` finds them; through an lvalue that
+  is not rooted, those on bytes a union's members share are
+  `TouchKind.opaque` (`aggKindAt`) and conflict with nothing. Undefined too if the designator's evaluation has a side effect on
   the object that is not settled (`WriteClash`, C17 6.5p2, as for
   `Red.load`: `s[s[0].x++]`). -/
   | loadAgg {e cst fe ty p fp m c n al b off m' bs rp} : e.ty.quals.volatile = false →
@@ -2677,11 +2688,12 @@ format has no rule). -/
   the right operand's bytes, its padding bytes taking unspecified values
   (`PadStore`, 6.2.6.1p6; `Mem.StoreAgg`); the value is the stored
   value. Undefined as for a scalar assignment (the store, unsequenced
-  side effects on any member, a bit-field's by its bits, `aggBits`:
-  `a[a[0].b++] = t`), and if the value is read from an object
+  side effects on any member, a bit-field's by its bits, `aggBitsAt`:
+  `a[a[0].b++] = t`; opaque ones, `aggKindAt`, clash with nothing), and if the value is read from an object
   that overlaps the left one inexactly (`AggSrcOverlap`, 6.5.16.1p3).
-  The footprint writes the object's bits (`aggBitWrites`), then its bytes
-  (`aggTouches`), last. -/
+  The footprint writes the object's bits (`aggBitsAt`, as
+  `aggBitWrites`), then its bytes (`aggTouchesAt`, as `aggTouches`), last,
+  opaque as for `Red.loadAgg`. -/
   | assignAgg {l r ty p bs bs' f₁ f₂ m c n al b off m'} : l.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) l.ty → l.ty.ty = .composite c →
       objSize X.L.target (X.L.comps X.act.unit) l.ty.ty = some n →

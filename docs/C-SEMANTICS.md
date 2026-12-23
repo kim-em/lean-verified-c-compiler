@@ -5305,7 +5305,11 @@ lvalue that does not name its object from a declared one by its syntax
 (`rootedLv`: anything below a dereference of a pointer read from an
 object or returned by a call, a conversion, a conditional, a comma, an
 assignment, pointer arithmetic other than an index into a designated
-array, or a statement expression) is `opaque` when one of its bytes may
+array in the form `.ptrAdd` of an array decay (a `.vmPtrAdd`, a row of a
+variably modified array, is not rooted), or a statement expression) is
+`opaque`, in the accesses the scalar loads, stores and read-modify-writes
+(`Red`, `VolStep`, `VolRMW`: `touchKindAt`) and the aggregate reads and
+assignments (`aggKindAt`) record, when one of its bytes may
 lie in two members of one union in the block's declared layout
 (`SharedBytes`, `unionShared`, at any depth). Such an access may be to any
 of the members sharing the byte, which are distinct objects (6.2.5p20),
@@ -5313,12 +5317,15 @@ and a pointer value does not record which one it was taken from, so
 `Touch.Same` matches no `opaque` access: it conflicts with nothing
 (6.5p2). An aggregate read or assignment (`Red.loadAgg`,
 `Red.assignAgg`) is `opaque` byte by byte, and so are its bits
-(`aggBitsAt`, `aggTouchesAt`). Rooted accesses (`u.a.x`, `s.u.b[1]`,
+(`aggBitsAt`, `aggTouchesAt`). Inline-asm operands and direct bit-field
+accesses (`bfTouch`) are not yet: they keep their kind, so they still
+conflict through a pointer as before. Rooted accesses (`u.a.x`, `s.u.b[1]`,
 `*&u.a`, `__real__ u.z`) are matched exactly as before. Where the
-layout is not known for certain (a composite missing from the table, a
+layout is not known for certain on the path the walk visits (a composite missing from the table, a
 member of unknown extent, a union with a bit-field member, an array
-element of unknown or zero size, the declared type's size differing from
-the block's, the depth bound running out) every byte counts as shared.
+element of unknown or zero size, the depth bound running out) the byte
+counts as shared, and in a block whose declared type's size differs from
+the block's every byte does.
 Storage with no declared type, or whose declaration is not available
 (`untyped`, `unknown`), counts as not shared: the syntactic
 classification stays there ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507), *Not yet kept out*). Opacity
@@ -5333,7 +5340,7 @@ opacity is one without it (VerifiedCC/C/OpaqueFacts.lean:
 `aggSrcOverlap_iff_base`, `memberFp_base`). So an evaluation is undefined
 only where it was before, with the same steps otherwise. With `union {
 int a; float f; } u; int *p = &u.a; float *q = &u.f;`, `(*p = 1) + (*q
-= 2.0f)` is defined: the two are distinct members. <a id="c17-UA1-1"></a>*More defined than C17 (6.5p2, 6.2.5p20): forbids* treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (through an lvalue that is not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain as listed above), when both are in fact to the same scalar object (`(p->x = 1) + (p->x = 2)`, and `(*p = 1) + (u.a = 2)` with `p = &u.a`), or when one is in fact a character access to the representation of the other's object (`*q = (u.i = 2)` with `q = (unsigned char *)&u.i`), and assuming that they do not overlap; either order of the two stays allowed. The fix is for pointer values to carry the designated object (docs/design/SUBOBJECT-PTR.md, S3).
+= 2.0f)` is defined: the two are distinct members. <a id="c17-UA1-1"></a>*More defined than C17 (6.5p2, 6.2.5p20): forbids* treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (through an lvalue that is not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain as listed above), when both are in fact to the same scalar object (`(p->x = 1) + (p->x = 2)` with `p` pointing into a declared union, and `(*p = 1) + (u.a = 2)` with `p = &u.a`), including an aggregate read or assignment's byte and bit touches against a member of the aggregate (`union { struct S { int x; } s; int i; } u;`, `p = &u.s`, `sink(*p, u.s.x = 2)`; a bit-field of `S` likewise), or when one is in fact a character access to the representation of the other's object (`*q = (u.i = 2)` with `q = (unsigned char *)&u.i`), and assuming that they do not overlap; either order of the two stays allowed. The member-address examples are semantics witnesses: `slice.union-addr` still refuses the units' pointers to union members. The fix is for pointer values to carry the designated object (docs/design/SUBOBJECT-PTR.md, S3).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -14315,7 +14322,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer that points at no object of its aggregate type as unreachable (`((union U *)&x)->c` for `int x`, and `&(s.a + 2)->x`, one past a member array, for `struct E { int x; }; struct S { struct E a[2]; struct E tail; } s`) |
 | [Unsequenced accesses (6.5p2)](#c17-171) | 6.5.2.3p4, 6.5.6p8, 6.5p2, 6.5p6 | treating as undefined an unsequenced byte-sized access through a member path reached through a converted pointer and an overlapping access to a wider object, one of them a write: (a) in storage with no declared type (or none available), (b) for a same-index composite of another unit, or (c) from a pointer read from an object, or the address or decay of a member reached through one, whatever formed its value (arithmetic past a member array, `c17-98`; a designation of an absent aggregate, `c17-35`), or (d) from the decay of a member array of a `register` object (`c17-19`) (`C.MemberRepr`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
-| [Unsequenced accesses (6.5p2)](#c17-UA1-1) | 6.5p2, 6.2.5p20 | treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain), when both are in fact to the same scalar object or one is a character access to the other's representation, and assuming that they do not overlap |
+| [Unsequenced accesses (6.5p2)](#c17-UA1-1) | 6.5p2, 6.2.5p20 | treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain), when both are in fact to the same scalar object (an aggregate read or assignment's byte and bit touches against a member of it included) or one is a character access to the other's representation, and assuming that they do not overlap |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
 | [Statements](#c17-39) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |
@@ -17443,10 +17450,12 @@ refusal.
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
   which member it went through. Model choice, kept for now. Since UA1′
-  an access that is not rooted (`rootedLv`, through a pointer) is `opaque`
+  an access that is not rooted (`rootedLv`, through a pointer) and made by
+  a producer using `touchKindAt` or `aggKindAt` is `opaque`
   on such bytes in a block with a declared layout, and conflicts with
   nothing ([c17-UA1-1](#c17-UA1-1)); the entry remains for rooted accesses (`u.a`,
-  `u.b`) and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  `u.b`), for inline-asm operands and direct bit-field accesses even
+  through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
