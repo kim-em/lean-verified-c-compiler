@@ -493,28 +493,34 @@ if mutate fnv1a_std.rec nullreads.rec 'r["source"]["reads"] = None' \
    && "$cc" --check-ast-record=nullreads.rec fnv1a_std.o > k4.log 2>&1; then
   pass "check: files read null (the host preprocessor) is accepted"
 else fail "check: files read null refused ($(tail -2 k4.log))"; fi
-# The __has_include lookups (#1482) likewise: null is accepted; entries
+# The file lookups (__has_include, __has_include_next, __has_embed; #1482)
+# likewise: null is accepted; entries
 # out of order, repeated, not in their canonical form (a member missing,
 # reordered or of another type, another operator, a start that is no
 # natural number) or a member that is no list are refused, and so is a
 # record without the member.
 lk_a='{"op": "__has_include", "name": "a.h", "quoted": True, "dir": "", "start": 0, "found": "a.h"}'
 lk_b='{"op": "__has_include", "name": "b.h", "quoted": False, "dir": None, "start": 0, "found": None}'
-lk_refused="__has_include lookups are not lookups in their canonical form"
+lk_e='{"op": "__has_embed", "name": "e.bin", "quoted": True, "dir": "", "start": 0, "found": "e.bin"}'
+lk_refused="file lookups (__has_include, __has_include_next, __has_embed) are not lookups in their canonical form"
 refused_by "lookups not sorted" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_b, $lk_a]"
 refused_by "a lookup twice" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_a, $lk_a]"
 refused_by "a lookup without its found member" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; del l['found']; r['source']['lookups'] = [l]"
 refused_by "a lookup with its members reordered" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; r['source']['lookups'] = [dict(reversed(list(l.items())))]"
-refused_by "a lookup by another operator" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['op'] = '__has_embed'; r['source']['lookups'] = [l]"
+refused_by "a lookup by another operator" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['op'] = '#embed'; r['source']['lookups'] = [l]"
+refused_by "a __has_embed lookup with an extra member" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_e; l['answer'] = 1; r['source']['lookups'] = [l]"
+refused_by "__has_embed lookups out of order" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_a, $lk_e]"
+refused_by "a __has_embed lookup twice" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_e, $lk_e]"
+refused_by "a __has_embed lookup whose quoted is a string" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_e; l['quoted'] = 'yes'; r['source']['lookups'] = [l]"
 refused_by "a lookup whose start is negative" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['start'] = -1; r['source']['lookups'] = [l]"
 refused_by "a lookup whose found is a number" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['found'] = 1; r['source']['lookups'] = [l]"
-refused_by "lookups of another type" "__has_include lookups are not a list" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = {}"
+refused_by "lookups of another type" "__has_embed) are not a list" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = {}"
 refused_by "lookups missing" "no member 'source.lookups'" fnv1a_std.rec fnv1a_std.o "del r['source']['lookups']"
 if mutate fnv1a_std.rec nulllookups.rec 'r["source"]["lookups"] = None' \
    && "$cc" --check-ast-record=nulllookups.rec fnv1a_std.o > k4.log 2>&1 \
-   && mutate fnv1a_std.rec twolookups.rec "r['source']['lookups'] = [$lk_a, $lk_b]" \
+   && mutate fnv1a_std.rec twolookups.rec "r['source']['lookups'] = [$lk_e, $lk_a, $lk_b]" \
    && "$cc" --check-ast-record=twolookups.rec fnv1a_std.o > k4.log 2>&1; then
-  pass "check: lookups null (the host preprocessor), or canonical (a found and an absent one), are accepted"
+  pass "check: lookups null (the host preprocessor), or canonical (a __has_embed one, a found and an absent __has_include), are accepted"
 else fail "check: lookups null or canonical refused ($(tail -2 k4.log))"; fi
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "a dataSections of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["dataSections"] = "yes"'
@@ -1146,6 +1152,28 @@ assert not any(f.endswith(("probed.rec", "probed-absent.h")) for f in r["source"
 '; then
   pass "alias: a record only probed by __has_include is replaced; source.lookups lists the found lookup and the absent ones, each once, sorted"
 else fail "alias: a probed record: $(tail -2 r.log)"; fi
+# __has_embed's lookups are listed too (#1482): a resource found and read
+# (supported parameters: also in source.reads), one absent, and one found
+# with a parameter the preprocessor does not support (answered 0, not
+# read: a record there, probed only so, is replaced as usual).
+cp fnv1a.rec embedu.rec; printf 'xy' > embedf.bin; rm -f embeds.o embed-absent.bin
+printf '#if __has_embed("embedf.bin")\nint ef(void) { return 1; }\n#endif\n#if !__has_embed("embed-absent.bin")\nint ea(void) { return 2; }\n#endif\n#if !__has_embed("embedu.rec" vendor::unsupported(1))\nint eu(void) { return 3; }\n#endif\n' > embeds.c
+if "$cc" -std=gnu17 -c embeds.c -o embeds.o -fvcc-ast-record=embedu.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=embedu.rec embeds.o > /dev/null 2>&1 \
+   && py '
+import json
+r = json.load(open("embedu.rec"))
+ls = r["source"]["lookups"]
+assert all(list(l) == ["op", "name", "quoted", "dir", "start", "found"] for l in ls), ls
+assert [json.dumps(l, separators=(",", ":")) for l in ls] == sorted({json.dumps(l, separators=(",", ":")) for l in ls}), ls
+got = [(l["op"], l["name"], l["quoted"], l["dir"], l["start"], l["found"]) for l in ls]
+assert got == [("__has_embed", "embed-absent.bin", True, "", 0, None), ("__has_embed", "embedf.bin", True, "", 0, "embedf.bin"),
+               ("__has_embed", "embedu.rec", True, "", 0, "embedu.rec")], got
+rs = r["source"]["reads"]
+assert any(f.endswith("embedf.bin") for f in rs) and not any(f.endswith(("embedu.rec", "embed-absent.bin")) for f in rs), rs
+'; then
+  pass "record: source.lookups lists __has_embed lookups (a resource found and read, one absent, one found with an unsupported parameter and not read, whose record is replaced)"
+else fail "record: __has_embed lookups: $(tail -2 r.log)"; fi
 # A header that is a FIFO is read once, as an ordinary compile reads it.
 rm -f fifo.h fifo.o fifo.rec; mkfifo fifo.h
 printf '#include "fifo.h"\nint fifo(void) { return FIFO_V; }\n' > fifo.c

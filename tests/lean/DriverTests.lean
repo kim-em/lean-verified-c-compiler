@@ -5629,19 +5629,20 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
 #guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
 -- `source.lookups` likewise (#1482): each lookup once, sorted by its
--- JSON text, which the reader accepts; it refuses a repeat, the reverse
--- order and an entry of another operator.
+-- JSON text, which the reader accepts (a `__has_embed` one too); it
+-- refuses a repeat, the reverse order and an entry of another operator.
 #guard
-  let a : Driver.HasIncludeLookup := { op := "__has_include", name := "a.h", quoted := true, dir := some "",
+  let a : Driver.FileLookup := { op := "__has_include", name := "a.h", quoted := true, dir := some "",
                                        start := 0, found := some "a.h" }
-  let b : Driver.HasIncludeLookup := { op := "__has_include_next", name := "b.h", quoted := false, dir := none,
+  let b : Driver.FileLookup := { op := "__has_include_next", name := "b.h", quoted := false, dir := none,
                                        start := 2, found := none }
   let w := Driver.AstRecord.lookupsJson (some [b, a, b])
   let ja := Driver.AstRecord.lookupJson a
   let jb := Driver.AstRecord.lookupJson b
   w == .arr #[ja, jb] && Driver.AstRecord.lookupsCanonical [ja, jb] &&
     !Driver.AstRecord.lookupsCanonical [jb, ja] && !Driver.AstRecord.lookupsCanonical [ja, ja] &&
-    !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
+    Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
+    !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "#embed" }] &&
     Driver.AstRecord.lookupOf? jb == some b && Driver.AstRecord.lookupsJson none == .null
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).

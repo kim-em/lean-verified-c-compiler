@@ -819,7 +819,8 @@ check. The requirements:
    (`Driver.astRecordRefusal?`). The record's producer and its verifier
    (`--check-ast-record`) change together. Since a file only asked about
    (`__has_include`) is not read, and an absent one names no file (the
-   record lists the lookups, `source.lookups`, #1482, found or not), no
+   record lists the lookups, `__has_embed`'s too, `source.lookups`,
+   #1482, found or not), no
    file inventory fixes the AST, so
    the page compares an identity of the AST document itself, one that
    is the same on two hosts with the same inputs: host paths (the

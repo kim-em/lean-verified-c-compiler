@@ -1517,16 +1517,16 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
   --check` (the `theorems` area). The files a program module may depend
   on are taken from lean-cc's AST record: `source.reads`, the files its
-  preprocessing read, and `source.lookups`, every `__has_include` and
-  `__has_include_next` lookup with the file it found or none (#1482).
-  `theorem-ast.py` refuses a unit that read, or whose lookup found, a
-  fetched record's file, and accepts an absent lookup, which the record
-  keeps. Both lists are lean-cc's own report of what its built-in
-  preprocessor asked its host (`Host.readFile`, `Host.onQuery`;
-  `frontendSliceFull` in `Driver/Frontend.lean`), and are trusted to be
-  complete. A `__has_embed` that finds no resource, or finds one with a
-  parameter it does not support, is in neither list, so a resource whose
-  existence alone changes the AST that way is not checked.
+  preprocessing read, and `source.lookups`, every `__has_include`,
+  `__has_include_next` and `__has_embed` lookup with the file it found
+  or none (#1482; a `__has_embed` that finds a resource with a parameter
+  it does not support reads nothing, and its lookup is the record's
+  trace of the resource). `theorem-ast.py` refuses a unit that read, or
+  whose lookup found, a fetched record's file, and accepts an absent
+  lookup, which the record keeps. Both lists are lean-cc's own report of
+  what its built-in preprocessor asked its host (`Host.readFile`,
+  `Host.onQuery`; `frontendSliceFull` in `Driver/Frontend.lean`), and
+  are trusted to be complete.
 
 ## 2. Semantics
 

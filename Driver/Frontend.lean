@@ -1008,19 +1008,28 @@ def ldDefinedName? (P : Ast.Program) : Option String :=
   (P.globals.toList.find? fun g => g.linkage == .external && g.status != .declaration &&
       VerifiedCC.C.ldAssigned.contains g.symbol).map (·.symbol)
 
-/-- A lookup the built-in preprocessor made for `__has_include` or
-`__has_include_next` (its `Host.onQuery` report
-`InternalCpp.FileQuery.find`): the operator `op`, as the preprocessor
-names it, the header name `name`, whether it was `quoted`, the directory
-`dir` of the including file it looked in first (with its final `/`; none
-for an angled name, for `__has_include_next` and for an absolute name),
-the entry `start` of the search list it went on from, and the path it
-`found`, none when no candidate exists. Such a lookup only asks whether
-a file exists, and opens nothing (`Intake.reads` does not list it), but
-its answer can select the declarations a unit has (`#if
-__has_include(<x.h>)`), so the AST record lists it (`Intake.lookups`,
-issue #1482). -/
-structure HasIncludeLookup where
+/-- The operators whose file lookups the AST record lists
+(`FileLookup`): `__has_include`, `__has_include_next` and `__has_embed`,
+as the built-in preprocessor names them in its reports. -/
+def fileLookupOps : List String := ["__has_include", "__has_include_next", "__has_embed"]
+
+/-- A lookup the built-in preprocessor made for `__has_include`,
+`__has_include_next` or `__has_embed` (`fileLookupOps`; its
+`Host.onQuery` report `InternalCpp.FileQuery.find`): the operator `op`,
+as the preprocessor names it, the header or resource name `name`,
+whether it was `quoted`, the directory `dir` of the including file it
+looked in first (with its final `/`; none for an angled name, for
+`__has_include_next` and for an absolute name), the entry `start` of the
+search list it went on from, and the path it `found`, none when no
+candidate exists. Such a lookup asks whether a file exists, and its
+answer can select the declarations a unit has (`#if
+__has_include(<x.h>)`, `#if __has_embed("d.bin")`), so the AST record
+lists it (`Intake.lookups`, issue #1482), found or not. `__has_include`
+opens nothing; `__has_embed` reads a resource it found only when it
+supports every parameter (a read, `Intake.reads`), and otherwise answers
+0 without reading it, so the lookup is the record's only trace of the
+resource. -/
+structure FileLookup where
   op : String
   name : String
   quoted : Bool
@@ -1029,14 +1038,14 @@ structure HasIncludeLookup where
   found : Option String
   deriving BEq, Hashable, Repr, Inhabited
 
-/-- The lookup of a file query, if it is one of `__has_include` or
-`__has_include_next` (`HasIncludeLookup`); `none` for every other query
-(an `#include`'s, `__has_embed`'s, `#embed`'s, `#pragma GCC
-dependency`'s). -/
-def HasIncludeLookup.ofQuery? : InternalCpp.FileQuery → Option HasIncludeLookup
+/-- The lookup of a file query, if it is one of an operator of
+`fileLookupOps` (`FileLookup`); `none` for every other query (an
+`#include`'s, `#embed`'s, `#pragma GCC dependency`'s, and the
+`InternalCpp.FileQuery.embed` report of a resource `__has_embed`
+found, whose existence its lookup already gives). -/
+def FileLookup.ofQuery? : InternalCpp.FileQuery → Option FileLookup
   | .find op name quoted dir start found =>
-    if op == "__has_include" || op == "__has_include_next" then some { op, name, quoted, dir, start, found }
-    else none
+    if fileLookupOps.contains op then some { op, name, quoted, dir, start, found } else none
   | .embed .. => none
 
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
@@ -1054,12 +1063,12 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
-  /-- The lookups the built-in preprocessor made for `__has_include` and
-  `__has_include_next` (`HasIncludeLookup`; a group it skipped makes
-  none), each once, in the order of their first report, a found file and
+  /-- The lookups the built-in preprocessor made for `__has_include`,
+  `__has_include_next` and `__has_embed` (`FileLookup`; a group it
+  skipped makes none), each once, in the order of their first report, a found file and
   an absent one alike; `none` with the host preprocessor
   (`--cpp=external`), which does not report them, as for `reads`. -/
-  lookups : Option (List HasIncludeLookup) := none
+  lookups : Option (List FileLookup) := none
   /-- The expansions of `__DATE__` and `__TIME__` the built-in
   preprocessor had (as it spells them, quotes included: `Env.date`,
   `Env.time`), when the translation may have used them: a file it read,
@@ -1166,14 +1175,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- read has given their bytes: a lookup or `__has_include` that only
   -- asks whether a file exists, or its name or timestamp, opens nothing
   -- more and is not one, nor is a read that fails (`lookupsRef` keeps
-  -- the `__has_include` ones).
+  -- the lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed`).
   let readsRef ← IO.mkRef (#[] : Array String)
-  -- And the lookups of `__has_include` and `__has_include_next`
-  -- (`Intake.lookups`, issue #1482), which open nothing but whose answer
-  -- can select declarations: each once (`HasIncludeLookup.ofQuery?`, from
-  -- `Host.onQuery`), found or not.
-  let lookupsRef ← IO.mkRef (#[] : Array HasIncludeLookup)
-  let lookupSeenRef ← IO.mkRef (∅ : Std.HashSet HasIncludeLookup)
+  -- And the lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed` (`Intake.lookups`, issue #1482), whose answer can
+  -- select declarations whether or not the file is read: each once
+  -- (`FileLookup.ofQuery?`, from `Host.onQuery`), found or not.
+  let lookupsRef ← IO.mkRef (#[] : Array FileLookup)
+  let lookupSeenRef ← IO.mkRef (∅ : Std.HashSet FileLookup)
   -- Whether a file the built-in preprocessor read names `__DATE__` or
   -- `__TIME__` (`namesTranslationTime`), and the date and time pair it
   -- was configured with (what the two macros would expand to; a name in
@@ -1222,7 +1232,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
               query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q),
               onQuery := fun q => do
                 base.onQuery q
-                if let some l := HasIncludeLookup.ofQuery? q then
+                if let some l := FileLookup.ofQuery? q then
                   unless (← lookupSeenRef.get).contains l do
                     lookupSeenRef.modify (·.insert l)
                     lookupsRef.modify (·.push l) }

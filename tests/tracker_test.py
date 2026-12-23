@@ -4684,7 +4684,8 @@ try:
           and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
           and el_abs_ is not None and "includes a fetched record's file" in el_abs_
           and el_none_ is not None and "source.reads" in el_none_)
-    # The __has_include lookups (source.lookups, #1482): a found file is
+    # The file lookups (source.lookups, #1482: __has_include,
+    # __has_include_next, __has_embed): a found file is
     # held to a read's rule (a fetched record's file is refused, though
     # nothing read it), an absent lookup is accepted, a lookup of a file of
     # this repository too; a record with no lookup list, or with an entry
@@ -4702,21 +4703,27 @@ try:
                        lookups=[lk_(os.path.join(el_cache_, "r", "x.c"), os.path.join(el_cache_, "r", "x.c"), d=None)])
     el_lk_link_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
                       lookups=[lk_("zlib.h", os.path.join(el_cache_, "r", "leaf.h"), quoted=False, d=None, start=2)])
+    el_lk_emb_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                     lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_embed", quoted=False, d=None)])
+    el_lk_emb_abs_ = el_(["/usr/include/stdio.h"],
+                         lookups=[lk_("absent.bin", None, op="__has_embed"),
+                                  lk_("wc.c", "scripts/tracker/classics/wc.c", op="__has_embed")])
     el_lk_none_ = el_(["/usr/include/stdio.h"], lookups=None)
     el_lk_bad_ = [el_(["/usr/include/stdio.h"], lookups=[b_]) for b_ in (
-        dict(lk_("a.h", None), op="__has_embed"), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
+        dict(lk_("a.h", None), op="#embed"), dict(lk_("a.h", None, op="__has_embed"), answer=1), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
         dict(lk_("a.h", None), start=-1), dict(lk_("a.h", None), start=True), dict(lk_("a.h", None), found=1),
         dict(reversed(list(lk_("a.h", None).items()))), "a.h")]
-    check("theorem-ast: a file a __has_include lookup found is held to a read's rule (a fetched record's file, under"
-          " .cache/bench, the configured cache or through a link in it, is refused, though nothing read it); an"
-          " absent lookup is accepted, in the cache too, and a found file of this repository; a record with no"
+    check("theorem-ast: a file a __has_include or __has_embed lookup found is held to a read's rule (a fetched"
+          " record's file, under .cache/bench, the configured cache or through a link in it, is refused, though"
+          " nothing read it); an absent lookup is accepted, in the cache too, and a found file of this repository; a record with no"
           " lookup list, or an entry that is not a lookup, is refused",
           el_lk_ok_ is None and el_lk_abs_ is None
-          and all(x_ is not None and "whose __has_include finds a fetched record's file" in x_
-                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_))
+          and all(x_ is not None and "whose __has_include or __has_embed finds a fetched record's file" in x_
+                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_, el_lk_emb_))
+          and el_lk_emb_abs_ is None
           and el_lk_rel_ is not None and "(.cache/bench/r/x.h)" in el_lk_rel_
           and el_lk_none_ is not None and "source.lookups" in el_lk_none_
-          and all(x_ is not None and "lookup that is not one" in x_ for x_ in el_lk_bad_))
+          and all(x_ is not None and "file lookup that is not one" in x_ for x_ in el_lk_bad_))
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
           " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
           el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)

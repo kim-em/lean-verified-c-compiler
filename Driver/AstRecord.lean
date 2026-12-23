@@ -67,7 +67,8 @@ prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
 identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
 record names the files its preprocessing read (`source.reads`, for the
 tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6;
-and its `__has_include` lookups, `source.lookups`, #1482)
+and its `__has_include`, `__has_include_next` and `__has_embed` lookups,
+`source.lookups`, #1482)
 since version 6 too: the version is no compatibility discriminator
 (docs/LVCC-COMPILE.md). 7 since the profile names its trailing-array
 level (`config.profile.flexArrays`, `C.Profile.flexArrays`; slice S2a of
@@ -234,21 +235,21 @@ def readsJson : Option (List String) → Json
 def readsCanonical (rs : List String) : Bool :=
   (rs.zip (rs.drop 1)).all fun (a, b) => a < b
 
-/-- One entry of `source.lookups` (`HasIncludeLookup`): an object of the
+/-- One entry of `source.lookups` (`FileLookup`): an object of the
 members `op`, `name`, `quoted`, `dir`, `start` and `found`, in that
 order, `dir` and `found` `null` when there is none. -/
-def lookupJson (l : HasIncludeLookup) : Json :=
+def lookupJson (l : FileLookup) : Json :=
   .obj #[("op", .str l.op), ("name", .str l.name), ("quoted", .bool l.quoted),
          ("dir", (l.dir.map Json.str).getD .null), ("start", num l.start),
          ("found", (l.found.map Json.str).getD .null)]
 
 /-- The `source.lookups` member of a C source's record: the lookups of
-`__has_include` and `__has_include_next` the built-in preprocessor made
-(`Intake.lookups`, issue #1482), a found file and an absent one alike,
+`__has_include`, `__has_include_next` and `__has_embed` the built-in
+preprocessor made (`Intake.lookups`, issue #1482), a found file and an absent one alike,
 each once, sorted by their JSON text (`lookupJson`, rendered), which
 determines the entry; `null` with the host preprocessor, as `reads`
 is. -/
-def lookupsJson : Option (List HasIncludeLookup) → Json
+def lookupsJson : Option (List FileLookup) → Json
   | none => .null
   | some ls =>
     let es := (ls.toArray.map fun l => let e := lookupJson l; (e.render, e)).qsort (·.1 < ·.1)
@@ -256,12 +257,12 @@ def lookupsJson : Option (List HasIncludeLookup) → Json
       if acc.back?.map (·.1) == some x.1 then acc else acc.push x).map (·.2)
 
 /-- The lookup an entry of `source.lookups` is (`lookupJson`), if it is
-one: exactly its six members, in their order, of their types, `op`
-`__has_include` or `__has_include_next`, `start` a natural number. -/
-def lookupOf? : Json → Option HasIncludeLookup
+one: exactly its six members, in their order, of their types, `op` one
+of `fileLookupOps`, `start` a natural number. -/
+def lookupOf? : Json → Option FileLookup
   | .obj #[("op", .str op), ("name", .str name), ("quoted", .bool quoted), ("dir", dir), ("start", start),
            ("found", found)] => do
-    unless op == "__has_include" || op == "__has_include_next" do none
+    unless fileLookupOps.contains op do none
     let dir ← match dir with | .null => some none | .str d => some (some d) | _ => none
     let found ← match found with | .null => some none | .str f => some (some f) | _ => none
     let start ← natOf? start
@@ -695,14 +696,15 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   | r => do
     let rs ← strings "files the preprocessor read" r
     ensure (readsCanonical rs) "the record's files the preprocessor read are not sorted, each once"
-  -- The lookups of `__has_include` and `__has_include_next` likewise
-  -- (issue #1482): `null`, or the canonical entries, sorted, each once.
+  -- The lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed` likewise (issue #1482): `null`, or the canonical
+  -- entries, sorted, each once.
   match ← field j ["source", "lookups"] with
   | .null => pure ()
   | .arr es =>
     ensure (lookupsCanonical es.toList)
-      "the record's __has_include lookups are not lookups in their canonical form (op, name, quoted, dir, start, found), sorted by their JSON text, each once"
-  | _ => throw "the record's __has_include lookups are not a list"
+      "the record's file lookups (__has_include, __has_include_next, __has_embed) are not lookups in their canonical form (op, name, quoted, dir, start, found), sorted by their JSON text, each once"
+  | _ => throw "the record's file lookups (__has_include, __has_include_next, __has_embed) are not a list"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"

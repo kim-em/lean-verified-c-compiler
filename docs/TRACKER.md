@@ -1170,7 +1170,8 @@ so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
 fetched record's files, a unit whose preprocessing read a fetched
 record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
-and one whose `__has_include` or `__has_include_next` found one
+and one whose `__has_include`, `__has_include_next` or `__has_embed`
+found one
 (`source.lookups`, #1482: a found file is held to a read's rule; an
 absent lookup is accepted, the record keeping it; a record without the
 list is refused) are that row's FAIL; a name is a fetched record's if, among the names
