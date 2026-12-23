@@ -272,9 +272,10 @@ theorem id_select_runs : ∃ m', Star Li (init FLi mem0)
   exact star_someI (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
     (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
 
-/-- `void *mix(void *p, int a) { *&a = t1; return p; }`: `p` in
-temporary 0, `a` in slot 0, and `t1` (temporary 1) live at the entry
-with no definition. -/
+/-- `mix`, a `Cfg` function of a pointer `p`, in temporary 0, and an `int`
+`a`, in slot 0, that stores temporary 1 to slot 0 and returns `p`:
+temporary 1 is live at the entry with no definition (zero there, as the
+flat semantics starts it). -/
 def mixB : Cfg.Block :=
   { params := [], body := [.op (.store (.slot 0) (.temp (ti 1)) 4)], term := .ret (some ⟨.ptr, .temp tp⟩) }
 

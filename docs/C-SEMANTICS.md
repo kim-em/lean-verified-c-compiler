@@ -143,7 +143,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `d4fe3bf7` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `90bacbb9` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -8257,35 +8257,63 @@ volatile `_Bool` and volatile pointers, `Bounds.volShape`, the lowering's gate
 and the two-unit tests/intake/accept/volatile-kill.c, whose flag a
 gcc-compiled unit defines, as nauty's `nauty_kill_request`). Their
 reads and simple assignments, and their elements' through the array's
-decay and pointer arithmetic on it (`Slice.volDecay`), are typed at
-`vol := true` (`Typed.check`). The rest are completeness limits of the
+decay and pointer arithmetic on it (pointers to volatile), are typed at
+`vol := true` (`Typed.check`). The rest, but the pointers to volatile admitted below, are limits of the
 first flip, each refused (decision 72: a refusal only narrows the
 domain):
 
 * a compound assignment, `++` or `--` of a volatile lvalue (`C.VolRMW`;
   `Typed.node'` and `Slice.ExprNode.volForbidden?`, `slice.volatile`):
   lifted by a second flip after iii-3's lowering simulation;
-* a pointer to an object with a volatile part as a value (#1190 (a),
-  composites included): no object, parameter or result has such a type
-  (`CType.slice?` admits no volatile pointee), and the address of an
-  object with a volatile part, a conversion of a pointer to one to
-  another pointer (cast or implicit, `void *` included) or to an
-  integer, and a `__builtin_memcpy` operand that is one, or is converted
-  to one, are refused
-  (`Slice.ExprNode.volForbidden?`, `Slice.checkMemcpyPtr`, and
-  `Typed.node'`'s conversions and `addrOf`), as is any other operand
-  with a volatile part or that is a pointer to an object with one: a
-  volatile object is only read, assigned to or decayed, and its decay
-  only indexed (the operand of `*`, the pointer operand of pointer
-  arithmetic), or a whole expression statement, a `for`'s third
-  expression or a statement's controlling expression (not the operand
-  of a cast to `void` or the left operand of a comma, `(void)a` and
-  `(a, 1)`, though both discard its value), never compared (`==`, `<` and the others: comparisons of a
-  volatile decay are a completeness limit), tested by `!`, `&&`, `||`
-  or `?:`, stored, passed, returned, converted or a builtin's argument
-  (`Slice.ExprNode.volForbidden?`;
-  `vol_decay_uses_refused`, `vol_decay_conv_refused`,
-  `vol_ptr_types_refused`);
+* <a id="volatile-pointers"></a>**pointers to volatile (#1190 (a)), not a
+  limit, are admitted**: a non-volatile pointer, at any depth, to a volatile object
+  type of the slice (`Slice.volObjTy`, `const volatile` included) or to
+  `volatile void` (`Slice.volPtrTy`; `volatile int *`, `volatile int **`,
+  `void volatile **`) types objects, parameters, results and expressions; the address
+  of an object with a volatile part of a `volObjTy` type is one; one is an operand wherever a
+  pointer is, converted to and from other pointers, adding or removing
+  `volatile` (`Slice.ExprNode.volForbidden?`, `Slice.ptrToPtrConv`,
+  `Typed.node'`'s `addrOf` and `pointerToPointer`). Forming a designator (`*p`,
+  `p[i]`) makes no access to the object it designates (`&*p` cancels, 6.5.3.2p3, though `p` is still evaluated); a load or store through a volatile scalar
+  lvalue is a volatile access (6.3.2.1p2, 6.7.3p7; `*pp` of `volatile int **pp` is an ordinary
+  slot), and an ordinary access to an object defined `volatile` is undefined (6.7.3p6), in
+  the storage the model tracks (`RedUB.volObj`; see above). Its alignment is its type's (`Slice.checkAlign`;
+  `vol_ptr_align`). Tests: `vol_addr_admitted`,
+  `vol_decay_conv_admitted`, `vol_decay_uses_admitted`,
+  `vol_ptr_types_admitted`. Its completeness limits, each refused:
+  * a read-modify-write of the volatile lvalue at the end of the chain (the item above;
+    `vol_ptr_rmw_refused`); `(*pp)++` of `volatile int **pp` updates an ordinary slot and is admitted;
+  * its conversion to an integer (`Slice.ptrToIntConv`, at any depth, `slice.conv`;
+    `Typed.node'` checks the pointee; `vol_decay_conv_refused`), and a nonzero integer's to
+    one (`(volatile int *)16`, 6.3.2.3p5);
+  * a `__builtin_memcpy` operand that is one (`Slice.checkMemcpyPtr`, at
+    any depth, `slice.volatile`), checked before its conversion to the
+    parameter type: a destination cast to `void *` and a source cast to
+    `const void *` are refused, a source cast to `void *` admitted
+    (`vol_ptr_memcpy`). With a positive count, valid, non-overlapping
+    buffers (7.24.1p2, 7.24.2.1p2) and an ordinary destination, that copy is defined from an ordinary
+    object and undefined from one defined `volatile`, in the storage the model tracks ([`c17-60`](#c17-60)), both ranges checked (6.7.3p6,
+    `RedUB.volCopy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
+    `memcpy_volPtr_volatile_ub`);
+  * an overflow builtin storing through one (`Slice.checkBuiltinTy`, `slice.volatile`; `vol_ptr_limits_refused`);
+  * `int (**)(volatile int *)`: the value view `Slice.QualType.sliceP?`
+    takes the strict branch for it, being neither `volPtrTy` nor a
+    direct function pointer (`slice.type`; `vol_ptr_limits_refused`);
+    likewise a callback in a function pointer's signature;
+  * an array of them as a standalone object, and its designator or decay (`volatile int *a[2]`, `s.p` of `struct S { volatile int *p[2]; } s`),
+    though as a member it is stored, copied and initialised with its aggregate; `volatile int (*p)[2]` is admitted;
+  * under `vla`, a function's signatures and value uses are checked at
+    `vol := false` (`Typed.func`'s `vla` clause,
+    `usedDeclsOk (vol && !vla)`, c-2c's design), so a parameter of this type, or a value of
+    it used, stored or cast (`(void)(volatile void *)p` too), is refused where its plain twin is typed
+    (`vol_ptr_limits_refused`);
+  * a volatile structure or union pointee (inherited qualifiers, #289),
+    or a volatile floating, pointer, function-pointer or `_Bool` one (not `volObjTy`).
+  Function types holding them are compatible across units only when the
+  pointees' qualifiers agree at every depth (6.7.6.1p2, 6.7.3p10,
+  6.7.6.3p15; `C.qtCompatIn`): `int f(void volatile **)` against
+  `int f(void **)` is refused by the link check
+  (`DriverTests.link_volPtr_compat`);
 * an automatic object or a parameter with a volatile part, and an
   initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
   `slice.volatile`; `vol_locals_refused`): lifted with iii-2d's
@@ -12041,9 +12069,17 @@ identifier among them (an executable's `calloc` interposing on
 `libc.so`'s). C17 allows at most one external definition of such an
 identifier in a program. Defining a reserved identifier (7.1.3p1–p2)
 is c17-1's matter and is unchanged here: the library contracts still
-refuse a unit's definition of an installed library entry. Here the first image's
-definition is the identifier's entity and the later ones are never
-reached (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+refuse a unit's definition of an installed library entry. For an
+identifier more than one image exports, the first image's definition is
+the identifier's entity, and no reference to the identifier reaches a
+later one (`SemTestsLinkImages.interpose_strong`, `interpose_weak_first`).
+An identifier that an image defines and does not export is that image's
+own: Theorem 2D's joint link spells it apart in each image
+(`Link.qualName`, `s$i`; `Correctness.lean`, *Namespaces*), so two
+images' definitions of it are both kept, and each is reached from its
+own image's references (`DynLocalTests`, `_init` and `_fini`). That
+too is an identifier with two external definitions in one program, which
+C17 leaves undefined and the joint link defines.
 The extension removes only that undefinedness: a program that the
 admission refuses, or that is undefined for another reason, gains
 nothing. Nothing compiles a multi-image program under this rule yet,
@@ -14248,7 +14284,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Type compatibility](#c17-163) | 6.7.3p9 | treating a function declared with a qualified function type (`extern const FT f;`, the qualifier the frontend drops) as undefined: it is compiled as the unqualified function; retired once lean-c-frontend#384 is pinned and the intake refuses it |
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
-| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`) |
+| [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (for an identifier more than one image exports, the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`; one an image does not export is that image's own, spelt apart, and both definitions are kept) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |

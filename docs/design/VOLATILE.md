@@ -9,6 +9,7 @@ The checker `Typed` has a `vol` flag (#1190). Since c-2c, `Typed.check`, and wit
 - c-2a-i (#1079, in #1209): the `VolAccAt`/`OrdAccess` premise at ordinary access sites.
 - c-2a-iii-1 (#1146, in #1197): the lowering emits volatile loads, stores and read-modify-writes.
 - c-2a-iii-0 (#1190, TRUSTED): the `vol` flag in `Typed` and `Slice` (`sliceV?`).
+- #1190 (a) (TRUSTED): pointers to volatile admitted, at any depth (`Slice.volPtrTy`): non-volatile pointers to the `volObjTy` shapes (volatile integer types of the slice other than `_Bool`, and fixed, positive-length arrays of them) and to `volatile void`. Not to volatile `_Bool`, floating, pointer, structure or union objects.
 - c-2a-ii (#1271, TRUSTED): `VolAccAt` from the designation invariant. `InvAt.novol` is deleted. `VolTouchAgg` and `Block.VolAggAt` count arrays of volatile elements (C17 6.7.3p7).
 - c-2a-iii-2a (#1256): `vol` threaded through the lowering typing. Sites still fixed at `vol := false` carry the comment `-- vol := false: generalised by c-2a-iii-2 M3`.
 - c-2a-iii-2b-0 (#1298): the operand shape of volatile nodes in `GR` (`VolOK`, `IsLv`, `VolKids`). `Progress/Static.lean` still discharges it at `NodeOK` nodes with `nodeOK_not_volOK`, which iii-2b replaces.
@@ -52,7 +53,7 @@ The first flip refuses at `vol := true` volatile read-modify-writes (compound as
 1. No site is fixed at the flag off: `git grep -n 'generalised by c-2a-iii-' -- '*.lean' | grep -v 'generalised by c-2a-iii-2d'` finds nothing. The `c-2a-iii-2d` labels are excluded, since they mark the dismissals of the refused parameters and initialisers; every other label blocks the flip.
 2. No volatile load or store case of `TInvAt.cstep` is vacuous. Tests on main cover two parts, each with the progress premise `hsi` proved, not assumed: progress at a volatile load (iii-2b), and `TInvAt.cstep` and the lowering simulation at a volatile load step (iii-2c).
 2a. Before the second flip, also the read-modify-write parts (iii-3): progress at a volatile read-modify-write, and `TInvAt.cstep` and the lowering simulation at one.
-3. Pointers to volatile, including pointers to volatile structures and unions, stay refused, even though `sliceV?` admits them at `vol := true` (#1190 (a)).
+3. Pointers to volatile structures and unions stay refused (inherited qualifiers, #289); the pointers to volatile of `Slice.volPtrTy`'s shapes (to `volObjTy` objects or `volatile void`, at any depth) are admitted since #1190 (a), under *Landed*, and the rest are completeness limits (docs/COMPLETENESS.md).
 4. `Slice.compInitStep`'s `.store` exemption is replaced (#1190 (b)).
 
 ## Known limits

@@ -34,7 +34,8 @@ of a block, and its function) and of each suspended frame; every step
 reads expressions only through their values
 (`Expr.eval`), instructions only through their steps (`InstrStep`, or
 `VolInstrStep` for a volatile access, with its event; both evaluate
-their operands: `exec_map`, `vexec_map`), and a function only through its header and
+their operands: `exec_map`, `vexec_map`) and, for an exposure, whether
+it fails (`ExposeFails`, of its operand's value: `exposeFails_map`), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
 -/
 
@@ -103,6 +104,15 @@ theorem calleeVal_map (X : Cfg.Ctx) (ρ : Temps) (f : Callee) :
   cases f with
   | direct => rfl
   | indirect p => exact hk X ρ _ p
+
+/-- A rewrite keeps whether an exposure fails (`Cfg.ExposeFails`): it keeps the operand's value. -/
+theorem exposeFails_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) :
+    ExposeFails (instrSem.eval X ρ) m (mapInstr k i) ↔ ExposeFails (instrSem.eval X ρ) m i := by
+  cases i with
+  | exposeFrags p n =>
+    show (∃ pp b off sub blk, (k _ p).eval X ρ = some (.ptr pp) ∧ _) ↔ (∃ pp b off sub blk, p.eval X ρ = some (.ptr pp) ∧ _)
+    rw [hk]
+  | _ => simp [mapInstr, ExposeFails]
 
 theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps) (m' : C.Mem) :
     InstrStep X ρ (mapInstr k i) m ρ' m' ↔ InstrStep X ρ i m ρ' m' := by
@@ -504,6 +514,11 @@ theorem RwOk.exec (a : Act) (m : C.Mem) (i : Instr) (ρ' : Temps) (m' : C.Mem) :
       instrSem.exec (a.ctx gs) a.temps m i ρ' m' := by
   rw [hK.ctx]; exact exec_map (hK.eval _ _) _ _ _ _ _ _
 
+theorem RwOk.exposeFails (a : Act) (m : C.Mem) (i : Instr) :
+    ExposeFails (instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps) m (mapInstr (K a.unit a.fn) i) ↔
+      ExposeFails (instrSem.eval (a.ctx gs) a.temps) m i := by
+  rw [hK.ctx]; exact exposeFails_map (hK.eval _ _) _ _ _ _
+
 theorem RwOk.vexec (a : Act) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     instrSem.vexec ((rwAct K a).ctx gs') (rwAct K a).temps m (mapInstr (K a.unit a.fn) i) ev ρ' m' ↔
       instrSem.vexec (a.ctx gs) a.temps m i ev ρ' m' := by
@@ -614,8 +629,10 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   cases h with
   | op hc hv he =>
     exact .op (by rwa [isCall_map]) (by rwa [isVol_map]) ((hK.exec _ _ _ _ _).mpr he)
-  | opUB hc hv hn =>
-    exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
+  | opUB hc hv hn hf =>
+    exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩)
+      fun he => hf ((hK.exposeFails _ _ _).mp he)
+  | @exposeRefused p n _ _ a _ m hf => exact .exposeRefused ((hK.exposeFails a m (.exposeFrags p n)).mpr hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← rwFrame_recordEv]
@@ -755,11 +772,15 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           rw [isVol_map] at hv
           rw [isCall_map] at hc
           exact ⟨_, .op hc hv ((hK.exec _ _ _ _ _).mp he), rfl⟩
-        | opUB hc hv hn =>
+        | opUB hc hv hn hf =>
           subst hi
           rw [isCall_map] at hc
           rw [isVol_map] at hv
-          exact ⟨_, .opUB hc hv fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
+          exact ⟨_, .opUB hc hv (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩)
+            (fun he => hf ((hK.exposeFails _ _ _).mpr he)), rfl⟩
+        | exposeRefused hf =>
+          cases i <;> simp only [mapInstr] at hi <;> cases hi
+          exact ⟨_, .exposeRefused ((hK.exposeFails _ _ (.exposeFrags _ _)).mp hf), rfl⟩
         | vol hv he hx =>
           subst hi
           rw [isVol_map] at hv

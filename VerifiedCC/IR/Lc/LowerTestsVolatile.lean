@@ -330,13 +330,65 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
   ["internal: an lvalue outside the lowering's scope"]
 
-/-! ### Through the source predicates (`lower`): a volatile read is
-rejected, its plain twin lowers -/
+/-! ### Through the source predicates (`lower`): a volatile read through a
+pointer to volatile lowers (#1190 (a)), as its plain twin does; a volatile
+read-modify-write stays rejected (#1346) -/
 
-#guard rejections "int f(volatile int *p) { return *p; }" =
-  ["slice.type", "slice.type", "slice.volatile"]
-#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
+#guard rejections "int f(volatile int *p) { return *p; }" = []
+#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = true
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
+
+/-- `acc` of function `f` lowered through the source predicates
+(`lowerSrc`); the error's message otherwise. -/
+def accPub (src : String) (f : String := "f") : List String :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => acc fn.body
+    | none => ["no function"]
+  | .error m => [m]
+
+-- Through the source predicates, a store and a read through `p` are a
+-- `vstore` and a `vload`; a function that only casts, advances, compares
+-- and returns pointers to volatile makes ordinary accesses of its pointer
+-- slots and no volatile one.
+#guard accPub "int f(volatile int *p) { *p = 7; return *p; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "vstore i32 @t0 7:i32 al4", "t1 := load ptr @&slot0 al8 char",
+   "t2 := vload i32 @t1 al4 char", "ret t2", "end"]
+#guard accPub "volatile int *f(volatile int *p, volatile int *q) { volatile char *c = (volatile char *)p; p = p + 1; if (p == q) return (volatile int *)c; return p; }" =
+  ["scope [2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot2 t0 al8", "t1 := load ptr @&slot0 al8 char",
+   "t2 := i64(1:i32)", "t3 := ptrAdd t1 t2 x4 whole none", "store ptr @&slot0 t3 al8", "t4 := load ptr @&slot0 al8 char",
+   "t5 := load ptr @&slot1 al8 char", "instr", "if t6", "t7 := load ptr @&slot2 al8 char", "ret t7", "else", "end",
+   "t8 := load ptr @&slot0 al8 char", "ret t8", "end"]
+-- An identity cast of `p`, its conversion to `_Bool` (C17 6.3.1.2) and
+-- its passing to a callee (6.5.2.2p7): the loads are of the pointer
+-- slots (and of `b`'s), none of the pointee, and no access is volatile.
+#guard accPub "int h(volatile int *p); int f(volatile int *p) { volatile int *q = (volatile int *)p; _Bool b = q; return h(q) + b; }" =
+  ["scope [1, 2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot1 t0 al8", "t1 := load ptr @&slot1 al8 char",
+   "t2 := truth t1", "t3 := u8((t2 != 0:i32))", "init u8 @&slot2 t3 al1", "t4 := load ptr @&slot1 al8 char",
+   "t5 := call h(t4)", "t6 := load u8 @&slot2 al1", "t7 := i32(t6)", "t8 := (t5 + t7)", "ret t8", "end"]
+-- A pointer to volatile as the result of a call through a function
+-- pointer (`LowerTests`' typing guards): the load of the function
+-- pointer and of the argument's slot are ordinary, the call indirect,
+-- and the read through the result a `vload`; as a trailing argument of
+-- a variadic call, an ordinary load of its slot passed as it is.
+#guard accPub "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := call *t0(t1)", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
+#guard accPub "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := call g(1:i32, t0)", "ret t1", "end"]
+-- Both at once, through `int (*)(volatile int *, ...)`: `p` as the named
+-- argument and as the trailing one, each an ordinary load of its slot.
+#guard accPub "int g(volatile int *p, ...); int f(volatile int *p) { int (*fp)(volatile int *, ...) = g; return fp(p, p); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := load ptr @&slot0 al8 char", "t3 := call *t0(t1, t2)", "ret t3", "end"]
+-- `(*pp)++` of `volatile int **pp`: the lvalue updated, `*pp`, is an
+-- ordinary pointer slot, so an ordinary load and store (the refused
+-- read-modify-write is of a volatile lvalue at the end of the chain).
+#guard accPub "void f(volatile int **pp) { (*pp)++; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
+   "store ptr @t0 t2 al8", "end"]
+#guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
+#guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 
 /-! ### Refused at `vol := true`: bit-fields, `va_arg`, `va_copy` and compound literals
 

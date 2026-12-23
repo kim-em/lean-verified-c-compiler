@@ -640,6 +640,19 @@ theorem slice_align_le {g : GlobalVar} {fl : Bool} (h : (Slice.checkGlobal g fl)
   | none =>
     rw [ho] at h2
     simp only at h2
+    split at h2
+    · -- A pointer of `sliceP?` alone, at its type's alignment.
+      split at h2
+      · next t hsp hc =>
+        rw [beq_iff_eq.1 hc]
+        cases t with
+        | int k =>
+          cases k <;> first | decide |
+            (rename_i w; show (Target.x86_64_linux.intLayout (.bits _ w)).size ≤ 16
+             simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
+        | flt k => cases k <;> decide
+        | _ => simp [Slice.Ty.size]
+      · exact nomatch h2
     cases fl
     · simp only at h2
       split at h2
@@ -969,8 +982,8 @@ theorem sig_params_length {f : FunType} {fl : Bool} {sig : Sig} (h : Lower.sigOf
   mapM_some_length (Proof.Lower.sigOf?_params h)
 
 /-- The parameters of a function the unit keeps are of the slice's
-signatures (`Typed.funTypeOk` of a definition, `Typed.sliceSig` of a used
-declaration, with the floats slice). -/
+signatures (`Typed.funTypeOk` or `Typed.defRetMemOk` of a definition,
+`Typed.sliceSig` of a used declaration, with the floats slice). -/
 theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
     ∀ q ∈ (funTy f).params, (Slice.QualType.sliceAt? true q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
@@ -1008,7 +1021,9 @@ theorem funcsFit_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
-  have hsig := (Proof.Lower.func_inv hfb).2.1
+  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1
+    (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.lower_ok hq).1).1).1
+  have hsig := (Proof.Lower.func_inv hfb (Proof.Lower.SliceCheck.noSret_of_check hc fd hfd b hbd)).2.1
   rw [← funTy_some hbd] at hsig
   have hk : fd.body.isSome = true ∨ fd.symbol ∈ C.usedSyms p := .inl (by simp [hbd])
   simpa [Mx.Func.pflt, Select.selFunc] using bounds_fun hb hfd hk (params_ok ht hfd hk) hsig

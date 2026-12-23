@@ -20,9 +20,10 @@ into the result object, exposes the stored pointer fragments and returns
 the object's address.
 
 The intake still refuses these definitions (until PR C1b-ii-b's fourth
-PR), and the unit's lowering takes `funcMem` only once the proofs cover
-it (`Lower.func`'s `sret`), so the tests lower one definition with
-`sret`, without the source predicates.
+PR), so most tests lower one definition, without the source predicates
+(`Lower.func`, which takes `funcMem` for them); others lower the whole
+unit without them (`Lower.unit`) and with them (`Compile.lower`, which
+refuses it).
 
 Owner: lane A.
 -/
@@ -41,10 +42,10 @@ def defOf (src : String) (f : String) : Option (Program × FunctionDecl × Funct
     | none => none
 
 /-- The lowering of the definition `f` of a source, without the source
-predicates, with `funcMem` for a result returned in memory (`sret`);
+predicates, with `funcMem` for a result returned in memory;
 `none` if the source has no such definition. -/
-def lowerOf (src : String) (f : String) (sret := true) : Option (Except CompileError Lc.Func) :=
-  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p.view d b (sret := sret)
+def lowerOf (src : String) (f : String) : Option (Except CompileError Lc.Func) :=
+  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p.view d b
 
 /-- The lowered definition, if the lowering succeeds. -/
 def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind (·.toOption)
@@ -79,7 +80,7 @@ def memRets : Lc.Stmt → List (Option (Nat × Nat × List Nat))
     match d, s, p, r with
     | .temp ⟨0⟩, .slot x, .temp ⟨0⟩, ⟨.ptr, .temp ⟨0⟩⟩ => [if n == m then some (x, n, pad) else none]
     | _, _, _, _ => [none]
-  | .instr (.copy ..) | .instr (.exposeFrags ..) => [none]
+  | .instr (.copy ..) | .instr (.exposeFrags ..) | .ret (some _) => [none]
   | .seq a b | .ite _ a b => memRets a ++ memRets b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b
   | .dynExit _ b => memRets b
@@ -130,6 +131,25 @@ def src₁ : String :=
 -- the pointer result).
 #guard (funcOf src₁ "f").map (·.check) = some true
 
+-- The definition is `Typed` at either flag (`Typed.defRetMemOk`, and
+-- `return s;` is `Typed.retMem`'s): with its result in memory
+-- (`C.retInMem`), the premises under which the lowering succeeds with
+-- that check (`Proof.Lower.funcMem_ok`).
+#guard (defOf src₁ "f").map (fun (p, d, b) =>
+  (Frontend.Typed.func Target.x86_64_linux p d b false, Frontend.Typed.func Target.x86_64_linux p d b true)) =
+  some (true, true)
+
+-- With a `double` parameter: lowered at the flag (`floats`), with the
+-- check, and refused without it.
+def srcFlt : String :=
+  "struct S { long a, b, c; }; struct S f(double x) { struct S s; s.a = 1; return s; }"
+#guard inMem srcFlt "f" = some true
+#guard (defOf srcFlt "f").map (fun (p, d, b) =>
+  ((Lower.func Target.x86_64_linux p.view d b true).toOption.map (·.check), (Lower.func Target.x86_64_linux p.view d b false).isOk)) =
+  some (some true, false)
+#guard (defOf srcFlt "f").map (fun (p, d, b) =>
+  (Lower.func Target.x86_64_linux p.view d b true).toOption.map (·.sig.params)) = some (some [.ptr, .flt .f64])
+
 -- The body writes no `resTemp` (temporary 0), with calls, conditions
 -- and a second return; each return copies its own
 -- object, `t` (slot 2) then `s` (slot 1).
@@ -177,24 +197,38 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 #guard (funcOf srcEnd "f").map (·.resParam) = some (some ⟨.ptr, ⟨0⟩⟩)
 #guard (funcOf srcEnd "f").map (fun fn => (fn.slots.length, fn.params.length)) = some (0, 0)
 
--- Without `sret` (the unit's lowering, until the proofs cover `funcMem`),
--- such a definition is refused, by the definition's own lowering.
-#guard failed (lowerOf src₁ "f" (sret := false))
+-- The unit's lowering takes `funcMem` too; the compiler's lowering,
+-- with the intake, refuses the unit (`Compile.lower`'s `sourceCheck`).
 #guard (match parse src₁ with
   | .ok p => match Lower.unit Target.x86_64_linux p with
-    | .error _ => true
-    | .ok _ => false
+    | .error _ => false
+    | .ok q => q.funcs.map (fun fn => (fn.sig.params, fn.sig.ret, fn.resParam, fn.slots.length)) =
+        [([.ptr, .int .b64 true], some .ptr, some ⟨.ptr, ⟨0⟩⟩, 2)]
+  | .error _ => false)
+-- The refusal is the result type's alone (`srcEnd` has no other).
+#guard (match parse srcEnd with
+  | .ok p => match Compile.lower p with
+    | .error (.rejected rs) => rs.size == 1 && rs.all (·.id == "slice.type")
+    | _ => false
   | .error _ => false)
 
--- Other definitions are unchanged: the same lowering with and without
--- `sret`, no temp entry parameter, temporaries from 0.
+-- Other definitions are lowered by `funcScalar`: no temp entry
+-- parameter, temporaries from 0.
 def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
 #guard (funcOf srcScalar "f").map (·.params) = some [(0, .int .b64 true)]
 #guard ((lowerOf srcScalar "f").bind (·.toOption)).map (fun fn => toString (repr fn)) =
-  ((lowerOf srcScalar "f" (sret := false)).bind (·.toOption)).map (fun fn => toString (repr fn))
+  ((defOf srcScalar "f").map fun (p, d, b) => Lower.funcScalar Target.x86_64_linux p.view d b).bind
+    (fun r => r.toOption.map fun fn => toString (repr fn))
 #guard (funcOf srcScalar "f").map (fun fn => (sets fn.body).contains 0) = some true
 #guard (funcOf srcScalar "f").map (fun fn => fn.slots.length) = some 2
 #guard (funcOf srcScalar "f").map (·.resParam) = some none
+-- The tables, which `repr` does not show, of a unit with a structure.
+def srcScalarT : String := "struct T { long a, b; }; long g(struct T *p) { return p->b; }"
+#guard ((lowerOf srcScalarT "g").bind (·.toOption)).map (fun fn =>
+    (fn.tables.target.name, toString (repr fn.tables.comps), toString (repr fn.tables.enums))) =
+  ((defOf srcScalarT "g").map fun (p, _, _) =>
+    (Target.x86_64_linux.name, toString (repr p.composites), toString (repr p.enums)))
+#guard (defOf srcScalarT "g").map (fun (p, _, _) => decide (0 < p.composites.size)) = some true
 
 -- Source positions: the body's nodes at their lines.
 #guard (funcOf "struct S { long a, b, c; };\nstruct S f(void) {\n  struct S s;\n  s.a = 1;\n  return s;\n}"

@@ -246,6 +246,85 @@ theorem volSyms_step (hV : ObjsNoVol ps)
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).back hk
 
+/-- **The activations' result objects along every C step**
+(`ResDests`), under the Lower hypotheses `ObjsNoVol` and `InvAt` (a raw
+C step can allocate a volatile local; `memGrow_step` uses them to
+exclude it): the memory grows by blocks with no volatile bit
+(`memGrow_step`, `ResDests.back`), the activations keep their result
+objects, units and definitions, and the one a call in starts finds none
+at the potential positions of its result pointer
+(`resDestOK_startIn`). -/
+theorem resDests_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by
+  intro m' hm'
+  obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
+  have hs := (hinv.resDests m hm).back hk
+  clear hk
+  cases h with
+  | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      refine ⟨resDestOK_start.bindParams hb, fun f hf => ?_⟩
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      have ha := ResDestOK.bindParams hb (resDestOK_start (m := m'))
+      refine ⟨ha, fun f hf => ?_⟩
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
+    | placeRefused | placeMemRefused => cases hm'
+    | external | externalMem =>
+      intro f hf
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
+  | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
+  | retOut => exact resDests_recordEv hs.2 _
+  | vol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
+  | volRMW => exact ⟨hs.1, resDests_recordEvs hs.2 _⟩
+  | atomicVol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
+  | initZeroVol | initVol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
+  | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
+  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'
+    have hw : C.MInv _ := minv_of_sinv hinv.sinv rfl
+    obtain ⟨-, g₂, -, hw₂⟩ := bindRes_grow hr (inArgs_pres hv ((envOps_pres hops) hw).1).1
+    obtain ⟨-, h₄, -⟩ := bindParams_grow hb (hV.params hdef) hw₂
+    exact ⟨(resDestOK_startIn hv (g₂.trans h₄)).bindParams hb, resDests_recordEv hs _⟩
+  | @envStep f₀ args hist rt e c k a stk m ops m₁ =>
+    intro f hf
+    simp only [List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact hs (.pending f₀ args hist rt e c k a) List.mem_cons_self
+    · exact hs f (List.mem_cons_of_mem _ hf)
+  | gotoS _ _ _ hen => exact ⟨hs.1.enter hen, hs.2⟩
+  | switchV _ hen => exact ⟨hs.1.enter hen, hs.2⟩
+  | stmtExprS _ _ hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
+  | gotoInS _ _ _ hen => exact ⟨hs.1.enter hen, hs.2⟩
+  | asmEnter | asmS0 =>
+    intro f hf
+    simp only [List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact hs.1
+    · exact resDests_recordEv hs.2 _ f hf
+  | asmRet => exact ⟨hs _ (List.mem_cons_self ..), resDests_recordEv (fun f hf => hs f (List.mem_cons_of_mem _ hf)) _⟩
+  | @asmStep info ins hist rs ds k a stk m ops m₁ =>
+    intro f hf
+    simp only [List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact hs (.asm info ins hist rs ds k a) List.mem_cons_self
+    · exact hs f (List.mem_cons_of_mem _ hf)
+  | retOutMem | retOutMemMissing => exact resDests_recordEv hs.2 _
+  | _ => first | trivial | exact hs | (split <;> exact hs) | (simp [memOf] at hm'; done)
+
 /-! ### The scopes and activations along every step (`StateLocals`) -/
 
 /-- The blocks `StateLocals` lists of a state. -/

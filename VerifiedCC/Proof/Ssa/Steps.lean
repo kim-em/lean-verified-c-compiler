@@ -409,9 +409,10 @@ theorem RunAt.enter (hG : Good) {a' a : Act} {term' term : Term} {l : Label} {b 
 @[simp] theorem verT_zero (N : Nat) (x : ATemp) : verT N x 0 = x := by
   obtain ⟨t, ⟨i⟩⟩ := x; simp [verT, ver]
 
-/-- At the entry block, with equal temporaries on both sides (each
-temporary indeterminate, but the temp entry parameter, `Func.resParam`):
-the entry reads every temporary at version 0 (`Consistent.eenv`). -/
+/-- At the entry block, with equal temporaries on both sides (the
+premise; at a real activation both are `Temps.start` of the arguments,
+every temporary indeterminate but the temp entry parameter): the entry
+reads every temporary at version 0 (`Consistent.eenv`). -/
 theorem entry_run (hG : Good) {fn : Func} {eb : Block} (hok : ok fn = true) (heb : fn.block fn.entry = some eb)
     (hpe : (pre fn).entry = fn.entry) {a' a : Act} (hs : Same a' a) (hfn : a.fn = fn) (ht : a'.temps = a.temps) :
     RunAt a' (rwBlock (cf fn) fn.entry eb).body (rwBlock (cf fn) fn.entry eb).term a eb.body eb.term fn.entry eb [] := by
@@ -456,7 +457,7 @@ theorem entry_block (h : StartAt a' body' term' a body term) :
   rw [heb] at h3; cases h3
   exact ⟨eb, heb, h1, h2, by rw [h.same.fn, func_block h.same.ok, pre_block heb]; rfl, h4⟩
 
-theorem args_eval (h : StartAt a' body' term' a body term) :
+theorem args_eval :
     evalList instrSem (a'.ctx (gs.map ssa)) a'.temps
       (rwEdge (cf a.fn).N (cf a.fn).phiOf ((cf a.fn).env (pre a.fn).entry) ⟨a.fn.entry, []⟩).args =
       some (RunAt.phiVals a' (cf a.fn).N ((cf a.fn).phiOf a.fn.entry) ((cf a.fn).env (pre a.fn).entry)) := by
@@ -487,7 +488,7 @@ theorem step (hG : Good) {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t
     obtain ⟨hblk, vs, hvs, _, rfl⟩ := hT
     change a'.fn.block a.fn.entry = _ at hblk
     rw [heb'] at hblk; cases hblk
-    rw [h.args_eval] at hvs; cases hvs
+    rw [args_eval] at hvs; cases hvs
     refine ⟨rfl, _, _, _, rfl, a.fn.entry, eb, [], ?_⟩
     rw [← hb, ← ht]
     have he := (h.runAt hG).enter hG (e := ⟨a.fn.entry, []⟩) (by simp [entryBlock, Term.edges])
@@ -495,13 +496,13 @@ theorem step (hG : Good) {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t
     have ha : a.enter eb [] = a := by simp [Act.enter, hp, Temps.setAll]
     rw [ha] at he
     exact he
-  | edgeUB hn => rw [h.args_eval] at hn; cases hn
+  | edgeUB hn => rw [args_eval] at hn; cases hn
 
 theorem progress {stk' : List Frame} {m : C.Mem} (h : StartAt a' body' term' a body term) :
     ∃ t', Step instrSem (gs.map ssa) E log (.run body' term' a' stk' m) none t' := by
   obtain ⟨eb, _, _, _, heb', hp⟩ := h.entry_block
   rw [h.cbody, h.term_eq]
-  exact ⟨_, .jump ⟨heb', _, h.args_eval, by simp [rwBlock, hp], rfl⟩⟩
+  exact ⟨_, .jump ⟨heb', _, args_eval, by simp [rwBlock, hp], rfl⟩⟩
 
 end StartAt
 

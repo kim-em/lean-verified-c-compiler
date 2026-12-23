@@ -39,7 +39,7 @@ theorem selFunc_params (f : Cfg.Func) : (selFunc opt f).params = pparams f.param
 
 theorem selFunc_pflt (f : Cfg.Func) (h : f.paramTys = f.sig.params) :
     (selFunc opt f).pflt = pflts f.paramTys := by
-  simp [Mx.Func.pflt, selFunc, pflts, ← h, List.map_map, Function.comp_def]
+  simp [Mx.Func.pflt, selFunc, pflts, ← h]
 
 /-- The slot parameters' arguments have the slot parameters' types. -/
 theorem slotArgs_tys {f : Cfg.Func} {vs : List FVal} (h : vs.map (·.1) = f.paramTys) :

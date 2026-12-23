@@ -283,7 +283,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
       Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex, rfl⟩,
+    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex (hI.not_exposeFails _ _), rfl⟩,
       Or.inl trivial⟩
   cases hstep with
   | instr hf =>

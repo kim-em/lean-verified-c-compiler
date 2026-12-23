@@ -289,7 +289,11 @@ selected code moves the first argument's register into the register it
 returns, and the unit passes the checks and compiles through x86-64's
 back end, at `-O0` and `-O2`, also with every virtual register spilled
 (`spillAll`), where the entry stores `rdi` to its spill slot and the
-return reloads it. `Lc.Func.check` and `Cfg.checkFunc` refuse a temp
+return reloads it (allocation coalesces the parameter register with the
+temporary, so this is the prologue's homing; without allocation the
+entry's move is a copy between two spill homes, `idSpilledNC`). Folding
+changes a function with a temp entry parameter and keeps it
+(`idFoldLc`). `Lc.Func.check` and `Cfg.checkFunc` refuse a temp
 entry parameter in a variadic function, and take each alone. -/
 
 def idLc : Lc.Func := { name := ⟨"id", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [], resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret (some ⟨.ptr, .temp ⟨0⟩⟩) }
@@ -309,7 +313,8 @@ def idOpts (l : OptLevel) : Opts := { deadOpts with optLevel := l }
   | some { term := .ret (some ⟨.ptr, .temp t⟩) _, .. } => f.resParam == some ⟨.ptr, t⟩
   | _ => false
 
--- The selected code returns the register its entry moves `rdi` into.
+-- The selected code returns the register its entry moves `paramReg 0`
+-- (the first INTEGER argument's register) into.
 #guard [OptLevel.O0, .O2].all fun l => (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit)).funcs.all fun f =>
   match f.block f.entry with
   | some { body := [.mov .b64 v (.reg r)], term := .jmp e, .. } =>
@@ -331,13 +336,51 @@ def hasInfix (s pat : String) : Bool := (s.splitOn pat).length > 1
   | .ok a => hasInfix a "movq %rdi, %rax\n\tmovq %rax, (%rsp)" && hasInfix a "movq (%rsp), %rax"
   | .error _ => false
 
-/-- `idLc`, variadic. -/
-def idLcVa : Lc.Func := { idLc with va := some (0, 0, 0), sig := { idLc.sig with va := true } }
+/-- The same, destructed without register allocation (`Destruct.unit`, no
+coalescing): the parameter register and the temp entry parameter get
+distinct spill homes, and the entry's move (`resMov`) is a copy between
+them. -/
+def idSpilledNC (l : OptLevel) : Except String String :=
+  match Backend.X64.emit (idOpts l)
+      (Backend.X64.Destruct.unit (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit))) Backend.X64.spillAll with
+  | .ok o => .ok o.asm.print
+  | .error e => .error (reprStr e)
 
-#guard idLc.check && !idLcVa.check && { idLcVa with resParam := none, sig := { idLcVa.sig with params := [] } }.check
+-- `rdi` to the parameter's home, the copy to the temporary's home, and the
+-- return's reload of that one.
+#guard [OptLevel.O0, .O2].all fun l => match idSpilledNC l with
+  | .ok a => hasInfix a "movq %rdi, %rax\n\tmovq %rax, 176(%rsp)" &&
+    hasInfix a "movq 176(%rsp), %rax\n\tmovq %rax, (%rsp)" && hasInfix a "movq (%rsp), %rax\n\t.cfi_remember_state"
+  | .error _ => false
+
+/-- `idLc`, a variadic definition (`Func.va`, the offsets past its one
+INTEGER parameter); its signature is the definition's (`Sig.va` is the
+call site's mark, so it stays `false`). -/
+def idLcVa : Lc.Func := { idLc with va := some (8, C.vaGpEnd, 0) }
+
+#guard idLc.check && !idLcVa.check &&
+  { idLcVa with resParam := none, va := some (0, C.vaGpEnd, 0), sig := { idLcVa.sig with params := [] } }.check
 
 #guard (middleAt (idOpts .O0) idUnit).funcs.length == 1 && (middleAt (idOpts .O0) idUnit).funcs.all fun F =>
-  Cfg.checkFunc F && !Cfg.checkFunc { F with va := some (0, 0, 0), sig := { F.sig with va := true } } &&
-  Cfg.checkFunc { F with resParam := none, va := some (0, 0, 0), sig := { F.sig with params := [], va := true } }
+  Cfg.checkFunc F && !Cfg.checkFunc { F with va := some (8, C.vaGpEnd, 0) } &&
+  Cfg.checkFunc { F with resParam := none, va := some (0, C.vaGpEnd, 0), sig := { F.sig with params := [] } }
+
+/-- `id` with a foldable assignment before its return: `t1 := 1 + 2`. -/
+def idFoldLc : Lc.Func :=
+  { idLc with
+    body := .seq (.instr (.set (⟨1⟩ : Temp .cint) (.bin .add (.const (w := .b32) (s := true) 1) (.const 2))))
+      (.ret (some ⟨.ptr, .temp ⟨0⟩⟩)) }
+
+def idFoldUnit : Lc.Unit := { idUnit with funcs := [idFoldLc] }
+
+-- Folding changes the function (`Result.changed`) and keeps the temp entry
+-- parameter and the return's use of it.
+#guard (middleAt (idOpts .O0) idFoldUnit).funcs.all fun F =>
+  match Opt.fold.run (Opt.fold.prep (middleAt (idOpts .O0) idFoldUnit)) F with
+  | .changed F' _ => F'.resParam == some ⟨.ptr, ⟨0⟩⟩ && F'.blocks.any fun lb => match lb.2.term with
+    | .ret (some ⟨.ptr, .temp t⟩) _ => t.idx == 0
+    | _ => false
+  | _ => false
+#guard (middleAt (idOpts .O2) idFoldUnit).funcs.map (·.resParam) == [some ⟨.ptr, ⟨0⟩⟩]
 
 end VerifiedCC.Compile.PipelineTests

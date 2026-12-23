@@ -218,14 +218,14 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       have hcond : (((Slice.QualType.sliceV? sty).isSome = true ∨ (Slice.QualType.flt? sty).isSome = true) ∧
           ValTyV true sty) ∧ Typed.fits X ty off sty = true := by
         rcases hcond with ⟨h, hf⟩ | ⟨h1, h2⟩
-        · refine ⟨⟨?_, ?_⟩, fits_of hT hf⟩
-          · rcases h with h | h
+        · refine ⟨?_, fits_of hT hf⟩
+          rcases h with h | h
+          · rcases sliceP_cases (by rw [Lower.slicePG_eq]; exact h) with h | hsc
             · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-              exact .inl (by simp [Lower.sliceV?_of_slice? hτ])
-            · exact .inr h
-          · rcases h with h | h
-            · exact .inl (.inr (.inl h))
-            · exact .inl (.inr (.inr h))
+              exact ⟨.inl (by simp [Lower.sliceV?_of_slice? hτ]), .inl (.inr (.inl h))⟩
+            · obtain ⟨τ, hτ⟩ := hsc.sliceV
+              exact ⟨.inl (by simp [hτ]), .inr ⟨rfl, hsc⟩⟩
+          · exact ⟨.inr h, .inl (.inr (.inr h))⟩
         rcases hobj with hobj | hsc
         · rcases hobj with h | h | h
           · rw [Option.isNone_iff_eq_none.1 h1] at h; cases h

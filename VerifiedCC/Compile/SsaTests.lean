@@ -515,7 +515,9 @@ mentions it, so no renamed definition lands on it; and `Ssa.check`
 counts its binding as a definition site, so a body that assigns it again
 fails, for a floating temporary (which construction does not rename)
 too; and an entry that is a loop's head passes the entry binding,
-version 0, from the added entry into the join. -/
+version 0, from the added entry into the join, while a floating one
+never assigned keeps its one definition site, moved to the added entry
+(`resLoopF`). -/
 
 /-- A function whose temp entry parameter is `r`, at the start of its
 ABI parameter list. -/
@@ -553,6 +555,10 @@ def resOverI : Func :=
   resFn ax .cint [(0, blk [] [.op (.set x (c 1))] (.ret (some ⟨.cint, tx⟩)))]
 
 #guard Cfg.checkFunc resOverI && !Ssa.check resOverI && Ssa.check (ssaOf resOverI)
+-- The return reads the renamed assignment's destination, not the entry binding.
+#guard match (ssaOf resOverI).block 0 with
+  | some { body := [.op (.set d _)], term := .ret (some ⟨_, .temp t⟩), .. } => d.idx == t.idx && d.idx != x.idx
+  | _ => false
 
 /-- `resParam := ptr#0`; `0: if (y) { ptr#0 := null; goto 0 } return
 ptr#0`: the entry is the loop's head, so construction adds an entry
@@ -569,6 +575,31 @@ def resLoop : Func :=
 #guard (paramsOf (ssaOf resLoop) 0).length == 1 && (edgeArgIdx (ssaOf resLoop) 1).length == 1 &&
   edgeArgIdx (ssaOf resLoop) 1 != [p0.idx]
 #guard Ssa.check (ssaOf resLoop)
+-- The join's parameter is what the return reads, and the back edge passes
+-- the overwrite's destination.
+#guard match paramsOf (ssaOf resLoop) 0, (ssaOf resLoop).block 2 with
+  | [q], some { term := .ret (some ⟨_, .temp t⟩), .. } => q.2.idx == t.idx && q.2.idx != p0.idx
+  | _, _ => false
+#guard match (ssaOf resLoop).block 1 with
+  | some { body := [.op (.set d .null)], .. } => edgeArgIdx (ssaOf resLoop) 1 == [d.idx] && d.idx != p0.idx
+  | _ => false
+
+/-- `resParam := f64#0`; `0: if (y) goto 0; return f64#0`: a floating
+temp entry parameter, never assigned, live round the entry's back edge.
+Construction adds an entry (2), and the temporary's one definition site
+moves there; the old entry still reads it, unrenamed. -/
+def resLoopF : Func :=
+  resFn ⟨.flt .f64, rf⟩ (.flt .f64)
+    [(0, blk [] [] (.branch (.temp y) ⟨0, []⟩ ⟨1, []⟩)),
+     (1, blk [] [] (.ret (some ⟨.flt .f64, .temp rf⟩)))]
+
+#guard Cfg.checkFunc resLoopF && Ssa.check resLoopF
+#guard (ssaOf resLoopF).entry == 2 && Ssa.check (ssaOf resLoopF)
+#guard ((Ssa.defSites (ssaOf resLoopF)).filter (·.1 == ⟨.flt .f64, rf⟩)).map (·.2) == [(2, none)]
+#guard (paramsOf (ssaOf resLoopF) 0).isEmpty
+#guard match (ssaOf resLoopF).block 1 with
+  | some { term := .ret (some ⟨_, .temp t⟩), .. } => t.idx == rf.idx
+  | _ => false
 
 /-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
 
