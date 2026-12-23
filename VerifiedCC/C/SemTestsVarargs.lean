@@ -1104,7 +1104,8 @@ theorem va_arg_overflow_next :
 /-- **A 16-byte argument in the overflow area is read at the next
 multiple of 16** (psABI §3.5.7, *The va_arg Macro*, step 7): with
 `overflow_arg_area` at 8, the `__int128` at 16, and `overflow_arg_area`
-goes to 32. -/
+goes to 32, one past the area's end, still a pointer into it
+(`VaOvfNext.inBlock`). -/
 theorem va_arg_overflow_int128 :
     Red X (argR i128Ty ap) (apAt 48 8) (.val (.int (2 ^ 70)) []) (afterOvf (apAt 48 8) 32) :=
   .vaArgOvf (w := 2) (o' := 16) rfl rfl (get_ap 48 8 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun _ => .inl (by decide)) rfl
