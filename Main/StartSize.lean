@@ -43,9 +43,6 @@ theorem sigOf?_of_sliceSig {f : FunType} {vo : Bool} (h : Frontend.Typed.sliceSi
       FunType.variadic] using h)
   exact Option.isSome_iff_exists.2 ⟨sig, hs⟩
 
-theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (middles os lcs) = (srcL ps).statics :=
-  (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
-
 theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (middles os lcs)[u]? = some (middleAt (optsAt os u) U) :=
   middles_get hU
 
@@ -70,18 +67,6 @@ theorem lit_global (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (h
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨gs, -, hgs⟩ := Proof.Iface.unit_globals (lower_ok hlow).2.2
   exact ⟨U, hU, hlow, by rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)⟩
-
-omit [Profiles ps] in
-/-- A string literal of the linked units is a lowered global of its
-symbol, of its code units' size. -/
-theorem lit_symsOf (hl : ps.mapM lower = .ok lcs) {L : C.Linked} (hu : L.units = ps) {x : Nat × StringData}
-    (hx : x ∈ L.strs) :
-    ((⟨some x.1, x.2.symbol⟩ : C.Sym), x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem) ∈
-      Bridge.symsOf (middles os lcs) := by
-  obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
-  rw [hu] at hP
-  obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
-  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy)
 
 omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
@@ -120,54 +105,94 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
   refine .inl (.inr ⟨_, (middleAt_decls _ U).symm ▸ hd, ?_⟩)
   simp only [cfg_symOfRef_refOf]
 
-/-- Where a symbol of the linked source comes from: a kept object, or a
-defined or used function, of some unit. -/
-theorem sym_source {s : C.Sym} (hs : s ∈ (srcL ps).syms) :
-    ∃ u P, ps[u]? = some P ∧
-      ((∃ g ∈ P.globals.toList, kept P g = true ∧ C.symOf u g.symbol g.linkage = s) ∨
-        (∃ f ∈ P.functions.toList, (f.body.isSome || (C.usedSyms P).contains f.symbol) = true ∧
-          C.symOf u f.symbol f.linkage = s)) := by
-  unfold C.Linked.syms at hs
-  rw [Proof.Progress.mem_dedup] at hs
-  obtain ⟨⟨P, u⟩, hm, hs⟩ := List.mem_flatMap.1 hs
-  refine ⟨u, P, List.mk_mem_zipIdx_iff_getElem?.1 hm, ?_⟩
-  unfold C.unitSyms at hs
-  rcases List.mem_append.1 hs with hs | hs
-  · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 hs
-    obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-    exact .inl ⟨g, hg, by simpa [kept] using hk, rfl⟩
-  · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 hs
-    obtain ⟨hf, hk⟩ := List.mem_filter.1 hf
-    exact .inr ⟨f, hf, hk, rfl⟩
+end
+
+section At
+variable {units : List (Opts × Ast.Program)} {foreign : List VerifiedCC.Target.Link.Component} {lcs : List Lc.Unit} {os : List Opts}
 
 /-- A function declaration of a symbol with a body is one of its definitions. -/
-theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
-    (h : (u, f) ∈ (srcL ps).funDecls s) (hb : f.body = some b) : (u, f, b) ∈ (srcL ps).funDefs s := by
+theorem mem_funDefs_of {L : C.Linked} {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
+    (h : (u, f) ∈ L.funDecls s) (hb : f.body = some b) : (u, f, b) ∈ L.funDefs s := by
   unfold C.Linked.funDefs
   exact List.mem_filterMap.2 ⟨(u, f), h, by simp [hb]⟩
 
-/-- **The size of a startup block**, for lowered `Typed` units that link
-(`C.Linked.WF`). -/
-theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →
+/-- A lowered unit's globals have distinct symbols. -/
+theorem nodup_of_lower {P : Ast.Program} {U : Lc.Unit} (h : lower P = .ok U) :
+    (P.globals.toList.map (·.symbol)).Nodup :=
+  Proof.Lower.globals_nodup_of_lowerKAt (fl := true) (k := []) h
+
+/-- A string literal of `srcAt` is one of its unit's: the rewrites change
+only globals. -/
+theorem strs_mem_at {x : Nat × StringData} (hx : x ∈ (srcAt .x86_64_linux units foreign).strs) :
+    ∃ P, (units.map (·.2))[x.1]? = some P ∧ x.2 ∈ P.strings.toList := by
+  obtain ⟨P', hP', hd⟩ := Proof.Lower.strs_mem hx
+  rw [(Proof.Iface.linkRw_srcAt units foreign).get] at hP'
+  obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hP'
+  exact ⟨P, hP, hd⟩
+
+/-- A string literal of `srcAt` is a lowered global of its symbol, of
+its code units' size. -/
+theorem lit_symsOf_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {x : Nat × StringData}
+    (hx : x ∈ (srcAt .x86_64_linux units foreign).strs) :
+    ((⟨some x.1, x.2.symbol⟩ : C.Sym), x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem) ∈
+      Bridge.symsOf (middles os lcs) := by
+  obtain ⟨P, hP, hd⟩ := strs_mem_at hx
+  obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
+  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy)
+
+/-- **Where a symbol of `srcAt` comes from**: a kept object (`kept_at`),
+or a defined or used function, of some unit. -/
+theorem sym_source_at (hl : (units.map (·.2)).mapM lower = .ok lcs) {s : C.Sym}
+    (hs : s ∈ (srcAt .x86_64_linux units foreign).syms) :
+    ∃ u P, (units.map (·.2))[u]? = some P ∧
+      ((∃ g ∈ P.globals.toList, kept P g = true ∧ C.symOf u g.symbol g.linkage = s) ∨
+        (∃ f ∈ P.functions.toList, (f.body.isSome || (C.usedSyms P).contains f.symbol) = true ∧
+          C.symOf u f.symbol f.linkage = s)) := by
+  have hS := Proof.Iface.linkRw_srcAt units foreign
+  unfold C.Linked.syms at hs
+  rw [Proof.Progress.mem_dedup] at hs
+  obtain ⟨⟨Q, u⟩, hm, hs⟩ := List.mem_flatMap.1 hs
+  have hQ := List.mk_mem_zipIdx_iff_getElem?.1 hm
+  rw [hS.get] at hQ
+  obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hQ
+  refine ⟨u, P, hP, ?_⟩
+  unfold C.unitSyms at hs
+  rcases List.mem_append.1 hs with hs | hs
+  · obtain ⟨g', hg', rfl⟩ := List.mem_map.1 hs
+    obtain ⟨hg', hk⟩ := List.mem_filter.1 hg'
+    simp only [Proof.Iface.progRw, Array.toList_map, List.mem_map] at hg'
+    obtain ⟨g, hg, rfl⟩ := hg'
+    obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
+    exact .inl ⟨g, hg, kept_at hP (nodup_of_lower hlow) hg hk, by rw [hS.rw.symbol, hS.rw.linkage]⟩
+  · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 hs
+    obtain ⟨hf, hk⟩ := List.mem_filter.1 hf
+    rw [Proof.Iface.usedSyms_progRw hS.rw] at hk
+    exact .inr ⟨f, hf, hk, rfl⟩
+
+/-- **The size of a startup block of `srcAt`**, for lowered units whose
+resolved source links (`C.Linked.WF`): `srcAt`'s entries are the units',
+some commons made declarations of the same type. -/
+theorem startSize_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hwf : (srcAt .x86_64_linux units foreign).WF) :
+    ∀ s ∈ (srcAt .x86_64_linux units foreign).syms, ∀ blk, C.InitBlock (srcAt .x86_64_linux units foreign) s blk →
       (s, blk.size) ∈ Bridge.symsOf (middles os lcs) := by
+  have hS := Proof.Iface.linkRw_srcAt units foreign
   intro s hs blk hib
   cases hib with
   | fnUnit hd _ _ hsize =>
     rw [hsize]
-    obtain ⟨hfd, hb⟩ := funDefs_inv (hd ▸ List.mem_singleton_self _)
-    obtain ⟨P, hP, hf, rfl⟩ := funDecls_inv hfd
+    obtain ⟨hfd, hb⟩ := Proof.Iface.funDefs_inv' (hd ▸ List.mem_singleton_self _)
+    obtain ⟨P, hP, hf, rfl⟩ := hS.funDecls_inv hfd
     exact func_symsOf hl hP hf hb
   | fnEnv hdecl hdefs _ _ hsize =>
     rw [hsize]
-    obtain ⟨u, P, hP, ⟨g, hg, -, rfl⟩ | ⟨f, hf, hk, rfl⟩⟩ := sym_source hs
+    obtain ⟨u, P, hP, ⟨g, hg, -, rfl⟩ | ⟨f, hf, hk, rfl⟩⟩ := sym_source_at hl hs
     · exfalso
       rcases hwf.oneKind _ hs with h | h
-      · have := mem_objDecls hP hg; rw [h] at this; cases this
+      · have := hS.mem_objDecls hP hg; rw [h] at this; cases this
       · exact hdecl h
     · cases hb : f.body with
       | some b =>
-        have := mem_funDefs (mem_funDecls hP hf) hb
+        have := mem_funDefs_of (hS.mem_funDecls hP hf) hb
         rw [hdefs] at this; cases this
       | none =>
         rw [hb] at hk
@@ -175,34 +200,36 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
         exact decl_symsOf hl hP hf hb hk
   | objUnit hd hsz _ hsize =>
     rw [hsize]
-    obtain ⟨hdecl, hst⟩ := objDefs_mem (hd ▸ List.mem_singleton_self _)
-    obtain ⟨P, hP, hg, rfl⟩ := objDecls_inv hdecl
-    rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP] at hsz
+    obtain ⟨hdecl, hst⟩ := C.Linked.mem_objDefs (hd ▸ List.mem_singleton_self _)
+    obtain ⟨P, g, hP, hg, hgg, rfl⟩ := hS.objDecls_inv hdecl
+    have he := hS.rw.status_ne (hgg ▸ hst)
+    rw [hgg, he] at hst hsz
+    rw [hS.comps hP, hS.target] at hsz
     exact global_symsOf hl hP hg (kept_of_def hst) hsz
   | objEnv hmem _ hsizes =>
-    obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source hs
+    obtain ⟨u, P, hP, ⟨g, hg, hk, rfl⟩ | ⟨f, hf, -, rfl⟩⟩ := sym_source_at hl hs
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
         (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := true) ht g hg hk))
-      rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
+      rw [hsizes _ (hS.mem_objDecls hP hg) n (by rw [hS.comps hP, hS.target, hS.rw.type]; exact hn)]
       exact global_symsOf hl hP hg hk hn
     · exfalso
       rcases hwf.oneKind _ hs with h | h
       · rw [h] at hmem; cases hmem
-      · have := mem_funDecls hP hf; rw [h] at this; cases this
+      · have := hS.mem_funDecls hP hf; rw [h] at this; cases this
 
-end
+end At
 
 /-- **`startSize`**: under the premises of `bridge_init`, the startup
 block of every symbol of the linked source has the symbol's size in the
 units after the passes (`Bridge.symsOf`). -/
 theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases commons foreign envRet L st s₀,
     StartPremises prof units lcs objs bases commons foreign envRet L st s₀ →
-    ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
+    ∀ s ∈ (srcAt .x86_64_linux units foreign).syms, ∀ blk, C.InitBlock (srcAt .x86_64_linux units foreign) s blk →
       (s, blk.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
   intro prof units lcs objs bases commons foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
-  exact startSize_of hl hP.2.2.2.2.2.2.1
+  exact startSize_at hl hP.2.2.2.2.2.2.1
 
 end VerifiedCC.Main

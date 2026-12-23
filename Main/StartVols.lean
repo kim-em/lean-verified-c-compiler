@@ -16,8 +16,8 @@ under the pipeline's and the loaded link's premises, distinct symbols of
 the units (`Bridge.symsOf`, at the sizes it gives them) have disjoint
 extents (`Proof.Emit.disjoint_of`), and the
 block's symbol has the block's size
-among the units' symbols (`startSize_of`; a string literal's,
-`lit_symsOf`), so the block is `g`'s object (a literal's symbol is no
+among the units' symbols (`startSize_at`; a string literal's,
+`lit_symsOf_at`), so the block is `g`'s object (a literal's symbol is no
 global's, `lit_ne_symOf`). Every byte of its startup block is then
 volatile (`volHit_initBlock`, `Block.VolBits`): the block has the type of
 a complete declaration of the symbol (the definition's, or for an object
@@ -158,19 +158,22 @@ the lowering admits only the volatile objects `Compile.volScopeB`
 accepts (`Proof.Iface.global_volScope`), and every declaration
 compatible with one of those is volatile throughout
 (`volsCoveredAt_of_volScope`). -/
-def VolsCovered (units : List (Opts × Ast.Program)) : Prop :=
+def VolsCovered (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : Prop :=
   ∀ (u : Nat) (P : Ast.Program) (g : GlobalVar) (y : Lc.Global), (units.map (·.2))[u]? = some P →
     g ∈ P.globals.toList → Proof.Iface.kept P g = true → Lower.global Target.x86_64_linux P.composites g = .ok y →
-    C.hasVolatile g.type = true → C.symOf u g.symbol g.linkage ∈ (srcOf .x86_64_linux units).syms →
-    VolsCoveredAt (srcOf .x86_64_linux units) (C.symOf u g.symbol g.linkage)
+    C.hasVolatile g.type = true → C.symOf u g.symbol g.linkage ∈ (srcAt .x86_64_linux units foreign).syms →
+    VolsCoveredAt (srcAt .x86_64_linux units foreign) (C.symOf u g.symbol g.linkage)
 
 /-- `VolsCovered`, from the shape of the volatile globals the lowering
 admits (`Proof.Iface.global_volScope`) and the link's compatible
-declarations (`volsCoveredAt_of_volScope`). -/
-theorem volsCovered {units : List (Opts × Ast.Program)} (hwf : (srcOf .x86_64_linux units).WF) :
-    VolsCovered units :=
-  fun _ _ _ _ hP hg _ hgy hv hs =>
-    volsCoveredAt_of_volScope hwf hs (Proof.Iface.mem_objDecls hP hg) hv (Proof.Iface.global_volScope hgy hv)
+declarations (`volsCoveredAt_of_volScope`), of the entry `srcAt` makes
+of the global, of its type (`Proof.Iface.linkRw_srcAt`). -/
+theorem volsCovered {units : List (Opts × Ast.Program)} {foreign : List Link.Component}
+    (hwf : (srcAt .x86_64_linux units foreign).WF) : VolsCovered units foreign :=
+  fun _ _ g _ hP hg _ hgy hv hs =>
+    have hS := Proof.Iface.linkRw_srcAt units foreign
+    volsCoveredAt_of_volScope hwf hs (hS.mem_objDecls hP hg) (by rw [hS.rw.type]; exact hv)
+      (by rw [hS.rw.type]; exact Proof.Iface.global_volScope hgy hv)
 
 /-- **A volatile byte of the layout inside a startup block is a volatile byte of the block**
 (`Bridge.StartBlock`'s `vol`, so `Bridge.VolAt` at startup): for the
@@ -189,46 +192,48 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.linkWith commons ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
-    (hwf : (srcOf .x86_64_linux units).WF) (hld : Open.LinkLoaded L st (ifaceOfSrc .x86_64_linux units) s₀ prof)
-    {m₀ : C.Mem} (hm : C.InitMem (srcOf .x86_64_linux units) m₀) (hcov : VolsCovered units) :
-    ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcOf .x86_64_linux units).statics[b]? = some s →
-      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).symAddr s = some a →
-      i < blk.size → (X64.Emit.layout L objs st (ifaceOfSrc .x86_64_linux units)).volB (a + i) = true →
+    (hwf : (srcAt .x86_64_linux units foreign).WF) (hld : Open.LinkLoaded L st (ifaceAt .x86_64_linux units foreign) s₀ prof)
+    (hos : Proof.Iface.OneStrong units foreign)
+    {m₀ : C.Mem} (hm : C.InitMem (srcAt .x86_64_linux units foreign) m₀) (hcov : VolsCovered units foreign) :
+    ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a i : Nat), (srcAt .x86_64_linux units foreign).statics[b]? = some s →
+      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).symAddr s = some a →
+      i < blk.size → (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).volB (a + i) = true →
       blk.VolBits i 1 (fun _ => 255) := by
   intro bk s blk a i hsb hbk ha hi hx
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have he := (emit_of_pipeline hp).1
   have hlen := (emit_of_pipeline hp).2
-  have hI := iface_lower units lcs objs hp hwf
+  have hI := iface_lower units foreign lcs objs hp hwf
   obtain ⟨u, P, U, g, y, a', hP, hU, hg, hv, hk, hgy, hy, hmem, ha', h1, h2⟩ :=
-    volEntry_of hp hb hbs hf hL hwf hld hx
-  have hdis := Proof.Emit.disjoint_of he hlen hb hbs hf (linkOut_of_pipeline hp hf hL) hld hI
+    volEntry_of hp hb hbs hf hL hwf hld hos hx
+  have hdis := Proof.Emit.disjoint_of he hlen hb hbs hf (linkOut_of_pipeline hp hf hL) hld hI (commEnv_lower hp hos hwf)
   -- The block's symbol is the global's: their extents meet at `a + i`.
   have hsame : ∀ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) → i < n → s = C.symOf u g.symbol g.linkage :=
     fun n hn hin => Classical.byContradiction fun hne =>
       hdis s n _ y.size a a' hn hmem hne ha ha' ⟨by omega, by omega⟩
-  cases hsy : (srcOf .x86_64_linux units).syms[bk]? with
+  cases hsy : (srcAt .x86_64_linux units foreign).syms[bk]? with
   | some s' =>
     rw [Proof.Lower.statics_getElem?_syms hsy] at hsb
     cases hsb
-    have hs : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hsy
+    have hs : s ∈ (srcAt .x86_64_linux units foreign).syms := List.mem_of_getElem? hsy
     obtain ⟨blk', hb', hib, -⟩ := hm.blocks bk s hsy
     rw [hbk] at hb'; cases hb'
-    have hsize := startSize_of (os := units.map (·.1)) hl hwf s hs blk hib
+    have hsize := startSize_at (os := units.map (·.1)) hl hwf s hs blk hib
     have he' := hsame _ hsize hi
     subst he'
-    exact volHit_initBlock hwf hs hib (Proof.Iface.mem_objDecls hP hg) (hcov u P g y hP hg hk hgy hv hs) hi
+    exact volHit_initBlock hwf hs hib ((Proof.Iface.linkRw_srcAt units foreign).mem_objDecls hP hg)
+      (hcov u P g y hP hg hk hgy hv hs) hi
   | none =>
     rw [Proof.Lower.statics_lit hsy] at hsb
     obtain ⟨x, hx', rfl⟩ := Option.map_eq_some_iff.1 hsb
     obtain ⟨blk', hb', hS, -⟩ := hm.strs _ x hx'
-    have hlen' : (srcOf .x86_64_linux units).syms.length ≤ bk := List.getElem?_eq_none_iff.1 hsy
+    have hlen' : (srcAt .x86_64_linux units foreign).syms.length ≤ bk := List.getElem?_eq_none_iff.1 hsy
     rw [Nat.add_sub_cancel' hlen', hbk] at hb'; cases hb'
-    have hlit := lit_symsOf (os := units.map (·.1)) hl (L := srcOf .x86_64_linux units) rfl (List.mem_of_getElem? hx')
+    have hlit := lit_symsOf_at (os := units.map (·.1)) hl (List.mem_of_getElem? hx')
     have hsz' : blk.size = x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem := hS.size
     rw [← hsz'] at hlit
     have he' := hsame _ hlit hi
-    obtain ⟨Px, hPx, hd⟩ := Proof.Lower.strs_mem (List.mem_of_getElem? hx')
+    obtain ⟨Px, hPx, hd⟩ := strs_mem_at (List.mem_of_getElem? hx')
     obtain ⟨Ux, -, hlowx⟩ := Proof.Iface.lower_get_left hl hPx
     exact absurd he' (Proof.Iface.lit_ne_symOf hPx hP hlowx hd (.inl ⟨g, hg, rfl⟩))
 

@@ -6,6 +6,7 @@ import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import Main.LinkOk
 import Driver.CLinkCheck
+import VerifiedCC.Proof.Emit.LinkCommonsTests
 
 /-!
 # Totality's link conjunct: its premises (PR #234's first review)
@@ -67,6 +68,14 @@ import Driver.CLinkCheck
   storage at its base, and the link realises it as one foreign `.bss`
   piece labelled `c`. `Placed` refuses no base, a duplicated base, a
   base for a name with no request, and a base off the alignment.
+* Compiled units with common globals (#1077 comment 7955279703, which
+  needs the intake's admission of commons): `regular_over_common` (our
+  `int x = 7;` wins over our common `x`, with no allocation for it),
+  `foreign_data_over_common` (a foreign `.data` `x` after a `.rodata`
+  piece wins, and a `.rodata` or function `x` fails `ProviderFor`),
+  `split_allocation` (our 4-byte request and a foreign 16-byte one: a
+  labelled 4-byte piece and an unlabelled 12-byte tail, apart from the
+  regular `y`) and `two_commons` (one allocation, one label).
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -510,15 +519,16 @@ theorem pair_fit_lib : ForeignFor [] pair [] "nowhere" .lib := { pair_fit with e
 
 theorem pair_placed : Placed [] [] [] pair := by decide
 
+/-- The empty unit and component lists satisfy `OursOk`. -/
+theorem none_oursOk : LinkOk.OursOk [] [] :=
+  ⟨by simp, by simp, by simp, by simp, by simp, by simp, by simp [none_defined], by simp, by simp, by simp,
+    by simp, by simp, by simp, by simp, by simp, fun n => by simp [none_funs], rfl, fun i c h => by simp at h⟩
+
 theorem pair_links : ∃ L, Link.linkWith [] (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L ∧
     ∀ n, n ∈ L.exported ↔ n ∈ definedFuns [] :=
-  ⟨_, LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
-    fun n => by simp [none_funs], rfl, by simp, fun i c h => by simp at h⟩ pair_fit
+  ⟨_, LinkOk.link_ok (units := []) (ours := []) none_oursOk pair_fit
     ⟨pair_placed.2.2.1, pair_placed.2.2.2.1, pair_placed.2.2.2.2.1, pair_placed.2.2.2.2.2⟩,
-   LinkOk.exported_iff (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
-    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp,
-    fun n => by simp [none_funs], rfl, by simp, fun i c h => by simp at h⟩ pair_fit⟩
+   LinkOk.exported_iff (units := []) (ours := []) none_oursOk pair_fit⟩
 
 /-! ### A foreign common losing to a foreign function (issue #1076) -/
 
@@ -781,5 +791,210 @@ theorem preempted_premises : True := by
       expectEq (decide (ForeignFor units env [] "__vcc_env_ret")) true
       expectEq (decide (ForeignFor units (helperComp false 0x402000 :: env.drop 1) [] "__vcc_env_ret")) false
   trivial
+
+
+/-! ### Compiled units with common globals (#1077 comment 7955279703)
+
+The intake admits common definitions (4c-3), so compiled units carry
+common requests (`Link.SymDef.Form.common`). These four fixtures link
+such objects and read what `LinkOk.OursOk`, `link_ok`, `realise` and
+`objects_apart` say of them. -/
+
+/-- A unit with a common `x` that it reads. -/
+def srcComX : String := "int x __attribute__((common));\nint f(void) { return x; }\n"
+/-- A unit with the regular definition `int x = 7;`. -/
+def srcRegX : String := "int x = 7;\n"
+/-- A unit with the common `x` and a regular `y`, both read. -/
+def srcComXY : String := "int x __attribute__((common));\nint y = 3;\nint f(void) { return x + y; }\n"
+
+/-- Parse in a tactic block. -/
+def parseT (s : String) : Lean.Elab.Tactic.TacticM LeanCFrontend.Ast.Program :=
+  match IR.Lc.LowerTests.parse s with
+  | .ok p => pure p
+  | .error e => throw (.error .missing s!"{e}")
+
+/-- What the link makes of the pieces: foreign, kind, base, end, labels. -/
+def pieceRows (L : Link.Linked) : List (Bool × Link.SecKind × Nat × Nat × List Label) :=
+  L.pieces.map fun q => (q.foreign, q.kind, q.base, q.hi, q.labels)
+
+/-- A foreign `.rodata` object `k`, then a foreign `.data` definition of `x`. -/
+def roThenDataX : Link.Component :=
+  { relro := [], foreign := true, pieces := [Link.opaquePiece .rodata 0x600000 8 [("k", 0)], Link.opaquePiece .data 0x610000 4 [("x", 0)]],
+    defs := [{ name := "k", func := false, size := 8 }, { name := "x", func := false, size := 4 }] }
+/-- A foreign `.rodata` definition of `x`. -/
+def roX : Link.Component :=
+  { relro := [], foreign := true, pieces := [Link.opaquePiece .rodata 0x600000 4 [("x", 0)]],
+    defs := [{ name := "x", func := false, size := 4 }] }
+/-- A foreign function `x`. -/
+def textX : Link.Component :=
+  { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x2000 4 [("x", 0)]],
+    defs := [{ name := "x", size := 4 }] }
+/-- A foreign common request of `x`, 16 bytes aligned to 16. -/
+def com16X : Link.Component :=
+  { relro := [], foreign := true, pieces := [], defs := [{ name := "x", func := false, size := 16, form := .common 16 }] }
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **Our regular `int x = 7;` over our common `x`**: the first object
+requests `x` as a 4-byte common, the second defines it. Both premises
+hold with no common bases, the objects link, `x` resolves to the second
+unit's regular row and is at the label of its `.data` piece (`realise`'s
+`Prov.ours` case), and the link has no common allocation. -/
+theorem regular_over_common : True := by
+  run_tac do
+    let pa ← parseT srcComX
+    let pr ← parseT srcRegX
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ opts with unitTag := "u1" }, pa), ({ opts with unitTag := "u2" }, pr)]
+    expectEq (definedNames units, interfaceNames units) (["x", "f"], ["x", "f"])
+    match units.mapM fun u => compileObj u.1 u.2 with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok objs =>
+      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.func, d.form == .regular, if d.func then 0 else d.size))
+        [[("f", true, true, 0), ("x", false, false, 4)], [("x", false, true, 4)]]
+      expectEq ((objs.head?.map (·.defs)).getD [] |>.filter (·.name == "x") |>.map (·.form == .common 4)) [true]
+      expectEq (decide (ForeignFor units [envC] [] "__vcc_env_ret"), decide (Placed objs (basesFor objs) [] [envC])) (true, true)
+      match Link.linkWith [] (placedComps objs (basesFor objs) ++ [envC]) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
+      | .ok L =>
+        expectEq (L.resolution "x") (some (.regular ⟨1, "x", 0⟩))
+        expectEq (Open.addrNat L "x") (some 0x610000)
+        expectEq ((pieceRows L).filter fun r => r.2.2.2.2.contains "x") [(false, .data, 0x610000, 0x610004, ["__vcc_data.Lvu2", "x"])]
+        expectEq ((pieceRows L).filter fun r => r.2.1 == .bss) []
+  trivial
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **A foreign `.data` definition overriding our writable common `x`**,
+after a foreign `.rodata` piece: both premises hold, the objects link,
+and `x` is the foreign `.data` label (`realise`'s `Prov.foreign` case;
+the `.data` piece is the third case of `writable_after`). A foreign
+`.rodata` `x` and a foreign function `x` each fail `ProviderFor`, so
+`ForeignFor`, and the link refuses them. In the linked-image check, a
+foreign regular winner that reaches the checks after the model is
+refused as an override (`ImageCommons.overrideProblems`), while a
+function winner meets the earlier kind check and a read-only one the
+model's link; this is the link model's side. -/
+theorem foreign_data_over_common : True := by
+  run_tac do
+    let pa ← parseT srcComX
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ opts with unitTag := "u1" }, pa)]
+    match units.mapM fun u => compileObj u.1 u.2 with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok objs =>
+      -- The object requests `x` as a 4-byte common.
+      expectEq (objs.map fun o => (o.defs.filter (·.name == "x")).map fun d => (d.func, d.size, d.form == .common 4)) [[(false, 4, true)]]
+      expectEq (decide (ForeignFor units [roThenDataX, envC] [] "__vcc_env_ret"), decide (ProviderForB units [roThenDataX, envC] "x"),
+        writableOK units [roThenDataX, envC], decide (Placed objs (basesFor objs) [] [roThenDataX, envC])) (true, true, true, true)
+      match Link.linkWith [] (placedComps objs (basesFor objs) ++ [roThenDataX, envC]) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
+      | .ok L =>
+        expectEq (L.resolution "x") (some (.regular ⟨1, "x", 0⟩))
+        expectEq (Open.addrNat L "x") (some 0x610000)
+        expectEq ((pieceRows L).filter fun r => r.1) [(true, .text, 0x3000, 0x3010, ["__vcc_env_ret"]),
+          (true, .rodata, 0x600000, 0x600008, ["k"]), (true, .data, 0x610000, 0x610004, ["x"])]
+      for (bad, err) in [(roX, Link.LinkError.readOnlyObject "x"), (textX, Link.LinkError.noArity "x")] do
+        expectEq (decide (ProviderForB units [bad, envC] "x"), decide (ForeignFor units [bad, envC] [] "__vcc_env_ret")) (false, false)
+        match Link.linkWith [] (placedComps objs (basesFor objs) ++ [bad, envC]) "__vcc_env_ret" with
+        | .error e => expectEq e [err]
+        | .ok _ => throw (.error .missing "the link must refuse the override")
+  trivial
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **A split allocation**: our 4-byte common `x` and a foreign 16-byte
+request. `x` resolves to 16-byte common storage at its base; the link
+realises it as our labelled 4-byte `.bss` piece and an unlabelled
+12-byte foreign tail. The unit's regular `y` is a second interface
+object, in `.data`, apart from `x`'s 4 bytes (`objects_apart`, with a
+common provider). -/
+theorem split_allocation : True := by
+  run_tac do
+    let p ← parseT srcComXY
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ opts with unitTag := "u1" }, p)]
+    let commons : List (Label × Nat) := [("x", 0x700000)]
+    expectEq (interfaceNames units) ["x", "y", "f"]
+    match units.mapM fun u => compileObj u.1 u.2 with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok objs =>
+      -- Our request: 4 bytes aligned to 4.
+      expectEq (objs.map fun o => (o.defs.filter (·.name == "x")).map fun d => (d.func, d.size, d.form == .common 4)) [[(false, 4, true)]]
+      expectEq (decide (ForeignFor units [com16X, envC] commons "__vcc_env_ret"), decide (Placed objs (basesFor objs) commons [com16X, envC]))
+        (true, true)
+      match Link.linkWith commons (placedComps objs (basesFor objs) ++ [com16X, envC]) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
+      | .ok L =>
+        expectEq (L.resolution "x") (some (.commonStorage 16 16))
+        expectEq (Open.addrNat L "x") (some 0x700000)
+        expectEq ((pieceRows L).filter fun r => r.2.1 == .bss) [(false, .bss, 0x700000, 0x700004, ["x"]), (true, .bss, 0x700004, 0x700010, [])]
+        -- `y` is our regular row, labelled in our `.data` piece, apart from `x`'s 4 bytes.
+        expectEq (L.resolution "y") (some (.regular ⟨0, "y", 0⟩))
+        expectEq ((pieceRows L).filter fun r => r.2.2.2.2.contains "y") [(false, .data, 0x600000, 0x600004, ["__vcc_data.Lvu1", "y"])]
+        match Open.addrNat L "y" with
+        | none => throw (.error .missing "y has no address")
+        | some ay => expectEq (ay, decide (ay + 4 ≤ 0x700000 ∨ 0x700000 + 4 ≤ ay)) (0x600000, true)
+  trivial
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- **Two units with the same 4-byte common `x`**: each object requests
+it (valid requests, `OursOk.commonOk`, of the size the source needs,
+`commonNeed`); both premises hold, the objects link, and the link makes
+one allocation, our `.bss` piece with the one surviving label `x`. -/
+theorem two_commons : True := by
+  run_tac do
+    let pa ← parseT srcComX
+    let pb ← parseT "int x __attribute__((common));\nint g(void) { x = 2; return 0; }\n"
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ opts with unitTag := "u1" }, pa), ({ opts with unitTag := "u2" }, pb)]
+    let commons : List (Label × Nat) := [("x", 0x700000)]
+    expectEq (definedNames units, foreignSyms units) (["x", "f", "g"], [])
+    match units.mapM fun u => compileObj u.1 u.2 with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok objs =>
+      expectEq (objs.map fun o => o.defs.map fun d => (d.name, d.weak, d.func, if d.func then 0 else d.size, d.form == .common 4))
+        [[("f", false, true, 0, false), ("x", false, false, 4, true)], [("g", false, true, 0, false), ("x", false, false, 4, true)]]
+      expectEq (decide (ForeignFor units [envC] commons "__vcc_env_ret"), decide (Placed objs (basesFor objs) commons [envC])) (true, true)
+      match Link.linkWith commons (placedComps objs (basesFor objs) ++ [envC]) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
+      | .ok L =>
+        expectEq (L.resolution "x") (some (.commonStorage 4 4))
+        expectEq ((pieceRows L).filter fun r => r.2.1 == .bss) [(false, .bss, 0x700000, 0x700004, ["x"])]
+        expectEq ((pieceRows L).flatMap (·.2.2.2.2) |>.filter (· == "x")) ["x"]
+  trivial
+
+/-! ### The common storage of a split allocation (`common_storage_of`) -/
+
+open VerifiedCC.Target.LinkTests VerifiedCC.Target.LinkTests.Commons in
+/-- **Our 4-byte common `x` beside a foreign 16-byte one**
+(`LinkCommonsTests.cs`, a split allocation): `x`'s address is a base
+aligned to 16 (the storage's) and 4 (our request's). Our extent is
+exactly 4 bytes, our request's size, and the link has the nonforeign
+`.bss` piece of those 4 bytes at the base. -/
+theorem split_common_storage {L : Link.Linked}
+    (h : Link.linkWith [("x", 0x405000)] Proof.Emit.LinkCommonsTests.cs envRetL = .ok L) :
+    ∃ b, Open.addrNat L "x" = some b ∧ b % 16 = 0 ∧ b % 4 = 0 ∧
+      4 ≤ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ∧ Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" ≤ 16 ∧
+      (∃ c' ∈ Proof.Emit.LinkCommonsTests.cs, c'.foreign = false ∧ ∃ d' ∈ c'.defs, ∃ a', d'.name = "x" ∧
+        d'.form = .common a' ∧ d'.size = Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x") ∧
+      Link.ourCommonSize Proof.Emit.LinkCommonsTests.cs "x" = 4 ∧ LinkOk.opiece "x" 4 b ∈ L.pieces := by
+  have hs := Proof.Emit.LinkCommonsTests.storage h
+  obtain ⟨b, ha, h16, h4, hle, hos, hw, hp⟩ := LinkOk.common_storage_of h (i := 0) (c := ourC [comm "x" 4 4] ["x"])
+    rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
+  exact ⟨b, ha, h16, h4, hle, hos, hw, hs.2.1, hs.2.1 ▸ hp⟩
+
+open VerifiedCC.Target.LinkTests VerifiedCC.Target.LinkTests.Commons in
+/-- **The loaded bytes of our 4-byte common `x` beside a foreign 16-byte
+one are zero** (`common_zero`, the split allocation above): for any
+initial memory the loader gives the link (`Link.InitMem`), the bytes at
+`x`'s address and at its last byte, 3 bytes on, are zero. The guarantee
+is our request's 4 bytes; the 12-byte foreign tail is a separate piece. -/
+theorem split_common_zero {L : Link.Linked} {mem : Nat → Option (BitVec 8)}
+    (h : Link.linkWith [("x", 0x405000)] Proof.Emit.LinkCommonsTests.cs envRetL = .ok L) (hI : Link.InitMem L mem) :
+    ∃ b, Proof.Emit.symNat L "x" = some b ∧ b % 16 = 0 ∧ mem b = some 0 ∧ mem (b + 3) = some 0 := by
+  have hs := Proof.Emit.LinkCommonsTests.storage h
+  obtain ⟨b, ha, h16, -⟩ := split_common_storage h
+  obtain ⟨b', hb', hz⟩ := LinkOk.common_zero h hI (i := 0) (c := ourC [comm "x" 4 4] ["x"])
+    rfl rfl (d := comm "x" 4 4) (by simp [ourC]) rfl hs.1
+  have hb'' : Proof.Emit.symNat L "x" = some b' := hb'
+  have e : b' = b := by
+    have : Proof.Emit.symNat L "x" = Open.addrNat L "x" := rfl
+    rw [this, ha] at hb''; exact (Option.some.inj hb'').symm
+  subst e
+  exact ⟨b', hb'', h16, by simpa using hz 0 (by decide), hz 3 (by decide)⟩
 
 end VerifiedCC.Tests.LinkConjunct

@@ -256,6 +256,11 @@ import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
 import VerifiedCC.Proof.Lower.CommonsLower
 import VerifiedCC.Proof.Lower.CommonsLowerTests
+import VerifiedCC.Proof.Lower.CommonsIntake
+import VerifiedCC.Proof.Lower.CommonsLts
+import VerifiedCC.Proof.Lower.CommonsAt
+import VerifiedCC.Proof.Lower.CommonsProgress
+import VerifiedCC.Proof.Lower.CommonsAtTests
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
@@ -327,6 +332,8 @@ import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.IfaceFacts
 import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SymPlace
+import VerifiedCC.Proof.Emit.LinkCommons
+import VerifiedCC.Proof.Emit.LinkCommonsTests
 import VerifiedCC.Proof.Emit.SecAlign
 import VerifiedCC.Proof.Emit.SymFields
 import VerifiedCC.Proof.Emit.Gaps
@@ -410,6 +417,7 @@ import VerifiedCC.Proof.Lower.ExprStepAtTests
 import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
+import VerifiedCC.Proof.Lower.RetainedTests
 import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.SettingVolTests
 import VerifiedCC.Proof.Lower.CatchUp
@@ -539,6 +547,8 @@ import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Proof.Iface.MxAt
+import VerifiedCC.Proof.Iface.MxAtTests
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsIndet

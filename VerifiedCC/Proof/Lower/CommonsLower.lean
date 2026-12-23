@@ -198,42 +198,47 @@ theorem filter_rewriteProg {names : List String} {P : Program} (h : OneEntry nam
 /-- **Lowering a rewritten global is rewriting the lowered one.** A
 common definition is lowered as `common` with its zeros (`Lower.global`)
 and its read-only flag a declaration's, so dropping its `init` and its
-mark gives the lowering of the declaration it is rewritten to. -/
-theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List String) (g : GlobalVar) :
-    Lower.global T cs (C.rewriteCommon names g) = (Lower.global T cs g).map (Lc.rewriteCommon names) := by
-  cases hr : Rewritten names g
-  · rw [rewriteCommon_of_not hr]
-    unfold Lower.global
-    cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
-    | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
-    | some _ =>
-      cases hs : C.objSize T cs g.type.ty with
-      | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
-      | some n =>
-        simp only [Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.map, Except.ok.injEq]
-        simp only [Lc.rewriteCommon]
-        have : (g.isCommonDef && !(Lower.refOf g.symbol g.linkage).internal &&
-            names.contains (Lower.refOf g.symbol g.linkage).name) = false := by
-          simp only [Rewritten, Bool.and_eq_false_iff] at hr
-          rcases hr with h | h
-          · simp [h]
-          · simp only [Lower.refOf]; rw [h, Bool.and_false]
-        rw [this]; rfl
-  · rw [rewriteCommon_of hr]
-    have hcd := (Bool.and_eq_true_iff.mp hr).1
-    have hn := (Bool.and_eq_true_iff.mp hr).2
-    unfold Lower.global
-    cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
-    | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
-    | some _ =>
-      cases hs : C.objSize T cs g.type.ty with
-      | none => simp [Lower.liftOpt, bind, Except.bind, Except.map]
-      | some n =>
-        simp only [Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.map, Except.ok.injEq]
-        simp only [Lc.rewriteCommon, hcd, isCommonDef_linkage hcd, isCommonDef_status hcd, Lower.refOf]
-        simp (config := { decide := true }) only [Bool.and_true, hn,
-          Bool.true_and, ite_true, GlobalVar.isCommonDef, Bool.false_and, Bool.and_false]
-        rw [show (DefStatus.declaration == DefStatus.declaration) = true from rfl]; simp
+mark gives the lowering of the declaration it is rewritten to (which
+`Lower.constCommonCheck`, refusing only common definitions, passes). -/
+theorem global_rewriteCommon (T : Target) (cs : Array Composite) (names : List String) {g : GlobalVar}
+    {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
+    Lower.global T cs (C.rewriteCommon names g) = .ok (Lc.rewriteCommon names y) := by
+  unfold Lower.global at h
+  cases hc : Lower.constCommonCheck g with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok u =>
+  cases hv : (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ()) with
+  | none => rw [hc, hv] at h; simp [Lower.liftOpt, bind, Except.bind] at h
+  | some _ =>
+    cases hs : C.objSize T cs g.type.ty with
+    | none => rw [hc, hv, hs] at h; simp [Lower.liftOpt, bind, Except.bind] at h
+    | some n =>
+        rw [hc, hv, hs] at h
+        simp only [Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        cases hr : Rewritten names g
+        · rw [rewriteCommon_of_not hr]
+          unfold Lower.global
+          simp only [hv, hs, hc, Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+          simp only [Lc.rewriteCommon]
+          have : (g.isCommonDef && !(Lower.refOf g.symbol g.linkage).internal &&
+              names.contains (Lower.refOf g.symbol g.linkage).name) = false := by
+            simp only [Rewritten, Bool.and_eq_false_iff] at hr
+            rcases hr with h | h
+            · simp [h]
+            · simp only [Lower.refOf]; rw [h, Bool.and_false]
+          rw [this]; rfl
+        · rw [rewriteCommon_of hr]
+          have hcd := (Bool.and_eq_true_iff.mp hr).1
+          have hn := (Bool.and_eq_true_iff.mp hr).2
+          have hc' : Lower.constCommonCheck { g with status := .declaration, common := false } = .ok () := by
+            simp [Lower.constCommonCheck, GlobalVar.isCommonDef]
+          unfold Lower.global
+          simp only [hv, hs, hc', Lower.liftOpt, bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+          simp only [Lc.rewriteCommon, hcd, isCommonDef_linkage hcd, isCommonDef_status hcd, Lower.refOf]
+          simp (config := { decide := true }) only [Bool.and_true, hn,
+            Bool.true_and, ite_true, GlobalVar.isCommonDef, Bool.false_and, Bool.and_false]
+          rw [show (DefStatus.declaration == DefStatus.declaration) = true from rfl]; simp
 
 /-! ### The unit -/
 
@@ -255,7 +260,7 @@ theorem mapM_global_rewriteCommon (T : Target) (cs : Array Composite) (names : L
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
     subst h; rfl
   | g :: l, gs, h => by
-    simp only [List.mapM_cons, List.map_cons, global_rewriteCommon] at h ⊢
+    simp only [List.mapM_cons, List.map_cons] at h ⊢
     cases hg : Lower.global T cs g with
     | error e => rw [hg] at h; cases h
     | ok x =>
@@ -265,7 +270,7 @@ theorem mapM_global_rewriteCommon (T : Target) (cs : Array Composite) (names : L
         rw [hg, hl] at h
         simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
         subst h
-        rw [mapM_global_rewriteCommon T cs names l xs hl]
+        rw [global_rewriteCommon T cs names hg, mapM_global_rewriteCommon T cs names l xs hl]
         rfl
 
 /-- The rewrite keeps the unit's symbols (`Lower.unitRefs`), with the

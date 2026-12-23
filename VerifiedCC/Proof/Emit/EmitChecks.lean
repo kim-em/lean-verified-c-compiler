@@ -18,8 +18,10 @@ import VerifiedCC.Proof.Emit.SimCall
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
-  (`piecesPlaceable_of`: our pieces by `unitChecks`, the foreign ones by
-  the link's opacity check, `LinkError.notOpaque`), so every instruction
+  (`piecesPlaceable_of`: our pieces by `unitChecks`, the linker's
+  nonforeign common pieces, a label and blank bytes, by their shape,
+  `LinkOut.common`, the foreign ones by the link's opacity check,
+  `LinkError.notOpaque`), so every instruction
   has a size and every directive of size zero is inert
   (`LinkGaps.instrSized`, `LinkGaps.zeroInert`).
 -/
@@ -170,13 +172,18 @@ theorem piecesPlaceable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
     (hwf : L.wfErrors = []) : PiecesPlaceable L := by
   intro p hp
   cases hpf : p.foreign
-  · obtain ⟨i, c, q, hc, hcf, hqc, rfl⟩ := mem_ourPieces_iff.mp (hL.only p hp hpf)
-    rcases List.mem_append.mp (List.mem_of_getElem? hc) with hc' | hc'
-    · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc'
-      simp only [Object.component, List.mem_map] at hqc
-      obtain ⟨⟨sec, base⟩, hsb, rfl⟩ := hqc
-      exact obj_placeable he hl (List.of_mem_zip hob).1 sec (List.of_mem_zip hsb).1
-    · rw [hf c hc'] at hcf; cases hcf
+  · rcases hL.only p hp hpf with hpo | hpc
+    · obtain ⟨i, c, q, hc, hcf, hqc, rfl⟩ := mem_ourPieces_iff.mp hpo
+      rcases List.mem_append.mp (List.mem_of_getElem? hc) with hc' | hc'
+      · obtain ⟨⟨o, b⟩, hob, rfl⟩ := List.mem_map.mp hc'
+        simp only [Object.component, List.mem_map] at hqc
+        obtain ⟨⟨sec, base⟩, hsb, rfl⟩ := hqc
+        exact obj_placeable he hl (List.of_mem_zip hob).1 sec (List.of_mem_zip hsb).1
+      · rw [hf c hc'] at hcf; cases hcf
+    · obtain ⟨n, o, b, -, rfl⟩ := hL.common p hpc hpf
+      intro d hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
+      rcases hd with rfl | rfl <;> simp [dirPlaceable, Link.blank, ByteArray.isEmpty]
   · exact wf_opaque hwf p hp hpf
 
 end VerifiedCC.Proof.Emit

@@ -8,6 +8,7 @@ import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.SliceRefs
 
 /-!
 # The lowering succeeds on the source domain
@@ -462,7 +463,9 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
       C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true)
     (herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
       q.incoming.ty.erase = q.var.type.ty.erase)
-    (hns : C.NoSret p) :
+    (hns : C.NoSret p)
+    (hcc : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      Lower.constCommonCheck g = .ok ()) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
   have hnd := Typed.checkAt_defsNodup h
   have hg := Typed.checkAt_globalSize h
@@ -474,9 +477,10 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
+    have hcg := hcc g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
     cases hc : C.hasVolatile g.type
-    · exact ⟨_, by unfold Lower.global; rw [hc, hsz]; rfl⟩
-    · exact ⟨_, by unfold Lower.global; rw [hc, hvg hc, hsz]; rfl⟩
+    · exact ⟨_, by unfold Lower.global; rw [hc, hsz]; simp only [Lower.liftOpt, bind, Except.bind, hcg]; rfl⟩
+    · exact ⟨_, by unfold Lower.global; rw [hc, hvg hc, hsz]; simp only [Lower.liftOpt, bind, Except.bind, hcg]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)
     (k := fun f => if f.body.isSome then some f.symbol else none) (R := fun fn => fn.check = true)
@@ -493,7 +497,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `false`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
@@ -509,9 +513,18 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
-  unfold lowerAt
+  unfold lowerAt lowerKAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase (SliceCheck.noSret_of_check hc)
+  refine unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase (SliceCheck.noSret_of_check hc) fun g hg _ => ?_
+  -- The slice refuses a `const` common definition (`slice_noConstCommon`),
+  -- so `constCommonCheck` passes.
+  have hnc : (g.isCommonDef && C.constObj g.type) = false := by
+    by_cases hd : g.status = .declaration
+    · unfold GlobalVar.isCommonDef
+      rw [hd, show (DefStatus.declaration == DefStatus.tentative) = false from rfl]
+      simp only [Bool.and_false, Bool.false_and]
+    · exact SliceRefs.slice_noConstCommon h1 hg hd
+  simp [Lower.constCommonCheck, hnc]
 
 /-- The success half of `Lower.total`. -/
 theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
