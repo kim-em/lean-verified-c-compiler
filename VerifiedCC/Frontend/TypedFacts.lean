@@ -30,7 +30,7 @@ enumerated type (until docs/design/ENUMS.md E3-ii). -/
 theorem Typed.sigTyOk_not_enum {es : Array EnumInfo} {q : QualType} {vo : Bool} (h : Typed.sigTyOk es q vo = true) :
     ∀ e, q.ty ≠ .enum e := by
   intro e he
-  simp [Typed.sigTyOk, he] at h
+  simp [Typed.sigTyOk, he, Slice.CType.enumHeld] at h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
 theorem Typed.sigTyOk_or_slice {es : Array EnumInfo} {q : QualType}
