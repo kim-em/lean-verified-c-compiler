@@ -139,7 +139,7 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n a n₁ vi n₂ al cx x n₃} :
       MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt true i.ty (some vi) →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt X.P.enums true i.ty (some vi) →
       OwnAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char) :: (cx ++ [.instr (.store a x al)])) (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n a n₁ wl sl wc sc al fe} :
@@ -159,7 +159,7 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
 whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
   | call {fl fn args fty gen ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCalleeAt X G ρ m fl kf n [] callee n₁ →
-      MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.P.enums X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes X.P.enums sig dst n₂ r n' →
+      MArgsAt X G ρ m fl ks n₁ [] vs n₂ → sigOf? X.P.enums X.T (Frontend.Slice.callType fty args) fl = some sig → CallRes sig dst n₂ r n' →
       ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee →
       OwnAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n [.instr (.call dst callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)] r n'
   -- The floats slice (`fl = true`; `MRAt`'s floating constructors, their
@@ -168,7 +168,7 @@ whose result goes to the temporary `n₂` after the operands'
   | fltConv {ck e ty k n v n₁ t st cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt X G ρ m true k n [] (some v) n₁ → styOf? X.P.enums X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st → ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) →
+      FltConvR v t n₁ st → ValOkAt X.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) →
       OwnAt true (.op (.conv ck e cf fe rp) ty [k]) n [st] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n f x n₁} : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       OwnAt true (.op (.unary .neg ak e) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]
@@ -624,7 +624,7 @@ theorem dec_cmpInt {fe : Bool} {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} 
 
 theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha : MRAt X G ρ m fl kp n cp (some ⟨.ptr, vp⟩) n₁)
     (hb : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hs : Seq2 cp ki) (hx : PtrAddR vp sz vi sub n₂ cx x n₃)
-    (hvi : ValOkAt true i.ty (some vi)) (da : DRAt L a X G Y ρ m fl vo kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
+    (hvi : ValOkAt Y.P.enums true i.ty (some vi)) (da : DRAt L a X G Y ρ m fl vo kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx hvi)
@@ -687,7 +687,7 @@ theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr v
 
 /-- The index of a typed `p += i` is an `int` operand of `Typed`. -/
 theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy i vo = true := by
+    (h : SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -711,14 +711,14 @@ slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrCompound`. -/
 theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {lv i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l) → ValOkAt true i.ty (some vi)
+      SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
   | false, hb, h => (lowR_valOkAt hT i hb (ptrCompound_idx h).1).toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
   | true, hb, h => (lowR_valOkTAt hT i hb (ptrCompound_idx h).1).1.toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
 
 theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n₃}
     (hl : MLAt X G ρ m fl kl n cl p n₁) (hr : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hq : Seq2 cl ki)
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
-    (hvi : ValOkAt true i.ty (some vi)) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
+    (hvi : ValOkAt Y.P.enums true i.ty (some vi)) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
     (ht : TRAt Y fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
@@ -804,7 +804,7 @@ theorem dec_condVal {cnd x y ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n�
 theorem dec_fltConv {cf fe : Bool} {rp} {ck e ty k n c v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : MRAt X G ρ m true k n c (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hb : ty.ty ≠ .int .bool)
-    (hst : FltConvR v t n₁ st) (hv : ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) (d : DRAt L a X G Y ρ m true vo k n c (some v) n₁)
+    (hst : FltConvR v t n₁ st) (hv : ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) (d : DRAt L a X G Y ρ m true vo k n c (some v) n₁)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m true vo (.op (.conv ck e cf fe rp) ty [k]) n (c ++ [st])
       (MRPAt X G true n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
@@ -931,35 +931,35 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
     simpa using this
 
 /-- An overflow-checking builtin: the operands' code, then its own. -/
-theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al X.P.enums}
+theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es}
     (hk : C.ovfTarget [x₁, x₂, x₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
     (hs : styOf? X.P.enums X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
-    (hes : Overflow.sets o ea eb wk sk n₁ = some X.P.enums)
+    (hes : Overflow.sets o ea eb wk sk n₁ = some es)
     (dargs : ca ≠ [] →
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
         AgreeBelow n ρ ρ' →
         MRAt X G ρ' m' fl (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ([] ++ ks')) n
-          (c ++ Overflow.code n₁ X.P.enums wk sk (Overflow.rkOff o) ep al)
-          (some ⟨.int .b8 false, .temp ⟨n₁ + X.P.enums.length - 1⟩⟩) (n₁ + X.P.enums.length)) →
+          (c ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+          (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) →
       DecompAt L a X G Y ρ m fl vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ([] ++ ks)) n ca
-        (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ Overflow.code n₁ X.P.enums wk sk (Overflow.rkOff o) ep al)
-          (some ⟨.int .b8 false, .temp ⟨n₁ + X.P.enums.length - 1⟩⟩) (n₁ + X.P.enums.length)))
+        (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+          (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)))
     (hg : GR L a (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks))
     (ht : TRAt Y fl vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks)) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks) n
-      (ca ++ Overflow.code n₁ X.P.enums wk sk (Overflow.rkOff o) ep al)
-      (MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₁ + X.P.enums.length - 1⟩⟩) (n₁ + X.P.enums.length)) := by
+      (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      (MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) := by
   by_cases h0 : ca = []
   · subst h0; simpa using DecompAt.own (.ovf (.start hk hargs hs hal hes)) hg ht
   · have d := dargs h0 fun ρ' m' ks' c h _ => by simpa using MRAt.overflow hk h hs hal hes
-    have := DecompAt.lift IsCtx.id (Nat.le_refl _) d (rest := Overflow.code n₁ X.P.enums wk sk (Overflow.rkOff o) ep al)
-      (Q := MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₁ + X.P.enums.length - 1⟩⟩) (n₁ + X.P.enums.length))
+    have := DecompAt.lift IsCtx.id (Nat.le_refl _) d (rest := Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      (Q := MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length))
       fun _ _ _ _ hp _ => hp
     simpa using this
 
 /-- `__builtin_memcpy`: the operands' code, then the `copy`. -/
-theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? k = some v)
+theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memcpyLen? Y.P.enums k = some v)
     (hargs : MArgsAt X G ρ m fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁)
     (dargs : ca ≠ [] →
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
@@ -1088,13 +1088,13 @@ theorem argList_typed {Y : Typed.Ctx} :
 or floating types (`ValOkAt.toTrue'`). -/
 theorem argList_valTy {Y : Typed.Ctx} :
     ∀ {fl : Bool} {es : List Ast.Expr} {qs}, Typed.argList Y es qs fl false vo = true →
-      ∀ e ∈ es, ((∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)
+      ∀ e ∈ es, ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)
   | _, [], _, _ => by simp
   | false, e :: es, q :: qs, h => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · have hs : (Typed.tyOf x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
+    · have hs : (Typed.tyOf Y.P.enums x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
       rw [tyOf_eq] at hs; exact .inl (Option.isSome_iff_exists.mp hs)
     · exact argList_valTy h.2 x hx
   | true, e :: es, q :: qs, h => by
@@ -1111,7 +1111,7 @@ theorem argList_valTy {Y : Typed.Ctx} :
 
 /-- The arguments of a typed call are typed. -/
 theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) :
-    ∀ e ∈ args.toList, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k) := by
+    ∀ e ∈ args.toList, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k) := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -1122,8 +1122,8 @@ theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y f
 
 /-- **The lowered arguments of a typed call are of their types.** -/
 theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
-    ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed.expr Y e false false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
-      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v)) es vs
+    ∀ {es n c vs n'}, LowArgs X es n c vs n' → (∀ e ∈ es, Typed.expr Y e false false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt Y.P.enums true e.ty (some v)) es vs
   | _, _, _, _, _, .nil, _ => .nil
   | _, _, _, _, _, .cons (e := e) h hs, ht =>
     .cons ((lowR_valOkAt hT e h (ht e (by simp)).1).toTrue' (ht e (by simp)).2)
@@ -1132,8 +1132,8 @@ theorem lowArgs_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
 /-- **The lowered arguments of a typed call are of their types**, with
 the flag: of their slice types or their floating types. -/
 theorem lowArgs_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
-    ∀ {es n c vs n'}, LowArgsAt X true es n c vs n' → (∀ e ∈ es, Typed.expr Y e true false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
-      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) es vs
+    ∀ {es n c vs n'}, LowArgsAt X true es n c vs n' → (∀ e ∈ es, Typed.expr Y e true false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) →
+      Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) es vs
   | _, _, _, _, _, .nil, _ => .nil
   | _, _, _, _, _, .cons (e := e) h hs, ht =>
     .cons (let hv := lowR_valOkTAt hT e h (ht e (by simp)).1; ⟨hv.1.toTrue' (ht e (by simp)).2, hv.2⟩) (lowArgs_valOkT hT hs fun x hx => ht x (by simp [hx]))
@@ -1141,7 +1141,7 @@ theorem lowArgs_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ct
 /-- **The lowered arguments of a typed call are of their types** at the
 flag (`ArgsTy`). -/
 theorem lowArgs_argsTy {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {es n c vs n'} :
-    ∀ {fl : Bool}, LowArgsAt X fl es n c vs n' → (∀ e ∈ es, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) → ArgsTy X.P.enums fl es vs
+    ∀ {fl : Bool}, LowArgsAt X fl es n c vs n' → (∀ e ∈ es, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k)) → ArgsTy X.P.enums fl es vs
   | false, h, ht => lowArgs_valOk hT h ht
   | true, h, ht => lowArgs_valOkT hT h ht
 

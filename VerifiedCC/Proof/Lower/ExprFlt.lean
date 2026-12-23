@@ -378,7 +378,7 @@ the lowered operand's signedness. -/
 theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Expr (.int w s)}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l))
-    (hv : ValOkAt true e.ty (some ⟨.int w s, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.int w s, x⟩)) :
+    (hv : ValOkAt Y.P.enums true e.ty (some ⟨.int w s, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.int w s, x⟩)) :
     ∃ k₁, e.ty.ty = .int k₁ ∧ s = Target.x86_64_linux.isSigned k₁ ∧ Target.x86_64_linux.intWidth k₁ ≤ 64 := by
   rcases conv_src_tyAt hck h with ⟨τ, hτ⟩ | ⟨fk, hfk⟩
   · obtain ⟨_, ⟨⟩, hst⟩ := hv.1 _ (sliceV_of_sliceAt hτ)
@@ -387,7 +387,7 @@ theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Exp
     · rw [he] at hs ⊢
       simp only [sty] at hst hs
       cases hst
-      obtain ⟨-, hw, -⟩ := styOf_int_size (X.P.enums := #[]) hs
+      obtain ⟨-, hw, -⟩ := styOf_int_size (es := #[]) hs
       refine ⟨ik, rfl, rfl, ?_⟩
       have h64 := bits_n_le (kbits ik)
       by_cases hb : ik = .bool
@@ -451,14 +451,14 @@ theorem head_fltConv {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
-    (hst : FltConvR v t n₁ st) (hv : ValOkAt true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) :
+    (hst : FltConvR v t n₁ st) (hv : ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) :
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe rp) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
     (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))
-  have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
+  have hs' : styOf? Y.P.enums L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>
     obtain ⟨⟨c, l, hsrc⟩, -⟩ := tr_op ht

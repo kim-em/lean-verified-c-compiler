@@ -122,9 +122,9 @@ def dblE : Ast.Expr := .mk (.floatConst (.binary64 0)) dblQ default default
 
 /-- With the flag, a binary64 argument of a `double` expression has its type. -/
 example  {es : Array EnumInfo}: ArgsTy es true [dblE] [⟨.flt .f64, .temp ⟨0⟩⟩] := by
-  show Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) _ _
-  have hs : Frontend.Slice.QualType.sliceV? dblQ = none := by decide
-  exact .cons ⟨(fun τ hτ => by change Frontend.Slice.QualType.sliceV? dblQ = some τ at hτ; rw [hs] at hτ; cases hτ),
+  show Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt es true e.ty (some v) ∧ FltOk es e.ty (some v)) _ _
+  have hs : Frontend.Slice.QualType.sliceV? es dblQ = none := by decide
+  exact .cons ⟨(fun τ hτ => by change Frontend.Slice.QualType.sliceV? es dblQ = some τ at hτ; rw [hs] at hτ; cases hτ),
     fltOk_styOf (ty := dblQ) (by decide) _⟩ .nil
 
 /-- A binary32 argument of a `double` expression does not. -/
@@ -900,7 +900,7 @@ with an instruction (`OwnAt.headOf`): `(int)x` of a `double`, its
 `ftoi`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType} {k n x n₁}
     {cf fe : Bool} (h : MRAt X G ρ m true k n [] (some ⟨.flt .f64, x⟩) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some (.int .b32 true))
-    (hnb : ty.ty ≠ .int .bool) (hv : ValOkAt true e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.flt .f64, x⟩)) :
+    (hnb : ty.ty ≠ .int .bool) (hv : ValOkAt X.P.enums true e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.flt .f64, x⟩)) :
     HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
   rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (rp := []) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
     h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩
