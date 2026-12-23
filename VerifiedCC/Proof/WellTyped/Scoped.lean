@@ -116,9 +116,9 @@ theorem scE_memcpyLen {es : Array EnumInfo} {B : List String} {n : Expr} (h : (S
     | rfl
     | simp [Slice.memcpyLen?] at hw
 
-theorem scList_iff {es : Array EnumInfo} {B : List String} : ∀ es : List Expr, scList es B es = true ↔ ∀ a ∈ es, scE es B a = true
+theorem scList_iff {es : Array EnumInfo} {B : List String} : ∀ l : List Expr, scList es B l = true ↔ ∀ a ∈ l, scE es B a = true
   | [] => by simp [scList]
-  | e :: es => by simp [scList, scList_iff es]
+  | e :: l => by simp [scList, scList_iff l]
 
 theorem exprListLocals_mem : ∀ {es : List Expr} {a : Expr}, a ∈ es →
     ∀ x ∈ Typed.exprLocals a, x ∈ Typed.exprListLocals es
