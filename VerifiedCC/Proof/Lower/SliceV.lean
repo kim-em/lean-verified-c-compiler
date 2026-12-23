@@ -308,6 +308,144 @@ theorem sliceAt_of_slice {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualTyp
   · exact h
   · exact sliceV?_of_slice? h
 
+/-! ### `sliceV?` is `slice?` without `volatile` -/
+
+mutual
+/-- No `volatile` anywhere in a `CType`: on no pointee, array element,
+function result or parameter, at any depth. -/
+def noVolC : CType → Bool
+  | .pointer q => noVolQ q
+  | .array e _ => noVolQ e
+  | .function (.mk r ps _ _) => noVolQ r && noVolL ps
+  | _ => true
+
+/-- No `volatile` anywhere in a qualified type (`noVolC`), nor on it. -/
+def noVolQ : QualType → Bool
+  | .mk t q _ => !q.volatile && noVolC t
+
+/-- No `volatile` anywhere in a list of qualified types (`noVolQ`). -/
+def noVolL : List QualType → Bool
+  | [] => true
+  | q :: qs => noVolQ q && noVolL qs
+end
+
+theorem noVolQ_iff {t : CType} {q : Quals} {w : Option String} :
+    noVolQ (.mk t q w) = true ↔ q.volatile = false ∧ noVolC t = true := by
+  simp [noVolQ]
+
+theorem noVolC_ptr {p : QualType} : noVolC (.pointer p) = noVolQ p := by simp [noVolC]
+
+theorem sliceQualsAt_noVol {b : Bool} {q : Quals} (h : q.volatile = false) :
+    Slice.sliceQualsAt b q = Slice.sliceQuals q := by
+  simp [Slice.sliceQualsAt, Slice.sliceQuals, h]
+
+theorem hasVolatile_noVol : ∀ {q : QualType}, noVolQ q = true → C.hasVolatile q = false
+  | .mk (.array e _) q _, h => by
+    simp only [noVolQ, noVolC, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [C.hasVolatile, h.1, hasVolatile_noVol h.2]
+  | .mk .void _ _, h | .mk (.int _) _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h
+  | .mk (.complex _) _ _, h | .mk (.pointer _) _ _, h | .mk (.function _) _ _, h
+  | .mk (.composite _) _ _, h | .mk .nullptr _ _, h | .mk (.atomic ..) _ _, h => by
+    simp only [noVolQ, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [C.hasVolatile, h.1]
+
+theorem volPtrTy_noVol : ∀ {q : QualType}, noVolQ q = true → Slice.volPtrTy q = false
+  | .mk (.pointer (.mk .void pq pw)) _ _, h => by
+    have h2 := (noVolQ_iff.1 (noVolC_ptr ▸ (noVolQ_iff.1 h).2)).1
+    simp [Slice.volPtrTy, h2]
+  | .mk (.pointer (.mk (.pointer p) pq pw)) q _, h => by
+    have h' := noVolC_ptr ▸ (noVolQ_iff.1 h).2
+    simp [Slice.volPtrTy, volPtrTy_noVol h', hasVolatile_noVol h']
+  | .mk (.pointer (.mk (.int _) pq pw)) _ _, h | .mk (.pointer (.mk (.enum _) pq pw)) _ _, h
+  | .mk (.pointer (.mk (.float _) pq pw)) _ _, h | .mk (.pointer (.mk (.complex _) pq pw)) _ _, h
+  | .mk (.pointer (.mk (.array ..) pq pw)) _ _, h | .mk (.pointer (.mk (.function _) pq pw)) _ _, h
+  | .mk (.pointer (.mk (.composite _) pq pw)) _ _, h | .mk (.pointer (.mk .nullptr pq pw)) _ _, h
+  | .mk (.pointer (.mk (.atomic ..) pq pw)) _ _, h => by
+    have h' := noVolC_ptr ▸ (noVolQ_iff.1 h).2
+    simp [Slice.volPtrTy, hasVolatile_noVol h']
+  | .mk .void _ _, _ | .mk (.int _) _ _, _ | .mk (.enum _) _ _, _ | .mk (.float _) _ _, _
+  | .mk (.complex _) _ _, _ | .mk (.array ..) _ _, _ | .mk (.function _) _ _, _ | .mk (.composite _) _ _, _
+  | .mk .nullptr _ _, _ | .mk (.atomic ..) _ _, _ => by simp [Slice.volPtrTy]
+
+mutual
+theorem ctype_sliceV_eq_slice_of_noVol : ∀ {t : CType}, noVolC t = true → Slice.CType.sliceV? t = Slice.CType.slice? t
+  | .int k, _ => by simp only [Slice.CType.slice?, Slice.CType.sliceV?]
+  | .pointer (.mk (.composite c) q _), h | .pointer (.mk .void q _), h => by
+    simp only [noVolC, noVolQ, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Slice.CType.slice?, Slice.CType.sliceV?, sliceQualsAt_noVol h.1]
+  | .pointer (.mk (.function (.mk r ps v p)) q w), h => by
+    simp only [noVolC, noVolQ, Bool.and_eq_true] at h
+    simp only [Slice.CType.slice?, Slice.CType.sliceV?, volPtrTy_noVol h.2.1, Bool.false_eq_true,
+      ↓reduceIte, sliceParamsV_eq_noVol h.2.2]
+  | .pointer (.mk (.array e n) q w), h | .pointer (.mk (.int k) q w), h
+  | .pointer (.mk (.pointer p) q w), h | .pointer (.mk (.float k) q w), h
+  | .pointer (.mk (.enum k) q w), h | .pointer (.mk (.complex k) q w), h
+  | .pointer (.mk .nullptr q w), h | .pointer (.mk (.atomic k a b) q w), h => by
+    simp only [noVolC] at h
+    simp only [Slice.CType.slice?, Slice.CType.sliceV?, elemV_eq_noVol h]
+  | .void, _ | .float _, _ | .array .., _ | .function _, _ | .composite _, _
+  | .enum _, _ | .complex _, _ | .nullptr, _ | .atomic .., _ => by
+    simp [Slice.CType.slice?, Slice.CType.sliceV?]
+
+theorem elemV_eq_noVol : ∀ {q : QualType}, noVolQ q = true → Slice.QualType.elemV? q = Slice.QualType.elem? q
+  | .mk (.array e (.fixed n)) q _, h => by
+    simp only [noVolQ, noVolC, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Slice.QualType.elem?, Slice.QualType.elemV?, sliceQualsAt_noVol h.1, elemV_eq_noVol h.2]
+  | .mk (.float .float) q _, _ | .mk (.float .double) q _, _ => by
+    simp only [Slice.QualType.elem?, Slice.QualType.elemV?]
+  | .mk (.array e .incomplete) q _, h | .mk (.array e (.variable _)) q _, h
+  | .mk (.array e .unspecified) q _, h | .mk (.float .longDouble) q _, h
+  | .mk (.int _) q _, h | .mk (.pointer _) q _, h | .mk .void q _, h
+  | .mk (.function _) q _, h | .mk (.composite _) q _, h | .mk (.enum _) q _, h
+  | .mk (.complex _) q _, h | .mk .nullptr q _, h | .mk (.atomic ..) q _, h => by
+    simp only [noVolQ, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Slice.QualType.elem?, Slice.QualType.elemV?, sliceQualsAt_noVol h.1,
+      ctype_sliceV_eq_slice_of_noVol h.2]
+
+/-- **`sliceV?` is `slice?` on a type with no `volatile`** (`noVolQ`: on
+it, its pointees, array elements, function results and parameters, at
+any depth): `volatile` is all that `sliceV?` admits beyond `slice?`. -/
+theorem sliceV_eq_slice_of_noVol : ∀ {q : QualType}, noVolQ q = true → Slice.QualType.sliceV? q = Slice.QualType.slice? q
+  | .mk t q _, h => by
+    simp only [noVolQ, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Slice.QualType.slice?, Slice.QualType.sliceV?, sliceQualsAt_noVol h.1,
+      ctype_sliceV_eq_slice_of_noVol h.2]
+
+theorem sliceParamsV_eq_noVol : ∀ {ps : List QualType}, noVolL ps = true →
+    Slice.QualType.sliceParamsV? ps = Slice.QualType.sliceParams? ps
+  | [], _ => rfl
+  | q :: qs, h => by
+    simp only [noVolL, Bool.and_eq_true] at h
+    simp only [Slice.QualType.sliceParamsV?, Slice.QualType.sliceParams?, volPtrTy_noVol h.1,
+      Bool.false_eq_true, ↓reduceIte, sliceParamsV_eq_noVol h.2]
+end
+
+section
+/-! Instances: `int`, `int *`, `int **`, `int[3]`, `void *`, `int (*)(int)`,
+and a pointer to a structure. -/
+private abbrev iq : QualType := .mk (.int .int) {} none
+private abbrev pq (q : QualType) : QualType := .mk (.pointer q) {} none
+
+example : Slice.QualType.sliceV? iq = Slice.QualType.slice? iq := sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (pq iq) = Slice.QualType.slice? (pq iq) := sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (pq (pq iq)) = Slice.QualType.slice? (pq (pq iq)) :=
+  sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (.mk (.array iq (.fixed 3)) {} none) =
+    Slice.QualType.slice? (.mk (.array iq (.fixed 3)) {} none) := sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (pq (.mk .void {} none)) = Slice.QualType.slice? (pq (.mk .void {} none)) :=
+  sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (pq (.mk (.function (.mk iq [iq] false true)) {} none)) =
+    Slice.QualType.slice? (pq (.mk (.function (.mk iq [iq] false true)) {} none)) := sliceV_eq_slice_of_noVol (by decide)
+example : Slice.QualType.sliceV? (pq (.mk (.composite 0) {} none)) =
+    Slice.QualType.slice? (pq (.mk (.composite 0) {} none)) := sliceV_eq_slice_of_noVol (by decide)
+-- and a `const`-qualified pointee, `const int *`
+example : Slice.QualType.sliceV? (pq (.mk (.int .int) { const := true } none)) =
+    Slice.QualType.slice? (pq (.mk (.int .int) { const := true } none)) := sliceV_eq_slice_of_noVol (by decide)
+-- the premise is needed: they differ at `volatile int *`
+example : Slice.QualType.sliceV? (pq (.mk (.int .int) { volatile := true } none)) ≠
+    Slice.QualType.slice? (pq (.mk (.int .int) { volatile := true } none)) := by decide
+end
+
 /-- A value type of `slicePG` is one of `sliceV?`. -/
 theorem sliceV_of_slicePG {q : QualType} {τ : Ty} (h : slicePG q = some τ) :
     Slice.QualType.sliceV? q = some τ := by
