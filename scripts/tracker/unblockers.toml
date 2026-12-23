@@ -85,7 +85,7 @@ issues = [692, 1036]
 
 [[unblocker]]
 id = "varargs-defs"
-title = "Variadic function definitions (va_start, va_arg)"
+title = "Variadic function definitions (va_arg, va_copy)"
 order = 20
 plan = "milestones"
 milestone = "4 (varargs)"
@@ -406,14 +406,22 @@ alone = true
 
 # A pointer to a function type without a prototype, as the only reason
 # (Slice.fnSigWhy names every parameter or result outside the slice, and
-# Slice.fnPtrTyMsg the type of a node using a member of such a type): the
-# functions entry's alone, ahead of fn-ptr's rules. With another reason
-# (a variadic signature, a second blocker), the rules below credit it
-# first and functions is added as well.
+# Slice.fnPtrTyMsg the type of a node using a member of such a type):
+# fn-ptr's primary attribution, ahead of fn-ptr's other rules (secondary
+# rules may add another owner, as volatile for a volatile pointer, or
+# fn-ptr again, deduplicated, for a variadic reason). Since fn-ptr F3e `T (*)()`
+# is in the slice, and only a function type without a prototype whose
+# FunType.params is not empty is refused: a synthetic form, which the
+# frontend does not produce. The primary rule here excludes a message with
+# a second blocker, a variadic pointee or a signature holding a type
+# outside the slice; those go to the rules below, which credit fn-ptr as
+# well. A qualified function type beside this reason is not excluded:
+# fn-ptr takes primary credit, and the qualified-function rule adds
+# gnu-ext second.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
-unblocker = "functions"
+unblocker = "fn-ptr"
 
 # A pointer to a qualified function type (`const FT *` of a typedef'd
 # function type): undefined in C17 (6.7.3p9), which GCC accepts with a
@@ -439,7 +447,7 @@ also = true
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "points to a function type without a prototype"
-unblocker = "functions"
+unblocker = "fn-ptr"
 also = true
 
 # The twin refusal (fn-ptr F3b-ii, decision-72 case 2; Slice.checkTwins):
@@ -586,10 +594,20 @@ type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) 
 unblocker = "aggregates"
 also = true
 
+# The same call refused only for its number of arguments
+# (Slice.unprotoIndirectCountMsg): the call-argument bound that
+# bounds.params also reports, unclassified as the bounds.* limits are.
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
+unblocker = "unclassified"
+
 # A call without a prototype through a pointer to a function type
-# (Slice.unprotoIndirectMsg): not direct, so refused as a call through a
-# function pointer too (slice.expr, "only direct calls"), and credited
-# there (Quake's net_main.c, `pp->procedure(pp->arg)`).
+# (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
+# to object types or to void as arguments (Quake's net_main.c,
+# `pp->procedure(pp->arg)`), refused with an integer, floating or
+# function pointer argument: fn-ptr's (the integer arguments' lift is
+# #1341).
 [[rule]]
 code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type\\b"
@@ -600,11 +618,12 @@ unblocker = "fn-ptr"
 # parameters, nor a direct call with no arguments of a function the unit
 # only declares without one (Slice.unprotoCallOk; "a call without a
 # prototype of 'f', whose merged
-# type has one" for the merged-prototype restriction): the functions
-# unblocker's remaining forms.
+# type has one" for the merged-prototype restriction; "this direct call
+# without a prototype" for the rest): the functions unblocker's
+# remaining forms.
 [[rule]]
 code = "slice.call"
-match = "\\ba call without a prototype\\b"
+match = "\\b(?:a|this direct) call without a prototype\\b"
 unblocker = "functions"
 
 # A call through a pointer to a function with more than 22 parameters
@@ -630,6 +649,23 @@ unblocker = "unclassified"
 code = "slice.function"
 match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
+
+# A definition whose type may differ from its composite type in having a
+# prototype at a nested function type (Slice.checkRedeclShape, decision
+# 72): fn-ptr F3e's conservative refusal.
+[[rule]]
+code = "slice.function"
+match = "refused as a conservative test for that possible mismatch \\(decision 72, fn-ptr F3e\\)"
+unblocker = "fn-ptr"
+
+# A prototyped definition whose parameter's declared type differs from
+# its function type's in a nested function type's prototype
+# (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+# Slice.checkProtoParams): fn-ptr F3e's completeness limit.
+[[rule]]
+code = "slice.function"
+match = "is declared with a type whose function types differ in having a prototype from those of the function's type"
+unblocker = "fn-ptr"
 
 [[rule]]
 code = "slice.function"
@@ -866,7 +902,7 @@ unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
-match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
+match = "\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,
@@ -1156,6 +1192,13 @@ unblocker = "gnu-ext"
 code = "slice.volatile-designator"
 unblocker = "volatile"
 
+# c-2c's completeness limits of volatile objects (automatic objects and
+# parameters, read-modify-writes, addresses, decay uses, pointer and
+# other shapes, member roots), each `slice.volatile`.
+[[rule]]
+code = "slice.volatile"
+unblocker = "volatile"
+
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"
@@ -1230,8 +1273,8 @@ unblocker = "driver"
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
 # driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
 # comma (driver.alignof-comma), a temporary guard for the pinned
-# frontend's fold of a comma's alignment from its right operand only
-# (PR #978), lifted with the frontend's fix.
+# frontend's wrong folds of some commas' alignment (PR #978, #1417),
+# lifted with the frontend's fix.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
@@ -1263,8 +1306,9 @@ unblocker = "pic"
 code = "driver.fn-addr-pic"
 unblocker = "pic"
 
-# The address of a function a unit only declares, in a non-PIE compile or
-# link (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 2): for an
+# The address of a function a unit only declares and no lean-cc unit of
+# the link defines, in a dynamically linked non-PIE executable (Driver/FnAddr.lean,
+# docs/design/CODE-MODELS.md section 2): for an
 # address taken in a body, taking it through the GOT, as GCC's PIE and PIC
 # code does (its -fno-pie code uses an absolute reference and the
 # canonical PLT entry), lifts it, with the same GOT slice; an address word
@@ -1276,11 +1320,9 @@ unblocker = "pic"
 # GNU constants the pinned frontend folds to values other than GCC's,
 # which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
 # of a function declared aligned, __alignof__ of an indirection through a
-# cast of an assignment's result; and (issue #997) a statement expression
-# ending in an attribute statement, in sizeof, an alignof, typeof or
-# _Generic. Each is lifted with the frontend's fix.
+# cast of an assignment's result. Each is lifted with the frontend's fix.
 [[rule]]
-code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-attr"]
+code = ["driver.alignof-function", "driver.alignof-assign"]
 unblocker = "gnu-ext"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

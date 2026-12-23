@@ -439,29 +439,6 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
     (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
 
-/-- The lowered units' interface has no object with a volatile part, for
-units that retain nothing (as the compiler lowers them)
-(`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). The chain
-no longer uses it: `Main.vols_in` and `Main.vols_correspond` are proved
-for any volatile entries of the lowered units' interface, each a lowered
-global of its own type's size (`volsOf_mem`); volatile part (c), c-2c,
-lifts the refusal (issue #998). -/
-theorem vols_of (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) (tags : List String) :
-    (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by
-  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.flatMap_eq_nil_iff,
-    List.filterMap_eq_nil_iff]
-  intro x hx g hg
-  have hP : x.1.1 ∈ ps := (List.of_mem_zip (List.fst_mem_of_mem_zipIdx hx)).1
-  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
-  obtain ⟨U, -, hlow⟩ := lower_get_left hl hu
-  split
-  · next hc =>
-    rw [Bool.and_eq_true] at hc
-    obtain ⟨y, -, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (by simpa [Thunk.get, kept, hr] using hc.2)
-    rw [global_noVol hgy] at hc
-    exact absurd hc.1 (by simp)
-  · rfl
-
 /-- **An object the lowered units' interface lists as volatile**
 (`Open.volsOf`), for units that retain nothing (as the compiler lowers
 them), is a kept global `g` of a unit `u` with a volatile part,

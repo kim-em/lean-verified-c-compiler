@@ -60,19 +60,26 @@ theorem callStep_rwc : CallStep (us.map (Unit.rewriteCommons N)) = CallStep us :
       have e1 := congrFun (ctx_rwc N us) a
       rw [e1] at h1 h2; rw [funcIn_rwc] at h4
       exact .internal h1 h2 h3 h4 h5 h6 h7 h8
-    | external h1 h2 h3 h4 h5 h6 h7 =>
+    | external h1 h2 h3 h4 h5 h6 h7 h8 =>
       have e1 := congrFun (ctx_rwc N us) a
       rw [e1] at h1 h2; rw [decls_rwc] at h4
-      exact .external h1 h2 h3 h4 h5 h6 h7
+      exact .external h1 h2 h3 h4 h5 h6 h7 h8
+    | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+      have e1 := congrFun (ctx_rwc N us) a
+      rw [e1] at h1 h2; rw [decls_rwc] at h4
+      exact .placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9
   · intro h
     have e1 := congrFun (ctx_rwc N us) a
     cases h with
     | internal h1 h2 h3 h4 h5 h6 h7 h8 =>
       rw [← e1] at h1 h2; rw [← funcIn_rwc N us] at h4
       exact .internal h1 h2 h3 h4 h5 h6 h7 h8
-    | external h1 h2 h3 h4 h5 h6 h7 =>
+    | external h1 h2 h3 h4 h5 h6 h7 h8 =>
       rw [← e1] at h1 h2; rw [← decls_rwc N us] at h4
-      exact .external h1 h2 h3 h4 h5 h6 h7
+      exact .external h1 h2 h3 h4 h5 h6 h7 h8
+    | placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+      rw [← e1] at h1 h2; rw [← decls_rwc N us] at h4
+      exact .placeRefused h1 h2 h3 h4 h5 h6 h7 h8 h9
 
 -- One rewriting set for every constructor: each uses some of the lemmas.
 set_option linter.unusedSimpArgs false in
@@ -121,6 +128,7 @@ theorem step_rwc_of (E : C.EnvSpec) (log : List C.Event) {s : State} {l : Option
   | retInternal => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.retInternal <;> assumption)
   | retIndetUB => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.retIndetUB <;> assumption)
   | retOut => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.retOut <;> assumption)
+  | retOutRefused => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.retOutRefused <;> assumption)
   | retOutUB => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.retOutUB <;> assumption)
   | extRet => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.extRet <;> assumption)
   | callIn => (try simp only [← ctx_rwc N us, ← funcIn_rwc N us, ← callStep_rwc N us, ← envViolation_rwc N us, ← callInTarget_rwc N us, ← syms_rwc N us, ← resolve_rwc N us] at *); (apply Step.callIn <;> assumption)
@@ -177,6 +185,7 @@ theorem step_of_rwc (E : C.EnvSpec) (log : List C.Event) {s : State} {l : Option
   | retInternal => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.retInternal <;> assumption)
   | retIndetUB => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.retIndetUB <;> assumption)
   | retOut => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.retOut <;> assumption)
+  | retOutRefused => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.retOutRefused <;> assumption)
   | retOutUB => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.retOutUB <;> assumption)
   | extRet => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.extRet <;> assumption)
   | callIn => (try simp only [ctx_rwc N us, funcIn_rwc N us, callStep_rwc N us, envViolation_rwc N us, callInTarget_rwc N us, syms_rwc N us, resolve_rwc N us] at *); (apply Step.callIn <;> assumption)

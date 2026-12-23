@@ -136,7 +136,7 @@ theorem act_live_room {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat} (
   · subst hR
     obtain ⟨r, blkR, -, hfv, hr', -, -, -, -, hRt, -⟩ := ha.va vf hvf
     rw [hta] at hRt; cases hRt
-    have := hr.2.2 hfv r hr'
+    have := hr.2.2 (by rw [hfv]; rfl) r hr'
     omega
   · subst hO
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hOt, -⟩ := ha.va vf hvf

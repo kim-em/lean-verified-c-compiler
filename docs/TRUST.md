@@ -15,8 +15,9 @@ in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). The image
 guarantee of a function specification (#240, *The image guarantee of a
 function specification* below) is stated in
 `VerifiedCCSpec/ImageGuarantee.lean` (`ToImageStatement`,
-`ToImageFromStatement`), not yet proved, and listed in
-`scripts/main-unproved.txt` until it is. `TotalStatement` is the
+`ToImageFromStatement`), and proved for `Compile.compileObj` in
+`Main/ToImage.lean` (`compile_toImage`) and `Main/ToImageFrom.lean`
+(`compile_toImageFrom`; `scripts/main-proved.txt`). `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -177,35 +178,54 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
-  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
-  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
-  the preprocessed tokens, since the folded constant names nothing in the
-  elaborated program; `--compile-frozen` has no tokens to scan, and a
-  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
-  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
-  the pointee of a pointer assignment's result, to the outer type's
-  alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`).
-  A third, a statement expression whose body ends in a declaration that
-  defines no object (`sizeof (({ 1L; typedef int T; }))`, which the
-  frontend typed `void` at `a467f1b8`), is folded as GCC does at the
-  current pin `d4fe3bf7` (probed against gcc 14 and 11, #1135), and its
-  refusal (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
+  GNU extensions, refused by the driver on the source path, #980
+  (`Driver/GnuFold.lean`, a scan of the preprocessed tokens, since the
+  folded constant names nothing in the elaborated program;
+  `--compile-frozen` has no tokens to scan, and a frozen unit's theorem
+  is about the AST as given), each at the current pin `d4fe3bf7`. GNU
+  `__alignof__` of a function declared `aligned(N)`, which `9d5795b4`
+  and `a467f1b8` folded to 1 (`__alignof__(g)`, GCC gives N), is N for
+  the usual placement, but the pin also applies an `aligned` attribute
+  inside a parenthesised declarator, which GCC ignores (`void
+  (__attribute__((aligned(32))) g)(void);` then `__alignof__(g)` is
+  32, GCC 14 and 11 give 1; #1417, lean-c-frontend#543): refused
+  (`driver.alignof-function`). GNU `__alignof__` of the pointee of a
+  pointer assignment's result, which those pins folded to the outer
+  type's alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q`
+  was 1, GCC gives 8), is GCC's value there, but a compound assignment
+  whose offset has a side effect folds to the assigned pointer's
+  target's alignment (`__alignof__(*(char *)(p += (i = 0)))` with `long
+  *p` is 8, GCC 14 gives 1; also for `-=`; #1417,
+  lean-c-frontend#541): refused, with the other indirections through
+  what may be a cast of an assignment's result that the scan finds
+  (`driver.alignof-assign`). A third, a statement
+  expression whose body ends in a declaration GCC skips
+  (`sizeof (({ 1L; typedef int T; }))`, which the frontend typed `void`
+  at `a467f1b8`), is folded as GCC does at the current pin `d4fe3bf7`
+  (probed against gcc 14 and 11, #1135), and its refusal
+  (`driver.stmt-expr-decl`) is lifted (#1135). These scans are guards
   outside the verified specification, not a check the theorems rely on:
   for a unit they admit, this bullet's trust in the frontend's
   elaboration stands as before (and the driver's trusted data flow,
   below, is unchanged); the module's docstring gives the shapes they
   refuse. Reported to lean-c-frontend (PR #978's review,
   round 1); each refusal is lifted, with its bullet here, when the
-  frontend's fix is pinned. A fourth, new at `a467f1b8`,
-  GNU `__alignof__` of a comma expression folded from its right operand
-  only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
-  refused on the source path (`driver.alignof-comma`). A fifth, at both
-  pins, issue #997: a statement expression that ends in a GNU attribute
-  statement after an expression statement has the expression's type,
-  where GCC gives `void` (`sizeof (({ 1L; __attribute__((fallthrough));
-  }))` is 8, GCC gives 1), refused on the source path
-  (`driver.stmt-expr-attr`, `Driver/GnuFold.lean`). And on
+  frontend's fix is pinned. A fourth, new at `a467f1b8` (PR #978): GNU
+  `__alignof__` of a comma expression, which that pin folded from its
+  right operand only (`__alignof__(*(char *)(tick(), p))` was 8, GCC
+  gives 1). The current pin gives 1 there, but still 8 where GCC 14
+  gives 1 with a compound literal on the left (`__alignof__(*(char
+  *)((int){0}, p))`, lean-c-frontend#542) and for a comma in a compound
+  assignment's offset, whose effects that fold skips (`p += (i++, 0)`,
+  lean-c-frontend#541; #1417). It is refused on the source path
+  (`driver.alignof-comma`, `Driver/AlignofComma.lean`). A fifth, issue
+  #997, a statement expression that ends in a `fallthrough` attribute statement
+  after an expression statement, which `a467f1b8` typed as the
+  expression (`sizeof (({ 1L; __attribute__((fallthrough)); }))` was 8,
+  GCC 14 gives 1), is typed `void` as GCC 14 does at the current pin
+  `d4fe3bf7` (probed against gcc 14 and 11, #1135; for `assume(1)` gcc 11,
+  which ignores the attribute, gives 8), and its refusal
+  (`driver.stmt-expr-attr`) is lifted. And on
   `--compile-frozen` only, from a producer that runs the pinned frontend
   without its VLA refusal: a statement expression the frontend folds
   away drops a marked (`erasedVM`) `sizeof` or alignof in it, so the
@@ -274,8 +294,9 @@ C source, one trusts:
 (above). Its known miscompiles of defined programs at the pinned
 lean-c-frontend (docs/TOOLCHAIN.md), units whose elaborated program
 behaves differently from the source, are those GNU folds the driver
-refuses on the source path for agreement with GCC (#980 and #997,
-above); there are no others. The theorems would still hold of the
+refuses on the source path for agreement with GCC (#980 and PR #978's
+`driver.alignof-comma`, above; the current ones are #1417's,
+lean-c-frontend#541 to lean-c-frontend#543); there are no others. The theorems would still hold of the
 elaborated program; what would fail is applying them to the source
 text. A new one is refused by the driver with a scan of the preprocessed
 unit's tokens until the fix that lifts it is pinned (ledger 173 F); such
@@ -1690,8 +1711,9 @@ are written to be read.
     have no outcome), explicit restriction 1 (b), caused by the
     environment and excused as `envWrong` is; `.wrong` has no step, so
     nothing after it is excused. The units' own fallbacks
-    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
-    behaviour the function must rule out;
+    (`Step.asmPlaceUB`, `Step.asmS0PlaceUB`) stay undefined behaviour the
+    function must rule out; a return the units cannot share for want of a placement is
+    refused (`Step.retOutRefused`, #1132), a fault `safe` admits;
   - the safety fields need no progress premise; `total` assumes it: an
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each
@@ -1917,6 +1939,29 @@ assumes of the other code in the process:
   constrains no execution of the current units. On AArch64, AAPCS64
   passes the address of an indirect result in `x8`, no argument
   register: a later branch (docs/design/AARCH64.md).
+- **A call out whose result is returned in memory (psABI §3.2.3; Quake
+  Q5 PR C1a-ii).** Sketch; the definitions are normative:
+  `C.CallStep.externalMem`, `C.ExtRetVal`, `C.RetShape` and
+  `C.Step.extRet` in `VerifiedCCSpec/C/Step.lean`; `C.SigCovered` in
+  `VerifiedCCSpec/C/AbiDomain.lean`. A call to the environment whose
+  result `C.retInMem` puts in memory allocates a temporary of the
+  caller's after the arguments are shared, storage with no declared type
+  that the callee may write in full, a `const` or `volatile` member's
+  bytes too, shares it, and passes its
+  address as the first, INTEGER, argument; the pending activation keeps
+  it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
+  reads the result from the temporary, frees it, and resumes with none.
+  The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
+  the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
+  also has what the semantics does not check: the callee returns the
+  temporary's address (psABI §3.2.3), and the semantics reads the
+  temporary whatever bits it returns, so a caller may use either.
+  Where the temporary cannot be placed, the call is refused
+  (`C.CallStep.placeMemRefused`, to `State.refused`, a fault, as PR C2b's
+  `C.CallStep.placeRefused`), after its precondition is judged. The
+  slice admits no call
+  with such a result yet, so the premise constrains no execution of the
+  current units.
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's incoming list (its
@@ -2084,11 +2129,17 @@ assumes of the other code in the process:
   call's or block's own history (the frame's `hist`) is given as
   `Event.eraseLog hist`: its returns were restricted when recorded. The
   checks are `Contract.pre` (`C.CallStep.external`, `C.Step.callPreUB`,
-  `C.ExtPreOK`) and `allowed` (`C.ContractOK`), the `asm` contracts'
+  `C.ExtPreOK`, which reads the view at each resolution and, under its
+  own guards, at the completions of the view and of the arguments
+  (`C.Mem.viewCompletion`, `C.Mem.argViewsFill`), and at those
+  completions alone, `C.ExtPreSome`, for `C.CallStep.placeRefused` and
+  `C.Step.callPreCompUB`) and `allowed` (`C.ContractOK`), the `asm` contracts'
   `pre`, `allowed` and `trap` (`C.Step.asmS`, `asmS0` and their `UB`
   rules, `C.ContractOK`, `AsmContract.trap`, `C.Step.asmTrap`),
   `EnvSpec.topLevel` (`C.ContractOK`'s empty stack), the `exit`
-  precondition of `C.CStep.mainRet` and `mainRetUB`, and the function
+  precondition, at the view of `C.CStep.mainRet` and `mainRetUB` and at
+  the completions of `C.ExitPreSome` for `mainRetCompUB` and for
+  `C.CStep.step`'s guard on a refused return, and the function
   specifications (`CallEntry.log`, `C.invView`). `Lc` and `Cfg` record
   and project the same way; the backend has no masks. What a reader
   must check:
@@ -2105,7 +2156,18 @@ assumes of the other code in the process:
     (its `handoffViews` updated as *The view at the last handoff* says),
     so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
-    to `.wrong`.
+    to `.wrong`. Where the return is refused for want of a placement
+    (`Step.retOutRefused`, and its `retOutMem` forms in the closing
+    relation as such: `MainDef` boots an `int` result, so no initial
+    `main` returns in memory) and the return has
+    a placement-free shape (`C.ExitShape`, at addresses that could be a
+    placement but for the bound, `C.Mem.ShapeAddrs`), `mainRetCompUB` steps
+    silently to `.wrong` if the precondition fails at every completion
+    of the view (`C.ExitPreSome` fails, #1132), and `C.CStep.step`
+    forwards the refusal only where it holds; a refused return without
+    a shape is forwarded as it is (`SemTestsCompletion.main_noshape_refused`,
+    a direct test of the closing relation at a return state whose
+    `long double` result has no shape).
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
     from startup that has a memory, its `retMasks` has as many entries
@@ -3463,7 +3525,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-8`) and the AST record carry the visibility, and the
+  (`vcc-unit-9`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 **A foreign component's external names** (`Component.extSyms`). A
@@ -4418,8 +4480,10 @@ executable `lean-cc` produces from C is checked, or the build fails.
 
 A link outside the check's scope gets no comparison of the image with
 the units, so a disagreement only the image check finds would go
-unreported there. One such is known, and is refused at compile time instead
-(issue #984). It is a definition, not local, of a name GNU ld may assign or
+unreported there. Two cases need refusals of their own: the first only
+the image comparison would find, and the second it accepts, so a
+separate guard of the link refuses it. The first is refused at compile
+time instead (issue #984). It is a definition, not local, of a name GNU ld may assign or
 make itself (`C.ldAssigned`). The default scripts assign `__bss_start`,
 `_edata` and `_end` over any definition. ld makes `_DYNAMIC`,
 `_GLOBAL_OFFSET_TABLE_` and `__GNU_EH_FRAME_HDR` in some links, and there
@@ -4438,6 +4502,45 @@ check. So no object or assembly that lean-cc makes now has such a
 definition. An object made before the refusal, or by another compiler,
 is not covered. The fix in the source semantics is #984's (`Linked.WF`
 refusing the definition for every link).
+
+The second is the address of a function a lean-cc unit only declares,
+taken in a dynamically linked non-PIE executable (`-no-pie`) where a
+shared library defines the function (#859). Our reference in a body
+resolves to a PLT entry of the executable's, which is the function's
+address only if the link makes it canonical, so the library's own GOT
+can give the same function another address, and the two compare unequal
+(C17 6.5.9p6); an address word in our data the link can instead leave
+to the loader, which resolves it to the library's own address, where the
+model, whose block for the function is at the PLT entry, has none. A
+compile cannot know what its link defines, and a `-fno-pie` compile
+emits, for the same elaborated unit, the code a `-fPIE` one does, so
+neither refuses it (a PIC compile
+refuses every such address, `[driver.fn-addr-pic]`).
+The link refuses it, for the address of a function no kept lean-cc unit
+of the link defines with external linkage (`FnAddr.linkNoPieRefusal`):
+the checked link, `--check-image`, and the driver's own `-z lazy` link,
+which skips the linked-image comparison, though the common-symbol gate
+still runs. In a checked link the comparison establishes that the
+reference reaches the lean-cc body. In the `-z lazy` link, the address
+sites are those of the units compiled in the invocation and of every
+recorded unit replayed: the occurrences the link included, by its map,
+or, where no map the driver can read settles an occurrence, every one it
+may have included. Its definitions are only those of units known to be
+in the image: the units compiled in the invocation, an object named on
+the command line, and a unit whose note the output holds. A definition
+counts only if the image binds the name in the executable: its dynamic
+symbol table does not hold the name, or the name `--wrap` sends the
+reference to, undefined (a source or a note alone does not show this: a
+partial link can keep a unit's note and drop its code). So the guard is
+conservative: where no readable map settles an occurrence (or a linker
+script dropped a note), where the only unit defining the function is a
+recorded one whose replay fails, or where the image's dynamic symbol
+table cannot be read, it may refuse a link that would otherwise pass;
+its refusal says so. An image with neither a program interpreter nor a
+dynamic segment (a static link) is not judged. Not covered: a lean-cc object, compiled `-fPIE` or
+`-fno-pie`, that another driver links `-no-pie`, with no `--check-image`
+of the result; and, in the driver's `-z lazy` link, a recorded unit
+whose replay fails, which is not scanned.
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
@@ -4509,7 +4612,13 @@ which the image check asks, it is the refinement theorem's premise,
 procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
-`ld` links, is refused. `C.Linked.WF` compares structures member by
+`ld` links, is refused. Each unit is checked at the profile it was
+compiled or replayed under (the invocation's options for a unit compiled
+in the link, its unit record's or AST record's for a replayed one; in
+the explicit-source image check, `--c-unit=`, the command line's one
+level for every unit, docs/DRIVER.md), so a checked link or image whose
+kept C units the check uses at different trailing-array levels
+(`-fstrict-flex-arrays`, `Linked.WF.flexLevel`) is refused too. `C.Linked.WF` compares structures member by
 member but not by a member's alignment specifier, which C17 6.2.7p1
 also compares: the frontend records it (`Member.alignas`, apart from
 the effective `Member.align`), but `C.memberMatch` reads neither. The
@@ -5154,7 +5263,7 @@ for the symbols `C.SymAddr` names there.
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-8`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

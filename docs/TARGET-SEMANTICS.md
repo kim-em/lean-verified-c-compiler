@@ -1656,15 +1656,12 @@ through a non-volatile `_Atomic` lvalue of a volatile object
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
 types and operations, so no accepted program makes one.
 
-Until volatile part (c)'s c-2, compiling C through the intake and the
-lowering emits no volatile access, so the tables of objects compiled
-from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
-nonempty one, as the emission tests' does), and the lowering lowers no
-global object with a volatile part (`Lower.global`; the intake's
-`Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
-compiled from C the boundary relation has no volatile range
-(`Proof.Iface.vols_of`: `Open.volRangesOf` is empty), and every
-ordinary access is `skip`ped. The chain does not use that emptiness:
+Since volatile part (c)'s c-2c, the lowering lowers a global object
+with a volatile part of the shape `Compile.volScopeB` accepts (an
+integer, a pointer, or a fixed array of them; `Lower.global`, and the
+intake's `Bounds.checkGlobal` refuses the rest, `bounds.volatile`), so
+for programs compiled from C the boundary relation can have volatile
+ranges. The chain does not assume any are empty:
 the layout's facts about the ranges (`Main.vols_in`,
 `Main.vols_correspond`) are proved for any volatile entries of the
 units' interface, each a global the lowering admits, of its own type's
