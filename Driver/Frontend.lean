@@ -1015,20 +1015,26 @@ def fileLookupOps : List String := ["__has_include", "__has_include_next", "__ha
 
 /-- A lookup the built-in preprocessor made for `__has_include`,
 `__has_include_next` or `__has_embed` (`fileLookupOps`; its
-`Host.onQuery` report `InternalCpp.FileQuery.find`): the operator `op`,
-as the preprocessor names it, the header or resource name `name`,
-whether it was `quoted`, the directory `dir` of the including file it
-looked in first (with its final `/`; none for an angled name, for
-`__has_include_next` and for an absolute name), the entry `start` of the
-search list it went on from, and the path it `found`, none when no
-candidate exists. Such a lookup asks whether a file exists, and its
-answer can select the declarations a unit has (`#if
-__has_include(<x.h>)`, `#if __has_embed("d.bin")`), so the AST record
-lists it (`Intake.lookups`, issue #1482), found or not. `__has_include`
-opens nothing; `__has_embed` reads a resource it found only when it
+`Host.onQuery` report `InternalCpp.FileQuery.find`, made once the
+search is complete, whether its answer came from the host or from the
+preprocessor's contents cache): the operator `op`, as the preprocessor
+names it, the header or resource name `name`, whether it was `quoted`,
+the directory `dir` of the including file it looked in first (with its
+final `/`; `""` for a quoted name in a main file named without a
+directory, `main.c`; none for an angled name, for `__has_include_next`
+and for an absolute name), the zero-based entry `start` of the search
+list it went on from (which can be the list's length, after the last
+entry: then only `dir`, if any, is searched), and the path it `found`:
+none when the search found no candidate the host reports as an existing
+regular file. Such a lookup asks whether a file exists, and its answer
+can select the declarations a unit has (`#if __has_include(<x.h>)`, `#if
+__has_embed("d.bin")`), so the AST record lists it (`Intake.lookups`,
+issue #1482), found or not. `__has_include` opens nothing.
+`__has_embed` makes its own read of a resource it found only when it
 supports every parameter (a read, `Intake.reads`), and otherwise answers
-0 without reading it, so the lookup is the record's only trace of the
-resource. -/
+0 without that read; its lookup then records the resource, though an
+operand (a nested query in `limit(...)`) or another directive may also
+have read it. -/
 structure FileLookup where
   op : String
   name : String
@@ -1064,8 +1070,10 @@ structure Intake where
   built-in one), which does not report them. -/
   reads : Option (List String) := none
   /-- The lookups the built-in preprocessor made for `__has_include`,
-  `__has_include_next` and `__has_embed` (`FileLookup`; a group it
-  skipped makes none), each once, in the order of their first report, a found file and
+  `__has_include_next` and `__has_embed` (`FileLookup`; the body of a
+  skipped group makes none, nor does an `#elif` after a taken arm or in a
+  skipped outer group, but an `#elif` after untaken arms is evaluated and
+  makes its own), each once, in the order of their first report, a found file and
   an absent one alike; `none` with the host preprocessor
   (`--cpp=external`), which does not report them, as for `reads`. -/
   lookups : Option (List FileLookup) := none

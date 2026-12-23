@@ -1174,6 +1174,34 @@ assert any(f.endswith("embedf.bin") for f in rs) and not any(f.endswith(("embedu
 '; then
   pass "record: source.lookups lists __has_embed lookups (a resource found and read, one absent, one found with an unsupported parameter and not read, whose record is replaced)"
 else fail "record: __has_embed lookups: $(tail -2 r.log)"; fi
+# Which conditions report a lookup (#1482): an #elif after an untaken
+# #if is evaluated (its lookup listed); an #elif after a taken arm, and
+# any condition inside a skipped outer group, are not (their sentinels
+# absent). A __has_include_next in a header found through the first of
+# two -I directories goes on from the next entry (start 1) and finds the
+# second's copy. A lookup of a header already read (served from the
+# frontend's contents cache) is listed, the header read once.
+rm -rf lkd1 lkd2; mkdir -p lkd1 lkd2; rm -f lkc.o lkc.rec
+printf '#if __has_include_next(<lknext.h>)\nint lk_next(void) { return 1; }\n#endif\n' > lkd1/lknext.h
+printf '/* the second copy */\n' > lkd2/lknext.h
+printf 'int lk_cached;\n' > lkcached.h
+printf '#include <lknext.h>\n#include "lkcached.h"\n#if __has_include("lkcached.h")\nint lk_c(void) { return 2; }\n#endif\n#if 0\n#elif __has_include("lk-elif-eligible.h")\n#endif\n#if 1\n#elif __has_include("lk-elif-after-taken.h")\n#endif\n#if 0\n#if __has_include("lk-skipped-inner.h")\n#elif __has_include("lk-skipped-inner-elif.h")\n#endif\n#endif\n' > lkc.c
+if "$cc" -std=gnu17 -Ilkd1 -Ilkd2 -c lkc.c -o lkc.o -fvcc-ast-record=lkc.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=lkc.rec lkc.o > /dev/null 2>&1 \
+   && py '
+import json
+r = json.load(open("lkc.rec"))
+ls = r["source"]["lookups"]
+got = {l["name"]: (l["op"], l["quoted"], l["dir"], l["start"], l["found"]) for l in ls}
+assert set(got) == {"lknext.h", "lkcached.h", "lk-elif-eligible.h"}, ls
+assert got["lknext.h"] == ("__has_include_next", False, None, 1, "lkd2/lknext.h"), got
+assert got["lkcached.h"] == ("__has_include", True, "", 0, "lkcached.h"), got
+assert got["lk-elif-eligible.h"] == ("__has_include", True, "", 0, None), got
+rs = r["source"]["reads"]
+assert rs.count("lkcached.h") == 1 and "lkd1/lknext.h" in rs and "lkd2/lknext.h" not in rs, rs
+'; then
+  pass "record: source.lookups lists an #elif after an untaken #if, not one after a taken arm nor any in a skipped group; a __has_include_next from the first -I goes on at start 1 and finds the second; a lookup of a header already read is listed, the header read once"
+else fail "record: which conditions report lookups, start, cached lookup: $(tail -2 r.log)"; fi
 # A header that is a FIFO is read once, as an ordinary compile reads it.
 rm -f fifo.h fifo.o fifo.rec; mkfifo fifo.h
 printf '#include "fifo.h"\nint fifo(void) { return FIFO_V; }\n' > fifo.c

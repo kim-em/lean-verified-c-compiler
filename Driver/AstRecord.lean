@@ -66,14 +66,15 @@ names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
 prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
 identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
 record names the files its preprocessing read (`source.reads`, for the
-tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6;
-and its `__has_include`, `__has_include_next` and `__has_embed` lookups,
-`source.lookups`, #1482)
+tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6)
 since version 6 too: the version is no compatibility discriminator
 (docs/LVCC-COMPILE.md). 7 since the profile names its trailing-array
 level (`config.profile.flexArrays`, `C.Profile.flexArrays`; slice S2a of
 #1037), which a record of version 6 lacks and `profileOf?` refuses
-without. -/
+without. The current writer of version 7 also records the
+preprocessing's `__has_include`, `__has_include_next` and `__has_embed`
+lookups (`source.lookups`, #1482), which a record of the earlier
+version-7 writer lacks and the check refuses without. -/
 def formatVersion : Nat := 7
 
 /-- The kind of intake inputs a record of a C source carries: the sorted

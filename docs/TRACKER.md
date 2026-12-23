@@ -1169,17 +1169,21 @@ that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
-fetched record's files, a unit whose preprocessing read a fetched
+fetched record's files, and, for a row of one unit (a row of several has
+its own rule, below), a unit whose preprocessing read a fetched
 record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
 and one whose `__has_include`, `__has_include_next` or `__has_embed`
 found one
 (`source.lookups`, #1482: a found file is held to a read's rule; an
 absent lookup is accepted, the record keeping it; a record without the
-list is refused) are that row's FAIL; a name is a fetched record's if, among the names
+list, or with one not in its canonical form, docs/LVCC-COMPILE.md, *The
+record*, `source`, is refused) are that row's FAIL; a name is a fetched record's if, among the names
 the kernel passes through to open it (each component, and each
 component of a symbolic link's target in turn, `bench/run.py`'s
 `kernel_names`), one inside a bench cache is a symbolic link, as
-`bench/run.py` refuses such a name, or if it resolves into a cache; a
+`bench/run.py` refuses such a name, or if it resolves into a cache, the
+innermost root deciding when a cache contains the checkout (a file of
+the checkout there is the repository's, not fetched); a
 source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
@@ -1235,7 +1239,8 @@ a symbolic link inside this repository. A file a unit's
 `__has_include`, `__has_include_next` or `__has_embed` found
 (`source.lookups`, #1482) is held to the same rule; an absent lookup is
 accepted, the record keeping it, and a record without a well-formed
-lookup list is refused. When the bench cache contains
+lookup list (each entry canonical, sorted by its JSON text, each once:
+docs/LVCC-COMPILE.md, *The record*, `source`) is refused. When the bench cache contains
 the checkout, the innermost of the two decides whether a file is the
 repository's, as in `collect.py`. The compiles, the search-list probe
 and `bench/fetch.sh` each get an environment built from nothing

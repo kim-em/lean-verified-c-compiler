@@ -1520,16 +1520,20 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   preprocessing read, and `source.lookups`, every `__has_include`,
   `__has_include_next` and `__has_embed` lookup with the file it found
   or none (#1482; a `__has_embed` that finds a resource with a parameter
-  it does not support reads nothing, and its lookup is the record's
-  trace of the resource). A found file is held to the rule a read is,
+  it does not support makes no read of its own, and its lookup records
+  the resource, though an operand of it, a nested query in `limit(...)`,
+  may have read one). A found file is held to the rule a read is,
   for both kinds of row: a row of one unit may not read or find a
   fetched record's file, and a unit of a row of several may read or find
   only this repository's files, its row's record's and the host's system
   headers (`units_reads_ok`). An absent lookup is accepted, the record
-  keeping it. Both lists are lean-cc's own report of what its built-in
-  preprocessor asked its host (`Host.readFile`, `Host.onQuery`;
-  `frontendSliceFull` in `Driver/Frontend.lean`), and are trusted to be
-  complete. The compilers, probes and verifiers the script runs are the
+  keeping it. Both lists are lean-cc's own report of its built-in
+  preprocessor (`frontendSliceFull` in `Driver/Frontend.lean`): `reads`
+  the successful content reads (`Host.readFile`), `lookups` the distinct
+  completed searches of the three operators (`Host.onQuery`, made once
+  for each search, whether the host or the contents cache answered it;
+  not the individual candidates asked of the host), and they are trusted
+  to be complete. The compilers, probes and verifiers the script runs are the
   ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
   and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
   environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,

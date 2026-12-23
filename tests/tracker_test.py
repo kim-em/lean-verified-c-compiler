@@ -4740,20 +4740,31 @@ try:
     el_lk_emb_abs_ = el_(["/usr/include/stdio.h"],
                          lookups=[lk_("absent.bin", None, op="__has_embed"),
                                   lk_("wc.c", "scripts/tracker/classics/wc.c", op="__has_embed")])
+    el_lk_next_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_include_next", quoted=False,
+                                   d=None, start=1)])
+    # Not in the canonical order (--check-ast-record's): reversed, or one
+    # lookup twice.
+    el_lk_rev_ = el_(["/usr/include/stdio.h"], lookups=[lk_("b.h", None), lk_("a.h", None)])
+    el_lk_dup_ = el_(["/usr/include/stdio.h"], lookups=[lk_("a.h", None), lk_("a.h", None)])
     el_lk_none_ = el_(["/usr/include/stdio.h"], lookups=None)
     el_lk_bad_ = [el_(["/usr/include/stdio.h"], lookups=[b_]) for b_ in (
         dict(lk_("a.h", None), op="#embed"), dict(lk_("a.h", None, op="__has_embed"), answer=1), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
         dict(lk_("a.h", None), start=-1), dict(lk_("a.h", None), start=True), dict(lk_("a.h", None), found=1),
         dict(reversed(list(lk_("a.h", None).items()))), "a.h")]
-    check("theorem-ast: a file a __has_include or __has_embed lookup found is held to a read's rule (a fetched"
-          " record's file, under .cache/bench, the configured cache or through a link in it, is refused, though"
-          " nothing read it); an absent lookup is accepted, in the cache too, and a found file of this repository; a record with no"
-          " lookup list, or an entry that is not a lookup, is refused",
+    check("theorem-ast: a file a __has_include, __has_include_next or __has_embed lookup found is held to a read's"
+          " rule (a fetched record's file, under .cache/bench, the configured cache or through a link in it, is"
+          " refused, though nothing read it, the refusal naming the lookup's operator); an absent lookup is accepted,"
+          " in the cache too, and a found file of this repository; a record with no lookup list, an entry that is"
+          " not a lookup, or a list reversed or repeating a lookup, is refused",
           el_lk_ok_ is None and el_lk_abs_ is None
-          and all(x_ is not None and "whose __has_include or __has_embed finds a fetched record's file" in x_
-                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_, el_lk_emb_))
+          and all(x_ is not None and "whose preprocessing's lookup finds a fetched record's file" in x_
+                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_, el_lk_emb_, el_lk_next_))
           and el_lk_emb_abs_ is None
-          and el_lk_rel_ is not None and "(.cache/bench/r/x.h)" in el_lk_rel_
+          and el_lk_rel_ is not None and "(.cache/bench/r/x.h by __has_include)" in el_lk_rel_
+          and el_lk_emb_ is not None and " by __has_embed)" in el_lk_emb_
+          and el_lk_next_ is not None and " by __has_include_next)" in el_lk_next_
+          and all(x_ is not None and "not sorted by their JSON text, each once" in x_ for x_ in (el_lk_rev_, el_lk_dup_))
           and el_lk_none_ is not None and "source.lookups" in el_lk_none_
           and all(x_ is not None and "file lookup that is not one" in x_ for x_ in el_lk_bad_))
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
@@ -5463,27 +5474,41 @@ try:
                           mu_ok_([], lookups_=[mu_lk_(os.path.join(ROOT, "tests", "run.sh"), op_="__has_include_next")]),
                           mu_ok_([], lookups_=[mu_lk_("other/x.h")]),
                           mu_ok_([], rr_=mu_repo_rr_, lookups_=[mu_lk_("cache/fx/src/lib.h")])]
-            mu_lk_ok_ = mu_ok_(["cache/fx/src/lib.h"], lookups_=[
+            # The accepted list in the canonical order (sorted by compact
+            # JSON text, as lean-cc writes it).
+            mu_lk_ok_list_ = sorted([
                 mu_lk_(None), mu_lk_(None, op_="__has_embed", name_="absent.bin"),
                 mu_lk_("cache/fx/src/lib.h"), mu_lk_(mu_stdio_, op_="__has_include_next", name_="stdio.h"),
-                mu_lk_("repo/tests/fixtures/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")])
+                mu_lk_("repo/tests/fixtures/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")],
+                key=tam_.lookup_text)
+            mu_lk_ok_ = mu_ok_(["cache/fx/src/lib.h"], lookups_=mu_lk_ok_list_)
+            # A row of this repository's files names no cache/... allowance.
+            mu_lk_repo_rd_ = mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_)
             mu_lk_raise_ = []
             for src_ in ({"reads": []}, {"reads": [], "lookups": None},
                          {"reads": [], "lookups": [dict(mu_lk_(None), answer=0)]},
-                         {"reads": [], "lookups": [mu_lk_(None, op_="#embed")]}):
+                         {"reads": [], "lookups": [mu_lk_(None, op_="#embed")]},
+                         {"reads": [], "lookups": list(reversed(mu_lk_ok_list_))},
+                         {"reads": [], "lookups": [mu_lk_(None), mu_lk_(None)]}):
                 try:
                     tam_.units_reads_ok(mu_rr_, {"source": src_}, mu_cwd_, mu_sd_, mu_fe_)
                     mu_lk_raise_.append(None)
                 except RuntimeError as e:
                     mu_lk_raise_.append(str(e))
-            # Through the replay of the row's units: a unit whose lookup
-            # found a refused file is the row's failure, named by its unit.
+            # Through the replay of the row's units: the first unit's record
+            # is clean, the second's lookup found a refused file; the row
+            # fails, named by the second unit.
             saved_ro_ = tam_.record_of
             mu_want_ = ["-I" + tam_.spelled(b_, i_) for b_, i_ in mu_rr_["incs"]] + ["-DSCALE=3"]
-            tam_.record_of = lambda *a_, **kw_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
-                                                                                     "systemFiles": []},
-                                          "source": {"reads": [], "cppArgs": mu_want_,
-                                                     "lookups": [mu_lk_("cache/other/x.h", op_="__has_embed")]}}
+            mu_calls_ = []
+
+            def mu_lk_ro_(*a_, **kw_):
+                mu_calls_.append(1)
+                lk_l_ = [] if len(mu_calls_) == 1 else [mu_lk_("cache/other/x.h", op_="__has_embed")]
+                return {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files", "systemFiles": []},
+                        "source": {"reads": [], "cppArgs": mu_want_, "lookups": lk_l_}}
+            tam_.record_of = mu_lk_ro_
+            mu_second_ = mu_rr_["units"][1][0]
             try:
                 tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
                 mu_lk_units_ = None
@@ -5522,14 +5547,20 @@ try:
               " read could not be (another record's, a host file outside the system directories, the repository's"
               " by an absolute spelling, a name under neither repo/ nor cache/, a fetched file for a row of this"
               " repository's files) is refused, and its row fails through the replay of its units; absent lookups"
-              " and found files a read may be are accepted; a record with no lookup list, or a malformed one, is"
-              " refused"
+              " and found files a read may be are accepted (the list in its canonical order); a record with no lookup"
+              " list, a malformed one, or one reversed or repeating a lookup, is refused; the first unit clean, the"
+              " second's hit fails the row under its name; a row of this repository's files is offered no cache/..."
+              " allowance"
               + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_lk_bad_) if x_ is None or "may find only" not in x_)
               + (f" [ok: {mu_lk_ok_}]" if mu_lk_ok_ is not None else "") + f" [units: {mu_lk_units_}]",
               all(x_ is not None and "__has_embed may find only files of this repository" in x_ for x_ in mu_lk_bad_)
               and mu_lk_ok_ is None
-              and mu_lk_units_ is not None and mu_lk_units_.startswith("lib: ") and "may find only" in mu_lk_units_
-              and "cache/other/x.h" in mu_lk_units_
+              and mu_lk_units_ is not None and mu_lk_units_.startswith(mu_second_ + ": ")
+              and "may find only" in mu_lk_units_ and "cache/other/x.h (by __has_embed)" in mu_lk_units_
+              and len(mu_calls_) == 2
+              and "cache/..." not in mu_lk_bad_[4] and mu_lk_repo_rd_ is not None
+              and "a unit may read only files of this repository (repo/...) and the host's system headers, not"
+              in mu_lk_repo_rd_ and "cache/...)" in mu_lk_bad_[0]
               and all(x_ is not None and ("source.lookups" in x_) for x_ in mu_lk_raise_))
         # A checkout inside the bench cache ($BENCH_CACHE=WORK, the checkout
         # WORK/lvcc; collect.py's root precedence): its files are the

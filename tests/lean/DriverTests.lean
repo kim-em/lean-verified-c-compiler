@@ -5644,6 +5644,17 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
     !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "#embed" }] &&
     Driver.AstRecord.lookupOf? jb == some b && Driver.AstRecord.lookupsJson none == .null
+-- The order is the entries' JSON text, not their fields': two lookups
+-- equal through `dir` with `start` 2 and 10 are written 10 first
+-- (`"start":10` sorts before `"start":2`), and the reader takes only that
+-- order.
+#guard
+  let c : Driver.FileLookup := { op := "__has_include_next", name := "c.h", quoted := false, dir := none,
+                                 start := 2, found := none }
+  let j2 := Driver.AstRecord.lookupJson c
+  let j10 := Driver.AstRecord.lookupJson { c with start := 10 }
+  Driver.AstRecord.lookupsJson (some [c, { c with start := 10 }]) == .arr #[j10, j2] &&
+    Driver.AstRecord.lookupsCanonical [j10, j2] && !Driver.AstRecord.lookupsCanonical [j2, j10]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":7,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
