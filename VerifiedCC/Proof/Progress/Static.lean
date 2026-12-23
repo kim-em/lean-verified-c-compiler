@@ -414,6 +414,12 @@ theorem funType_retNotCompNA {es : Array EnumInfo} {f : FunType} {fl vo : Bool} 
     obtain ⟨t, _, _⟩ := q
     cases t <;> simp_all [Slice.isVoidTy, QualType.ty, CType.nonAtomic]
 
+/-- A type that `Typed` checks is not enumerated (`t matches .enum _`
+is false) is of no enumerated type. -/
+theorem notEnum_of_match {t : CType} (h : (!(match t with | .enum _ => true | _ => false)) = true) :
+    ∀ e, t ≠ .enum e := by
+  rintro e rfl; simp at h
+
 /-- The arguments of a typed call, at either flag, have a `va_list`
 class and a chunk: their types are of the slice, or floating at `true`. -/
 theorem argList_vaAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
@@ -425,17 +431,17 @@ theorem argList_vaAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List As
     rcases List.mem_cons.1 hx with rfl | hx
     · have hs : (Slice.QualType.sliceAt? X.P.enums vo x.ty).isSome = true := by
         show (Typed.tyOf X.P.enums x vo).isSome = true; rw [h.1.1.2]; exact h.1.2
-      exact sliceAt_va hs
+      exact sliceAt_va hs (notEnum_of_match h.1.1.1.1)
     · exact argList_vaAt h.2 x hx
   | true, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
+    · obtain ⟨⟨⟨⟨hne, -⟩, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, optFk_beq] at hsv
       rcases hq with hq | hq
       · have hs : (Slice.QualType.sliceAt? X.P.enums vo x.ty).isSome = true := by
           have h₁ := hsv.1; cases vo <;> simp only [Slice.QualType.sliceAt?] at h₁ hq ⊢ <;> rw [h₁] <;> exact hq
-        exact sliceAt_va hs
+        exact sliceAt_va hs (notEnum_of_match hne)
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
         have hk' : Slice.QualType.flt? x.ty = some k := by rw [hsv.2]; exact hk
         exact fltQ_va hk'
@@ -471,20 +477,22 @@ theorem argList_noAbiAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List
   | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
   | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
 
-theorem int_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsInt es q = true) : ∃ k, q.ty = .int k := by
+theorem int_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsInt es q = true) : ∃ k, intKindIn es q.ty = some k := by
   simp only [Typed.qIsInt, beq_iff_eq] at h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
   · exact ⟨_, rfl⟩
+  · exact ⟨_, Slice.intKindIn_enum_slice hes⟩
   · cases h'
 
-theorem intTy_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsIntTy es q = true) : ∃ k, q.ty = .int k := by
+theorem intTy_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsIntTy es q = true) : ∃ k, intKindIn es q.ty = some k := by
   unfold Typed.qIsIntTy at h
   split at h
   · rename_i τ hτ
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
     rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
     · exact ⟨_, rfl⟩
+    · exact ⟨_, Slice.intKindIn_enum_slice hes⟩
     · cases h'
   · cases h
 
@@ -500,6 +508,7 @@ theorem ptrTy_ty {es : Array EnumInfo} {q : QualType} {τ : Slice.Ty} (h : Slice
     ∃ p, q.ty = .pointer p := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
+  · cases h'
   · cases h'
   · exact ⟨_, rfl⟩
 
@@ -530,6 +539,7 @@ theorem ptr_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsPtr es q = tru
     obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
     rcases ctype_slice ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
     · cases h'
+    · cases h'
     · exact ⟨_, rfl⟩
   · cases h
 
@@ -538,6 +548,7 @@ theorem fnPtr_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIs
   obtain ⟨τ, hτ⟩ := Proof.Lower.fnPtrTy_ptr h'
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP (Proof.Lower.sliceV_of_sliceAt hτ)
   rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, hx⟩ | ⟨q', τ', rfl, -⟩
+  · cases hx
   · cases hx
   · exact ⟨_, rfl⟩
 
@@ -575,7 +586,7 @@ which admits `volatile` at every level) have the shapes they have at
 `false`; only a top-level `volatile` differs, which `NodeInSlice` asks
 of an access's lvalue and `VolOK` of a volatile one. -/
 
-theorem intTyAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIsIntTy es q vo = true) : ∃ k, q.ty = .int k := by
+theorem intTyAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIsIntTy es q vo = true) : ∃ k, intKindIn es q.ty = some k := by
   cases vo with
   | false => exact intTy_ty h
   | true =>
@@ -585,6 +596,7 @@ theorem intTyAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.q
       obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
       rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨q', τ', rfl, h'⟩
       · exact ⟨_, rfl⟩
+      · exact ⟨_, Slice.intKindIn_enum_slice hes⟩
       · cases h'
     · cases h
 
@@ -605,6 +617,7 @@ theorem ptrAt_ty {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIs
     · rename_i τ _ hτ
       obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_tyP hτ
       rcases ctype_sliceVP ht with ⟨_, -, rfl | ⟨eId, rfl, hes⟩, h'⟩ | ⟨q', τ', rfl, -⟩
+      · cases h'
       · cases h'
       · exact ⟨_, rfl⟩
     · cases h
@@ -726,20 +739,20 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
 `cast` on a pointer operand; `Typed` gives the operand and result types:
 integers, or for a `cast` of a pointer the identity pointer cast
 (`Slice.identityPtrCast`, `C.CastSame`). -/
-theorem ge_convInt {es : Array EnumInfo} {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (ih : IHE L a P B fl vo e) (hk : Typed.intConv k = true)
-    (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl false vo = true) (h₂ : scN es B (.conv k e cf fe rp) = true)
+theorem ge_convInt {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
+    (hc : SCtx L a P B) (ih : IHE L a P B fl vo e) (hk : Typed.intConv k = true)
+    (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl false vo = true) (h₂ : scN P.enums B (.conv k e cf fe rp) = true)
     (h₃ : ∀ s ∈ nodeRefs (.conv k e cf fe rp), s ∈ usedSyms P) : GE L a (.mk (.conv k e cf fe rp) ty c l) := by
   have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl false vo = true ∧
-      ((Typed.isIntTy es e vo = true ∧ Typed.qIsIntTy es ty vo = true ∧ Typed.qIsBool es ty vo = false) ∨
-        (Slice.identityPtrCast es k e.ty ty = true ∧ Typed.isPtr es e vo = true ∧ Typed.qIsPtr es ty vo = true)) := by
+      ((Typed.isIntTy (ctxOf P a).P.enums e vo = true ∧ Typed.qIsIntTy (ctxOf P a).P.enums ty vo = true ∧ Typed.qIsBool (ctxOf P a).P.enums ty vo = false) ∨
+        (Slice.identityPtrCast (ctxOf P a).P.enums k e.ty ty = true ∧ Typed.isPtr (ctxOf P a).P.enums e vo = true ∧ Typed.qIsPtr (ctxOf P a).P.enums ty vo = true)) := by
     cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
   simp only [scN, Bool.and_eq_true] at h₂
   have hn' : NodeInSlice L.target (L.enums a.unit) (.conv k e cf fe rp) ty := by
     rcases hn.2.2 with hc' | hid
     · have hint : (∃ k₁, intKindIn (L.enums a.unit) e.ty.ty = some k₁) ∧
-          ∃ k₂, intKindIn (L.enums a.unit) ty.ty = some k₂ :=
-        ⟨intKindIn_of (intTyAt_ty (q := e.ty) hc'.1), intKindIn_of (intTyAt_ty hc'.2.1)⟩
+          ∃ k₂, intKindIn (L.enums a.unit) ty.ty = some k₂ := by
+        rw [hc.enums]; exact ⟨intTyAt_ty (q := e.ty) hc'.1, intTyAt_ty hc'.2.1⟩
       cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
     · obtain ⟨rfl, -, -, hcomp⟩ := identityPtrCast_spec hid.1
       obtain ⟨p, hp⟩ := ptrAt_ty (q := e.ty) hid.2.1
@@ -758,8 +771,8 @@ theorem ge_expr (hc : SCtx L a P B) : ∀ (fl vo : Bool) (e : Ast.Expr), IHE L a
     · exact ge_node hc true vo ty c l n h₁ (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
 
 /-- The nodes of the floats slice (`Typed.nodeF`) have rules. -/
-theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
-    Typed.nodeF (ctxOf P a) ty n false vo = true → scN es B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
+theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
+    Typed.nodeF (ctxOf P a) ty n false vo = true → scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
   | vo, ty, _, _, .floatConst v, h₁, _, _ => by
     simp only [Typed.nodeF] at h₁
@@ -779,7 +792,7 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
       obtain ⟨⟨hl, hf⟩, -⟩ := h₁
       obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
-      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, flt_access hfk⟩)) rfl
+      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, flt_access hfk⟩)) rfl
         (ge_lvalue hc true vo e hl h₂.2 hr) fun _ => .src (lvSrc_of_lvalue e hl)
     | toBool =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
@@ -795,8 +808,8 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
     | intPromotion | usualArith | nullToPointer | pointerToInt | intToPointer | pointerToPointer | toVoid
     | defaultArgPromotion | assign | cast | toTransparentUnion =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
-      have hs := fltConvOk_inSlice (es := L.enums a.unit) h₁.2
-      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact hs)) rfl (ge_expr hc true vo e h₁.1 h₂.2 hr)
+      have hs := fltConvOk_inSlice h₁.2
+      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact hs)) rfl (ge_expr hc true vo e h₁.1 h₂.2 hr)
   | vo, _, _, _, .unary o k e, h₁, h₂, h₃ => by
     cases o
     case neg =>
@@ -859,7 +872,7 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨hx, hf⟩, hy⟩, -⟩, -⟩ := h₁
     obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
-    exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, flt_access hfk⟩)) rfl
+    exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, flt_access hfk⟩)) rfl
       (ge_lvalue hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
       fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
   | vo, _, _, _, .compoundAssign _ k x y ct c₁ c₂ _, h₁, h₂, h₃ => by
@@ -872,20 +885,21 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
     obtain ⟨fk, f, hct, hfmt, hf⟩ := fltArithOk_some hk
     obtain ⟨hct', hfk, -⟩ := flt?_inv hct
     have hctF : IsFlt Target.x86_64_linux ct.ty := by rw [hct']; exact flt_isFlt hfk
-    have hlv : x.ty.quals.volatile = false ∧ (accessOf Target.x86_64_linux (L.enums a.unit) x.ty).isSome = true ∧
-        ConvInSlice Target.x86_64_linux (L.enums a.unit) .usualArith x.ty.ty ct.ty ∧
-        ConvInSlice Target.x86_64_linux (L.enums a.unit) (fltBack .assign x.ty.ty) ct.ty x.ty.ty := by
+    have hlv : x.ty.quals.volatile = false ∧ (accessOf Target.x86_64_linux (P.enums) x.ty).isSome = true ∧
+        ConvInSlice Target.x86_64_linux (P.enums) .usualArith x.ty.ty ct.ty ∧
+        ConvInSlice Target.x86_64_linux (P.enums) (fltBack .assign x.ty.ty) ct.ty x.ty.ty := by
       simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hlt
       rcases hlt with ⟨hix, hnb⟩ | hfx
-      · have ha := scalar_access (es := L.enums a.unit) (isIntTy_scalar hix)
-        have hint : IsInt64 Target.x86_64_linux (L.enums a.unit) x.ty.ty ∧
-            intKindIn (L.enums a.unit) x.ty.ty ≠ some .bool := by
+      · have ha := scalar_access (es := P.enums) (isIntTy_scalar hix)
+        have hint : IsInt64 Target.x86_64_linux (P.enums) x.ty.ty ∧
+            intKindIn (P.enums) x.ty.ty ≠ some .bool := by
           unfold Typed.isIntTy Typed.qIsIntTy at hix
           split at hix
           · rename_i kx hq
             obtain ⟨ht, h64⟩ := sliceInt_inv hq
             refine ⟨h64, ?_⟩
-            rw [ht]; intro he; simp only [intKindIn, Option.some.injEq] at he; subst he
+            change intKindIn P.enums x.ty.ty = _ at ht
+            rw [ht]; intro he; simp only [Option.some.injEq] at he; subst he
             simp [Typed.qIsBool, hq] at hnb
           · cases hix
         have hback : fltBack .assign x.ty.ty = .assign := by
@@ -901,7 +915,7 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
         exact ⟨hvx, flt_access hfx', .inr (.inr (.inr (.inl ⟨by simp, hxF, hctF⟩))),
           .inr (.inr (.inr (.inl ⟨by simp, hctF, hxF⟩)))⟩
     exact ge_two rfl (.inl (by
-        simp only [NodeInSlice, hc.target]
+        simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hlv.1, hlv.2.1, .inr ⟨fltOp_some hop, ⟨fk, f, hct', hfmt, hf⟩, hlv.2.2.1, hlv.2.2.2⟩⟩)) rfl
       (ge_lvalue hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
   | vo, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
@@ -914,7 +928,7 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
     cases he
     have hctt := (flt?_inv hct).1
     exact ge_one rfl (.inl (by
-        simp only [NodeInSlice, hc.target]
+        simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hvx, flt_access hfx, .inr ⟨fx, f, htx, by rw [hctt, htx], hfmt, harith⟩⟩)) rfl
       (ge_lvalue hc true vo x hx h₂ (by simpa [nodeRefs] using h₃))
   | vo, _, _, _, .intConst _, h, _, _ | vo, _, _, _, .sizeofType .., h, _, _ | vo, _, _, _, .alignofType .., h, _, _
@@ -929,8 +943,8 @@ theorem ge_nodeF {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (vo : Bool) (ty
   | vo, _, _, _, .atomicRMW .., h, _, _ | vo, _, _, _, .atomicCompareExchange .., h, _, _
   | vo, _, _, _, .atomicFence .., h, _, _ | vo, _, _, _, .atomicSignalFence .., h, _, _ => by simp [Typed.nodeF] at h
 
-theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
-    Typed.node' (ctxOf P a) ty n fl false vo = true → scN es B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
+theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
+    Typed.node' (ctxOf P a) ty n fl false vo = true → scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
       GE L a (.mk n ty c l)
   | fl, vo, _, _, _, .intConst _, _, _, _ => .intConst
   | fl, vo, _, _, _, .sizeofType .., _, _, _ => .sizeofType
@@ -942,10 +956,10 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
     -- A non-volatile lvalue's access is of the slice; at `vol := true` a
     -- volatile one is a volatile access (`VolOK`).
     cases hv : e.ty.quals.volatile
-    · exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, sliceAt_access h₁.1.2⟩)) rfl hge
+    · exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, sliceAt_access h₁.1.2⟩)) rfl hge
         fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
     · exact ge_one rfl (.inr (.inr (.inr (.inr (by
-          simp only [VolOK, hc.target]; exact volOK_facts h₁.1.2 (beq_iff_eq.1 h₁.2) hv))))) rfl hge
+          simp only [VolOK, hc.target, hc.enums]; exact volOK_facts h₁.1.2 (beq_iff_eq.1 h₁.2) hv))))) rfl hge
         fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
   | fl, vo, _, _, _, .conv .arrayDecay e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -959,7 +973,7 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
   | fl, vo, ty, _, _, .conv .nullToPointer e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl ((Bool.or_eq_true_iff.1 h₁.2).elim ptrAt_ty fnPtr_ty))) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using Or.inl ((Bool.or_eq_true_iff.1 h₁.2).elim ptrAt_ty fnPtr_ty))) rfl
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .pointerToPointer e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -970,13 +984,13 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
       · exact ⟨ptrAt_ty (q := e.ty) h.1, ptrConvAt_ty h.2⟩
       · -- Between two pointers to functions (fn-ptr F3b-i).
         exact ⟨fnPtr_ty (q := e.ty) h.1, fnPtr_ty h.2⟩
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using hpp)) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using hpp)) rfl
       (ge_expr hc fl vo e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .intPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .usualArith e _ _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .defaultArgPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .assign e _ _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .cast e _ _ _, h₁, h₂, h₃ => ge_convInt (ge_expr hc fl vo e) rfl h₁ h₂ h₃
+  | fl, vo, ty, _, _, .conv .intPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
+  | fl, vo, ty, _, _, .conv .usualArith e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
+  | fl, vo, ty, _, _, .conv .defaultArgPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
+  | fl, vo, ty, _, _, .conv .assign e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
+  | fl, vo, ty, _, _, .conv .cast e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
   | fl, vo, _, _, _, .unary _ k e, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
@@ -1075,10 +1089,10 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
       have hgy := ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2
       -- A volatile scalar assignment at `vol := true` (`VolOK`).
       cases hv : x.ty.quals.volatile
-      · exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; exact ⟨hv, sliceAt_access hsx⟩)) rfl hgx hgy
+      · exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, sliceAt_access hsx⟩)) rfl hgx hgy
           fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
       · exact ge_two rfl (.inr (.inr (.inr (.inr (by
-            simp only [VolOK, hc.target]; exact volOK_facts hsx (beq_iff_eq.1 hty) hv))))) rfl hgx hgy
+            simp only [VolOK, hc.target, hc.enums]; exact volOK_facts hsx (beq_iff_eq.1 hty) hv))))) rfl hgx hgy
           fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
     · -- A structure assignment: `y` is the lvalue conversion of `e`.
       obtain ⟨k, e₀, cf, fe, rp, rty, c', lc, hy, hk, -, hek, -, hvl, hve, he, hok⟩ := aggAssignOk_spec h₁
@@ -1110,9 +1124,9 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_two rfl (.inl (by
-        simp only [NodeInSlice, hc.target]
+        simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', (intTyAt_ty (q := x.ty) hix).imp fun _ h => by rw [h]; rfl, intTyAt_ty hct⟩⟩)) rfl
+          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, GAP_trusted_ct_not_enum⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
   | fl, vo, _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1121,7 +1135,7 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
     obtain ⟨⟨⟨⟨⟨⟨hx, hpx⟩, hy⟩, -⟩, -⟩, -⟩, hnv⟩ := h₁
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     exact ge_two rfl (.inl (by
-      simp only [NodeInSlice, hc.target]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
+      simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
   | fl, vo, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1130,9 +1144,9 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     have hk' : (arithIntOf k).isSome = true := arithOk_isSome hk
     exact ge_one rfl (.inl (by
-        simp only [NodeInSlice, hc.target]
+        simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
-          .inl ⟨hk', (intTyAt_ty (q := x.ty) hix).imp fun _ h => by rw [h]; rfl, intTyAt_ty hct⟩⟩)) rfl
+          .inl ⟨hk', intTyAt_ty (q := x.ty) hix, GAP_trusted_ct_not_enum⟩⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1140,7 +1154,7 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
     obtain ⟨⟨⟨hx, hpx⟩, -⟩, hnv⟩ := h₁
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     exact ge_one rfl (.inl (by
-      simp only [NodeInSlice, hc.target]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
+      simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
       (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .call fn args fty _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
@@ -1176,7 +1190,7 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
         exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; rfl)) rfl
           (ge_expr hc fl vo e h₁.1.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
     have hT : Typed.node' (ctxOf P a) ty (.builtin b ⟨[e]⟩ nm fe) fl false vo =
-        (Typed.expr (ctxOf P a) e fl false vo && Typed.bitBuiltinOk b (Typed.tyOf es e vo) (Slice.QualType.sliceAt? es vo ty)) := by
+        (Typed.expr (ctxOf P a) e fl false vo && Typed.bitBuiltinOk b (Typed.tyOf P.enums e vo) (Slice.QualType.sliceAt? P.enums vo ty)) := by
       cases vo <;> cases b <;> first | exact absurd (Or.inl rfl) hva | exact absurd (Or.inr rfl) hva | rfl
     rw [hT] at h₁
     simp only [Bool.and_eq_true] at h₁
@@ -1202,8 +1216,8 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
       split at hok
       · rename_i k pq hov
         simp only [beq_iff_eq] at hok
-        have hs := scalar_access (es := L.enums a.unit) (q := pq) (by rw [hok]; rfl)
-        refine GE.node' rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
+        have hs := scalar_access (es := P.enums) (q := pq) (by change Slice.QualType.slice? P.enums pq = _ at hok; rw [hok]; rfl)
+        refine GE.node' rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target, hc.enums]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
         simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
         rcases he with he | he | he <;> rw [he]
         · exact ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1
@@ -1230,23 +1244,23 @@ theorem ge_node {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (
   | fl, vo, _, _, _, .conv .functionDecay e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simp [NodeInSlice, ConvInSlice])) rfl
+    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl
       (ge_lvalue hc fl vo e h₁.1.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .toBool e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (sliceAt_isScalar (T := L.target) (es := L.enums a.unit) (vo := vo) h₁.1.2))) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using Or.inl (sliceAt_isScalar (T := L.target) (es := P.enums) (vo := vo) h₁.1.2))) rfl
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .pointerToInt e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     replace h₁ := h₁.1
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptrAt_ty (q := e.ty) h₁.1.2, intKindIn_of (intTyAt_ty h₁.2.1)⟩)) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using ⟨ptrAt_ty (q := e.ty) h₁.1.2, intTyAt_ty h₁.2.1⟩)) rfl
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .intToPointer e _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨intKindIn_of (intTyAt_ty (q := e.ty) h₁.1.2), ptrAt_ty h₁.2⟩)) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using ⟨intTyAt_ty (q := e.ty) h₁.1.2, ptrAt_ty h₁.2⟩)) rfl
       (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, _, _, _, .conv .toTransparentUnion _ _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
   | fl, vo, _, _, _, .complexConst .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
@@ -1273,7 +1287,7 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl vo : Bool) (e : Ast.Expr), IHL L
       (ge_expr hc fl vo e h₁.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
   | fl, vo, .mk (.member e _ _) _ _ _, h₁, h₂, h₃ => by
     simp only [Typed.lvalue, Bool.and_eq_true, decide_eq_true_eq] at h₁
-    exact ge_one rfl (.inl (by simpa [NodeInSlice] using h₁.1.2)) rfl
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice] using h₁.1.2)) rfl
       (ge_lvalue hc fl vo e h₁.1.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
   | fl, vo, .mk (.intConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, vo, .mk (.floatConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
@@ -1319,18 +1333,18 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl vo : Bool) (e : Ast.Expr), IHL L
   | fl, vo, .mk (.sizeofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, vo, .mk (.alignofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
 
-theorem ge_args {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (args : Array Ast.Expr) (qs : List QualType),
-    Typed.argList (ctxOf P a) args.toList qs fl false vo = true → scArgs es B args = true →
+theorem ge_args (hc : SCtx L a P B) : ∀ (fl vo : Bool) (args : Array Ast.Expr) (qs : List QualType),
+    Typed.argList (ctxOf P a) args.toList qs fl false vo = true → scArgs P.enums B args = true →
       (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e
   | fl, vo, ⟨es⟩, qs, h₁, h₂, h₃ => ge_list hc fl vo es qs h₁ (by simpa [scArgs] using h₂) (by simpa [exprArrRefs] using h₃)
 
-theorem ge_list {es : Array EnumInfo} (hc : SCtx L a P B) : ∀ (fl vo : Bool) (es : List Ast.Expr) (qs : List QualType),
-    Typed.argList (ctxOf P a) es qs fl false vo = true → scList es B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) →
+theorem ge_list (hc : SCtx L a P B) : ∀ (fl vo : Bool) (es : List Ast.Expr) (qs : List QualType),
+    Typed.argList (ctxOf P a) es qs fl false vo = true → scList P.enums B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) →
       ∀ e ∈ es, GE L a e
   | _, _, [], _, _, _, _ => fun _ he => by cases he
   | fl, vo, e :: es, q :: qs, h₁, h₂, h₃ => by
     have hh : Typed.expr (ctxOf P a) e fl false vo = true ∧ Typed.argList (ctxOf P a) es qs fl false vo = true := by
-      cases fl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
+      cases fl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1.2, h₁.2⟩
     simp only [scList, Bool.and_eq_true] at h₂
     simp only [exprListRefs] at h₃
     have ih := ge_list hc fl vo es qs hh.2 h₂.2 (refs_sub h₃).2

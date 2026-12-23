@@ -4301,6 +4301,10 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
     (if f.type.prototyped then ok else
       b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
+      -- A parameter object of enumerated type of a prototyped definition
+      -- (docs/design/ENUMS.md E3-ii; `Typed.func`): its declared type, which
+      -- a composite prototype need not show (a K&R one's is `checkSigTy`'s).
+      (if f.type.prototyped then enumSigReject es p.var.loc s!"the parameter '{p.var.name}' of '{f.name}'" p.var.type else ok) ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy es p.var.type then ok else

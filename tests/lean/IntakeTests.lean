@@ -2960,7 +2960,7 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 -- An enumerated parameter: of a definition, and of a declaration a call uses
 -- (`Step.callUB` has no binding for it).
-#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.abi"]
+#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
 #guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
 -- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
 -- pass), and with it refused, for a narrowing `int` and for a function pointer.

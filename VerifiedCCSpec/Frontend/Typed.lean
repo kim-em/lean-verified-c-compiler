@@ -682,11 +682,15 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- `vol` (`C.NodeInSlice`'s condition on these nodes): a volatile one
   -- (`C.VolRMW`) is a completeness limit of the first flip of `vol`.
   | .compoundAssign op k l r ct c₁ c₂ _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? X.P.enums ct | true => Slice.QualType.sliceV? X.P.enums ct)) && lvalue X l fl vl vo && isIntTy X.P.enums l vo &&
+      -- The computation type is an integer type, not an enumerated one
+      -- (it is a promoted type, C17 6.3.1.8; `C.NodeInSlice`, `Red.incDec`).
+      !(ct.ty matches .enum _) &&
       expr X r fl vl vo && rightOkC X.P.enums op r ct vo && qIsIntTy X.P.enums ct vo && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo &&
       (compoundConv c₁ c₂ && !qIsBool X.P.enums l.ty vo) && !l.ty.quals.volatile
   | .ptrCompoundAssign l i sz _, fl, vl, vo => lvalue X l fl vl vo && isPtr X.P.enums l vo && expr X i fl vl vo && isIntTy X.P.enums i vo &&
       (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo && decide (0 < sz) && !l.ty.quals.volatile
   | .incDec _ _ l k ct _, fl, vl, vo => arithOk k ((match vo with | false => QualType.slice? X.P.enums ct | true => Slice.QualType.sliceV? X.P.enums ct)) && lvalue X l fl vl vo && isIntTy X.P.enums l vo && qIsIntTy X.P.enums ct vo &&
+      !(ct.ty matches .enum _) &&
       ((match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo && !qIsBool X.P.enums l.ty vo) && !l.ty.quals.volatile
   | .ptrIncDec _ _ l _, fl, vl, vo => lvalue X l fl vl vo && isPtr X.P.enums l vo && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo &&
       !l.ty.quals.volatile
@@ -1229,7 +1233,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
-    b.params.toList.all (fun p => ((match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)).isSome) &&
+    -- No parameter of enumerated type (`sigTyOk`; docs/design/ENUMS.md E3-ii).
+    b.params.toList.all (fun p => sigTyOk P.enums p.var.type vo) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? P.enums q | true => Slice.QualType.sliceV? P.enums q)) &&
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
       (f.type.prototyped || !f.type.variadic)) &&
@@ -1246,7 +1251,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
-    b.params.toList.all (fun p => ((match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)).isSome || (QualType.flt? p.var.type).isSome) &&
+    b.params.toList.all (fun p => sigTyOk P.enums p.var.type vo || (QualType.flt? p.var.type).isSome) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? P.enums q | true => Slice.QualType.sliceV? P.enums q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) true vo || defRetMemOk T P f b true vo) &&

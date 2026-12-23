@@ -233,14 +233,14 @@ theorem scS_expr_some {es : Array EnumInfo} {B : List String} {e : Ast.Expr} {bo
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) : scS es B (.expr e) = scSs es B body := by
   rw [scS]; split <;> simp_all
 
-theorem GoodSAt.expr {es : Array EnumInfo} {e : Ast.Expr} (h : GoodSAt fl vo P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none) :
-    Typed.expr (ctxOf P a) e fl false vo = true ∧ scE es B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl vo P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none) :
+    Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   exact ⟨by rwa [typed_stmt_expr_none hn] at h₁, by rwa [scS_expr_none hn] at h₂, by simpa [stmtRefs] using h₅⟩
 
-theorem GoodSAt.ret {es : Array EnumInfo} {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e)))
+theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e)))
     (hr : ∀ c, a.fn.type.ret.ty ≠ .composite c) :
-    Typed.expr (ctxOf P a) e fl false vo = true ∧ scE es B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+    Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   cases fl <;> cases vo <;> (
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true] at h₁
@@ -256,8 +256,8 @@ theorem GoodSAt.retMem {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e))) 
     ∃ x xt xc xl cf fe rp t tc tl, e = .mk (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t tc tl ∧
       xt.ty = a.fn.type.ret.ty ∧ xt.quals.volatile = false ∧ x ∈ B := by
   obtain ⟨h₁, h₂, -, -, -, -⟩ := h
-  have hs : ∀ q : QualType, q.ty = .composite cc → Slice.QualType.slice? #[] q = none ∧
-      Slice.QualType.sliceV? #[] q = none ∧ Slice.QualType.flt? q = none := by
+  have hs : ∀ q : QualType, q.ty = .composite cc → Slice.QualType.slice? (ctxOf P a).P.enums q = none ∧
+      Slice.QualType.sliceV? (ctxOf P a).P.enums q = none ∧ Slice.QualType.flt? q = none := by
     rintro ⟨t, q, w⟩ hq
     simp only [QualType.ty] at hq; subst hq
     simp [Slice.QualType.slice?, Slice.CType.slice?, Slice.QualType.sliceV?, Slice.CType.sliceV?,
@@ -274,8 +274,8 @@ theorem GoodSAt.retMem {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e))) 
     exact ⟨x, xt, xc, xl, cf, fe, rp, t, tc, tl, rfl, hm.1.2, hm.1.1.2, h₂.2⟩
   · cases hm
 
-theorem GoodSAt.ite {es : Array EnumInfo} {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl vo P a B (.ite c t e)) :
-    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE es B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
+theorem GoodSAt.ite {c : Ast.Expr} {t e : Stmt} (h : GoodSAt fl vo P a B (.ite c t e)) :
+    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE P.enums B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧
       GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
@@ -291,8 +291,8 @@ theorem GoodSAt.ite {es : Array EnumInfo} {c : Ast.Expr} {t e : Stmt} (h : GoodS
       ⟨h₁.2, h₂.2, fun x hx => h₃ x (List.mem_append_right _ hx), hn₂, fun s hs => h₅ s (.inr hs),
         fun l hl => h₆ l (.inr hl)⟩⟩)
 
-theorem GoodSAt.while {es : Array EnumInfo} {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.while c b)) :
-    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE es B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
+theorem GoodSAt.while {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.while c b)) :
+    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE P.enums B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
@@ -302,8 +302,8 @@ theorem GoodSAt.while {es : Array EnumInfo} {c : Ast.Expr} {b : Stmt} (h : GoodS
     simp only [Typed.gotoNames] at h₆
     exact ⟨⟨h₁.1.1, h₂.1, fun s hs => h₅ s (.inl hs)⟩, ⟨h₁.2, h₂.2, h₃, h₄, fun s hs => h₅ s (.inr hs), h₆⟩⟩)
 
-theorem GoodSAt.doWhile {es : Array EnumInfo} {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.doWhile b c)) :
-    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE es B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
+theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.doWhile b c)) :
+    (Typed.expr (ctxOf P a) c fl false vo = true ∧ scE P.enums B c = true ∧ ∀ s ∈ exprRefs c, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
     simp only [Typed.stmt, Bool.and_eq_true] at h₁
@@ -345,9 +345,9 @@ theorem scS_for {es : Array EnumInfo} {B : List String} {c st : Option Ast.Expr}
         | none => true) && scS es B b) := by
   cases c <;> cases st <;> simp [scS]
 
-theorem GoodSAt.for {es : Array EnumInfo} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodSAt fl vo P a B (.for c st b i)) :
-    (∀ e, c = some e → Typed.expr (ctxOf P a) e fl false vo = true ∧ scE es B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
-      (∀ e, st = some e → Typed.expr (ctxOf P a) e fl false vo = true ∧ scE es B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+theorem GoodSAt.for {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} (h : GoodSAt fl vo P a B (.for c st b i)) :
+    (∀ e, c = some e → Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
+      (∀ e, st = some e → Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧
       GoodSAt fl vo P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   cases fl <;> (
@@ -409,8 +409,8 @@ theorem GoodSAt.init {x : String} {steps : Array InitStep} (h : GoodSAt fl vo P 
     exact ⟨h₂.1, ty, hty, fun s hs => ⟨h₁ s (List.mem_append_right _ hs), h₂.2 s hs, fun r hr => h₅ r (stepListRefs_mem hs r hr)⟩⟩
   · cases h₁
 
-theorem GoodSAt.switch {es : Array EnumInfo} {e : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.switch e b)) :
-    (Typed.expr (ctxOf P a) e fl false vo = true ∧ scE es B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
+theorem GoodSAt.switch {e : Ast.Expr} {b : Stmt} (h : GoodSAt fl vo P a B (.switch e b)) :
+    (Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P) ∧ GoodSAt fl vo P a B b := by
   obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h
   simp only [Typed.stmt, Bool.and_eq_true] at h₁
   simp only [scS, Bool.and_eq_true] at h₂
@@ -507,7 +507,7 @@ theorem wholeInit_false {P : Program} {a : Act} {B : List String} {ty : QualType
     · rfl
     · have hg := (h _ (by rw [heq]; exact List.mem_singleton_self _)).1
       have hp' : path.toList = [] := by simpa using hp
-      have hs : Slice.QualType.slice? P.enums ty = none := by
+      have hs : Slice.QualType.slice? (ctxOf P a).P.enums ty = none := by
         obtain ⟨t, q, w⟩ := ty
         simp only [Slice.QualType.slice?]
         split
@@ -525,7 +525,7 @@ theorem wholeInit_false {P : Program} {a : Act} {B : List String} {ty : QualType
         cases t with
         | float k => simp [holdsComp] at hc
         | _ => rfl
-      have hsV : Slice.QualType.sliceV? P.enums ty = none := by
+      have hsV : Slice.QualType.sliceV? (ctxOf P a).P.enums ty = none := by
         obtain ⟨t, q, w⟩ := ty
         change holdsComp t = true at hc
         simp only [Slice.QualType.sliceV?]

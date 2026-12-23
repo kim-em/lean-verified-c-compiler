@@ -96,7 +96,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let tgt : Result := if p.target == targetName then fenvPragmasArr floats p else
     { rejections := #[{ id := "slice.target", message := tgtMsg }] }
   let defs₀ : Result :=
-    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g floats ++ checkGlobalEnumStr p.composites g) ok ++
+    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g floats ++ checkGlobalEnumStr p.composites p.enums g) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   let usedAll : List String := C.usedSyms p ++ defs₀.refs.toList
@@ -105,7 +105,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>
-      if g.status == .declaration && used g.symbol then acc ++ checkGlobal p.enums g floats ++ checkGlobalEnumStr p.composites g else acc) ok ++
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal p.enums g floats ++ checkGlobalEnumStr p.composites p.enums g else acc) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction p.enums f floats else acc) ok
   let asms : Result := p.fileAsms.foldl (fun acc a =>
