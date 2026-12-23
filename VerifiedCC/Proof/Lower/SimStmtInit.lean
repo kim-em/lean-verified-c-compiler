@@ -120,7 +120,6 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
     (ht : styOf? X.E.T sty.ty fl = some t) (hal : C.alignOf X.E.T sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
-    (hvk : sty.quals.volatile = true → volOk t (readKind X.E.T sty) = true)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')

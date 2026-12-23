@@ -1063,10 +1063,14 @@ theorem strFill_ok {vo : Bool} {sl : SlotId} (hs : sl < N) {o w count M n cs n'}
     have h4 := zeroL_ok (vo := vo) hz h3.2
     simp_all
 
-/-- At `vol := false`, no scalar subobject of an object of the context
-`X` is volatile (`IOkAt`'s clause at that flag: the lowered code makes
-no volatile access). It is vacuous at `vol := true`, where the
-initialisation of a volatile subobject is a `vstore` (`initInstr`). -/
+/-- At `vol := false`, no subobject of an object of the context `X` is
+volatile-qualified: for every path `C.subobject` accepts, the empty one
+included (the object itself, an array type for an array), the
+subobject's type has no `volatile`. `lowIs_ok` uses it only for
+`IOkAt`'s clause at that flag (the lowered code makes no volatile
+access), at the `.store` steps, whose `initInstr` is then `init`. It is
+vacuous at `vol := true`, where a `.store` step into a volatile scalar
+subobject lowers to a `vstore` and `IOkAt` admits it. -/
 def LocNV (vo : Bool) (X : SCtx) : Prop :=
   vo = false → ∀ x lv, X.vars.find? (·.name == x) = some lv → ∀ path off sty,
     C.subobject X.E.T X.E.P.composites lv.type path = some (off, sty) → sty.quals.volatile = false

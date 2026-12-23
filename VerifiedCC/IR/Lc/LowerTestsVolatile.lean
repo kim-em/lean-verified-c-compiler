@@ -858,12 +858,34 @@ end E2E
 /-! ### Volatile automatic objects (c-2a-iii-2d)
 
 The initialisation of a volatile scalar subobject of an automatic object
-is a `vstore` into its slot (`Lower.initI`; `C.Step.initVol`, a volatile
-write with its event), in the initialiser's order, and every access of
-the object is a `vload` or `vstore`; a non-volatile object's is `init`
-as before. The intake still refuses these objects (`Slice.checkLocal`,
-until the third flip of `vol`), so they are lowered here without the
-source predicates (`Lower.unit`). -/
+by a `.store` step is a `vstore` into its slot (`Lower.initI`;
+`C.Step.initVol`, a volatile write with its event), in the order of the
+initialiser's steps; reads and writes through the object's
+volatile-qualified scalar lvalues are `vload` and `vstore`; a
+non-volatile scalar subobject's initialiser is `init` as before. The
+object's slot keeps its declared type, `volatile` included
+(`SlotDecl.type`), which is what makes a plain access to it undefined in
+Lc (`NoVolHit`). The intake still refuses these objects
+(`Slice.checkLocal`, until the third flip of `vol`), so they are lowered
+here without the source predicates (`Lower.unit`). -/
+
+/-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
+the innermost element's own qualifier (`leafVol`). -/
+def noArrVol : Ast.QualType → Bool
+  | .mk (.array e _) q _ => !q.volatile && noArrVol e
+  | _ => true
+def leafVol : Ast.QualType → Bool
+  | .mk (.array e _) _ _ => leafVol e
+  | q => q.quals.volatile
+
+/-- The slots of the source's lowered functions (`Lower.unit`, with
+floats): each one's id, whether its declared type is volatile itself, and
+its innermost element's qualifier (`leafVol`). -/
+def slotVol (src : String) : List (Nat × Bool × Bool) := match parse src with
+  | .error _ => []
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => u.funcs.flatMap fun fn => fn.slots.map fun d => (d.id, d.type.quals.volatile, leafVol d.type)
+    | .error _ => []
 
 #guard accBoth "int f(void) { volatile int x = 3; return x; }" =
   ["scope [0]", "vstore i32 @&slot0 3:i32 al4", "t0 := vload i32 @&slot0 al4 char", "ret t0", "end"]
@@ -873,6 +895,19 @@ source predicates (`Lower.unit`). -/
    "t1 := i64(1:i32)", "t2 := ptrAdd &slot0 t1 x4 whole none", "t3 := i64(0:i32)",
    "t4 := ptrAdd &slot0 t3 x4 whole none", "t5 := vload i32 @t4 al4 char", "vstore i32 @t2 t5 al4", "t6 := i64(1:i32)",
    "t7 := ptrAdd &slot0 t6 x4 whole none", "t8 := vload i32 @t7 al4 char", "ret t8", "end"]
+-- The slots keep `volatile`: on the scalar's type, and on the array's
+-- element (the array type itself carries none, C17 6.7.3p10); the
+-- non-volatile control's slot has none.
+#guard slotVol "int f(void) { volatile int x = 3; return x; }" = [(0, true, true)]
+#guard slotVol "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [(0, false, true)]
+#guard slotVol "int f(void) { int x = 3; return x; }" = [(0, false, false)]
+-- The stores follow the initialiser's steps, not the elements' offsets,
+-- each just after its value's evaluation (C17 6.7.9p19, p23): `a[1]`'s
+-- call and store, then `a[0]`'s. (The source predicates refuse the
+-- designators; `Lower.unit` does not check them.)
+#guard accBoth "int g(void); int h(void); int f(void) { volatile int a[2] = {[1] = g(), [0] = h()}; return 0; }" =
+  ["scope [0]", "t0 := call g()", "t1 := ptrAdd &slot0 4:i64 x1 whole none", "vstore i32 @t1 t0 al4", "t2 := call h()",
+   "vstore i32 @&slot0 t2 al4", "ret 0:i32", "end"]
 -- The initialiser's value is converted first (a character, a `long`),
 -- and read from a parameter, which is not volatile.
 #guard accBoth "int f(int c) { volatile unsigned char b = c; volatile long l = b; return l; }" =
@@ -882,6 +917,13 @@ source predicates (`Lower.unit`). -/
 -- The same without `volatile`: `init` and plain loads.
 #guard accBoth "int f(void) { int x = 3; return x; }" =
   ["scope [0]", "init i32 @&slot0 3:i32 al4", "t0 := load i32 @&slot0 al4 char", "ret t0", "end"]
+-- A volatile pointer object's initialisation (a null pointer constant,
+-- C17 6.3.2.3p3) is a `vstore` at `ptr`; a volatile function pointer's is
+-- refused, as its accesses are (`volOk`).
+#guard accBoth "int f(void) { int *volatile p = 0; return 0; }" =
+  ["scope [0]", "vstore ptr @&slot0 null al8", "ret 0:i32", "end"]
+#guard accBoth "void g(void); int f(void) { void (*volatile p)(void) = g; return 0; }" =
+  ["internal: a volatile initialisation outside the lowering's scalar types"]
 -- A volatile floating object's initialisation is refused, as its
 -- accesses are (`volOk`); `Typed` refuses it at every flag.
 #guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
@@ -894,26 +936,56 @@ def typedV (src : String) : List Bool := match parse src with
   | .error _ => []
 
 -- An initialised volatile automatic object, and an array of them with an
--- initialiser for each element, are typed at `vol := true` only.
+-- initialiser for each element, are typed at `vol := true` only; so is
+-- the scalar's initialiser alone.
 #guard typedV "int f(void) { volatile int x = 3; return x; }" = [false, true]
+#guard typedV "void f(void) { volatile int x = 3; }" = [false, true]
 #guard typedV "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [false, true]
--- A zero step into a volatile subobject (the implicit zeros of
--- `{1}`) and a string into a volatile array are refused at both flags
--- (`Typed.initStep`: `C.hasVolatile`, `Slice.strArrOk`), so the
--- lowering's plain zero and string stores never meet a volatile
--- subobject (completeness limits; C makes each element's zero a
--- volatile write, `Step.initZeroVol`, and has no rule for the string).
 #guard typedV "int f(void) { volatile int a[3] = {1}; return a[2]; }" = [false, false]
 #guard typedV "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }" = [false, false]
 
-/-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
-the innermost element's own qualifier (`leafVol`). -/
-def noArrVol : Ast.QualType → Bool
-  | .mk (.array e _) q _ => !q.volatile && noArrVol e
-  | _ => true
-def leafVol : Ast.QualType → Bool
-  | .mk (.array e _) _ _ => leafVol e
-  | q => q.quals.volatile
+/-- A subobject path, by its element indices and member numbers. -/
+def pathS (p : Array Ast.SubobjectStep) : String :=
+  toString (p.toList.map fun | .element i => s!"[{i}]" | .member _ i => s!".{i}")
+
+/-- Each initialiser step of the source's definitions (`C.initPre`'s,
+with an aggregate's leading whole zero), and whether `Typed.initStep`
+accepts it, with floats, at `vol := false` and at `vol := true`. -/
+def initTyped (src : String) : List (String × List Bool) := match parse src with
+  | .ok p => (p.functions.toList.filterMap (·.body)).flatMap fun b =>
+      let X : Frontend.Typed.Ctx := { P := p, vars := b.params.toList.map (·.var) ++ b.locals.toList }
+      match b.body with
+      | .block _ ss => ss.toList.flatMap fun s => match s with
+        | .init x steps => match X.varTy x with
+          | some ty => (C.initPre ty steps).map fun st =>
+              (match st with
+                | .store p _ => s!"store {pathS p}"
+                | .zero p => s!"zero {pathS p}"
+                | .string p _ n => s!"string {pathS p} {n}",
+               [false, true].map fun vo => Frontend.Typed.initStep X ty st true false vo)
+          | none => []
+        | _ => []
+      | _ => []
+  | .error _ => []
+
+-- The steps themselves: the zero steps of an array's omitted elements
+-- (C17 6.7.9p10, p21) are refused at both flags when the elements are
+-- volatile (`C.hasVolatile`) and typed when they are not, the explicit
+-- store at `vol := true` only; a string step into a volatile array is
+-- refused at both flags (`Slice.strArrOk`), into a plain one typed. So
+-- the lowering's plain zero and string stores (`init`) meet no volatile
+-- scalar or array subobject of a typed program (completeness limits: C
+-- makes each element's zero a volatile write, `Step.initZeroVol`, and
+-- has no rule for the string). `C.hasVolatile` does not look through
+-- structure members, so this does not cover an omitted member with a
+-- volatile field; the intake excludes such objects today, and the third
+-- flip must keep them out (docs/design/VOLATILE.md).
+#guard initTyped "void f(void) { volatile int a[3] = {1}; }" =
+  [("store [[0]]", [false, true]), ("zero [[1]]", [false, false]), ("zero [[2]]", [false, false])]
+#guard initTyped "void f(void) { int a[3] = {1}; }" =
+  [("store [[0]]", [true, true]), ("zero [[1]]", [true, true]), ("zero [[2]]", [true, true])]
+#guard initTyped "void f(void) { volatile char s[3] = \"ab\"; }" = [("string [] 3", [false, false])]
+#guard initTyped "void f(void) { char s[3] = \"ab\"; }" = [("string [] 3", [true, true])]
 
 /-- For each array local of the source's definitions: `noArrVol` and `leafVol`. -/
 def arrVol (src : String) : List (Bool × Bool) := match parse src with

@@ -326,12 +326,16 @@ def storeI {t : Sty} (T : Target) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : Q
   else emitI (stInstr a v al q.quals.volatile)
 
 /-- The initialisation `*a := v` of (a scalar subobject of) an automatic
-object: `vstore` into a volatile subobject (`vol`; `C.Step.initVol`, a
-volatile write with its event, C17 6.7.3p7 and the profile's
-6.7.3p8 choice that it is an access), else `init` (`C.Step.initV`).
-A `const volatile` automatic object is outside the slice, so the
-`vstore`'s writability check (`Mem.Store`, where `init` makes
-`Mem.Initialise`) never meets a `const` one. -/
+object (C17 6.7.9p11): `vstore` into a volatile subobject (`vol`;
+`C.Step.initVol`, a volatile write with its event: the profile's
+C17 6.7.3p8 choice that it is an access, evaluated as 5.1.2.3p6
+requires), else `init` (`C.Step.initV`). The `vstore` checks
+writability (`Mem.Store`, where `init` makes `Mem.Initialise`), so it
+is wrong for a `const volatile` object, which C17 lets be initialised;
+the lowering emits it for one regardless, and only the intake's refusal
+of `const volatile` automatic objects (`Slice.checkLocal`, and R2 of the
+third flip, docs/design/VOLATILE.md) keeps such an object from reaching
+it. -/
 def initInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
   if vol then .vstore a v al else .init a v al
 
@@ -1250,8 +1254,12 @@ decreasing_by
 `ty`). A store into a volatile scalar subobject is a `vstore`
 (`initI`): the initialisation of a volatile object is a volatile write
 (`C.Step.initVol`), made in the steps' order. The zero and string steps
-of a subobject with a volatile part are outside the slice
-(`Typed.initStep`), so their plain stores never reach one. -/
+lower to plain `init`s whatever the subobject's qualifiers. For a
+volatile scalar or array subobject, `Typed.initStep` refuses them
+(`C.hasVolatile`, `Slice.strArrOk`). `C.hasVolatile` does not look
+through structure and union members, so an omitted member with a
+volatile field passes it; the intake keeps that shape out separately
+(docs/design/VOLATILE.md). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
   | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList

@@ -179,7 +179,7 @@ theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) 
   | nil => exact initNil_init hS IH hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv hlr h
   | cons hI his' =>
     cases hI with
-    | store hsub ht hal hl ho hvk => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho hvk his' hk hc hm hi hstk hd hlt hinv hlr h
+    | store hsub ht hal hl ho _ => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
     | @zero _ _ _ _ _ _ co _ _ cs _ hsub hz ho hzr =>
       obtain ⟨m₂, hst, hrun⟩ := hZ.1 (log := log) hA hX hb hinv hm hsub hz ho hzr
       have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
