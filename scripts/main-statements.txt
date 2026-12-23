@@ -3,14 +3,17 @@
 # Compiler) : Prop`, or of a premise too) and of the hardening guarantees
 # (VerifiedCCSpec/Hardening.lean, milestone 11) and of the image guarantee
 # (VerifiedCCSpec/ImageGuarantee.lean, #240), and of the tracker's general
-# theorems (scripts/tracker/theorems.toml rows of kind "general": closed
-# Props, with no compiler parameter, which
-# scripts/tracker/theorem-proofs.py requires listed here), one per line
-# as "MODULE NAME".
+# theorems (scripts/tracker/theorems.toml rows of kind "general":
+# definitions of a Prop with no parameters and no universe parameters,
+# each of which scripts/tracker/theorem-proofs.py requires listed here
+# once, with its module, on every host), one per line as "MODULE NAME"
+# (fields separated by spaces or tabs, and no other whitespace or
+# control character: the one grammar of every reader).
 # Read by scripts/statement-deps.sh, which tracks what each one depends
 # on (tests/statement-deps/), and by scripts/check-axioms.sh, which
 # cross-checks the lists: each one is proved (a theorem in
-# scripts/main-proved.txt whose type is it applied to the compiler) or
+# scripts/main-proved.txt whose type is it applied to the compiler, or,
+# for a statement that is a Prop, it alone) or
 # listed in scripts/main-unproved.txt, and every proved row's statement
 # is listed here. A statement stays here when it is proved: the listing
 # tracks the statement, the proved theorem only states it

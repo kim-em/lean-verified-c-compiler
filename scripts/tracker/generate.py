@@ -2420,9 +2420,10 @@ def load_theorems(path=THEOREMS, root=REPO):
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks. A general row (theoremrows.GENERAL)
-    is not among them: the Theorem column shows one fact of a sample run,
-    and a general statement's proof, when another repository has one, is
-    shown as its program's external theorem (load_externals)."""
+    is not among them: the Theorem column shows one fact of a sample run.
+    An entry of externals.toml, a general statement's or another's, shows
+    on the pages of the programs it names, with its status, whatever that
+    is (load_externals)."""
     # The table is read once: the rows are parsed from, and the revision
     # checked against, the same bytes.
     with open(path, encoding="utf-8") as f:

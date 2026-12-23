@@ -2765,19 +2765,44 @@ try:
         (dict(world="TrackerTheorems/Fib/World.lean"), "a general row has no world"),
         (dict(libc=["putchar"]), "a general row has no libc"),
         (dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"), "a general row has no math, fact"),
-        (dict(statements=[]), "1 or 2 Lean names"), (dict(statements=["A", "B", "C"]), "1 or 2 Lean names"),
-        (dict(statements=["1x"]), "1 or 2 Lean names"))]
+        (dict(math="TrackerTheorems/Probe/Math.lean"), "a general row has no math ("),
+        (dict(fact="fact"), "a general row has no fact ("),
+        (dict(statements=[]), "1 or 2 distinct Lean names"), (dict(statements=["A", "B", "C"]), "1 or 2 distinct"),
+        (dict(statements=["1x"]), "1 or 2 distinct"), (dict(statements=["A", "A"]), "1 or 2 distinct"))]
+    # A sample row and a general row of the same program, beside each
+    # other: refused (theoremrows: no two rows share a program).
+    mix_ = trows_(trows0_ + [dict(gen0_, kind="general", namespace="TrackerTheorems.MixGeneral",
+                                  ast="TrackerTheorems/MixGeneral/Program.lean",
+                                  file="TrackerTheorems/MixGeneral/Spec.lean")])[0]
     gp_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work), "theorems.toml")
     with open(gp_, "w", encoding="utf-8") as f:
         f.write(ttoml_(with_gen_()))
     gl_ = theoremrows.load(gp_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
-    check("theorems.toml: a general row (kind \"general\") has one or two statements and none of proofs, world, libc,"
+    check("theorems.toml: a general row (kind \"general\") has one or two distinct statements and none of proofs, world, libc,"
           " math and fact, and any other kind is refused (theoremrows); generate.py shows no general row",
           all(r_ == (None, None) for r_ in good_gen_)
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
+          and mix_ is not None and "two rows share a program" in mix_
           and gl_[0]["kind"] == "general" and gl_[0]["libc"] == [] and gl_[1]["kind"] == "sample"
           and gl_[0]["program"] not in gen.load_theorems(gp_)
           and gl_[1]["program"] in gen.load_theorems(gp_))
+    # The statement lists' one grammar (externalrows.read_list, which
+    # theorem-proofs.py reads them with): fields separated by spaces and
+    # tabs; a CRLF line end or a non-breaking space refused.
+    import externalrows
+    def rl_(text_):
+        p_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-list-", dir=work), "list.txt")
+        with open(p_, "w", encoding="utf-8", newline="") as f:
+            f.write(text_)
+        try:
+            return externalrows.read_list(p_)
+        except ValueError as e:
+            return str(e)
+    check("statement lists: fields separated by spaces and tabs are read; a CRLF line end, a non-breaking space or a"
+          " name listed twice is refused (externalrows.read_list, theorem-proofs.py's reader)",
+          rl_("# c\nM  N\n\tM2\tN2") == [("M", "N"), ("M2", "N2")]
+          and "does not read" in rl_("M N\r\n") and "does not read" in rl_("M\u00a0N\n")
+          and "listed twice" in rl_("M N\nM2 N\n"))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
           sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"

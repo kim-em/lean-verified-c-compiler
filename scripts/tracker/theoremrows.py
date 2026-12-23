@@ -24,13 +24,15 @@ is two of a row's or two rows' ast, file, world and math.
 A row with `kind = "general"` (the only value `kind` takes; a row without
 it is a sample row) states a theorem about every input of its program,
 not one run: its `ast` module is generated and checked as a sample row's,
-its `statements` are one or two Lean names (the C theorem's, then,
-optionally, the machine-code corollary's), each listed in
-scripts/main-statements.txt, and it has none of `proofs`, `world`,
-`libc`, `math` and `fact` (its world may depend on the input, and its
-proof is checked as the statements of main-statements.txt are:
-scripts/check-axioms.sh). Each returned row also has `kind` ("sample" or
-"general") and `libc` (resolved; empty for a general row).
+its `statements` are one or two distinct Lean names (the C theorem's,
+then, optionally, the machine-code corollary's), and it has none of
+`proofs`, `world`, `libc`, `math` and `fact` (its world may depend on the
+input). This loader checks only the row's own fields: that each statement
+is listed in scripts/main-statements.txt and of its place's form is
+theorem-proofs.py's check, and its proof, if any, scripts/check-axioms.sh's
+(or, for one in another repository, scripts/tracker/external-check.py's).
+Each returned row also has `kind` ("sample" or "general") and `libc`
+(resolved; empty for a general row).
 """
 import os
 import re
@@ -283,8 +285,9 @@ def load(path, programs_path, text=None):
                                  f" not {lc!r}")
             if "world" not in r and lc != DEFAULT_LIBC:
                 raise ValueError(f"{path}: {prog}: a row without a world installs putchar only (libc {DEFAULT_LIBC})")
-        if general and not any(names(r["statements"], n) for n in GENERAL_STATEMENTS):
-            raise ValueError(f"{path}: {prog}: a general row's statements must be 1 or 2 Lean names, the C"
+        if general and not (any(names(r["statements"], n) for n in GENERAL_STATEMENTS)
+                            and len(set(r["statements"])) == len(r["statements"])):
+            raise ValueError(f"{path}: {prog}: a general row's statements must be 1 or 2 distinct Lean names, the C"
                              " theorem's, then, optionally, the corollary's")
         if not general and not names(r["statements"], STATEMENTS):
             raise ValueError(f"{path}: {prog}: statements must be {STATEMENTS} Lean names, the C theorem's,"

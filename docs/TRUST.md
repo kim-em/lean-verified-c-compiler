@@ -1441,7 +1441,9 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `kernel-check.sh` only; `check-axioms.sh` also checks that each one's
   type is, syntactically, its statement constant applied to the compiler
   of `scripts/main-compiler.txt` (`scripts/CheckStatementType.lean`;
-  `compile_refines : RefinesStatement Compile.compileObj`), so that a
+  `compile_refines : RefinesStatement Compile.compileObj`), or, for a
+  statement that is a `Prop` (a tracker general statement), the
+  statement constant alone, each row by its own statement's type, so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
   above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
@@ -1461,13 +1463,23 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   docs/design/EXTERNAL-PROOFS.md); self-tested. It also lists the
   tracker's general statements, about every input of a program
   (`scripts/tracker/theorems.toml` rows with `kind = "general"`,
-  docs/TRACKER.md, *Theorems*). These are closed `Prop`s with no compiler
-  parameter. `scripts/tracker/theorem-proofs.py` refuses such a statement
-  unless it is listed there with its module, so it has a golden file and
-  the cross-check covers it. It also checks that the statement names the
-  row's units constant, which lists the units of the checked program
-  module in link order. It does not check where the units occur in the
-  statement, nor any fact form: the statement's text is what is trusted. Such a statement is
+  docs/TRACKER.md, *Theorems*). `scripts/tracker/theorem-proofs.py`
+  requires each to be a definition of type `Prop` with no universe
+  parameters, declared in the row's `file`, whose value names the row's
+  units constant `NAMESPACE.General.units` and its place's generic
+  statement (`Common.CSpecOf` first, `Common.MachineSpecOf` second), and
+  listed exactly once in `main-statements.txt` with that module. The
+  units constant is a definition with no universe parameters in the same
+  file whose value is, as written, the units of the checked program
+  module in link order. The listing is checked on every host; the Lean
+  checks are skipped for a row whose program module's check was a SKIP
+  there. Being listed, the statement must have a golden file
+  (`statement-deps.sh` requires one) and is in the cross-check above; a
+  closed `Prop` statement's proof here is a theorem of exactly it, beside
+  the compiler's statements in `main-proved.txt`. The checker does not
+  check where the units occur in the statement, nor any fact form: the
+  statement's text is what is trusted. A statement registered in
+  `main-external.txt` is
   *checked externally by the tracker* when
   `scripts/tracker/external-check.py`'s record of it is current (the
   theorem's type is exactly the statement, the kernel accepts again its

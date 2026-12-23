@@ -10,7 +10,9 @@ Statement-type check for the proved main theorems
 the constant of its statement definition applied to the compiler the
 theorems are about (`S C`, no other arguments, no universe levels), and
 that definition is a definition of type `T → Prop`; or, for a statement
-of type `Prop`, the statement constant alone. So a proved theorem states
+of type `Prop`, the statement constant alone, whether or not a compiler
+is given (each statement by its own type, so one proved list may mix the
+two). So a proved theorem states
 exactly its committed statement (which scripts/statement-deps.sh tracks)
 of the committed compiler.
 
@@ -276,22 +278,27 @@ unsafe def main (args : List String) : IO UInt32 := do
       | IO.eprintln s!"check-statement-type: {s} is not a definition of {mod}"; ok := false; continue
     unless d.levelParams.isEmpty && t.levelParams.isEmpty do
       IO.eprintln s!"check-statement-type: {n} or {s} has universe parameters"; ok := false; continue
+    -- Each statement by its own type: a closed `Prop` (a tracker general
+    -- statement, say) is proved by a theorem of exactly it, with or
+    -- without the compiler; a predicate of a compiler by one of it
+    -- applied to the compiler.
+    if d.type == .sort .zero then
+      if t.type == .const s [] then
+        IO.println s!"'{n}' states {s}"
+      else
+        IO.eprintln s!"check-statement-type: the type of {n} is not {s}"; ok := false
+      continue
     match compiler with
     | some c =>
       let isPred := match d.type with
         | .forallE _ _ (.sort .zero) _ => true
         | _ => false
       unless isPred do
-        IO.eprintln s!"check-statement-type: {s} is not a definition of a predicate of a compiler (T → Prop)"; ok := false; continue
+        IO.eprintln s!"check-statement-type: {s} is not a definition of a predicate of a compiler (T → Prop) or of a Prop"; ok := false; continue
       if t.type == .app (.const s []) (.const c.toName []) then
         IO.println s!"'{n}' states {s} {c}"
       else
         IO.eprintln s!"check-statement-type: the type of {n} is not {s} {c}"; ok := false
     | none =>
-      unless d.type == .sort .zero do
-        IO.eprintln s!"check-statement-type: {s} is not a definition of a Prop"; ok := false; continue
-      if t.type == .const s [] then
-        IO.println s!"'{n}' states {s}"
-      else
-        IO.eprintln s!"check-statement-type: the type of {n} is not {s}"; ok := false
+      IO.eprintln s!"check-statement-type: {s} is not a definition of a Prop"; ok := false
   return if ok then 0 else 1

@@ -46,15 +46,19 @@
 #               and checked as a sample row's; its statements are one or
 #               two (the C theorem's, then optionally the corollary's,
 #               which no row lists yet: docs/TRACKER.md, General theorems),
-#               each naming `NAMESPACE.units`, a definition in `file`
-#               whose value is the row's units in link order as written
-#               (`[NAMESPACE.program]` for one unit), and each listed in
-#               scripts/main-statements.txt (so statement-deps.sh tracks
-#               it and check-axioms.sh requires it proved, unproved or
+#               distinct, each a Prop with no universe parameters
+#               declared in `file` and naming `NAMESPACE.General.units`
+#               (a definition in `file` whose value is the row's units in
+#               link order as written, `[NAMESPACE.program]` for one
+#               unit) and its place's generic statement (Common.CSpecOf
+#               first, Common.MachineSpecOf second), and each listed
+#               exactly once in scripts/main-statements.txt with the
+#               module of `file` (so statement-deps.sh tracks it and
+#               check-axioms.sh requires it proved, unproved or
 #               external); no fact form is checked, and the row has none
 #               of proofs, world, libc, math and fact. The page does not
-#               show it (an external proof of it shows as its program's
-#               external theorem)
+#               show it; an entry of externals.toml shows on the pages of
+#               the programs it names
 #
 # The page's Theorem column shows the summary, linked to the C
 # statement's lines of `file` at the revision published (when the

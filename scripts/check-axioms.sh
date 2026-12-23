@@ -325,8 +325,17 @@ set_line() { local k=$1; shift; sed "s|^$k .*|$k $*|" <<<"$pc"; }
 selftest_list "a proved theorem of its statement of the compiler is accepted" accept '' "$ok" "$pc"
 selftest_list "a proved theorem of its statement of another compiler is refused" reject \
   'the type of probeCOther is not probeCStmt probeCompiler' "AxiomProbe probeCOther probeCStmt" "$pc"
-selftest_list "a statement that is no predicate of a compiler is refused" reject \
-  'probeStmt is not a definition of a predicate of a compiler' "AxiomProbe probeExact probeStmt" "$pc"
+selftest_list "a statement that is no predicate of a compiler, nor a Prop, is refused" reject \
+  'probeNotProp is not a definition of a predicate of a compiler' "AxiomProbe probeExact probeNotProp" "$pc"
+# A proved list mixing a closed Prop statement (a tracker general
+# statement's shape) with a statement of the compiler: each by its own
+# type, the compiler and driver checks still run.
+selftest_list "a mixed proved list (a closed Prop and a statement of the compiler) is accepted with the compiler" \
+  accept '' "$ok"$'\n''AxiomProbe probeExact probeStmt' "$pc"
+selftest_list "in a mixed list, a proved theorem whose type is not its closed statement is refused" reject \
+  'the type of probeWeak is not probeStmt' "$ok"$'\n''AxiomProbe probeWeak probeStmt' "$pc"
+selftest_list "in a mixed list, the driver checks still run" reject \
+  'probeCompilerBad is not exactly' "$ok"$'\n''AxiomProbe probeExact probeStmt' "$(set_line compiler probeCompilerBad)"
 selftest_list "a compiler that is not exactly its entry point, forgotten, is refused" reject \
   'probeCompilerBad is not exactly' "AxiomProbe probeCOther probeCStmt" "$(set_line compiler probeCompilerBad)"
 # The driver's equation (PR #96's first and second reviews).

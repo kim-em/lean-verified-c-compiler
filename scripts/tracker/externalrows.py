@@ -98,23 +98,38 @@ def _no_duplicates(pairs):
 REASON_MAX = 300
 
 
+# The one grammar of the statement lists' lines, as scripts/main-theorems.sh's
+# `read -r` reads them: lines end at `\n` only, fields are separated by
+# runs of spaces and tabs, and any other character is a field's. A line
+# holding any other whitespace or control character (a `\r` of a CRLF
+# line, a non-breaking space) is refused, so no reader takes it otherwise.
+LIST_SEP = re.compile(r"[ \t]+")
+
+
 def read_list(path):
     """The (module, name) pairs of a statement list (scripts/main-*.txt):
-    each line not blank and not starting with `#` is two words. Only the
-    shape is checked (scripts/main-theorems.sh checks the lists
-    themselves); ValueError on a line of another shape, or a name given
-    twice."""
+    each line not blank and whose first field does not start with `#` is
+    two fields (LIST_SEP's grammar). Only the shape is checked
+    (scripts/main-theorems.sh checks the lists themselves); ValueError on
+    a line of another shape or with another whitespace or control
+    character, or a name given twice. Read by the tracker's
+    theorem-proofs.py too."""
     out = []
-    with open(path, encoding="utf-8") as f:
-        for i, line in enumerate(f, 1):
-            w = line.split()
-            if not w or w[0].startswith("#"):
-                continue
-            if len(w) != 2:
-                raise ValueError(f"{path}:{i}: malformed line (want MODULE NAME): {line.rstrip()!r}")
-            if any(n == w[1] for _, n in out):
-                raise ValueError(f"{path}:{i}: {w[1]} listed twice")
-            out.append((w[0], w[1]))
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    for i, line in enumerate(text.split("\n"), 1):
+        bad = [c for c in line if c not in " \t" and (c.isspace() or not c.isprintable())]
+        if bad:
+            raise ValueError(f"{path}:{i}: a line with the character {bad[0]!r}, which scripts/main-theorems.sh"
+                             " does not read as these lists' readers do (fields are separated by spaces and tabs)")
+        w = [x for x in LIST_SEP.split(line) if x]
+        if not w or w[0].startswith("#"):
+            continue
+        if len(w) != 2:
+            raise ValueError(f"{path}:{i}: malformed line (want MODULE NAME): {line.rstrip()!r}")
+        if any(n == w[1] for _, n in out):
+            raise ValueError(f"{path}:{i}: {w[1]} listed twice")
+        out.append((w[0], w[1]))
     return out
 
 
