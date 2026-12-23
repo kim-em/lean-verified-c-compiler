@@ -602,6 +602,15 @@ code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
 unblocker = "unclassified"
 
+# A call through a pointer to a function whose type is not rigid
+# (Slice.indirectRigidMsg, #1404's interim refusal: a call with arguments
+# without a prototype, or a function or array type inside the parameter
+# or result types): fn-ptr's, until the binding fix lifts it.
+[[rule]]
+code = "slice.call"
+match = "\\ba call through a pointer to a function is in the slice only with a prototype, or with no arguments\\b"
+unblocker = "fn-ptr"
+
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
 # to object types or to void as arguments (Quake's net_main.c,

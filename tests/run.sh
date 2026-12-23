@@ -6008,17 +6008,31 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
    && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
   pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# ext-bind-nested-proto.c's calls are defined in C17 (#1404): linked by
+# GCC with its foreign unit (f taking a pointer to a function type
+# without a prototype, compatible with both calls' parameter types), the
+# program prints "ok" and exits 0. lean-cc refuses the unit (above,
+# slice.call) rather than let the semantics fix f's type at the first
+# call (docs/C-SEMANTICS.md c17-1356-1).
+tt="$out/ext-bind-nested-proto"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/ext-bind-nested-proto.c" "$root/tests/intake/reject-env/ext-bind-nested-proto.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: ext-bind-nested-proto.c's two calls, linked by GCC with its foreign unit, print ok and exit 0"
+else fail "intake: ext-bind-nested-proto.c with its foreign unit: $(head -3 "$tt/err")"; fi
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
 # foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
 # twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
-# and 12. Each pair is refused by the link check at the conversion in its
+# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
+# call of f with its struct S and ext-bind-twin-b.c's later call through
+# a cast naming its other struct S (docs/C-SEMANTICS.md c17-1356-1). Each pair is refused by the link check at the conversion in its
 # first unit; GCC's build of each prints 41 and exits 0. The control,
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
 gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
-for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
   if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi

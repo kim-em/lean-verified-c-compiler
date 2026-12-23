@@ -4622,7 +4622,9 @@ is a pointer to an object type or to `void`, so the call's signature
 argument is refused (a completeness limit): for an old-style
 definition 6.5.2.2p6 also defines an `int` argument for an `unsigned
 int` parameter, and the reverse, at a value both represent, which the
-lowered signatures, which record signedness, would tell apart. -/
+lowered signatures, which record signedness, would tell apart. Since
+#1404 a call with arguments that this admits is refused by
+`checkIndirectRigid` until the binding fix lifts that refusal. -/
 def unprotoIndirectOk (fty : FunType) (args : Array Expr) : Bool :=
   !fty.variadic && fty.params.isEmpty && decide (args.size ≤ maxCallArgs) && args.all (fun a => unprotoPtrArg a.ty)
 
@@ -4695,7 +4697,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e); since #1404 a call with any argument through such a pointer is outside the slice too (docs/C-SEMANTICS.md c17-1356-1)"
 
 /-- The refusal of a call without a prototype through a pointer that
 `unprotoIndirectOk` takes but for its number of arguments: the bound on
@@ -4794,6 +4796,60 @@ def fnAddrName? : Expr → Option String
   | .mk (.var (.global f none)) _ _ _ => some f
   | _ => none
 
+/-- **A rigid type** of a call through a pointer (#1404): no function
+type and no array type at any depth below it, through pointers and
+atomics, and no enumerated type (compatible with its integer type,
+6.7.2.2p4, and so with another enumerated type's only through it; no
+type of the slice, `slice.type`, refused here too). A structure or
+union counts as rigid: its entries are compared across units, and twins
+are refused (`slice.fnptr-twin`, see `checkIndirectRigid`). The
+parameter and result types of a function type are adjusted (C17
+6.7.6.3p7-p8), so an array or function type there is below a pointer. -/
+def rigidTy : CType → Bool
+  | .void | .int _ | .float _ | .complex _ | .nullptr | .composite _ => true
+  | .enum _ => false
+  | .pointer (.mk t _ _) => rigidTy t
+  | .array .. | .function _ => false
+  | .atomic b _ _ => rigidTy b
+
+/-- The refusal of `checkIndirectRigid`. -/
+def indirectRigidMsg : String :=
+  "a call through a pointer to a function is in the slice only with a prototype, or with no arguments, and with no function type or array type inside its parameter or result types: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404)"
+
+/-- **A call through a pointer to a function, its type rigid**
+(issue #1404; interim refusal, decision 72). Without a contract type,
+the first call of the environment's function `sym` fixes its definition
+`t` for the execution (`C.ExtDefOK`, `C.ExtDefAgrees`), checked against
+that call's type and the units' declarations only. Compatibility is not
+transitive across what C leaves open (6.7.6.3p15, 6.7.6.2p6), so `t` may
+fix more than the actual definition has, and a later call C17 defines
+then goes wrong (docs/C-SEMANTICS.md c17-1356-1). A direct call is
+through a declaration of `sym`, which `C.ExtDefOK` makes compatible
+with `t`, so the refusal is of the other calls, unless:
+
+* the call's type has a prototype, or it passes no argument (a call
+  without a prototype that passes arguments meets 6.5.2.2p6 by its
+  exceptions too, so `t` may take `void *` where the definition has
+  `char *`; with none, `t` lists no parameters, as the definition must);
+* its result and parameter types are rigid (`rigidTy`): no function
+  type or array type at any depth, so a definition compatible with the
+  call's type has that type's shape throughout, and so do each
+  declaration of `sym` and `t`, which are then compatible with the
+  call's type.
+
+A structure or union is rigid by the refusal of twins
+(`slice.fnptr-twin`: `checkTwins` in a unit, the link check's
+`twinUnitsOK` across units): no admitted function type names an entry
+with an incompatible twin, so `t`'s entry, in its home's table, is
+compatible with the call's (docs/C-SEMANTICS.md, the home of an
+external definition). The calls with arguments without a prototype
+that `unprotoIndirectOk` refuses are left to it, so that the call has
+one refusal. -/
+def checkIndirectRigid (loc : SrcPos) (fty : FunType) (args : Array Expr) : Result :=
+  if (fty.prototyped || args.isEmpty || !unprotoIndirectOk fty args) &&
+      rigidTy fty.ret.ty && fty.params.all (fun q => rigidTy q.ty) then ok
+  else reject "slice.call" loc indirectRigidMsg
+
 mutual
 /-- The composite-layout checks of an expression: its member accesses
 (`checkMember`) and its pointer arithmetic on structures and unions
@@ -4822,9 +4878,10 @@ def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : E
   | .assign a b => checkAggAssign cs loc a ++ compExpr cs fs a ++ compExpr cs fs b
   | .cond c a b => compExpr cs fs c ++ compExpr cs fs a ++ compExpr cs fs b
   -- A direct call's callee is a decay of the named function, not its
-  -- address taken (`unprotoDeclAddr`).
+  -- address taken (`unprotoDeclAddr`); any other call's type must be
+  -- rigid (`checkIndirectRigid`, #1404).
   | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
-      (if calleeDirect fn then ok else compExpr cs fs fn) ++ compArgs cs fs args
+      (if calleeDirect fn then ok else checkIndirectRigid loc fty args ++ compExpr cs fs fn) ++ compArgs cs fs args
   | .builtin _ args _ _ => compArgs cs fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
   -- a bound, a canonical size, a stride, which only they may reach.

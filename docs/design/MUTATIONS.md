@@ -5734,6 +5734,11 @@ is meant to fail, not a verified kill.
 | `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
+| `indirect-rigid-args` | Frontend/Slice | checkIndirectRigid: a call through a pointer to a type without a prototype may pass arguments | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-fn` | Frontend/Slice | rigidTy: a function or array type below a call's parameter or result types is rigid | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-params` | Frontend/Slice | checkIndirectRigid: a call's parameter types are not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-ret` | Frontend/Slice | checkIndirectRigid: a call's result type is not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
+| `indirect-rigid-unwired` | Frontend/Slice | compNode: a call through a pointer is not checked for a rigid type | tests/lean/IntakeTests `indirect_rigid_wired` | not measured |
 | `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
 | `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
