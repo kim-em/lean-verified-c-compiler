@@ -799,7 +799,7 @@ theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
     ¬ Step (RVol rd) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong := by
   intro h
   cases h
-  · rename_i hv _; cases hv
+  · rename_i hv _ _; cases hv
   · rename_i hno; exact hno ⟨rd, _, _, rfl, rfl, rfl, rfl⟩
 
 /-! ### Dynamic slots and `alloca` (milestone 9) -/

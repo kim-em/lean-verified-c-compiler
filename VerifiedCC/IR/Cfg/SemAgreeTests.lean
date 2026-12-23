@@ -100,6 +100,9 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by
   cases hs with
   | op h1 h2 h3 => exact .op h1 h2 (h.exec _ _ _ _ _ _ h3)
+  | exposeRefused hf =>
+    obtain ⟨pp, b, off, sub, blk, hp, hr⟩ := hf
+    exact .exposeRefused ⟨pp, b, off, sub, blk, h.eval _ _ _ _ hp, hr⟩
   | vol h1 h2 h3 => exact .vol h1 h2 (h.vexec _ _ _ _ _ _ _ h3)
   | call h1 => exact .call (callStep_refine h h1)
   | alloc h1 => exact .alloc h1

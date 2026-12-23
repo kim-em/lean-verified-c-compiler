@@ -163,13 +163,14 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
         t' = .stmt s' K { a' with temps := ρ' } stk' mL') ∨
-      (CodeStuck (a'.ctx us) a'.temps mL s ∧ t' = .wrong)) := by
+      (CodeStuck (a'.ctx us) a'.temps mL s ∧ (t' = .wrong ∨ t' = .refused))) := by
   cases s with
   | instr i =>
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, .inl rfl⟩⟩
+    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -177,7 +178,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
-    | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
+    | iteUB h => exact ⟨rfl, .inr ⟨h, .inl rfl⟩⟩
   | _ => exact hs.elim
 
 /-! ### The step of a member's offset -/
@@ -439,6 +440,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   cases hst with
   | instr h => have := h.isVol; rw [hv] at this; cases this
   | instrUB _ h => rw [hv] at h; cases h
+  | exposeRefused => simp [Cfg.isVol] at hv
   | call h => cases h <;> simp [Cfg.isCall] at hnc
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
@@ -621,7 +623,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hmi hcs ho hgh hth
     rw [hc] at hcode
     obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-    obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+    obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
     rotate_left
     · exact .inl (.inl (((hok₂ (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
     obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
@@ -662,7 +664,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
       (hinv.volAcc.star hrs).ctx hK⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
-  obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+  obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
   · exact .inl (.inl (((hok.2 (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
   obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep

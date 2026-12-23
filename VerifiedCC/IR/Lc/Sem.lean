@@ -406,9 +406,16 @@ inductive Step : State → Option Event → State → Prop
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call or a volatile access with no step
-  is undefined (see each `InstrStep` rule). -/
+  is undefined (see each `InstrStep` rule), but for a failed exposure
+  (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
-      Step (.stmt (.instr i) k a stk m) none .wrong
+      ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A failed exposure of a returned object's pointer fragments
+  (`Cfg.ExposeFails`) refuses: a fault, as at a handover whose addresses
+  cannot be placed (`C.Step.retOutMemRefused`), never undefined
+  behaviour. -/
+  | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
+      Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/

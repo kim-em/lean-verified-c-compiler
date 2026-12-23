@@ -248,6 +248,19 @@ def isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
 
+/-- **A failed exposure** (`Instr.exposeFrags`, with `eval` the
+operands' values): the operand is a range of a live object, as the
+instruction's rule asks (`IR.InstrStep.exposeFrags`), but the pointer
+fragments among its bytes cannot all be exposed (`Mem.ExposeFrags` has
+no witness). Such an instruction refuses (`Step.exposeRefused`): a
+fault, not undefined behaviour. Any other failure of the instruction,
+of its operand included, is undefined, as for every instruction. -/
+def ExposeFails (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
+  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
+      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
+      ¬ ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
+  | _ => False
+
 /-- The width of a volatile access's value at IR type `t` (as
 `Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/
 def volWidth : Sty → Nat
@@ -638,9 +651,15 @@ inductive Step : State → Option Event → State → Prop
   | op {i body term a stk m ρ' m'} : isCall i = false → isVol i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
       Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
   /-- An instruction with no step is undefined (the rules give a step to
-  every defined case). -/
+  every defined case), but for a failed exposure (`exposeRefused`). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
-      Step (.run (.op i :: body) term a stk m) none .wrong
+      ¬ ExposeFails (R.eval (a.ctx gs) a.temps) m i → Step (.run (.op i :: body) term a stk m) none .wrong
+  /-- A failed exposure of a returned object's pointer fragments
+  (`ExposeFails`) refuses: a fault, as at a handover whose addresses
+  cannot be placed (`C.Step.retOutMemRefused`), never undefined
+  behaviour. -/
+  | exposeRefused {p n body term a stk m} : ExposeFails (R.eval (a.ctx gs) a.temps) m (.exposeFrags p n) →
+      Step (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused
   /-- A volatile access, by the shared rules, with its event, appended to
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/

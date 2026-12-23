@@ -313,10 +313,14 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   stored): `p` normalises to a block offset of a live object, the `n`
   bytes from it within the object, and their fragments are processed in
   order, a live pointee's block exposed and a dead one's address
-  revealed. No byte changes. Where the operand is no such range, or the
-  exposure fails, there is no step; `C.Step.retOutMemShareUB` is the C
-  side's step to `.wrong` when the exposure, the conversion of the
-  address or the sharing closure has no witness. -/
+  revealed. No byte changes. Where the operand is no such range there
+  is no step, and the instruction is undefined, as every instruction
+  with no step. Where it is one but the exposure fails
+  (`Cfg.ExposeFails`), the IRs refuse (a fault, `Lc.Step.exposeRefused`,
+  `Cfg.Step.exposeRefused`), not undefined behaviour: C, at the same
+  point, either refuses (`C.Step.retOutMemRefused`, an exposure at some
+  placement of the addresses) or is undefined
+  (`C.Step.retOutMemShareUB`, none). -/
   | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
       m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
       Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
@@ -494,6 +498,20 @@ theorem VolInstrStep.volEv {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} 
 theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
   cases h <;> rfl
+
+/-- An instruction with a step is no failed exposure (`Cfg.ExposeFails`):
+the exposure's rule (`InstrStep.exposeFrags`) has the same operand
+conditions and a witness of `Mem.ExposeFrags`. -/
+theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : InstrStep X ρ i m ρ' m') : ¬ Cfg.ExposeFails (fun e => e.eval X ρ) m i := by
+  cases h with
+  | exposeFrags hp hn hb _ _ _ hef =>
+    rintro ⟨pp, b, off, sub, blk, hp', hn', hb', -, -, -, hno⟩
+    simp only [hp, Option.some.injEq, C.Val.ptr.injEq] at hp'; subst hp'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    exact hno ⟨_, hef⟩
+  | _ => exact id
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call or a volatile access by

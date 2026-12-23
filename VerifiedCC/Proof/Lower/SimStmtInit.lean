@@ -173,6 +173,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
       have : meas .skip K < meas (.instr ins) K := by simp [meas, stSize]
       omega
     | instrUB _ _ hno => exact absurd hex hno
+    | exposeRefused hf => obtain ⟨_, _, hs'⟩ := hex; exact absurd hf hs'.not_exposeFails
     | call hc' => cases hc' <;> simp [Cfg.isCall] at hnc
     | callUB hc' => rw [hnc] at hc'; cases hc'
     | vol hs => obtain ⟨_, _, hs'⟩ := hex; exact absurd (VolInstrStep.isVol hs) (by rw [InstrStep.isVol hs']; decide)
