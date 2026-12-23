@@ -27,7 +27,7 @@ packed `C` (6, `signed char`).
 * the access: `access_enum`, `access_senum`, `access_wenum`; still none
   for a one-byte enum (ruling 5, E5's), the `bool`-backed one and an
   incomplete one: `access_penum_none`, `access_cenum_none`,
-  `access_benum_none`, `access_fenum_none`;
+  `access_benum_none`, `access_fenum_none`, `access_bits_enum_none`;
 * loads and stores (6.3.2.1p2, 6.5.16.1p2): `enum_load_steps`,
   `enum_store_steps`, `senum_load_negative`;
 * an indeterminate enumerated object (#574, `Mem.LoadV.wide`):
@@ -73,6 +73,12 @@ theorem access_cenum_none : accessOf T unitE.enums (qe 6) = none := rfl
 theorem access_benum_none : accessOf T unitE.enums (qe 4) = none := rfl
 /-- An incomplete enum has none: its compatible type is not known. -/
 theorem access_fenum_none : accessOf T unitE.enums (qe 3) = none := rfl
+
+/-- A hand-built entry whose compatible type is bit-precise
+(`_BitInt(32)`, which no C23 enumeration may have as its underlying
+type) has none either, as `_BitInt(32)` itself has no chunk. -/
+theorem access_bits_enum_none :
+    accessOf T #[{ SemTestsEnumConv.eU with compatible := .bits true 32 }] (qe 0) = none := rfl
 
 /-! ### Loads and stores
 
