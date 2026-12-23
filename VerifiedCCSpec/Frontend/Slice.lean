@@ -2753,8 +2753,13 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode â†
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete
   -- object types), which GNU C defines with an element size of 1. Not
-  -- with an element size of `2 ^ 63` or more (`ptrDiffScaleOk`).
+  -- with an element size of `2 ^ 63` or more (`ptrDiffScaleOk`). Of an
+  -- integer result type (`Red.ptrDiff`'s `ty.ty = .int k`; the frontend
+  -- gives `ptrdiff_t`): not an enumerated one, which has a slice type
+  -- since docs/design/ENUMS.md E3-i.
   | .ptrDiff a b sz, fl =>
+    (if ty.ty matches .int _ then ok else
+      reject "slice.type" loc s!"a pointer subtraction of type '{QualType.show es ty}' is outside the slice") ++
     checkNoVoidArith es loc a ++ checkNoVoidArith es loc b ++
       (if ptrDiffScaleOk sz then ok else
         reject "slice.expr" loc "a pointer subtraction whose element size is 2^63 bytes or more is outside the slice") ++
