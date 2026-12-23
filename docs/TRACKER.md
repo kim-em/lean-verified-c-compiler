@@ -1314,45 +1314,53 @@ file, textually and semantically; `scripts/Audit.lean` audits every
 a program changes, regenerate its module with `theorem-ast.py` and fix
 the proofs.
 
-*General theorems.* A row with `kind = "general"` states a theorem about
-every input of its program, not one sample run. nauty's canonical
-labelling for every graph its driver reads is the motivating case for
-this row format. That statement is not provable with today's generic
-statement: `Common.WorldFits` requires a world with no `stdin` and only
-the four output functions, and `Common.CallsOK` rules out reachable
-calls of any other library function, so a driver that reads its graph
-with `getchar` needs input contracts first. Its `ast` module is
-generated and checked exactly as a sample row's (`theorem-ast.py`, rows
-of several units included), so a later change of where the module comes
-from applies to both kinds alike. Its `statements` are one or two
-distinct definitions of propositions in its `file`, with no universe
-parameters: the C theorem's, then, optionally, the machine-code
-corollary's. Each must name `NAMESPACE.General.units` and its place's
-generic statement (`Common.CSpecOf` in the first place,
-`Common.MachineSpecOf` in the second), and must be listed exactly once in
+*General theorems.* A row with `kind = "general"` registers a theorem
+whose statement is not one sample run: which inputs it covers is what
+its proposition says, and a reader reviews that (below). nauty's
+canonical labelling for every graph its driver reads is the motivating
+case for this row format. That statement is not provable with today's
+generic statement, by conditions of the tracker's model, not of C17
+(which gives a hosted program a standard input stream, §7.21.3p7):
+`Common.WorldFits` requires the world's `stdin` to be `none` and admits
+only worlds whose `libc` lists output functions (`putchar`, `printf`,
+`puts`, `fputs`), and `Common.CallsOK` requires every external call an
+execution makes (`ExtCallAt`) to be to a function of that list, so a
+driver that reads its graph with `getchar` needs input contracts in the
+model first. Its `ast` module is generated and checked exactly as a
+sample row's (`theorem-ast.py`, rows of several units included), so a
+later change of where the module comes from applies to both kinds
+alike. Its `statements` are one or two distinct definitions of type
+`Prop` in its `file` (not theorems), with no universe parameters: the C
+theorem's, then, optionally, the machine-code corollary's. Each must
+name `NAMESPACE.General.units` and its place's generic statement
+(`Common.CSpecOf` in the first place, `Common.MachineSpecOf` in the
+second), and must be listed exactly once in
 `scripts/main-statements.txt` with the module of `file`, the module that
-declares it, not one that only imports it. That list is read with one
-grammar by every reader (`scripts/main-theorems.sh`'s: fields separated
-by spaces and tabs; `theorem-proofs.py` refuses a list with a line
-holding any other whitespace or control character, such as a CRLF line
-end, or naming a statement twice). Once listed,
-`scripts/statement-deps.sh` requires its golden file in
-`tests/statement-deps/` and tracks what it depends on, and
+declares it, not one that only imports it. Every reader of that list
+checks it against one grammar, `scripts/list_grammar.py` (fields
+separated by spaces and tabs, lines ending at a line feed; a line with
+any other whitespace or control character, such as a CRLF line end, or
+naming a statement twice, refuses the list): `scripts/main-theorems.sh`
+runs it before reading the list, and `theorem-proofs.py` reads the list
+with it. Once listed, `scripts/statement-deps.sh` requires its golden
+file in `tests/statement-deps/` and tracks what it depends on, and
 `scripts/check-axioms.sh` requires one of three things: a proof here (a
-theorem of exactly the statement in `scripts/main-proved.txt`; a closed
-`Prop` is accepted beside the statements of the compiler), a listing in
-`scripts/main-unproved.txt` (intentionally unproved), or a registration
-in `scripts/main-external.txt` (docs/design/EXTERNAL-PROOFS.md). A
-registration claims nothing: only a current record of
-`scripts/tracker/external-check.py` says an external proof checks.
-`theorem-proofs.py` checks the listing even for a row whose program
-module's check was a SKIP on this host (`--skip`), skipping only its
-Lean checks.
+theorem of exactly the statement in `scripts/main-proved.txt`; beside
+the statements of the compiler, a closed `Prop` is accepted only if the
+module defining it is under `TrackerTheorems`, whatever row, if any,
+registers it), a listing in `scripts/main-unproved.txt` (intentionally
+unproved), or a registration in `scripts/main-external.txt`
+(docs/design/EXTERNAL-PROOFS.md). A registration claims nothing: only a
+current record of `scripts/tracker/external-check.py` says an external
+proof checks. `theorem-proofs.py` checks the listing even for a row
+whose program module's check was a SKIP on this host (`--skip`),
+skipping only its Lean checks.
 
 The corollary is optional and, for now, no general row lists it. Its
 closure reaches `Compile.compileObj` and the compiler's code, so a change
-to any definition the listing fingerprints there changes its golden
-file, and stales an external proof of it. A C-only row records the C
+there to the structure the golden file fingerprints (not, for one, a
+bound variable's name) changes that file, and stales a current record of
+an external proof of it. A C-only row records the C
 theorem only: `Common.CSpecOf`, over the linked program `linkOf` of the
 units and the open C semantics' initial states. The machine-code
 guarantee, `Common.MachineSpecOf` (over the resolved link with foreign
@@ -1386,19 +1394,22 @@ the pages of the programs it names (its `programs`), with its status
 general row's.
 
 The area tests this on scratch general rows, each with its own
-statements list. For the first linked and run row of several units:
-both statements listed (two SKIPs); the corollary not listed, listed
-with another module, naming the list of units rather than
-`General.units`, or not listed on a row named with `--skip` (its FAIL
-beside the C statement's SKIP); a C statement with a universe parameter
-(its FAIL); and the units out of order (both refused). For `fib`, a row
-of one unit: its C statement alone (one SKIP), and a list naming another
-namespace's `program` (refused). A statements list naming a statement
-twice, or with CRLF line ends, is refused with no verdict. It also tests
-tables with a general row broken in one key, or in the pair `math` and
-`fact` (another `kind`, `proofs`, `world`, `libc`, `math` alone, `fact`
-alone, both, three statements, or one statement twice), each refused
-before any statement is checked.
+statements list. For the first linked and run row of several units whose
+units recipe is accepted, if there is one: both statements listed (two
+SKIPs), and the units out of order (both refused). For `fib`, a row of
+one unit, whatever the other rows: its C statement alone (one SKIP);
+the corollary not listed, listed with another module, naming the list
+of units rather than `General.units`, naming `Common.CSpecOf` in its
+place, or not listed on a row named with `--skip` (its FAIL beside the C
+statement's SKIP, under `--skip` one that says the listing was checked);
+a C statement that is a theorem, a predicate of a `Nat` or has a
+universe parameter (its FAIL); and a list of units naming another
+namespace's `program`, declared in the row's `ast` module (refused). A
+statements list naming a statement twice, or with CRLF line ends, is
+refused with no verdict. It also tests tables with a general row broken
+in one key, or in the pair `math` and `fact` (another `kind`, `proofs`,
+`world`, `libc`, `math` alone, `fact` alone, both, three statements, or
+one statement twice), each refused before any statement is checked.
 
 ## Deployment and security
 

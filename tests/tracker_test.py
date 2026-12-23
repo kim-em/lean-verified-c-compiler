@@ -2755,13 +2755,16 @@ try:
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_rows_))
     # A general row (kind = "general"): one or two statements, none of a
     # sample row's proofs, world, libc, math and fact; not on the page.
-    gen0_ = {k_: v_ for k_, v_ in trows0_[0].items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
+    # The rows are selected by program and kind, not by position.
+    gsrc_ = next(r_ for r_ in trows0_ if r_.get("kind", "sample") == "sample")
+    gprog_ = gsrc_["program"]
+    gen0_ = {k_: v_ for k_, v_ in gsrc_.items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
     def with_gen_(**kv_):
-        return [dict(dict(gen0_, kind="general"), **kv_)] + trows0_[1:]
-    good_gen_ = [trows_(with_gen_(**kv_)) for kv_ in ({}, dict(statements=trows0_[0]["statements"][:1]))]
+        return [dict(dict(gen0_, kind="general"), **kv_) if r_ is gsrc_ else r_ for r_ in trows0_]
+    good_gen_ = [trows_(with_gen_(**kv_)) for kv_ in ({}, dict(statements=gsrc_["statements"][:1]))]
     bad_gen_ = [(trows_(with_gen_(**kv_))[0], want_) for kv_, want_ in (
         (dict(kind="sample"), "kind, if given, is 'general'"), (dict(kind=1), "kind, if given"),
-        (dict(proofs=trows0_[0]["statements"]), "a general row has no proofs"),
+        (dict(proofs=gsrc_["statements"]), "a general row has no proofs"),
         (dict(world="TrackerTheorems/Fib/World.lean"), "a general row has no world"),
         (dict(libc=["putchar"]), "a general row has no libc"),
         (dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"), "a general row has no math, fact"),
@@ -2778,16 +2781,19 @@ try:
     with open(gp_, "w", encoding="utf-8") as f:
         f.write(ttoml_(with_gen_()))
     gl_ = theoremrows.load(gp_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    glg_ = [r_ for r_ in gl_ if r_["program"] == gprog_]
+    gls_ = [r_ for r_ in gl_ if r_["program"] != gprog_]
+    gpage_ = gen.load_theorems(gp_)
     check("theorems.toml: a general row (kind \"general\") has one or two distinct statements and none of proofs, world, libc,"
           " math and fact, and any other kind is refused (theoremrows); generate.py shows no general row",
           all(r_ == (None, None) for r_ in good_gen_)
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
           and mix_ is not None and "two rows share a program" in mix_
-          and gl_[0]["kind"] == "general" and gl_[0]["libc"] == [] and gl_[1]["kind"] == "sample"
-          and gl_[0]["program"] not in gen.load_theorems(gp_)
-          and gl_[1]["program"] in gen.load_theorems(gp_))
-    # The statement lists' one grammar (externalrows.read_list, which
-    # theorem-proofs.py reads them with): fields separated by spaces and
+          and len(glg_) == 1 and glg_[0]["kind"] == "general" and glg_[0]["libc"] == []
+          and gls_ and all(r_["kind"] == "sample" for r_ in gls_)
+          and gprog_ not in gpage_ and all(r_["program"] in gpage_ for r_ in gls_))
+    # The statement lists' one grammar (scripts/list_grammar.py, through
+    # externalrows.read_list, which theorem-proofs.py reads them with): fields separated by spaces and
     # tabs; a CRLF line end or a non-breaking space refused.
     import externalrows
     def rl_(text_):
@@ -2799,9 +2805,9 @@ try:
         except ValueError as e:
             return str(e)
     check("statement lists: fields separated by spaces and tabs are read; a CRLF line end, a non-breaking space or a"
-          " name listed twice is refused (externalrows.read_list, theorem-proofs.py's reader)",
+          " name listed twice is refused (list_grammar.py through externalrows.read_list, theorem-proofs.py's reader)",
           rl_("# c\nM  N\n\tM2\tN2") == [("M", "N"), ("M2", "N2")]
-          and "does not read" in rl_("M N\r\n") and "does not read" in rl_("M\u00a0N\n")
+          and "the lists' grammar refuses" in rl_("M N\r\n") and "the lists' grammar refuses" in rl_("M\u00a0N\n")
           and "listed twice" in rl_("M N\nM2 N\n"))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",

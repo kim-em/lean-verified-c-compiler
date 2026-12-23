@@ -43,15 +43,17 @@ TrackerTheorems` has run, that:
   depending on the standard axioms only (`propext`, `Classical.choice`,
   `Quot.sound`; `#print axioms`).
 
-A general row (`kind = "general"`, theoremrows.py: a statement about
-every input of the program, its world possibly depending on the input) is
+A general row (`kind = "general"`, theoremrows.py: a statement not of
+one sample run, about the inputs its proposition says, its world possibly
+depending on the input) is
 checked otherwise, with no fact form, world, libc or proof
 (general_text). Its units constant `NAMESPACE.General.units` (a child
 namespace, so no unit's constant `NAMESPACE.NAME` is it) is a definition
 with no universe parameters declared in `file` whose value is, as
 written, the row's units: `[NAMESPACE.program]`, or the units' constants
 in link order, each declared in the ast module. Each statement is a
-definition of a proposition with no universe parameters declared in
+definition (not a theorem) of type `Prop` with no universe parameters
+declared in
 `file` whose value names `NAMESPACE.General.units` and its place's
 generic statement (`Common.CSpecOf` in the first place, then
 `Common.MachineSpecOf`), and is listed exactly once in the statements
@@ -225,10 +227,13 @@ def stmt_check(name, template, module, tag):
 
 def units_part(c_name, ast_module, units, tag="PAIR", what="the statement"):
     """Lean lines checking the units `us` of the C statement (or of `what`,
-    failing with the tag `tag`): without `units` (a row of one unit), the
-    one-element list of a `program` declared in the ast module; with them
-    (a row of several units, theoremrows.units_recipe), the list whose k-th
-    element is the constant `units[k]`, declared in the ast module."""
+    failing with the tag `tag`). Without `units` (the sample rows' check of
+    a row of one unit), the one-element list of a constant named
+    `program`, by its last component, declared in the ast module. With
+    explicit full names `units` (a sample row of several units,
+    theoremrows.units_recipe; a general row of any number of units, one
+    being `[NAMESPACE.program]`), the list whose k-th element is exactly
+    the constant `units[k]`, declared in the ast module."""
     if units is None:
         return f"""  unless us.length == 1 do throwError "PROBE-{tag}-FAIL {c_name}: {what} has {{us.length}} units, and the row 1"
   unless us[0]!.isConst && us[0]!.constName!.getString! == "program" && modOf us[0]!.constName! == some `{ast_module} do
@@ -378,10 +383,10 @@ run_cmd do
 
 def listed_statements(path):
     """{name: module} of a statements list (scripts/main-statements.txt),
-    read by externalrows.read_list, the lists' one grammar (that of
-    scripts/main-theorems.sh's reader: fields separated by spaces and
-    tabs, a line with any other whitespace or control character refused,
-    and no name listed twice); InputError otherwise."""
+    read by externalrows.read_list, which applies scripts/list_grammar.py,
+    the grammar scripts/main-theorems.sh also runs (fields separated by
+    spaces and tabs, a line with any other whitespace or control character
+    refused, and no name listed twice); InputError otherwise."""
     try:
         return {n: m for m, n in externalrows.read_list(path)}
     except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -406,8 +411,11 @@ def general_verdicts(r, q, listed, shown):
     `shown`): kind FAIL or SKIP. Each statement is listed there with the
     row's `file`'s module (listing_why) and passes general_text's checks;
     a failure of the units constant fails every statement. No fact form,
-    world or proof is checked here: the statement's proof, if any, is
-    check-axioms.sh's (proved, unproved or external)."""
+    world or proof is checked here: check-axioms.sh checks a proof here
+    (main-proved.txt) or the statement's disposition (unproved or
+    registered external), and scripts/tracker/external-check.py checks a
+    registered external proof (its record current, stale or failed, or
+    none: unchecked)."""
     ns, stmts = r["namespace"], r["statements"]
     module = module_of(r["file"])
 
@@ -633,7 +641,8 @@ def main(argv):
                          " check; another, for this script's tests only)")
     ap.add_argument("--skip", action="append", default=[], metavar="PROGRAM",
                     help="a row whose program module's check was a SKIP on this host (theorem-ast.py): its"
-                         " statements are a SKIP, not checked")
+                         " Lean checks are skipped, each statement a SKIP; a general row's listing in the"
+                         " statements list is still checked (a FAIL if a statement is not listed)")
     a = ap.parse_args(argv)
     try:
         rows = load_rows(a.toml)
@@ -642,8 +651,10 @@ def main(argv):
         listed = listed_statements(a.statements) if any(r["kind"] == theoremrows.GENERAL for r in rows) else {}
         # The list as the verdicts name it: scripts/main-statements.txt, or
         # the path given.
+        # A line break in the path is written \uXXXX, so each verdict
+        # stays one line.
         shown = ("scripts/main-statements.txt" if os.path.realpath(a.statements) == os.path.realpath(STATEMENTS_LIST)
-                 else a.statements)
+                 else "".join(f"\\u{ord(c):04x}" if c in theoremrows.LINE_BREAKS else c for c in a.statements))
     except (InputError, ValueError, OSError) as e:
         print(f"theorem-proofs: {e}", file=sys.stderr)
         return 2
@@ -659,6 +670,10 @@ def main(argv):
                 if why:
                     print(f"FAIL {prog}: the statement {ns}.{stmt}: {why}")
                     status = 1
+                    continue
+                if general:
+                    print(f"SKIP {prog}: the general statement {ns}.{stmt} is listed in {shown} (checked); its Lean"
+                          " checks are skipped: its program module's check (theorem-ast.py) was a SKIP on this host")
                     continue
                 print(f"SKIP {prog}: the statement {ns}.{stmt} is not checked here: its program module's check"
                       " (theorem-ast.py) was a SKIP on this host")

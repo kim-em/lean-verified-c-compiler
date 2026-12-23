@@ -13,10 +13,11 @@ that definition is a definition of type `T → Prop`; or, for a statement
 of type `Prop`, the statement constant alone (each statement by its own
 type, so one proved list may mix the two). With a compiler, a statement
 of type `Prop` is taken only if the module that defines it, by the
-environment's module index, is under `TrackerTheorems` (a tracker
-general statement); any other is refused. So a proved theorem states
-exactly its committed statement (which scripts/statement-deps.sh tracks)
-of the committed compiler.
+environment's module index, is under `TrackerTheorems`, whether or not
+a tracker row registers it; any other is refused. So a proved theorem
+states exactly its committed statement (which scripts/statement-deps.sh
+tracks): for a predicate of a compiler, of the committed compiler; a
+closed `Prop` need not mention the compiler at all.
 
 The compiler `C` is named by scripts/main-compiler.txt (`--compiler=`),
 with the driver link (docs/TRUST.md, *The compiler the theorems are
@@ -283,15 +284,15 @@ unsafe def main (args : List String) : IO UInt32 := do
     -- Each statement by its own type: a closed `Prop` is proved by a
     -- theorem of exactly it; a predicate of a compiler by one of it
     -- applied to the compiler. With the compiler, a closed `Prop` is taken
-    -- only from a module under `TrackerTheorems` (a tracker general
-    -- statement), by the module the environment says defines it: every
+    -- only from a module under `TrackerTheorems`, by the module the
+    -- environment says defines it (not by any tracker registration): every
     -- other statement is of the compiler, as before.
     let tracker := match (env.getModuleIdxFor? s).map (env.header.moduleNames[·.toNat]!) with
       | some m => (`TrackerTheorems).isPrefixOf m
       | none => false
     if d.type == .sort .zero && compiler.isSome && !tracker then
       let m := ((env.getModuleIdxFor? s).map (env.header.moduleNames[·.toNat]!)).getD .anonymous
-      IO.eprintln s!"check-statement-type: {s} is a Prop defined in {m}, outside TrackerTheorems: with the compiler, only a tracker general statement may be a closed Prop, and every other statement is a predicate of the compiler (T → Prop)"; ok := false; continue
+      IO.eprintln s!"check-statement-type: {s} is a Prop defined in {m}: under --compiler, a closed Prop statement must be defined in a module under TrackerTheorems, and any other statement must be a predicate of the compiler (T → Prop)"; ok := false; continue
     if d.type == .sort .zero then
       if t.type == .const s [] then
         IO.println s!"'{n}' states {s}"

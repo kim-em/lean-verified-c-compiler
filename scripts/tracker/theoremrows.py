@@ -22,8 +22,8 @@ program, namespace, ast module, file, world or math module, and no module
 is two of a row's or two rows' ast, file, world and math.
 
 A row with `kind = "general"` (the only value `kind` takes; a row without
-it is a sample row) states a theorem about every input of its program,
-not one run: its `ast` module is generated and checked as a sample row's,
+it is a sample row) states a theorem not of one run, about the inputs of
+its program that its proposition says: its `ast` module is generated and checked as a sample row's,
 its `statements` are one or two distinct Lean names (the C theorem's,
 then, optionally, the machine-code corollary's), and it has none of
 `proofs`, `world`, `libc`, `math` and `fact` (its world may depend on the

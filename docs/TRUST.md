@@ -1448,7 +1448,8 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   above). With the compiler, as `check-axioms.sh` always runs it, a
   `Prop` statement is taken only if the module that defines it (by the
   environment's module index, not the list's text) is under
-  `TrackerTheorems`, the modules of the tracker's general statements;
+  `TrackerTheorems` (the rule is the defining module, not registration
+  as a tracker general row);
   every other statement must be a predicate of the compiler, applied to
   it, as before (self-tested both ways). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
   by `kernel-check.sh` too, which imports the modules of `driver` and
@@ -1465,14 +1466,17 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   proved, or listed in `scripts/main-external.txt` (a theorem of it in
   another repository, at a pinned commit of this one;
   docs/design/EXTERNAL-PROOFS.md); self-tested. It also lists the
-  tracker's general statements, about every input of a program
+  tracker's general statements, each about the inputs of a program its
+  proposition says (a reader reviews which)
   (`scripts/tracker/theorems.toml` rows with `kind = "general"`,
   docs/TRACKER.md, *Theorems*). `scripts/tracker/theorem-proofs.py`
   requires each to be a definition of type `Prop` with no universe
   parameters, declared in the row's `file`, whose value names the row's
   units constant `NAMESPACE.General.units` and its place's generic
   statement (`Common.CSpecOf` first, `Common.MachineSpecOf` second), and
-  listed exactly once in `main-statements.txt` with that module. The
+  listed exactly once in `main-statements.txt` with that module (the
+  list's grammar is `scripts/list_grammar.py`, which every reader of the
+  list runs). The
   units constant is a definition with no universe parameters in the same
   file whose value is, as written, the units of the checked program
   module in link order. The listing is checked on every host; the Lean

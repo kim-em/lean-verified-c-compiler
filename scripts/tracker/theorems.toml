@@ -41,13 +41,13 @@
 #               `proofs`; docs/design/TRACKER-THEOREMS.md section 10.1)
 #
 #   kind        optional: "general" (the only value), for a row whose
-#               statements are about every input of the program, not one
-#               run (a sample row has no kind). Its ast module is generated
+#               statements are not of one run but about the inputs of the
+#               program they say (a sample row has no kind). Its ast module is generated
 #               and checked as a sample row's; its statements are one or
 #               two (the C theorem's, then optionally the corollary's,
 #               which no row lists yet: docs/TRACKER.md, General theorems),
-#               distinct, each a Prop with no universe parameters
-#               declared in `file` and naming `NAMESPACE.General.units`
+#               distinct, each a definition of type Prop (not a theorem)
+#               with no universe parameters declared in `file` naming `NAMESPACE.General.units`
 #               (a definition in `file` whose value is the row's units in
 #               link order as written, `[NAMESPACE.program]` for one
 #               unit) and its place's generic statement (Common.CSpecOf
