@@ -903,6 +903,6 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     · exact .inl h
     · exact .inr ⟨rfl, h⟩
   | false =>
-    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hva (by simp [Instr.flatRefused, hat, hva']) hs)
+    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hva hat hva' hs)
 
 end VerifiedCC.Bridge

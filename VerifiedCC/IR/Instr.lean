@@ -195,16 +195,12 @@ def Instr.isVa : Instr → Bool
   | .vaStart _ | .vaEnd _ | .vaArg .. => true
   | _ => false
 
-/-- The instruction is a `va_arg` (`vaArg`), which the flat semantics and
-selection refuse until varargs-defs PR 2-ii (the intake refuses `va_arg`
-until then, so no compiled program has one). -/
+/-- The instruction is a `va_arg` (`vaArg`): the one whose reads may
+reveal addresses, so undefined where some placement has no step
+(`Cfg.Step.vaArgPlacedUB`, `Lc.Step.vaArgPlacedUB`). -/
 def Instr.isVaArg : Instr → Bool
   | .vaArg .. => true
   | _ => false
-
-/-- The instructions the flat bridge excludes (`Bridge.StaticInst`): the
-atomic operations (`isAtomic`) and `va_arg` (`isVaArg`). -/
-def Instr.flatRefused (i : Instr) : Bool := i.isAtomic || i.isVaArg
 
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
 `ptrDiffDyn`), which selection refuses until milestone 9's PR 5
