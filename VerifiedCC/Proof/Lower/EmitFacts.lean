@@ -24,8 +24,8 @@ that type, extended by the trailing arguments' types for a variadic
 one; `CallGood`).
 
 `lowR_good` (expressions, by induction on `LowRAt X fl`) and
-`lowS_good` (statements, by induction on `LowSAt fl`, of a function
-whose result is no structure or union) state it at the flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
+`lowS_good` (statements, by induction on `LowSAt fl`, `Lower.retMem`'s
+`return x;` included) state it at the flag `fl`, with the typing at `fl`, by `Lc.Stmt.Every` (`LinChecks.lean`);
 the shipped `lower` takes `fl = true`.
 
 Owner: lane T (totality).
@@ -911,10 +911,9 @@ theorem testS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view =
 theorem stmtArrRefs_toList (a : Array Ast.Stmt) : C.stmtArrRefs a = C.stmtListRefs a.toList := by
   cases a; rfl
 
-/-- **The lowered code of a `Typed` statement** of a function whose
-result is no structure or union (`hRet`) names only good symbols and
-makes only good calls, at either flag `fl`. -/
-theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = E.P) (hRet : ∀ k, ret.ty ≠ .composite k)
+/-- **The lowered code of a `Typed` statement** names only good symbols
+and makes only good calls, at either flag `fl`. -/
+theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = E.P)
     {fl : Bool} {X : SCtx} {st n st' n'} (h : LowSAt fl X st n st' n') :
     X.E = E → X.vars = Y.vars → Typed.stmt Y ret st fl false vo = true → (∀ x ∈ C.stmtRefs st, x ∈ S) →
       st'.Every (IGood Y.P S vo) (CGood Y.P S) (RGood Y.P S) := by
@@ -996,8 +995,10 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
     have := lowR_good hT hY hR (stmt_ret ht hne) hr
     exact ⟨CodeGood.seq this.1, this.2⟩
   case retMem =>
-    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m hty _ _ _ _ _ ht _
-    exact absurd hty (ret_notComp_of_typedAt ht hRet _)
+    -- `return x;` in memory: the slot of `x`, and `resTemp`, name no symbol.
+    intro X v xt xc xl fc fe rp ty c l k n code a n₁ m _ _ _ hl _ _ _ _
+    cases hl
+    simp [Lc.Stmt.Every, seqList, IGood, ISyms, CallGood, ESyms, RGood]
   case retNone => intros; exact RGood.none
   case null => intros; trivial
   case switch =>

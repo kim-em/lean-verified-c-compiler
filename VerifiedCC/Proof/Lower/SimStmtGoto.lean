@@ -173,12 +173,13 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
     · cases hs
   -- C's target, and the lowered one.
   obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
-  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl
   have hsr := lowS_seek (swJ_label (X := funcCtx Target.x86_64_linux P a.body) (L := labs a.body.body) rfl hxl)
     hlow rfl
+  rw [← hsk] at hsr
   rw [hseek] at hsr
   cases hls : Lc.seek (.label lN) a'.fn.body with
   | none => rw [hls] at hsr; exact hsr.elim
@@ -222,7 +223,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
     have ha₂ := lc_enter_act hen
     have hA₂ : ActRAt fl ps us P a₂ a₂' := by
       rw [ha₂]
-      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC)
+      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
     have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
     exact reach_step (.gotoS hseek hkp hall heC)
       (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)

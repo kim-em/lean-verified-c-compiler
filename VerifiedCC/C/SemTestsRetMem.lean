@@ -6,6 +6,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.WritableFacts
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)
@@ -472,13 +473,6 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
     | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
-
-/-- Binding parameters keeps the activation's result object. -/
-theorem bindParams_resDest {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem}
-    {bs : List BlockId} (h : BindParams L a m ps vs a' m' bs) : a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih => exact ih
 
 /-- **A unit-internal call starts an activation with no result object**
 (`CallStep` binds the parameters of `Act.start`), so its return is

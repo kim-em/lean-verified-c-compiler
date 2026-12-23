@@ -228,11 +228,15 @@ proved row's statement is listed in `main-statements.txt` (so
 `statement-deps.sh` tracks the statement proved, not an older one), and
 every statement of `main-statements.txt` has a proved theorem or is
 listed in `scripts/main-unproved.txt` (intentionally unproved, then not
-proved; `TotalStatement` for now). A new statement is added to
+proved; `TotalStatement` for now) or in `scripts/main-external.txt`
+(proved in another repository, then neither proved here nor listed as
+unproved, and exactly the statements of `scripts/tracker/externals.toml`'s
+rows; docs/design/EXTERNAL-PROOFS.md). A new statement is added to
 `main-unproved.txt` until it is proved. Its self-test refuses an empty
 proved list, an untracked proved statement, an uncovered statement, a
-proved statement listed as unproved, and an unproved entry that is no
-statement.
+proved statement listed as unproved, an unproved entry that is no
+statement, and an external entry that is no statement, is also proved or
+unproved, or does not match the external-proofs table.
 
 ### Elided bodies
 
