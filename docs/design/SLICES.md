@@ -1985,9 +1985,13 @@ arguments. The declaration leaves the parameters open (C17
 6.7.6.3p14), while the image check's contract asserts arity 0, which
 only the unit's own direct calls bear out (with only `void ping();`,
 `void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int
-*)`). The refusal covers the addresses the unit takes; a pointer to the
-same function that foreign code supplies is outside it, a gap of the
-image check's inference filed separately. A program in which one unit
+*)`). The refusal covers the addresses the unit takes. A pointer to the
+same function that foreign code supplies can reach it too, so the
+contract is derived only when no unit has a call through a pointer that
+passes an argument (`ImageCheck.argCallInd`, #1437). Otherwise `f`'s
+contract must come from another unit's prototype or `--foreign`, and
+a link with none is refused even where the lowered code no longer
+mentions `f` (`ImageCheck.unprotoNeed`). A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17

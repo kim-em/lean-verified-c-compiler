@@ -2365,6 +2365,50 @@ else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$o
 fi # driver
 
 if area separate-link; then
+# --- A foreign `ping` declared `void ping();` and reached through a
+#     pointer foreign code returns, with arguments (issue #1437,
+#     tests/separate-link/foreign-unproto): the units' call through a pointer
+#     that passes an argument means `ping:0` is no contract for it, so the
+#     build refuses the reference, and the image check, of the unit
+#     compiled by lean-cc and linked by gcc, takes the truthful
+#     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
+#     six-INTEGER gate. goto.c is seven.c with the direct call jumped
+#     over, so the code does not mention ping: refused all the same.
+#     three.c is one.c through a pointer to a type without a prototype.
+fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
+for n in one seven goto three; do
+  e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
+  if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
+     && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
+    pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
+  else fail "foreign-unproto: $n.c: $(head -3 "$out/fu/err")"; continue; fi
+  if "$cc" "$fu/$n.c" "$out/fu/env-$n.o" -o "$out/fu/$n-lcc" 2>"$out/fu/b.err"; then
+    fail "foreign-unproto: the build of $n.c must refuse ping, which has no contract"
+  elif has -F 'LinkError.noArity "ping"' < "$out/fu/b.err"; then
+    pass "foreign-unproto: the build of $n.c refuses ping for want of a contract (no ping:0)"
+  else fail "foreign-unproto: the build of $n.c: wrong refusal: $(head -3 "$out/fu/b.err")"; fi
+  if "$cc" --check-image="$out/fu/$n" --c-unit="$fu/$n.c" 2>"$out/fu/c.err"; then
+    fail "foreign-unproto: --check-image of $n with no --foreign for ping must refuse"
+  elif has -F 'LinkError.noArity "ping"' < "$out/fu/c.err"; then
+    pass "foreign-unproto: --check-image of $n with no --foreign for ping refuses it"
+  else fail "foreign-unproto: --check-image of $n: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
+done
+if "$cc" --check-image="$out/fu/one" --c-unit="$fu/one.c" --foreign=ping:1 2>"$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of one with the truthful --foreign=ping:1 passes"
+else fail "foreign-unproto: --check-image of one with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/three" --c-unit="$fu/three.c" --foreign=ping:1 2>"$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of three with the truthful --foreign=ping:1 passes"
+else fail "foreign-unproto: --check-image of three with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2>"$out/fu/c.err"; then
+  fail "foreign-unproto: --check-image of seven with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
+elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of seven refuses ping:7 by the six-INTEGER gate"
+else fail "foreign-unproto: --check-image of seven: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/goto" --c-unit="$fu/goto.c" --foreign=ping:7 2>"$out/fu/c.err"; then
+  fail "foreign-unproto: --check-image of goto with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
+elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of goto refuses ping:7 by the six-INTEGER gate, unmentioned as ping is"
+else fail "foreign-unproto: --check-image of goto: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
 #     linking. gcc runs the linker it finds on PATH (gcc -print-prog-name=ld

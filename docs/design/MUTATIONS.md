@@ -8335,6 +8335,8 @@ weekly on the hosted runner, never on the merge path).
 | `unproto-decl-shape-va` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have an ellipsis | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
 | `typed1-decl-unproto-va` | Frontend/Typed | check: a used declaration without a prototype may have an ellipsis | IR/Lc/LowerTests `typed_decl_unproto_va` | not measured |
 | `img-protos-unproto` | Target/ImageCheck | protosOf: a used foreign declaration without a prototype gives no contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-argcall` | Target/ImageCheck | protosOf: `T f();` gives arity zero though a unit calls through a pointer with arguments (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
+| `img-unproto-need` | Target/ImageCheck | unprotoNeed: no withheld `T f();` needs a contract (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
 | `img-protos-unproto-params` | Target/ImageCheck | protosOf: a foreign type without a prototype that lists parameters gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `img-protos-unproto-va` | Target/ImageCheck | protosOf: a foreign type without a prototype with an ellipsis gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
