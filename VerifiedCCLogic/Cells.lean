@@ -380,24 +380,24 @@ theorem aligned_at {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} (hb : m.
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero h1)) ho)
 
-theorem resolve_at {m : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
-    (hok : ReadOK blk off n al) : m.Resolve (.blk b off .whole) n al b off :=
+theorem resolve_at {m : Mem} {ps : PtrSub} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
+    (hok : ReadOK blk off n al) : m.Resolve (.blk b off ps) n al b off :=
   .blk hb hok.2.1 hok.2.2.1 hok.2.2.2.1 (aligned_at hb hok.2.2.2.2.1 hok.2.2.2.2.2.1)
 
-theorem resolve_at_inv {m : Mem} {b off n al b' off' : Nat} (h : m.Resolve (.blk b off .whole) n al b' off') :
+theorem resolve_at_inv {m : Mem} {b off n al b' off' : Nat} {ps : PtrSub} (h : m.Resolve (.blk b off ps) n al b' off') :
     b' = b ∧ off' = off := by
   cases h; exact ⟨rfl, rfl⟩
 
 /-- **A read at an offset reads its value**, leaving the memory as it is. -/
-theorem load_cellAt {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
-    (h : cellValAt m b off n s al = some v) : m.Load (.int n s) al (.blk b off .whole) b off m (.int v) := by
+theorem load_cellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) : m.Load (.int n s) al (.blk b off ps) b off m (.int v) := by
   obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellValAt_some h
   exact .mk (resolve_at hb hok) hb (.int (exposeFrags_of_ints _ hi) (intBytes_of_ints _ hi))
 
 /-- **A read at an offset has one outcome.** -/
 theorem load_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
-    (h : cellValAt m b off n s al = some v) {b' off' : Nat} {m' : Mem} {v' : Val}
-    (hl : m.Load (.int n s) al (.blk b off .whole) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
+    (h : cellValAt m b off n s al = some v) {ps : PtrSub} {b' off' : Nat} {m' : Mem} {v' : Val}
+    (hl : m.Load (.int n s) al (.blk b off ps) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
   obtain ⟨blk, ints, hb, hok, hi, rfl⟩ := cellValAt_some h
   cases hl with
   | mk hr hb' hd =>
@@ -415,8 +415,8 @@ theorem load_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : N
 
 /-- A read at an offset as a scalar read (`Mem.LoadV`, a character read
 included). -/
-theorem loadV_cellAt {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
-    (h : cellValAt m b off n s al = some v) : m.LoadV (.int n s) al (.blk b off .whole) b off m (.int v) :=
+theorem loadV_cellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
+    (h : cellValAt m b off n s al = some v) : m.LoadV (.int n s) al (.blk b off ps) b off m (.int v) :=
   Mem.LoadV.ofLoad (load_cellAt h) (by simp)
 
 /-- The bytes a read at an offset reads are integer bytes. -/
@@ -428,8 +428,8 @@ theorem cellValAt_byte {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Na
   exact intsOf_mem hints _ (by simp [Mem.getBytes]; exact ⟨i, hi, by simp⟩)
 
 theorem loadV_cellAt_inv {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
-    (h : cellValAt m b off n s al = some v) {b' off' : Nat} {m' : Mem} {v' : Val}
-    (hl : m.LoadV (.int n s) al (.blk b off .whole) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
+    (h : cellValAt m b off n s al = some v) {ps : PtrSub} {b' off' : Nat} {m' : Mem} {v' : Val}
+    (hl : m.LoadV (.int n s) al (.blk b off ps) b' off' m' v') : b' = b ∧ off' = off ∧ m' = m ∧ v' = .int v := by
   cases hl with
   | char hc =>
     cases hc with
@@ -463,14 +463,14 @@ theorem ptrCellAt_some {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptr
 
 /-- **A whole pointer read at an offset reads it**, leaving the memory as
 it is (`Decode.ptrWhole`). -/
-theorem load_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.Load .ptr al (.blk b off .whole) b off m (.ptr p) := by
+theorem load_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
+    m.Load .ptr al (.blk b off ps) b off m (.ptr p) := by
   obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
   exact .mk (resolve_at hb hok) hb (.ptrWhole hw)
 
 /-- **A whole pointer read has one outcome.** -/
-theorem load_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.Load .ptr al (.blk b off .whole) b' off' m' v') :
+theorem load_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.Load .ptr al (.blk b off ps) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
   cases hl with
@@ -484,8 +484,8 @@ theorem load_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h :
     | ptrIndet hn => rw [hw] at hn; cases hn
     | indet hc => exact absurd rfl hc
 
-theorem loadV_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.LoadV .ptr al (.blk b off .whole) b off m (.ptr p) :=
+theorem loadV_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
+    m.LoadV .ptr al (.blk b off ps) b off m (.ptr p) :=
   Mem.LoadV.ofLoad (load_ptrCellAt h) (by simp)
 
 /-- A whole pointer's bytes hold no `.undef`. -/
@@ -503,8 +503,8 @@ theorem wholePtr_getBytes_ne_undef {blk : Block} {off : Nat} {p : Ptr}
   simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range hi, Option.map_some] at e
   intro hu; rw [hu] at e; cases e
 
-theorem loadV_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off .whole) b' off' m' v') :
+theorem loadV_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off ps) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   cases hl with
   | wide _ hl₁ hx hp =>

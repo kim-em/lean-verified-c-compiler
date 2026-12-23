@@ -1,0 +1,201 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.IR.Cfg.Live
+
+/-!
+# Tests of the lowering of a structure result returned in memory
+
+Quake Q5 PR C1b-ii-b (`Lower.func`, `Lower.retMem`): a definition whose
+result `C.retInMem` puts in memory (in the model, a non-union structure
+of more than 16 bytes; psABI §3.2.3 puts more in memory, such as one with
+unaligned members, which the model does not cover) is lowered with the
+result slot (`Lower.resSlot`) as its first parameter, after every object
+of the source, and a pointer result. Its body's entry load is the only
+write to `Lower.resTemp`, which the returns read: `return x;` copies `x`
+into the result object, exposes the stored pointer fragments and returns
+the object's address.
+
+The intake still refuses these definitions (until PR C1b-ii-b's fourth
+PR), and the unit's lowering takes `funcMem` only once the proofs cover
+it (`Lower.func`'s `sret`), so the tests lower one definition with
+`sret`, without the source predicates.
+
+Owner: lane A.
+-/
+
+namespace VerifiedCC.IR.Lc.LowerTestsRetMem
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile
+open VerifiedCC.IR.Lc.LowerTests
+
+/-- The definition `f` of a parsed source. -/
+def defOf (src : String) (f : String) : Option (Program × FunctionDecl × FunctionBody) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match p.functions.toList.find? (fun d => d.name == f && d.body.isSome) with
+    | some d => d.body.map fun b => (p, d, b)
+    | none => none
+
+/-- The lowering of the definition `f` of a source, without the source
+predicates, with `funcMem` for a result returned in memory (`sret`);
+`none` if the source has no such definition. -/
+def lowerOf (src : String) (f : String) (sret := true) : Option (Except CompileError Lc.Func) :=
+  (defOf src f).map fun (p, d, b) => Lower.func Target.x86_64_linux p d b (sret := sret)
+
+/-- The lowered definition, if the lowering succeeds. -/
+def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind (·.toOption)
+
+/-- The definition's result is returned in memory (`C.retInMem`). -/
+def inMem (src : String) (f : String) : Option Bool :=
+  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites d.type.ret.ty
+
+/-- The lowering failed with an internal error (`CompileError.internal`). -/
+def internalErr : Option (Except CompileError Lc.Func) → Bool
+  | some (.error (.internal _ _)) => true
+  | _ => false
+
+/-- The lowering failed (the source has the definition). -/
+def failed : Option (Except CompileError Lc.Func) → Bool
+  | some (.error _) => true
+  | _ => false
+
+/-- The body's entry load (`.load resTemp (.slot s) a .plain` first):
+the slot and the alignment. -/
+def entryLoad : Lc.Stmt → Option (Nat × Nat)
+  | .seq (.instr (.load (t := .ptr) ⟨0⟩ (.slot s) a .plain)) _ => some (s, a)
+  | _ => none
+
+/-- The body's code after its entry load, if it has one. -/
+def afterEntry : Lc.Stmt → Option Lc.Stmt
+  | .seq (.instr (.load (t := .ptr) ⟨0⟩ (.slot _) _ .plain)) b => some b
+  | _ => none
+
+/-- The returns through the result object, in order: for each, the slot
+the copy reads, its size and padding, if the copy writes, the exposure
+reads and the return gives `resTemp`; `none` for one that does not. -/
+def memRets : Lc.Stmt → List (Option (Nat × Nat × List Nat))
+  | .seq (.instr (.copy d s n pad)) (.seq (.instr (.exposeFrags p m)) (.ret (some r))) =>
+    match d, s, p, r with
+    | .temp ⟨0⟩, .slot x, .temp ⟨0⟩, ⟨.ptr, .temp ⟨0⟩⟩ => [if n == m then some (x, n, pad) else none]
+    | _, _, _, _ => [none]
+  | .instr (.copy ..) | .instr (.exposeFrags ..) => [none]
+  | .seq a b | .ite _ a b => memRets a ++ memRets b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b
+  | .dynExit _ b => memRets b
+  | _ => []
+
+/-- The temporaries a lowered statement writes (`Cfg.instrDef`, and
+`alloca`'s). -/
+def sets : Lc.Stmt → List Nat
+  | .instr i => match Cfg.instrDef i with
+    | some ⟨_, x⟩ => [x.idx]
+    | none => []
+  | .alloca x _ => [x.idx]
+  | .seq a b | .ite _ a b => sets a ++ sets b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b
+  | .dynExit _ b => sets b
+  | _ => []
+
+/-- A 24-byte structure, returned in memory, from a local. -/
+def src₁ : String :=
+  "struct S { long a, b, c; }; struct S f(long x) { struct S s; s.a = x; s.b = 2; s.c = 3; return s; }"
+
+-- The signature: the result object's address first, and back.
+#guard (funcOf src₁ "f").map (·.sig.params) = some [.ptr, .int .b64 true]
+#guard (funcOf src₁ "f").map (·.sig.ret) = some (some .ptr)
+#guard (funcOf src₁ "f").map (·.sig.fnParams) = some [false, false]
+#guard (funcOf src₁ "f").map (·.sig.fnRet) = some false
+-- A function-pointer parameter keeps its marker after the hidden pointer.
+#guard (funcOf "struct S { long a, b, c; }; struct S f(long (*g)(long)) { struct S s; s.a = g(1); \
+    s.b = 2; s.c = 3; return s; }" "f").map (·.sig.fnParams) = some [false, true]
+-- The result slot is slot 2, after `x` (0) and `s` (1), the first parameter.
+#guard (funcOf src₁ "f").map (·.params) = some [(2, .ptr), (0, .int .b64 true)]
+#guard (funcOf src₁ "f").map (fun fn => fn.slots.map (fun d => (d.id, d.size, d.align))) =
+  some [(0, 8, 8), (1, 24, 8), (2, 8, 8)]
+-- Of the type `C.BindRes` gives it, a pointer to the result type.
+#guard ((defOf src₁ "f").bind fun (_, d, _) => (funcOf src₁ "f").map fun fn =>
+  decide (fn.slots.getLast?.map (·.type) = some (C.resSlotTy d))) = some true
+-- The body: the slot loaded on entry into `resTemp`, at the slot's
+-- alignment; `return s;` a copy of `s`'s 24 bytes into the result
+-- object, the exposure of their fragments, and the return of its address.
+#guard (funcOf src₁ "f").map (fun fn => entryLoad fn.body) = some (some (2, 8))
+#guard (funcOf src₁ "f").map (fun fn => memRets fn.body) = some [some (1, 24, [])]
+#guard (funcOf src₁ "f").map (fun fn => (tags fn.body).drop ((tags fn.body).length - 4)) = some
+  ["copy 24", "exposeFrags 24", "ret value", "end"]
+
+-- The lowered definition is well formed (`Lc.Func.check`: the result
+-- slot is declared, the returns are of the pointer result).
+#guard (funcOf src₁ "f").map (·.check) = some true
+
+-- The body past the entry load writes no `resTemp` (temporary 0), with
+-- calls, conditions and a second return; each return copies its own
+-- object, `t` (slot 2) then `s` (slot 1).
+def src₂ : String :=
+  "struct S { long a, b, c; }; long g(long); struct S f(long x) { struct S s, t; s.a = g(x) + 1; \
+   t.a = x ? g(2) : 3; if (x > 4) return t; return s; }"
+#guard (funcOf src₂ "f").map (fun fn => (afterEntry fn.body).map fun b => (sets b).contains 0) = some (some false)
+#guard (funcOf src₂ "f").map (fun fn => (afterEntry fn.body).map fun b => decide ((sets b).length > 0)) =
+  some (some true)
+#guard (funcOf src₂ "f").map (fun fn => memRets fn.body) = some [some (2, 24, []), some (1, 24, [])]
+#guard (funcOf src₂ "f").map (·.check) = some true
+
+-- A structure of 16 bytes or less (two `long`s, below `C.retInMem`'s
+-- cutoff) is not returned in memory: no result slot is added, and the
+-- lowering refuses the structure result (outside the lowering's types,
+-- `sigOf?`).
+def src₁₆ : String := "struct T { long a, b; }; struct T f(void) { struct T t; t.a = 1; t.b = 2; return t; }"
+#guard inMem src₁₆ "f" = some false
+#guard failed (lowerOf src₁₆ "f")
+
+-- Only an automatic object's value is returned: `*p` and a global are refused.
+#guard failed (lowerOf "struct S { long a, b, c; }; struct S f(struct S *p) { return *p; }" "f")
+#guard failed (lowerOf "struct S { long a, b, c; }; struct S g; struct S f(void) { return g; }" "f")
+
+-- A variadic definition is refused, as an internal error.
+def srcVa : String :=
+  "struct S { long a, b, c; }; struct S f(long x, ...) { struct S s; s.a = x; s.b = 2; s.c = 3; return s; }"
+#guard inMem srcVa "f" = some true
+#guard internalErr (lowerOf srcVa "f")
+
+-- A structure with padding: the copy zeroes the padding bytes (`aggPad`),
+-- also those of an array's elements.
+#guard (funcOf "struct P { char c; long a, b; }; struct P f(void) { struct P p; p.c = 1; p.a = 2; p.b = 3; return p; }"
+  "f").map (fun fn => memRets fn.body) = some [some (0, 24, [1, 2, 3, 4, 5, 6, 7])]
+#guard (funcOf "struct I { char c; long d; }; struct S { struct I a[2]; }; struct S f(void) { struct S s; \
+    s.a[0].c = 1; s.a[0].d = 2; s.a[1].c = 3; s.a[1].d = 4; return s; }"
+  "f").map (fun fn => memRets fn.body) =
+  some [some (0, 32, [1, 2, 3, 4, 5, 6, 7, 17, 18, 19, 20, 21, 22, 23])]
+
+-- A function falling off its end without a return: the entry load and the
+-- body's empty scope, with the pointer result (`C.Step.retOutMemMissing`
+-- gives any INTEGER bits).
+def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
+#guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["load VerifiedCC.IR.Sty.ptr", "scope []", "end"]
+#guard (funcOf srcEnd "f").map (·.sig.ret) = some (some .ptr)
+
+-- Without `sret` (the unit's lowering, until the proofs cover `funcMem`),
+-- such a definition is refused, by the definition's own lowering.
+#guard failed (lowerOf src₁ "f" (sret := false))
+#guard (match parse src₁ with
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .error _ => true
+    | .ok _ => false
+  | .error _ => false)
+
+-- Other definitions are unchanged: the same lowering with and without
+-- `sret`, no result slot, temporaries from 0.
+def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
+#guard (funcOf srcScalar "f").map (·.params) = some [(0, .int .b64 true)]
+#guard ((lowerOf srcScalar "f").bind (·.toOption)).map (fun fn => toString (repr fn)) =
+  ((lowerOf srcScalar "f" (sret := false)).bind (·.toOption)).map (fun fn => toString (repr fn))
+#guard (funcOf srcScalar "f").map (fun fn => (sets fn.body).contains 0) = some true
+#guard (funcOf srcScalar "f").map (fun fn => fn.slots.length) = some 2
+
+-- Source positions: the entry's nodes at the definition, the body's at their lines.
+#guard (funcOf "struct S { long a, b, c; };\nstruct S f(void) {\n  struct S s;\n  s.a = 1;\n  return s;\n}"
+  "f").map (fun fn => decide ((fn.pos.map (·.line)).eraseDups.length > 1)) = some true
+
+end VerifiedCC.IR.Lc.LowerTestsRetMem
