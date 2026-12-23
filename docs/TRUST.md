@@ -3566,7 +3566,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-9`) and the AST record carry the visibility, and the
+  (`vcc-unit-10`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 **A foreign component's external names** (`Component.extSyms`). A
@@ -5617,7 +5617,9 @@ relocations against `.text`. These unwind tables are
   function (data only, or only functions past the limits) the CFI change
   itself leaves the printed assembly unchanged; replay's other
   requirements still apply (a unit whose output depends on something
-  the record does not hold, such as `__TIME__`, can be stale anyway). An object
+  the record does not hold, such as `__TIMESTAMP__`, or `__TIME__` in a
+  unit whose record does not keep the date and time of translation, can
+  be stale anyway). An object
   whose record has an older format never reaches that comparison: it
   is refused by its format, CFI or not. A frozen unit's object
   (`--compile-frozen`) is not replayed from source
@@ -5806,7 +5808,7 @@ for the symbols `C.SymAddr` names there.
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-9`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-10`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

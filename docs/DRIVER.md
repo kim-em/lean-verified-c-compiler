@@ -99,7 +99,7 @@ recognises (`IsAlloca`: lean-c-frontend#365's own node,
 `VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-9`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-10`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -1919,8 +1919,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-9`; a record of another format, such as an
-  older lean-cc's `vcc-unit-8`, which has no trailing-array level,
+* a format word (`vcc-unit-10`; a record of another format, such as an
+  older lean-cc's `vcc-unit-9`, which has no date and time of
+  translation, `vcc-unit-8`, which has no trailing-array level,
   `vcc-unit-7`, which has no compilation directory or
   debug prefix maps, `vcc-unit-6`, which has no debug setting,
   `vcc-unit-5`, which has no stack-clash setting, or
@@ -1982,6 +1983,28 @@ tag's logical inputs and no source fields: *Frozen units*):
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
+* the expansions of `__DATE__` and `__TIME__` at the compile, as the
+  built-in preprocessor spells them, quotes included (`"Dec 22 2026"`,
+  `"21:15:00"`: C17 6.10.8.1p1's forms), when a file it read (the
+  source, a header, an `-include` file) or a `-D` operand (its bytes,
+  name and value) names either macro, or when the preprocessed output
+  holds the text of either expansion (`Intake.transTime`); both empty
+  otherwise, so that the object of a unit that does neither does not
+  depend on when it was compiled. Either scan can record the pair without
+  an actual expansion, and that unit's note then depends on the time of
+  the compile: a name in a skipped group or in a `-D` name
+  (`-DAPP__DATE__=1`) for the byte scan, an ordinary literal that spells
+  the compile's expansion (`"Jan  1 1970"` at epoch 0, say) for the
+  output scan. The replay expands the two macros with them
+  (`CUnit.compileRecorded`), so that it translates as the compile did,
+  whatever the time and `SOURCE_DATE_EPOCH` at the link or the check. A
+  unit that forms either name by token pasting (`__DA ## TE__`, C17
+  6.10.3.3p3 and 6.10.3.4p1) is found by the output scan when the
+  expansion's text survives in the output; one whose expansion leaves no
+  text and that names neither macro records neither, and its replay
+  expands its own (a refusal as stale when the assembly differs). A
+  record with one of the two, or with one not of that form, is
+  refused;
 * the count of the preprocessor arguments (a decimal, NUL-terminated
   like every field; `0` with none), then the arguments in order (`-D`,
   `-U`, `-I`, `-include`, `-pthread`), as `frontendOptions` reads them;
@@ -2435,9 +2458,7 @@ is.
   outside the slice);
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
-  the object. A known limit: the record does not hold the translation
-  time, so the replay expands `__DATE__` and `__TIME__` with its own
-  (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
+  the object. A known limit: `__TIMESTAMP__`
   depends on the modification time of the file it is expanded in (the
   source file or a header) and on the time zone when the replay runs
   (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
@@ -2449,12 +2470,27 @@ is.
   recorded image, when it replays the image's records (not under
   `--loader-only`, nor with the units given by `--unit` or `--c-unit`),
   has the same limit: a changed assembly hash is this stale-record
-  refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
-  accepts: a sign, which GCC takes and the replay's built-in preprocessor
-  does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any replaying `--check-image` makes the
-  expansions of `__DATE__` and `__TIME__` reproducible, not those of
-  `__TIMESTAMP__` (a rebuild alone can fail again a second later);
+  refusal, and a matching one lets the other checks proceed.
+  `__DATE__` and `__TIME__` are not this limit: the record keeps their
+  expansions, which the replay uses (*Checking separate links*), except
+  in a unit whose use the record misses (one both scans miss: a name
+  formed by token pasting, or by a backslash-newline in translation
+  phase 2, C17 5.1.1.2p1, whose expansion leaves no text in the output,
+  as in a feature query), which records neither
+  and so has the limit; and `SOURCE_DATE_EPOCH` does not fix
+  `__TIMESTAMP__` (a rebuild can be stale again when the file's
+  modification time or the applicable time zone rules change). A
+  standalone `--check-image --c-unit` compiles the units it is given
+  from their sources and options, not from the image's notes (even when
+  the image carries records): its compile expands `__DATE__` and
+  `__TIME__` with its own date and time, or those of the
+  `SOURCE_DATE_EPOCH` in effect (plain decimal digits are the portable
+  spelling, a Unix time GCC accepts; the two parsers differ elsewhere:
+  GCC accepts a leading `+` on a supported nonnegative epoch, which the
+  built-in preprocessor does not, and the built-in one reads `1_000` as
+  1000, which GCC refuses, so such a spelling can itself make the two
+  disagree), so one epoch in effect at the
+  compilation and the check makes them reproducible there;
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;
