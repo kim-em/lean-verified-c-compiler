@@ -67,6 +67,10 @@ the floats slice (`fl = true`):
 - a refusal of the target (`.refused`) matches every C state, at the
   index `0` (`MSAt.refused`): `.halted`, which has not gone wrong,
   matches it, so the refusal is matched by no C step (`reach_refused`).
+  `.halted` has every invariant (`halted_inv`), and the full relation
+  from it at the index `1` through a refusal (`RelAt.refused_step`) keeps
+  the log, the invariants and C's state, at the index `0`; at the index
+  `0` a refusal is matched by a silent C step (`reach_refused_plus`).
 -/
 
 namespace VerifiedCC.Proof.Lower.StmtAtTests
@@ -533,9 +537,10 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
 /-- **A refusal of the target is matched by a C state that has neither
 refused nor gone wrong**: `.halted`, which has no step, is not
 `SilentBad`, and matches `.refused` at the index `0` (`MSAt.refused`, at
-every C state), so a target's refusal (`Lc.Step.exposeRefused`) is
-matched by no C step at any positive index (`reach_refused`,
-`RelAt.refused_step`): the stutter is not one through C's going wrong. -/
+every C state), and `reach_refused` gives the stutter at the index `1`
+(`ReachAt`): the stutter is not one through C's going wrong. This checks
+`MSAt` and `ReachAt` only; the examples below check the full relation
+(`RelAt.refused_step`) and the index-`0` route. -/
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {log : List C.Event} :
     ¬ SilentBad (C.openLTS (srcL ps) E) (.halted, log) ∧
       ReachAt true EM ps us E 1 (.halted, log) none .refused ∧ MSAt EM ps us true 0 .refused .halted := by
@@ -548,5 +553,77 @@ example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E :
     | step h _ _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
   rw [hst hs rfl] at hb
   rcases hb with h | h <;> exact h
+
+/-- `.halted` has every invariant, given a well-formed linked source:
+it has no memory, no activation and no expression. -/
+theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps).WF) : InvAt true vo ps .halted where
+  sinv := by simp [Progress.SInvAt]
+  pos := by simp [memOf]
+  acts := by simp [ActsOK]
+  typed := by simp [TInvAt]
+  objs := by simp [StateObjs]
+  funs := by simp [memOf]
+  vdecl := by simp [memOf]
+  globalTys := by simp [memOf]
+  volSyms := by simp [memOf]
+  locals := by simp [StateLocals]
+  desig := by simp [StateDesig]
+  paths := by simp [StatePT]
+  wf := hwf
+
+/-- C's `.halted` takes no step: every run from it stays there. -/
+theorem halted_star {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {tr : List C.Event}
+    {u : C.State × List C.Event} (h : Star (C.openLTS (srcL ps) E) (.halted, log) tr u) : u = (.halted, log) := by
+  have hst : ∀ {t tr u}, Star (C.openLTS (srcL ps) E) t tr u → t = (.halted, log) → u = t := by
+    intro t tr u h
+    induction h with
+    | refl => intro _; rfl
+    | step h _ _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
+  exact hst h rfl
+
+/-- ... and no step at all. -/
+theorem halted_plus {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {tr : List C.Event}
+    {u : C.State × List C.Event} (h : Plus (C.openLTS (srcL ps) E) (.halted, log) tr u) : False := by
+  have hst : ∀ {t tr u}, Plus (C.openLTS (srcL ps) E) t tr u → t = (.halted, log) → False := by
+    intro t tr u h
+    cases h with
+    | step h _ => intro he; subst he; obtain ⟨h, -⟩ := h; cases h
+  exact hst h rfl
+
+/-- **The full relation through a refusal at a positive index**
+(`RelAt.refused_step`): the target's `.halted`, related to C's `.halted`
+with its invariants at the index `1`, refuses. The relation after the
+stutter keeps the log, C stays at `.halted`, the index drops to `0`, and
+the match is the invariant-bearing one, not `SilentBad`. -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
+    {log : List C.Event} (hwf : (srcL ps).WF) :
+    ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧ s' = (.halted, log) ∧ i' = 0 ∧
+      ∃ s₁, Star (C.openLTS (srcL ps) E) s' [] (s₁, s'.2) ∧ MSAt EM ps us true 0 .refused s₁ ∧ InvAt true vo ps s₁ := by
+  have hrel : RelAt EM ps us true vo E 1 (.halted, log) (.halted, log) :=
+    ⟨rfl, .inr ⟨.halted, .refl _, .halted, halted_inv hwf, trivial⟩⟩
+  obtain ⟨i', s', hr, hrun⟩ := RelAt.refused_step hrel Nat.one_pos
+  have hs' : s' = (.halted, log) := by
+    rcases hrun with h | ⟨h, -⟩
+    · exact (halted_plus h).elim
+    · exact halted_star h
+  subst hs'
+  have hi' : i' = 0 := by
+    rcases hrun with h | ⟨-, h⟩
+    · exact (halted_plus h).elim
+    · omega
+  subst hi'
+  obtain ⟨-, hb | ⟨s₁, hs, hms, hinv, -⟩⟩ := hr
+  · obtain ⟨s'', hs, hb⟩ := hb
+    rw [halted_star hs] at hb
+    rcases hb with h | h <;> exact h.elim
+  · exact ⟨0, _, ⟨rfl, .inr ⟨s₁, hs, hms, hinv, trivial⟩⟩, rfl, rfl, s₁, hs, hms, hinv⟩
+
+/-- **A refusal at the index `0`** is matched through a silent C step
+(`reach_refused_plus`): here C's `null` statement at the end of a
+sequence steps to the statement after it (`C.Step.nullSeqEnd`). -/
+example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {log : List C.Event}
+    (a : C.Act) (m : C.Mem) :
+    ReachAt true EM ps us E 0 (.stmt .null (.seq [] .stop) a [] m, log) none .refused :=
+  reach_refused_plus (Plus.step (l := none) (s' := (.stmt .null .stop a [] m, log ++ [])) ⟨.nullSeqEnd, rfl⟩ (.refl _))
 
 end VerifiedCC.Proof.Lower.StmtAtTests
