@@ -809,7 +809,7 @@ wrong. -/
 theorem ovf_witness {a : Act} (henv : NodeEnv ctxP Gp L a red (mem 8 seven vI2)) :
     Wrongs L a red (mem 8 seven vI2) := by
   obtain ⟨es, -, hot, hc⟩ := tail
-  exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
+  exact (ovf_tail (Y := ctxPv) henv rfl inSlice typed target sty align hot hc).2 store_stuck
 
 end Ovf
 
