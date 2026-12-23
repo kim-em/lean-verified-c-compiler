@@ -6095,6 +6095,45 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
 | `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
 
+## Enums E3-i: intake of enumerated objects
+
+Mutations of the intake's admission of enumerated objects
+(docs/design/ENUMS.md E3-i; `Slice.enumSliceKind?`, the enumerated arms
+of `CType.slice?` and `sliceV?`, `memberEnumOk`, `checkGlobalEnumStr`)
+and of the refusals that stay until E3-ii, E3b or E5 (`CType.enumHeld`,
+`sigPart?`, `enumSigReject`, `checkConv`'s variadic promotion,
+`unprotoPtrArg`, the pointer subtraction's integer type, `Typed.sigTyOk`,
+`argList` and the computation types of `node'`), and of the link gate's
+member walk (`CLinkCheck.enumWalk`, the one-walk form of `enumOK` that
+`enumUnitsOK` runs). Each is killed by a named test of
+tests/lean/IntakeTests.lean (the `ei_*` theorems) or, for the link gate,
+tests/lean/DriverTests.lean. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test. The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
+| `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
+| `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
+| `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
+| `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none | IntakeTests `ei_enum_ptr_param_refused` | not measured |
+| `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none | IntakeTests `ei_enum_arr_ptr_param_refused` | not measured |
+| `ei-sigpart` | Frontend/Slice | sigPart?: an enumerated parameter of a function type is a part of the slice | IntakeTests `ei_fnptr_enum_refused` | not measured |
+| `ei-typed-sigty` | Frontend/Typed | sigTyOk: an enumerated parameter or result type is typed | IntakeTests `ei_typed_enum_param_refused` | not measured |
+| `ei-typed-arg` | Frontend/Typed | argList (first arm): an argument of enumerated type is typed | IntakeTests `ei_typed_enum_arg_refused` | not measured |
+| `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
+| `ei-sig-reject` | Frontend/Slice | enumSigReject: never refuses | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-param-object` | Frontend/Slice | checkFunction: a prototyped definition's enumerated parameter object is not refused | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
+| `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
+| `ei-unproto-ptr` | Frontend/Slice | unprotoPtrArg: a pointer to an enumerated type is passed by a call without a prototype through a pointer | IntakeTests `ei_unproto_enum_ptr_arg_refused` | not measured |
+| `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-link-enumok` | Driver/CLinkCheck | enumWalk (enumUnitsOK): no linked declaration is refused for an enumerated member outside the slice | DriverTests `link_enum_unused` | not measured |
+
 ## Enumerated types at the boundary
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
