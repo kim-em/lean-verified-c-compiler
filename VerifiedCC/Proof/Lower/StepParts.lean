@@ -294,7 +294,7 @@ inductive OvfHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → P
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | tail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
-      C.ovfTarget args.toList = some (k, pq) → styOf? _ X.T pq.ty fl = some (.int wk sk) →
+      C.ovfTarget args.toList = some (k, pq) → styOf? X.P.enums X.T pq.ty fl = some (.int wk sk) →
       C.alignOf X.T X.P.enums pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
       OvfHeadAt (.op (.builtin (.overflow o) args _ _) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
