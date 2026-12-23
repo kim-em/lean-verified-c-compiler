@@ -491,6 +491,7 @@ import VerifiedCC.Proof.Lower.SimStmtInit
 import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimRetMem
 import VerifiedCC.Proof.Lower.SimRetMemTests
+import VerifiedCC.Proof.Lower.SimRetMemCopyTests
 import VerifiedCC.Proof.Lower.SimStmtMain
 import VerifiedCC.Proof.Lower.InitZero
 import VerifiedCC.Proof.CStep.SimPlug
