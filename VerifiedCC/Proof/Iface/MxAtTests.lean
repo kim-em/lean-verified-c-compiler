@@ -17,7 +17,7 @@ import VerifiedCC.C.SemTestsCommonRewrite
   (`fx_objDefs`) and the interface lists our `x` with its own size and
   alignment (`fx_objs`, `CommEnv.env`). The contributions have one strong
   `x` (`fx_oneStrong`) and the fixture meets `OneStrong` (`fx_OneStrong`).
-  With a common of alignment 16 and an unused `extern int x;` of
+  With a common of alignment 16 and an unused declaration `int x` (external linkage, no definition) of
   alignment 4, both are rows of the environment (`fx_objs_both`);
 * **a foreign weak `x`**: the common wins (GNU/ELF symbol resolution: a
   common takes precedence over a weak definition; the common rule is the
@@ -35,7 +35,7 @@ import VerifiedCC.C.SemTestsCommonRewrite
   `C.Linked.WF.commons` (one alignment for the commons of a symbol),
   which is why `commEnv_at` reads `WF` for `CommEnv.storageAlign`;
 * **the well-formed storage case**: two commons of alignment 16 and an
-  `extern int x;` of alignment 4: the kept definition has alignment 16,
+  declaration `int x` (external linkage, no definition) of alignment 4: the kept definition has alignment 16,
   which the declaration's divides (`wf_objDefs`, `wf_decls`,
   `wf_resolution`);
 * **both rewrites at once**: commons `x` and `y`, our `int x = 7;`
@@ -65,7 +65,7 @@ def uB : Ast.Program := unitOf #[gx7] #[]
 alignment an `_Alignas(16)` gives; the fixture sets only `align`). -/
 def uC : Ast.Program := unitOf #[{ gx with align := 16 }] #[]
 
-/-- Unit D: `extern int x;`, of alignment 4. -/
+/-- Unit D: declaration `int x` (external linkage, no definition), of alignment 4. -/
 def uD : Ast.Program := unitOf #[gv "x" .external .declaration] #[]
 
 /-- The common `int y;`. -/
@@ -106,7 +106,7 @@ theorem fx_OneStrong : OneStrong [(o, uA)] [fx false] := by
 
 /-- **Both declarations** of an overridden name are objects of the
 environment, each with its own alignment: the common of alignment 16,
-rewritten, and the unused `extern int x;` of alignment 4. -/
+rewritten, and the unused declaration `int x` (external linkage, no definition) of alignment 4. -/
 theorem fx_objs_both :
     ("x", 4, 16) ∈ VerifiedCC.Target.Open.objsOf (srcAt [(o, uC), (o, uD)] [fx false]) ∧
       ("x", 4, 4) ∈ VerifiedCC.Target.Open.objsOf (srcAt [(o, uC), (o, uD)] [fx false]) := by
@@ -146,7 +146,7 @@ theorem two_resolution :
   decide +kernel
 
 /-- **The well-formed storage case**: two commons of alignment 16 and
-`extern int x;` of alignment 4, no foreign row. The commons are kept, the
+declaration `int x` (external linkage, no definition) of alignment 4, no foreign row. The commons are kept, the
 definition `objDefs` keeps has alignment 16, the declaration's 4 divides
 it, and the storage is the commons' (`CommEnv.storageAlign`). -/
 theorem wf_objDefs :
