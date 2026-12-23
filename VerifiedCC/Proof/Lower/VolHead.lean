@@ -38,14 +38,19 @@ open VerifiedCC.Frontend.Slice (Ty)
 /-- **Two types of one slice type (`sliceV?`) lower alike**, at either
 flag: they are one integer type, or two pointer types. -/
 theorem styOf?_sliceV_eq {es : Array EnumInfo} {T : Target} {fl : Bool} {q q' : QualType} {τ : Ty}
-    (h : Slice.QualType.sliceV? q = some τ) (h' : Slice.QualType.sliceV? q' = some τ) :
+    (h : Slice.QualType.sliceV? es q = some τ) (h' : Slice.QualType.sliceV? es q' = some τ) :
     styOf? es T q.ty fl = styOf? es T q'.ty fl := by
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty h
   obtain ⟨t', qs', w', rfl, ht'⟩ := sliceV_ty h'
   simp only [QualType.ty]
-  rcases ctype_sliceV ht with ⟨k, -, rfl, rfl⟩ | ⟨p, σ, rfl, rfl⟩
-  · rcases ctype_sliceV ht' with ⟨k', -, rfl, hk⟩ | ⟨_, _, -, hk⟩
-    · cases hk; rfl
+  have hint : ∀ {t : CType} {k : IntKind}, (t = .int k ∨ ∃ e, t = .enum e ∧ Slice.enumSliceKind? es e = some k) →
+      styOf? es T t fl = styOf? es T (.int k) fl := by
+    rintro t k (rfl | ⟨e, rfl, he⟩)
+    · rfl
+    · exact styOf?_enum_int he
+  rcases ctype_sliceV ht with ⟨k, -, hk₁, rfl⟩ | ⟨p, σ, rfl, rfl⟩
+  · rcases ctype_sliceV ht' with ⟨k', -, hk₂, hk⟩ | ⟨_, _, -, hk⟩
+    · cases hk; rw [hint hk₁, hint hk₂]
     · cases hk
   · rcases ctype_sliceV ht' with ⟨_, -, -, hk⟩ | ⟨p', _, rfl, -⟩
     · cases hk
@@ -56,7 +61,7 @@ type `q` has the node type's lowered type `t`, and C's access through it
 is the lowered chunk at the lvalue type's alignment, or C's `_Bool`
 access chunk (for a load or a store). -/
 theorem volOK_access {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {q ty : QualType} {t : Sty} {al : Nat}
-    (hτ : ∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? q = some τ)
+    (hτ : ∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es q = some τ)
     (hacc : (C.accessOf T es q).isSome) (hs : styOf? es T ty.ty fl = some t) (hal : C.alignOf T es q.ty = some al)
     (hk : volOk t (readKind T es q) = true) :
     styOf? es T q.ty fl = some t ∧
