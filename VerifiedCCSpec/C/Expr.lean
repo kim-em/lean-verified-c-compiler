@@ -554,8 +554,11 @@ known for certain, the answer is `true`: a composite missing from the
 table, a member of unknown extent (a flexible array member), a union
 with a bit-field member, an array element of unknown or zero size, and fuel
 running out (it bounds the composite and array nesting together). A
-structure's bit-fields are left out: they are of integer type, so no
-union shares their bytes. An
+structure's bit-fields are left out: a bit-field is of integer type and
+the structure's members do not overlap, so its bytes lie in that one
+member chain, and any sharing comes from an enclosing union, which that
+union's own level answers (`true` for a union with a bit-field member).
+An
 answer of `true` only removes conflicts (`TouchKind.opaque`). -/
 def unionShared (T : Target) (cs : Array Composite) : Nat → CType → Nat → Bool
   | 0, _, _ => true
