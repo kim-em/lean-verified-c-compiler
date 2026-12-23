@@ -38,7 +38,9 @@ structure Objs (X : Typed.Ctx) (ret : QualType) : Prop where
   volatile ones, `Slice.checkLocal`). -/
   nonvol : ∀ v ∈ X.vars, C.hasVolatile v.type = false
   size : ∀ v ∈ X.vars, (C.objSize X.T X.P.composites X.P.enums v.type.ty).isSome = true
-  ret : (Slice.QualType.slice? ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true ∨ isVoidTy ret = true
+  /-- A parameter type of the invariant at `true` (`ParP`: of
+  `Lower.slicePG`, so possibly a pointer to volatile, or floating), or `void`. -/
+  ret : ParP ret ∨ isVoidTy ret = true
 
 variable {X : Typed.Ctx} {ret : QualType}
 
@@ -81,7 +83,7 @@ theorem cond_of {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c
   · vo_simp [Bool.and_eq_true, Typed.isScalar, Typed.tyOf, Typed.isFlt, Typed.fltOf]
     exact ⟨he, isScalarF_of hv hcd.2⟩
   · -- A pointer to a volatile object (the decay of a volatile array).
-    obtain ⟨τ, hτ, -⟩ := hv.sliceV
+    obtain ⟨τ, hτ⟩ := hv.sliceV
     simp [he, Typed.isScalar, Typed.tyOf, hτ]
 
 theorem init_zero (hO : Objs X ret) {v : LocalVar} (hv : v ∈ X.vars) :
@@ -155,7 +157,10 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       · split at h
         · rw [List.mem_singleton] at h; subst h; exact init_zero hO hv
         · cases h
-      · refine initStep_of hS hO.target (hO.good v hv) ((hO.obj v hv).strict (hO.nonvol v hv)) (hst st h) (hcs st h) (hms st h) ?_
+      · refine initStep_of hS hO.target (hO.good v hv) (by
+          by_cases hsc : ScalV v.type
+          · exact .inr hsc
+          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) ?_
         intro s hs
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
@@ -238,7 +243,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         split at hk
         · cases hk; rfl
         · cases hk
-      replace hvv := hvv.strict fun ⟨_, _, _, h, _⟩ => by rw [h] at hty; cases hty
+      replace hvv := hvv.strict fun h => by obtain ⟨p, hp⟩ := h.ptr; rw [hp] at hty; cases hty
       have hsl : Slice.QualType.slice? e.ty = some (.int k) := slice_int_of (P := X.P) hvv (by rw [hty]; rfl)
       have hcs := cases_of b hb rfl
       vo_simp [Typed.stmt, Bool.and_eq_true, List.all_eq_true]
@@ -279,34 +284,24 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     | retSome hcat hte _ _ he =>
       obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
       rw [hR] at hte
-      rcases hO.ret with h | h | h
-      · have hrv : ValTy ret := .inr (.inl h)
-        rw [nonAtomic_val hrv] at hte
-        replace hvv := hvv.strict_erase hrv hte
-        have hsv : Typed.sameVal e.ty ret = true := by
-          simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
-            flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]
+      rcases hO.ret with h | h
+      · rw [nonAtomic_sig (sigTy_of_par h.parTy).2] at hte
+        have hsm := hvv.same h.valTyV hte
+        have hrs : ((Slice.QualType.sliceV? ret).isSome || (Slice.QualType.flt? ret).isSome) = true := by
+          rcases h with h | h
+          · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+            simp [Lower.sliceV_of_slicePG hτ]
+          · simp [h]
         rw [Typed.stmt.eq_def]
-        vo_simp [Bool.and_eq_true, Bool.or_eq_true]
-        exact .inl ⟨⟨hex, .inl h⟩, hsv⟩
-      · have hrv : ValTy ret := .inr (.inr h)
-        rw [nonAtomic_val hrv] at hte
-        replace hvv := hvv.strict_erase hrv hte
-        have hsv : Typed.sameVal e.ty ret = true := by
-          simp only [Typed.sameVal, slice_eq_of_erase hvv.quals hrv.quals hte,
-            flt_eq_of_erase hvv.fltTy hrv.fltTy hte, beq_self_eq_true, Bool.and_self]
-        rw [Typed.stmt.eq_def]
-        vo_simp [Bool.and_eq_true, Bool.or_eq_true]
-        exact .inl ⟨⟨hex, .inr h⟩, hsv⟩
+        simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, hex, hrs, Bool.true_or]
       · rw [(void_quals h).2] at hte
         exact absurd (erase_eq_void hte) hne
   | .ret none, Γ, _, _, _, hR, hw, _, _, _ => by
     cases hw with
     | retNone hv _ =>
       rw [hR] at hv
-      rcases hO.ret with h | h | h
-      · rw [slice_void hv] at h; cases h
-      · rw [flt_none (fun k h' => by rw [hv] at h'; cases h')] at h; cases h
+      rcases hO.ret with h | h
+      · exact absurd hv h.not_void
       · rw [Typed.stmt]; exact h
   | .null, _, _, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _, _, _ => by simp [Typed.stmt]

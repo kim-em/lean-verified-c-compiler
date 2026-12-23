@@ -389,7 +389,7 @@ theorem DefOKAt.shapes {fl : Bool} {P : Program} {d : FunctionDecl} {body : Func
 `fl`. -/
 def DefsOKAt (fl : Bool) (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
-    Lower.func Target.x86_64_linux P d body fl = .ok fn → DefOKAt fl P d body fn
+    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → DefOKAt fl P d body fn
 
 /-- `DefsOKAt` without the floats slice. -/
 abbrev DefsOK := DefsOKAt false
@@ -596,10 +596,10 @@ theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option S
 
 /-- The function the environment calls, by its address: the C
 definition of its block, whose lowering `Lc` runs. -/
-theorem callInTarget_lc (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInTarget_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
-      Lower.func Target.x86_64_linux P d body fl = .ok fn ∧ DefOKAt fl P d body fn := by
+      Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧ DefOKAt fl P d body fn := by
   obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn, hva⟩ := h
   obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcInAt hl hfn
   have hok := hD u sym P d body fn hP hdef hf
@@ -607,7 +607,7 @@ theorem callInTarget_lc (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKA
     hf, hok⟩
 
 /-- Where `Lc` has no function to call, C has none either. -/
-theorem noTarget_c (hl : ps.mapM (lowerAt fl · vo) = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
+theorem noTarget_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
     (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
   rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, hv⟩
   obtain ⟨P, fn, -, hfn, hf⟩ := funcIn_of_funDefInAt hl hdef
@@ -615,7 +615,7 @@ theorem noTarget_c (hl : ps.mapM (lowerAt fl · vo) = .ok us) {mC mL : C.Mem} (h
 
 /-- The shape rule for a call in, in `Lc`, gives C's: the callee and
 its parameters' shapes are the same. -/
-theorem callInShape_c (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInShape_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f args} (h : Lc.CallInShape us mL f args) : C.CallInShape (srcL ps) mC f args := by
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
@@ -632,7 +632,7 @@ theorem MemEq.lcContractOK {mC mL : C.Mem} (h : MemEq mC mL) {E : C.EnvSpec} {lo
 
 /-- **Contract violations.** Every contract violation of the environment
 in `Lc` is one in C. -/
-theorem envViolation_lc (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps) {stk stk' mC mL}
+theorem envViolation_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {stk stk' mC mL}
     (hs : StkRAt EM ps us fl stk stk') (hm : MemEq mC mL) {ev}
     (h : Lc.EnvViolation us E log stk' mL ev) : C.EnvViolation (srcL ps) E log stk mC ev := by
   cases ev with
@@ -695,7 +695,7 @@ theorem envViolation_lc (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKA
 /-! ### The steps -/
 
 /-- The environment broke its contract. -/
-theorem envBad_step (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps) {i stk m stk' m' ev}
+theorem envBad_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {i stk m stk' m' ev}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (h : Lc.EnvViolation us E log stk' m' ev) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some ev) .envWrong := by
   cases hms with
@@ -826,7 +826,7 @@ activations, and the function bodies with their continuations, match.
 Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps)
+theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
@@ -869,7 +869,7 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`). -/
-theorem callInUB_step (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps)
+theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
@@ -907,7 +907,7 @@ theorem callInUB_step (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt 
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
-theorem wait_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : ps.mapM (lowerAt fl · vo) = .ok us) (hD : DefsOKAt fl ps)
+theorem wait_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl vo E log (.wait stk m) l t' := by

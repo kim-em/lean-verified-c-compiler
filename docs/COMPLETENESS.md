@@ -51,7 +51,8 @@ and totality owes it.
 | 3a | `Compile/Lower.lean`, `Lower.unit` (after row 3) | `.internal "lower"` from the lowering's own failure branches: `liftOpt` for a slot (local) or kept global with no object size, a parameter type or definition signature outside the lowering's (`styOf?`, `sigOf?`), and a kept global with a volatile part; and `fail` for malformed input outside its scope (an operand of an unexpected type, a `goto` to a missing label, a `continue` outside a loop, an expression or statement it does not lower) | proved unreachable | `Lower.unit_ok` (`Proof/Lower/Total.lean`), from `Frontend.TypedAt` and no kept global of a volatile part (`Frontend.Bounds.checkGlobal`), through `Lower.total` (lane A), whose premises (`InSlice`, `Bounds`, `Names`, `Typed`, `Scoped`) are the totality premises |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) for the selected unit, against the sections emission gives the prepared unit (`X64.emitUnit o (X64.prepare m) X64.place`), placeable by `Placeable.emitUnit_placeable'`; then `Destruct.unitChecks_prepare` carries the checks across register allocation and SSA destruction, for those fixed sections, to the prepared unit that `emit` checks: `Main.total_intake` |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a structural problem (`emit`'s first check; the code-model check, `X86Asm.Program.checkCodeModel`, is not run: docs/design/COMPILER-ARCH.md, section 3.5) | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (its hypothesis hn) |
-| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5, 4 and 5b pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5b | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a section has a label of a common symbol (`commLabelFree`), checked after rows 5 and 4 pass | proved unreachable | emission's totality (`Emit.total'`): under `NamesOk` a label of a name that is not a local label's is a symbol defined at it, and a common global's symbol is defined as a common one, named once (`emitUnit_commLabelFree`, `Proof/Emit/TotalText.lean`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the prune of the unit of `Opt.run o (middle lc)`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
@@ -404,6 +405,42 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `link_commons_vol`, `link_common_vol_alone` in
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
+
+**Refused: a `const` common definition** (#1077,
+`slice.const-common`). `Slice.checkGlobal` refuses a common definition
+(a tentative definition under `-fcommon` or the `common` attribute,
+`GlobalVar.isCommonDef`) whose type is `const`, as
+`const int x __attribute__((common));`. Without the refusal its lowered
+read-only flag would be a declaration's (the object may be a foreign
+read-only definition's), while
+the symbol's startup block, its own or another unit's definition's, may
+have bits the startup-block model (`C.Block.WritableAt`) lets a store
+change (a type `constCovered` does not accept in the defining unit, which
+may differ from the common's unit). In C such a store, through a
+non-`const` lvalue, is undefined (C17 6.7.3p6); the model's type walk
+cannot establish the full `const` coverage that would say so. The
+lowering keeps the same refusal (`Lower.constCommonCheck`,
+`lower.const-common`) as a guard. GCC's default is `-fno-common` (since
+GCC 10). Test: `tests/intake/reject/const-common.c`.
+
+**Refused by the linked-image check: a foreign override of a common of
+ours** (#1077, `ImageCommons.overrideProblems`, reported as
+`commonProvider`). A link whose model resolves a name one of our units
+leaves common to a regular definition in a foreign component the link
+selects (an object `lean-cc` did not compile, or an archive member the
+link extracts) is refused. A library member the link does not select
+takes no part, and shared objects fall under the dynamic restrictions.
+The statements read the source as the link resolves it (`Main.srcAt`),
+in which such a common is a declaration, and the interface the driver
+passes is that of the units with no common overridden. Lifting the
+limit needs both the C-link gate and the interface to read the
+overridden set computed from the checked link. WinQuake has none, in the
+reference link checked (the tracker row's 66 sources with `chase-unit.c`
+and `glue.c`, GCC 11.5 `-O1 -std=gnu17 -fcommon`, GNU ld 2.41, `-lm`):
+none of its 608 common names has a global definition in glibc 2.34's
+`libc.so.6`, `libm.so.6` or `libc_nonshared.a`, in `libgcc.a`, or in the
+startup objects (glibc's `crt1`, `crti`, `crtn`; GCC's `crtbegin`,
+`crtend`).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU

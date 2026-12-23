@@ -190,10 +190,14 @@ structure Iface where
   (`LinkLoaded.declsFit`, (d)). -/
   objAligns : List (Label × Nat)
   /-- The globals whose type has a volatile part (`C.hasVolatile`) that
-  our units define, or declare and use, by label (`volsOf`; it does not
+  our units define, or declare and use, or retain (`C.Linked.retained`),
+  by label (`volsOf`; it does not
   look at storage duration, and these are objects of static storage
   duration because the slice refuses `_Thread_local`), with the size
-  their type gives them (`C.objSize`). Their bytes are the volatile ranges of the
+  their type gives them (`C.objSize`; a selected declaration it gives no
+  size has no entry, which only a raw `C.Linked` has: a retained
+  declaration keeps the type of the common it was rewritten from, which
+  the intake sizes). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
   an input of the steps. -/
   vols : List (Label × Nat)
@@ -760,6 +764,27 @@ its size is the symbol table's. The check asks:
   unit's used declaration puts the symbol in `F.objs` too.
 * (e) every label our pieces mention has an address (`ourMentionsOf`),
   as a link resolving every reference of the sections it keeps gives.
+* (f) no interface extent meets a split tail (`Link.Linked.commonTails`,
+  the foreign suffix of a common allocation whose first bytes are our
+  units' object; docs/design/COMMONS.md, section 3): neither the source
+  extent `[a, a + n)` of an entry of `F.objs`, nor the visible range of
+  an object symbol the interface declares, from its recorded size
+  (`objRanges`, the ranges of `Image.visible` besides our pieces). A tail
+  is the environment's storage outside the interface, which it may change
+  unlisted; a symbol whose recorded size reaches into one is refused even
+  when its source extent ends before it. When the link has a tail, the
+  label of every entry of `F.objAligns` must have a sized declaration
+  (an entry of `F.objs`), or an address at or past the end of every
+  tail: an `F.objAligns` row with no `F.objs` entry has no checked
+  source extent, while the C semantics gives every environment object a
+  block of positive size (`C.InitBlock.objEnv`), so such a block before a
+  tail could reach into it with its recorded range empty. (Units the
+  intake admits give no such row: a used declaration of incomplete array
+  type is refused, `C.Linked.WF.objTypes`, an unused one alone contributes
+  no symbol, and beside a sized declaration the label has an `F.objs`
+  entry; the clause guards the interface as given.) A link with no
+  common allocation has no tail and the clause holds at once (it builds
+  neither list).
 
 An image failing it is rejected, which is sound, since the theorems
 assume it. The check is the loader model's restriction, on symbol kinds,
@@ -796,7 +821,14 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
     match addrNat L l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (ourMentionsOf L).all fun l => (addrNat L l).isSome
+  (ourMentionsOf L).all (fun l => (addrNat L l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+      match addrNat L l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addrNat L l).map fun a => (a, a + n)) ++ objRanges L F.declares).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 /-- **The volatile objects lie apart from the environment's objects**
 (`volsFit`, Codex's sixth review of PR #142): an object of the
@@ -964,16 +996,25 @@ volatile-qualified, or an array of volatile elements; a structure's or
 union's members are not looked at, though the C semantics treats an
 access through a volatile member as volatile, `C.VolPart`: the slice has
 no volatile member, `Slice.compositeOk`) that a unit defines, or
-declares and uses (`C.usedSyms`, as the lowering keeps declarations),
+declares and uses (`C.usedSyms`, as the lowering keeps declarations), or
+declares and retains (`C.Linked.retained`: a common made a declaration
+of an object the environment provides keeps its volatile range, as it
+keeps its symbol, `C.unitSyms`),
 whatever their storage duration (the slice refuses `_Thread_local`), at
 their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise),
 with their sizes (`C.objSize`: a definition and a used declaration have
 one, `C.Linked.WF.defTypes`, `objTypes`; Codex's second and fourth
-reviews of PR #142). `tags` are the units' tags, in order. -/
+reviews of PR #142; a retained declaration keeps the type of the common
+it was rewritten from, which the intake sizes, `Typed.checkAt`, and in a
+raw `C.Linked` one of no size has no entry). `tags` are the units' tags, in order. -/
 def volsOf (S : C.Linked) (tags : List String) : List (Label × Nat) :=
-  (S.units.zip tags).flatMap fun (P, tag) => P.globals.toList.filterMap fun g =>
-    if C.hasVolatile g.type && (g.status != .declaration || (C.usedSyms P).contains g.symbol) then
+  (S.units.zip tags).zipIdx.flatMap fun ((P, tag), u) =>
+    -- The unit's retained list is computed once, at its first unused volatile declaration, if any.
+    let keep : Thunk (List String) := Thunk.mk fun _ => S.retained u
+    P.globals.toList.filterMap fun g =>
+    if C.hasVolatile g.type &&
+        (g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.get.contains g.symbol) then
       (C.objSize S.target P.composites P.enums g.type.ty).map fun n =>
         (if g.linkage == .external then g.symbol else localLabel tag g.symbol, n)
     else none

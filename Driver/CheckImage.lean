@@ -40,14 +40,14 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... [-fcommon | -fno-common]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR] [--loader=glibc|musl]
         [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
-        [-fvisibility=hidden | -fvisibility=default] [-O<level>]
+        [-fvisibility=hidden | -fvisibility=default] [-fcommon | -fno-common]... [-O<level>]
 ```
 
 The `--foreign` contracts (`parseForeign`) are read by the full model
@@ -81,10 +81,12 @@ symbols, writable objects, hidden symbols and volatile-access table, the
 last carried unchecked), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs`, the visibility flags `visArgs` and the stack-clash flags
-`stackClashArgs`, wherever they appear; without a code-model flag, the host
-gcc's default; without a visibility flag, the default visibility; without
-a stack-clash flag, no dynamic-allocation gate (`CUnit.dynAllocGate`); each
+`pieArgs`, the visibility flags `visArgs`, the stack-clash flags
+`stackClashArgs` and the common-symbol flags `commonArgs`, wherever they
+appear; without a code-model flag, the host gcc's default; without a
+visibility flag, the default visibility; without a stack-clash flag, no
+dynamic-allocation gate (`CUnit.dynAllocGate`); without a common-symbol
+flag, `-fno-common`; each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
@@ -954,6 +956,13 @@ runs (`CUnit.dynAllocGate`): the check of a `--c-unit` re-runs it under
 the setting given, as one from the unit records does under each note's. -/
 def stackClashArgs : List String := ["-fstack-clash-protection", "-fno-stack-clash-protection"]
 
+/-- The common-symbol flags (`LeanCFrontend.Options.fcommon`, the last
+given; `Driver.parse` keeps them with the preprocessor arguments), which
+change whether a tentative definition is a common symbol: the check of a
+`--c-unit` and `--emit-c-unit` compile under the one given, as the
+driver did. -/
+def commonArgs : List String := ["-fcommon", "-fno-common"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
@@ -961,16 +970,17 @@ and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
 and the visibility flags (`visArgs`), which change its symbol table,
 and the stack-clash flags (`stackClashArgs`), the gate's setting,
-and the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
-the profile's, which the link check compares across the units.
+the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
+the profile's, which the link check compares across the units, and
+the common-symbol flags (`commonArgs`).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
     a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
-    stackClashArgs.contains a || a == "-fstrict-flex-arrays" || a == "-fno-strict-flex-arrays" ||
-    a.startsWith "-fstrict-flex-arrays="
+    stackClashArgs.contains a || commonArgs.contains a || a == "-fstrict-flex-arrays" ||
+    a == "-fno-strict-flex-arrays" || a.startsWith "-fstrict-flex-arrays="
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -1008,9 +1018,9 @@ options `o`, at that unit's own level (`cUnitLevels`). -/
 def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
   cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-O<level>]`
-(`pieArgs`, `visArgs`, `stackClashArgs`: the last of these is the
-dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-f[no-]common] [-O<level>]`
+(`pieArgs`, `visArgs`, `stackClashArgs`, `commonArgs`: the stack-clash
+flags are the dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
 when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
@@ -1027,8 +1037,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a || commonArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, -fcommon or -fno-common, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -1175,7 +1185,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection and -f[no-]strict-flex-arrays) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection, -f[no-]strict-flex-arrays and -f[no-]common) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then

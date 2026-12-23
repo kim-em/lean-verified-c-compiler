@@ -597,7 +597,8 @@ session through the coordinator.
 - Quake's enum refusals (about 1600, plus most of about 4200 member
   messages, from ledger 188) are mostly members (`qboolean` in
   `trace_t` and others). So most of Quake's lift is E4. Quake also
-  needs `-fcommon` (#1055) before the tracker shows it past the driver.
+  needed `-fcommon`, which Q7 PR 5 admits, before the tracker showed it
+  past the driver.
 
 ## 10. PR plan, in order
 

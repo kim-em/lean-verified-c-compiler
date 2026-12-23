@@ -236,11 +236,11 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   /-- The lowered context's variadic frame is the C activation's. -/
   va : G.va = a.va
   slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
-  sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
+  sym : ∀ g ln, X.P.linkage g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
   /-- A string literal of the unit, whose symbol it does not declare, is
   its read-only global (`Lower.strGlobal`), the literal's block
   (`C.Linked.strBlock`). -/
-  str : ∀ s, (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+  str : ∀ s, (X.P.linkage s).isNone = true → X.P.strings.any (·.symbol == s) = true →
     G.sym ⟨s, true⟩ = L.strBlock a.unit s
 
 section

@@ -145,17 +145,32 @@ theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
   show C.Val.int (C.convInt _ k z) = _
   rw [convInt_id hk h]
 
+/-- A received type that is, up to typedef names (`CType.erase`), a
+declared type of the slice at the flag `vo` is of its shape: the same
+integer type, or a pointer. -/
+theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.erase = v.ty.erase)
+    (hτ : Slice.QualType.sliceAt? vo v = some τ) :
+    (∃ K, Slice.intKindOk K = true ∧ q.ty = .int K ∧ τ = .int K) ∨ ∃ q' τ', q.ty = .pointer q' ∧ τ = .ptr τ' := by
+  obtain ⟨t, qs, w⟩ := q
+  change t.erase = v.ty.erase at he
+  obtain ⟨t', qs', w', rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
+  · cases t <;> simp [CType.erase, QualType.ty] at he
+    subst he
+    exact .inl ⟨_, hk, rfl, rfl⟩
+  · cases t <;> simp [CType.erase, QualType.ty] at he
+    exact .inr ⟨_, _, rfl, rfl⟩
+
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
       Pw (ParamOK Target.x86_64_linux ccs es slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
-      (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →
-      (∀ p ∈ params, Typed.qIsBool p.var.type = false) →
+      (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
+      (∀ p ∈ params, p.incoming.ty.erase = p.var.type.ty.erase) →
+      (∀ p ∈ params, Typed.qIsBool p.var.type vo = false) →
       Pw (EntryId Target.x86_64_linux) params vs
   | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
     cases hargs with
@@ -185,8 +200,7 @@ theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {slotO
               split <;> first | rfl | simp_all
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hτ
-            have hct := slice_ctype ((hsl p (List.mem_cons_self ..)).trans hτ)
-            rcases ctype_slice hct with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
+            rcases incoming_shape (hsl p (List.mem_cons_self ..)) hτ with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
               cases v with
               | int z =>
@@ -218,7 +232,7 @@ theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {slotO
                   refine inRange_of_argFits hK ?_ hf
                   rintro rfl
                   have := hnb p (List.mem_cons_self ..)
-                  simp [Typed.qIsBool, hτ] at this
+                  cases vo <;> simp_all [Typed.qIsBool]
                 · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
                   cases hx
                   rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩

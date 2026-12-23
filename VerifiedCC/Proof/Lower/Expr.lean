@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.ElemFacts
 
 /-!
 # The lowering of expressions does not fail on `Typed` expressions
@@ -174,10 +175,12 @@ theorem elem_ne_fn {q : QualType} {r : Slice.Ty} {ps : Slice.TyList} :
   | array e n =>
     cases n with
     | fixed n =>
-      simp only [Slice.QualType.elem?] at h
-      split at h
-      · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
-      · cases h
+      rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hc
+      · rw [Slice.elem_arr_comp] at h; split at h <;> cases h
+      · rw [Slice.elem_arr hc] at h
+        split at h
+        · obtain ⟨_, -, h'⟩ := Option.map_eq_some_iff.1 h; cases h'
+        · cases h
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
   | float k =>
     cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h <;> cases h
@@ -563,10 +566,12 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-! ### The lowering's context agrees with the typing context -/
 
 /-- The expression context of the lowering and the typing context
-`Typed.Ctx` describe the same function of the same unit. -/
+`Typed.Ctx` describe the same function, of units that agree on the
+lowering's view (`Lower.UnitView`: the typing context's unit's view is
+the lowering's), every variable it types having a slot. -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
-  P : X.P = Y.P
+  P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
 
 theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
@@ -582,7 +587,7 @@ theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
   unfold symRef
   rw [hc.P]
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
-  rw [hl]; exact Succ.pure trivial
+  rw [show Y.P.view.linkage s = C.declLinkage Y.P s from rfl, hl]; exact Succ.pure trivial
 
 theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig) :
     f.params.mapM (fun q => styOf? T q.ty fl) = some sig.params := by

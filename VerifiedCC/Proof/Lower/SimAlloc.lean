@@ -211,7 +211,7 @@ theorem zipIdx_slotDecl {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs
 /-- **The slot declarations of a lowered function** describe the C
 function's objects. -/
 theorem slotsOK_of_func {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : func T P f body = .ok fn) {a : C.Act} (ha : a.body = body) :
+    (h : func T P.view f body = .ok fn) {a : C.Act} (ha : a.body = body) :
     SlotsOK T P.composites P.enums (funcCtx T P body).E.slotOf fn.slots a := by
   obtain ⟨-, -, hs, -⟩ := func_inv h
   have hp := forall₂_of_mapM hs

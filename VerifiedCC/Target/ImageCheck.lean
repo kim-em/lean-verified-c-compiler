@@ -603,7 +603,10 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        "misaligned, outside one foreign data piece, not an object, or overlapping; or, when the link has a split common tail " ++
+        "[s, e) (the foreign suffix of a common allocation), meeting it: a declared extent or recorded symbol range [lo, hi) " ++
+        "with neither hi <= s nor e <= lo, or a declaration whose label has an alignment and no sized entry that has no " ++
+        "address or an address below e, as such a label must be placed at or past the end of every split common tail; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
@@ -2832,9 +2835,28 @@ model's INTEGER bound (`LinkError.arity`). -/
 def sseProblems (foreign : List ForeignFn) : List Problem :=
   (foreign.filter fun d => maxSse < d.sse).map fun d => .sseArity d.name d.sse
 
+/-- The object symbols of `L` whose label satisfies `keep`, each with its
+extent at the labels' addresses `addr` (and no entry for one with no
+address): one pass over the symbol table, an address lookup each. Its
+extents at `Open.addrNat L` are `Open.objRanges` (`objRangesNamed_addrNat`);
+the mirrors of `declsFit` (f) and its diagnostic read them. -/
+def objRangesNamed (addr : Label → Option Nat) (L : Linked) (keep : Label → Bool) : List (Label × Nat × Nat) :=
+  L.symbols.filterMap fun d => if d.func || !keep d.name then none else (addr d.name).map fun a => (d.name, a, a + d.size)
+
+theorem objRangesNamed_addrNat (L : Linked) (keep : Label → Bool) :
+    (objRangesNamed (Open.addrNat L) L keep).map (·.2) = Open.objRanges L keep := by
+  unfold objRangesNamed Open.objRanges Open.addrNat
+  rw [List.map_filterMap]
+  congr 1
+  funext d
+  split
+  · rfl
+  · cases L.addr d.name <;> rfl
+
 /-- `Open.declsFit` with the labels' addresses `addr` (`Open.addrNat L`,
 or a one-pass map of them, `labelMap`): the same conjuncts, in the same
-order (`declsFitWith_addrNat`). -/
+order, the recorded ranges of (f) by `objRangesNamed`
+(`declsFitWith_addrNat`). -/
 def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
   (F.objs.all fun (l, n, al) => decide (0 < al) &&
     match addr l with
@@ -2857,9 +2879,19 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
-theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
+theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F := by
+  unfold declsFitWith
+  rw [objRangesNamed_addrNat]
   rfl
 
 /-- The labels of foreign `.text` pieces whose address (`addr`) lies in
@@ -2938,13 +2970,21 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
     declsFitFast addr L F = declsFitWith addr L F := by
   unfold declsFitFast declsFitWith
   simp only
-  congr 3
+  congr 4
   exact congrArg (List.all _) (funext (funFits_eq addr L))
 
 /-- The labels' addresses from the one-pass map (`labelMap`), as numbers. -/
@@ -2992,8 +3032,24 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       match addr x.1 with
       | some a => decide (a % x.2 = 0)
       | none => false)
+    -- (f), computed only when the link has a split common tail: the
+    -- declared extents (`F.objs`) and the recorded symbol ranges that meet
+    -- a tail, and the labels with an alignment and no sized entry that have
+    -- no address or an address before some tail's end.
+    let meetsTail (lo hi : Nat) : Bool :=
+      !(L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
+    let tailBad : List Label := if L.commonTails.isEmpty then [] else
+      (F.objs.filter fun (l, n, _) =>
+        match addr l with
+        | some a => meetsTail a (a + n)
+        | none => false).map (·.1) ++
+      (F.objAligns.filter fun (l, _) => !(F.objs.any (·.1 == l)) &&
+        match addr l with
+        | some a => !(L.commonTails.all fun (_, thi) => decide (thi ≤ a))
+        | none => true).map (·.1) ++
+      ((objRangesNamed addr L F.declares).filter fun (_, lo, hi) => meetsTail lo hi).map (·.1)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
-      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+      (F.objAligns.filter alignBad).map (·.1) ++ tailBad).eraseDups
     [.declsFit objs funs unaddressed])
 
 theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)
@@ -3529,11 +3585,12 @@ structure ImageFacts (f : Elf.File) (R : RawImage) (L : Linked) (listing : Strin
   commonAlign : f.isPie = true → ∀ n s a, L.resolution n = some (.commonStorage s a) →
     a ≠ 0 ∧ f.biasAlign % a = 0
 
-/-- `L` without what only `linkWith` records (its input definitions, the
-pieces' owners, the common pieces and the split tails): what every fact
-of `ImageFacts` but `commonAlign` reads. -/
+/-- `L` without its input definitions, the pieces' owners and the common
+pieces, which only `linkWith` records: what every fact of `ImageFacts`
+but `commonAlign` reads. The split tails (`commonTails`) are kept, since
+`ifaceFits` reads them (`Open.declsFit` (f)). -/
 def stripLinked (L : Linked) : Linked :=
-  { L with inputs := [], owners := [], commonPieces := [], commonTails := [] }
+  { L with inputs := [], owners := [], commonPieces := [] }
 
 /-- `link` records none of what `stripLinked` drops. -/
 theorem link_strip {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}

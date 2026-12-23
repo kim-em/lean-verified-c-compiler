@@ -20,10 +20,12 @@ or has a step (`SInvAt.progress`).
 `progress_units` is for the units linked at `Target.x86_64_linux`, at
 any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
-with `InitMemUpTo` (see it); `Main.progressUnits` states it as lane G's
-`Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK` and
-`NoSret` and `AutoNoVol`, and
-`ProgressStatement.of_units` lifts that to `ProgressStatement`.
+with `InitMemUpTo` (`InitMem` once the recorded placement comparisons are
+cleared, and a placement consistent with them; see it). `Main.progressUnits` proves lane G's
+`Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK`,
+`NoSret` and `AutoNoVol`, at the source the link resolves (`srcAt`), from
+`progress` itself (`Proof.Lower.unitsAt_srcAt`), and `ProgressStatement.of_units`
+lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed`,
 `Scoped`, `IncomingOK`, `NoSret` and `AutoNoVol` of each unit (see them;
 `IncomingOK`, from `InSlice`'s `Slice.checkFunction`, gives a variadic
@@ -64,8 +66,8 @@ theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L
     · exact hn l (s', s₁.2 ++ l.toList) ⟨h, rfl⟩
 
 /-- **Progress** for the linked program of a list of units (with their
-options of any type), which `Main.ProgressUnits` packages
-(`ProgressStatement.of_units` derives `ProgressStatement` from it), with
+options of any type), with no commons' rewrite (lane G's
+`ProgressStatement` is at `srcAt`, from `progress`), with
 `Typed`, `Scoped`, `IncomingOK`, `NoSret` and `AutoNoVol` of each unit as hypotheses, at every assignment of
 profiles to the units (`profile`; the composition gives the units' own,
 so that a link of units of different editions is covered). -/
