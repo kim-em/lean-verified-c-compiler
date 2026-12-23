@@ -99,12 +99,13 @@ theorem tr_nodeFl {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl vo (.op 
 /-- A slice type has the same lowered type with the flag (it is no
 floating type). -/
 theorem styOf?_slice_fl {es : Array EnumInfo} {T : Target} {q : QualType} {τ : Slice.Ty} (fl : Bool)
-    (h : Slice.QualType.slice? q = some τ) : styOf? es T q.ty fl = styOf? es T q.ty := by
+    (h : Slice.QualType.slice? es q = some τ) : styOf? es T q.ty fl = styOf? es T q.ty := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   cases fl
   · rfl
-  · rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩
+  · rcases ctype_slice ht with ⟨k, -, rfl | ⟨e, rfl, -⟩, -⟩ | ⟨q', τ', rfl, -⟩
     · cases k <;> rfl
+    · rfl
     · rfl
 
 /-! ### The heads with one instruction -/
@@ -122,9 +123,11 @@ theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     {v : Expr (.int w s)} {fk : FloatKind} {k₂ : IntKind}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
-    (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
+    (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en ∧ C.enumKind (L.enums a.unit) en ≠ some .bool)
+    (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
-  obtain ⟨t₂, hty, ht₂⟩ : ∃ t₂, ty.ty = t₂ ∧ (t₂ = .int k₂ ∨ ∃ en, t₂ = .enum en) := ⟨_, rfl, hty⟩
+  obtain ⟨t₂, hty, ht₂⟩ : ∃ t₂, ty.ty = t₂ ∧
+      (t₂ = .int k₂ ∨ ∃ en, t₂ = .enum en ∧ C.enumKind (L.enums a.unit) en ≠ some .bool) := ⟨_, rfl, hty⟩
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
@@ -132,11 +135,11 @@ theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     cases hred with
     | conv hc =>
       rw [he, hty] at hc
-      rcases ht₂ with rfl | ⟨en, rfl⟩ <;>
+      rcases ht₂ with rfl | ⟨en, rfl, hen⟩ <;>
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> cases hc <;>
-        first | (simp_all [TyOK, C.intKindIn]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
-    | castAgg _ hty' => rw [hty] at hty'; rcases ht₂ with rfl | ⟨en, rfl⟩ <;> cases hty'
-    | convQualImplicit hq => rw [he, hty] at hq; rcases ht₂ with rfl | ⟨en, rfl⟩ <;> simp [C.qualsOnly] at hq
+        first | (simp_all [TyOK, C.intKindIn, prog_enums]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
+    | castAgg _ hty' => rw [hty] at hty'; rcases ht₂ with rfl | ⟨en, rfl, -⟩ <;> cases hty'
+    | convQualImplicit hq => rw [he, hty] at hq; rcases ht₂ with rfl | ⟨en, rfl, -⟩ <;> simp [C.qualsOnly] at hq
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)
 
@@ -192,7 +195,10 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h) (not_aggOK_conv hnl) (not_volOK_conv hnl)
   have hs := styOf?_unflag hs (fun _ h => by cases h)
   obtain ⟨k₂, hk₂, hs₂, hnb₂, hsh⟩ := styOf_int_inv hs
-  have hsh' : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en := hsh.imp_right fun ⟨en, h, _⟩ => ⟨en, h⟩
+  have hsh' : ty.ty = .int k₂ ∨ ∃ en, ty.ty = .enum en ∧ C.enumKind (L.enums a.unit) en ≠ some .bool :=
+    hsh.imp_right fun ⟨en, h, hk⟩ => ⟨en, h, by
+      rw [hA.enums, Frontend.Slice.enumSliceKind?_enumKind hk]
+      simpa using Frontend.Slice.enumSliceKind?_ne_bool hk⟩
   rcases tr_nodeFl ht (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl)
     (fun _ _ => by rcases hck with rfl | rfl | rfl | rfl | rfl <;> rfl) (fun _ _ => not_aggSrcT_conv hnl) with ⟨-, hf, -⟩ | hty
   · -- A floating operand: its lowered value is an integer one, which C
@@ -207,13 +213,13 @@ theorem head_convInt (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {ck e t
     have hw := conv_flt_wrongs hck hn (flt?_ty hfk) hsh' hcu
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
   -- An identity pointer cast's result is a pointer, not an integer.
-  have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
+  have hnid : ∀ k' q, Slice.identityPtrCast Y.P.enums k' q ty ≠ true := fun k' q hid => by
     obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
     obtain ⟨t, qs, w₀, hq, ht⟩ := sliceV_ty (hd.trans hτ)
     rw [hq] at hk₂
     rcases ctype_sliceV ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
     · cases h'
-    · simp [C.intKindIn] at hk₂
+    · simp [C.intKindIn, QualType.ty] at hk₂
   have hI : Typed.isIntTy Y.P.enums e vo = true ∧ Typed.qIsIntTy Y.P.enums ty vo = true ∧
       Typed.qIsBool Y.P.enums ty vo = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
@@ -359,8 +365,8 @@ theorem access_chunkR {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : 
 
 /-- An access of a slice type, at either flag `vol`, other than a
 pointer to a function is at no `fnPtr` chunk. -/
-theorem access_notFnAt {vo : Bool} {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
-    (h : Slice.QualType.sliceAt? vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T es q = some (c, al)) :
+theorem access_notFnAt {vo : Bool} {T : Target} {es es₀ : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
+    (h : Slice.QualType.sliceAt? es₀ vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T es q = some (c, al)) :
     c ≠ .fnPtr := by
   rintro rfl
   have hn := (isFnPtr_sliceAt h).trans hnf
@@ -368,8 +374,9 @@ theorem access_notFnAt {vo : Bool} {T : Target} {es : Array LeanCFrontend.Ast.En
   split at hacc
   · rename_i hc _
     cases hacc
-    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩⟩ := sliceAt_shape h
+    obtain ⟨t, qs, w, rfl, ⟨k, -, rfl | ⟨en, rfl, -⟩, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩⟩ := sliceAt_shape h
     · simp only [QualType.ty] at hc; cases k <;> simp [C.chunkOf] at hc
+    · simp only [QualType.ty, C.chunkOf] at hc; split at hc <;> (try split at hc) <;> simp at hc
     · simp only [QualType.ty] at hc hn
       cases qt <;> simp_all [C.chunkOf, isFnPtr]
   · cases hacc
@@ -469,13 +476,13 @@ theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : B
       have hety := flt?_ty hfk
       have htyty := flt?_ty (heq'.trans hfk)
       rw [htyty, ← hety] at hs
-      exact ⟨_, flt_access hety hs hal, .refl _⟩
+      exact ⟨_, flt_access hety (by rw [hA.enums]; exact hs) hal, .refl _⟩
     · simp only [Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf, beq_iff_eq] at hty
       obtain ⟨⟨-, hsc⟩, heq⟩ := hty
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
-      rw [styOf?_sliceAt_fl (vo := vo) (q := ty) fl (heq.trans hτ)] at hs
-      have hs' : styOf? L.target e.ty.ty = some t := by
-        rw [hT'] at hs ⊢; rw [styOf?_sliceAt (vo := vo) (q := e.ty) hτ]
+      rw [hE, styOf?_sliceAt_fl (vo := vo) (q := ty) fl (heq.trans hτ)] at hs
+      have hs' : styOf? (L.enums a.unit) L.target e.ty.ty = some t := by
+        rw [hT'] at hs; rw [hA.enums, hE, hT', styOf?_sliceAt (vo := vo) (q := e.ty) hτ]
         rw [styOf?_sliceAt (vo := vo) (q := ty) (heq.trans hτ)] at hs; exact hs
       exact access_chunkR hT' hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
@@ -510,11 +517,11 @@ theorem head_assign (hE : X.P.enums = Y.P.enums) {fl : Bool} {fl₀ : Bool} (hP 
     · -- A floating assignment: the chunk of the format.
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
       obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
-      exact ⟨_, flt_access (flt?_ty hfk) hs hal, .refl _⟩
+      exact ⟨_, flt_access (flt?_ty hfk) (by rw [hA.enums]; exact hs) hal, .refl _⟩
     · obtain ⟨-, hsc, -⟩ := node'_assignScalarAt hty hnc
       simp only [Typed.isScalar, Typed.tyOf] at hsc
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hsc
-      rw [styOf?_sliceAt_fl (vo := vo) (q := lv.ty) fl hτ] at hs
+      rw [hE, styOf?_sliceAt_fl (vo := vo) (q := lv.ty) fl hτ, ← hE, ← hA.enums] at hs
       exact access_chunkR hT' hs hal hacc
   obtain ⟨c, hacc', hch⟩ := hfin
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
@@ -526,11 +533,11 @@ omit hA in
 included, C17 6.2.5p19): a fact about the type, not about a value of it,
 which may have no provenance and designate no object (`(void *)16`,
 6.3.2.3p5). -/
-theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
+theorem qIsPtr_obj {es : Array EnumInfo} {ty : QualType} (h : Typed.qIsPtr es ty = true) :
     ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
   obtain ⟨τ, hτ, hnf⟩ := qIsPtr_inv h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨q, τ', rfl, -⟩
   · cases h'
   · refine ⟨q, rfl, fun f hf => ?_⟩
     obtain ⟨qt, qq, qw⟩ := q
@@ -543,11 +550,11 @@ theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
 
 omit hA in
 /-- `qIsPtr_obj` at the flag `vol`. -/
-theorem qIsPtr_objAt {ty : QualType} (h : Typed.qIsPtr ty vo = true) :
+theorem qIsPtr_objAt {es : Array EnumInfo} {ty : QualType} (h : Typed.qIsPtr es ty vo = true) :
     ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
   cases vo
   · exact qIsPtr_obj h
-  · have hp : ∃ τ, Slice.QualType.sliceV? ty = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps := by
+  · have hp : ∃ τ, Slice.QualType.sliceV? es ty = some (.ptr τ) ∧ ∀ r ps, τ ≠ .fn r ps := by
       unfold Typed.qIsPtr at h
       split at h
       · cases h
@@ -555,7 +562,7 @@ theorem qIsPtr_objAt {ty : QualType} (h : Typed.qIsPtr ty vo = true) :
       · cases h
     obtain ⟨τ, hτ, hnf⟩ := hp
     obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty hτ
-    rcases ctype_sliceV ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, h'⟩
+    rcases ctype_sliceV ht with ⟨_, -, -, h'⟩ | ⟨q, τ', rfl, h'⟩
     · cases h'
     · cases h'
       refine ⟨q, rfl, fun f hf => ?_⟩
