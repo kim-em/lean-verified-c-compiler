@@ -102,14 +102,15 @@ theorem func_funType {T : Target} {p : Program} {d : FunctionDecl} {b : Function
 
 /-- `func_funType`'s conclusion (`funTypeOk`) for a definition of the
 units, from its linked premise (`L.funDefIn`). -/
-theorem def_funType {es : Array EnumInfo} (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem def_funType (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body))
     (hns : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false ∨ d.type.variadic = true) :
-    Typed.funTypeOk es (Slice.namedType (Slice.defType d body)) fl vo = true := by
+    Typed.funTypeOk (L.enums u) (Slice.namedType (Slice.defType d body)) fl vo = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  rw [hU.target, comps_of_unit hP] at hns
+  rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hns
+  rw [enums_of_unit hP]
   exact func_funType (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func hns
 
 theorem param_notComp {es : Array EnumInfo} {q : QualType}
@@ -153,11 +154,18 @@ theorem param_notAtomicCplx {es : Array EnumInfo} {q : QualType}
   · exact sliceAt_notAtomicCplx h
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro fk sz al hc; cases hc
 
+/-- The parameters of a definition `Typed.func` accepts are not of an
+enumerated type (until docs/design/ENUMS.md E3-ii). -/
+theorem func_paramNotEnum {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
+    (h : Typed.func T p d b fl false vo = true) : ∀ q ∈ b.params.toList, ∀ e, q.var.type.ty ≠ .enum e := by
+  exact GAP_trusted_func_param_not_enum
+
 theorem param_notEnum {es : Array EnumInfo} {q : QualType}
-    (h : (Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) :
+    (h : (Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true)
+    (hne : ∀ e, q.ty ≠ .enum e) :
     ∀ e, q.ty.nonAtomic ≠ .enum e := by
   rcases h with h | h
-  · exact sliceAt_notEnum h
+  · exact sliceAt_notEnum h hne
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro e hc; cases hc
 
 /-- A function of the units has no volatile parameter, at every flag
@@ -214,7 +222,8 @@ theorem units_paramsNotEnum (hU : UnitsAt fl vo L) : ParamsNotEnum L := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact param_notEnum (func_paramTy (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func q hq)
+  have hf := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  exact param_notEnum (func_paramTy hf q hq) (func_paramNotEnum hf q hq)
 
 /-- The result of an activation with no result object is not returned
 in memory (`ActOK.resDest`). -/
@@ -255,10 +264,11 @@ theorem param_incoming (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Func
   rcases func_paramTy hf p hp with h | h
   · -- An integer type of the slice or a pointer: the received type is
     -- the same one up to typedef names and qualifiers (`CType.erase`).
-    rcases sliceAt_tyCases h with ⟨k, hk, ht⟩ | ⟨q', ht⟩
+    rcases sliceAt_tyCases h with ⟨k, hk, ht | ⟨e', ht, -⟩⟩ | ⟨q', ht⟩
     · have hi : p.incoming.ty = .int k := by
         rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
       rw [hi]; cases k <;> simp [Slice.intKindOk] at hk <;> rfl
+    · exact absurd ht (func_paramNotEnum hf p hp e')
     · have hi : ∃ q'', p.incoming.ty = .pointer q'' := by
         rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
       obtain ⟨q'', hi⟩ := hi
@@ -267,7 +277,7 @@ theorem param_incoming (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Func
     | false =>
       -- Not floating: at `false` the parameters have slice types.
       simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
-      have h' : (Slice.QualType.sliceAt? #[] vo p.var.type).isSome = true := hf.1.1.1.1.1.1.1.2 p hp
+      have h' : (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome = true := hf.1.1.1.1.1.1.1.2 p hp
       obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
       have := sliceAt_notFlt h'
       rw [(flt?_inv hk).1] at this; simp [isFltTy] at this
@@ -370,14 +380,14 @@ theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionD
   refine ⟨hm', ⟨?_, af.boundOK (fun _ _ h => by cases h), ⟨sym, by rw [hunit, hfn, hbody]; exact hdef⟩,
     af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), by rw [af.resDest, hunit, hfn, hrm]; rfl, af.outDest,
     fun b hb => by simp [vaBlocks, af.va, Act.start] at hb, fun _ b _ hb => by simp [vaBlocks, af.va, Act.start] at hb⟩,
-    P, pnames #[] body,
+    P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP, enums_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
     · unfold ctxOf; rw [hbody, hfn]; exact hst
     · rw [hbody]; exact (func_gotos facts.func)
-  · exact ⟨pnames #[] body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
+  · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
     fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
 /-- The result object's slot a call in binds (`BindRes.some`): a fresh
@@ -440,14 +450,14 @@ theorem enter_funMem (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functi
     af.inj (fun _ _ _ h => by cases h) (fun _ _ h => by cases h), by rw [af.resDest, hunit, hfn, hrm]; rfl, af.outDest,
     fun b hb => by simp [vaBlocks, af.va, Act.startIn, Act.start] at hb,
     fun _ b _ hb => by simp [vaBlocks, af.va, Act.startIn, Act.start] at hb⟩,
-    P, pnames #[] body,
+    P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP, enums_of_unit hP]; exact hsizes
   · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
     · unfold ctxOf; rw [hbody, hfn]; exact hst
     · rw [hbody]; exact (func_gotos facts.func)
-  · refine ⟨pnames #[] body, [], (List.append_nil _).symm, fun x hx => ?_, .inl ⟨rfl, by rw [hbody]; rfl, rfl, fun b hb => ?_⟩⟩
+  · refine ⟨pnames body, [], (List.append_nil _).symm, fun x hx => ?_, .inl ⟨rfl, by rw [hbody]; rfl, rfl, fun b hb => ?_⟩⟩
     · obtain ⟨b, hb, he⟩ := af.bound x hx
       exact ⟨b, List.mem_cons_of_mem _ hb, he⟩
     · rcases List.mem_cons.1 hb with rfl | hb
@@ -626,7 +636,7 @@ theorem GoodStepAt.initCtx (hU : UnitsAt fl vo L) {P : Program} {a : Act} {B : L
     cases vo with
     | false =>
       rcases hsl with hsl | hsl
-      · exact (scalar_access (es := #[]) hsl).1
+      · exact (scalar_access (q := sty) hsl).1
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
         exact (flt?_inv hk).2.2
     | true => exact fun _ => hU.target ▸ sliceAtFlt_notCplx (vo := true) hsl

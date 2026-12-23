@@ -103,13 +103,13 @@ theorem funDefIn_mem {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
   · cases h
 
 /-- The parameters' names. -/
-def pnames (es : Array EnumInfo) (body : FunctionBody) : List String := body.params.toList.map (·.var.name)
+def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var.name)
 
 /-- The facts of a definition of a unit that `Typed` and `Scoped`
 give. -/
 structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
   func : Typed.func Target.x86_64_linux P d body fl false vo = true
-  scope : scS es (pnames es body) body.body = true
+  scope : scS P.enums (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
 /-- `DefFactsAt` without the floats slice, at `vol := false`. -/
@@ -132,7 +132,7 @@ theorem func_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Funct
     (h : Typed.func Target.x86_64_linux P d body fl false vo = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome) ∧
-      (pnames P.enums body ++ Typed.blockVars body.body).Nodup ∧
+      (pnames body ++ Typed.blockVars body.body).Nodup ∧
       Typed.stmt { P, vars } d.type.ret body.body fl false vo = true := by
   cases fl with
   | false =>

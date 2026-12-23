@@ -87,35 +87,35 @@ def zero : Ast.Expr :=
 /-- The condition, the step and the body of a loop are scoped (`scS`):
 a use of `x` outside its scope in any of them is not `Scoped`, also
 when it is only in the body of a `do` loop with a constant condition. -/
-theorem scS_loops {es : Array EnumInfo} :
-    (scS es [] (.doWhile .null readX), scS es [] (.doWhile (.expr readX) zero), scS es [] (.for (some readX) none .null .none),
-      scS es [] (.for none (some readX) .null .none), scS es [] (.for none none (.expr readX) .none),
-      scS es ["x"] (.for (some readX) (some readX) (.doWhile (.expr readX) readX) .none)) =
+theorem scS_loops :
+    (scS #[] [] (.doWhile .null readX), scS #[] [] (.doWhile (.expr readX) zero), scS #[] [] (.for (some readX) none .null .none),
+      scS #[] [] (.for none (some readX) .null .none), scS #[] [] (.for none none (.expr readX) .none),
+      scS #[] ["x"] (.for (some readX) (some readX) (.doWhile (.expr readX) readX) .none)) =
       (false, false, false, false, false, true) := by
   decide +kernel
 
 /-- The controlling expression and the body of a `switch`, and the
 statements of its labels, are scoped (`scS`). -/
-theorem scS_switch {es : Array EnumInfo} :
-    (scS es [] (.switch readX .null), scS es [] (.switch zero (.case 1 1 (.expr readX))),
-      scS es [] (.switch zero (.default (.expr readX))), scS es ["x"] (.switch readX (.default (.expr readX)))) =
+theorem scS_switch :
+    (scS #[] [] (.switch readX .null), scS #[] [] (.switch zero (.case 1 1 (.expr readX))),
+      scS #[] [] (.switch zero (.default (.expr readX))), scS #[] ["x"] (.switch readX (.default (.expr readX)))) =
       (false, false, false, true) := by
   decide +kernel
 
 /-- The statement of a label is scoped (`scS`). -/
-theorem scS_label {es : Array EnumInfo} :
-    (scS es [] (.label "L" (.expr readX)), scS es ["x"] (.label "L" (.expr readX)), scS es [] (.goto "L")) =
+theorem scS_label :
+    (scS #[] [] (.label "L" (.expr readX)), scS #[] ["x"] (.label "L" (.expr readX)), scS #[] [] (.goto "L")) =
       (false, true, true) := by
   decide +kernel
 
 /-- The operand of a builtin is scoped (`scN`). -/
-theorem scN_builtin {es : Array EnumInfo} :
-    (scN es [] (.builtin (.popcount 32) #[readX] "" false), scN es ["x"] (.builtin (.popcount 32) #[readX] "" false)) = (false, true) := by
+theorem scN_builtin :
+    (scN #[] [] (.builtin (.popcount 32) #[readX] "" false), scN #[] ["x"] (.builtin (.popcount 32) #[readX] "" false)) = (false, true) := by
   decide
 
 /-- Both operands of a pointer subtraction are scoped (`scN`). -/
-theorem scN_ptrDiff {es : Array EnumInfo} :
-    (scN es [] (.ptrDiff readX zero 4), scN es [] (.ptrDiff zero readX 4), scN es ["x"] (.ptrDiff readX readX 4)) =
+theorem scN_ptrDiff :
+    (scN #[] [] (.ptrDiff readX zero 4), scN #[] [] (.ptrDiff zero readX 4), scN #[] ["x"] (.ptrDiff readX readX 4)) =
       (false, false, true) := by
   decide
 
