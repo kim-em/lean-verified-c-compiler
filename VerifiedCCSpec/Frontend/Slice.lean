@@ -438,7 +438,7 @@ its entry here is a placeholder, and so are `void`'s and an array's
 An `arr`'s value is never read: the readers of `Ty.size` are
 `checkAlign` (of `QualType.object?`'s element, a slice type or, since
 #869, `flt`, whose size is its type's) and
-`accessSize` (of `QualType.slice?`), and `QualType.slice?` is never an `arr`
+`accessSize` (of `QualType.sliceV?`, never an `arr`: `Lower.sliceAt_ne_arr`), nor is `QualType.slice?`
 (`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
 and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
 `sizeofType`). -/
