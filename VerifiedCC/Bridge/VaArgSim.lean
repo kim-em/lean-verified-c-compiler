@@ -587,17 +587,42 @@ open C IR Flat
 
 variable {ta : TA} {f : FMem}
 
-/-- **The overflow cursor's side condition**: where `va_arg` reads at
-the overflow area's cursor (`vaArgOvf`, `vaArgSseOvf`), the cursor moved
-past the eightbyte (`oo + 8`) is within the block. This is not proved:
-a 4-byte argument read at the last 4 bytes of an environment's area
-(`VaEnvArea`) breaks it, and the fragments of the moved cursor then
-point past the block, which `PtrTgt` does not relate. -/
-def VaOvfRoom (m : Mem) : Prop :=
-  ∀ {q : Ptr} {b : BlockId} {off : Nat} {m₁ : Mem} {g : Nat} {ovf reg : Ptr} {bo : BlockId} {oo : Nat} {c : Chunk}
-    {bq : BlockId} {oq : Nat} {m₂ : Mem} {v : Val},
-    (C.VaListGet m q b off m₁ g ovf reg ∨ C.VaListGetFp m q b off m₁ g ovf reg) → C.VaCursor m₁ ovf bo oo →
-    (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v → oo + 8 ≤ m₁.blockSize bo
+/-- **The moved overflow cursor** (`C.VaOvfNext`): in the block up to
+one past its end, a pointer into it; past that, the address alone, with
+the block revealed at its target address (`MemInv.reveal_exists`). Either
+way its fragments are related to the bytes of `aO + oo + 8`, which the
+flat machine writes. -/
+theorem MemInv.ovfNext_sim {m m₂ : Mem} (hk : Keeps m m₂) (hI : MemInv ta m₂ f) {bo : BlockId} {blkO : Block}
+    {aO oo : Nat} (hbO : m₂.blocks bo = some blkO) (halO : blkO.alive = true) (htaO : ta bo = some aO)
+    {b : BlockId} {blk : Block} {a₀ off : Nat} (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (ho : blk.isObject = true) (hta : ta b = some a₀) (hoff : off + C.vaListSize ≤ blk.size)
+    {ws : List (BitVec 8)} (hread : readBytes f (a₀ + off) 24 = some ws) :
+    ∃ m₃ np f₂, C.VaOvfNext m₂ bo (oo + 8) m₃ np ∧
+      writeBytes f (a₀ + off + 8) (bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8) = some f₂ ∧
+      MemInv ta (m₃.setAt b (off + 8) (C.ptrFrags np)) f₂ ∧ MemExt ta ta m₂ (m₃.setAt b (off + 8) (C.ptrFrags np)) ∧
+      Keeps m₂ (m₃.setAt b (off + 8) (C.ptrFrags np)) := by
+  obtain ⟨f₂, hw₂⟩ := writeBytes_of_read hread (k := 8) (bs := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
+    (by simp [length_bytesOf])
+  by_cases hin : oo + 8 ≤ blkO.size
+  · have htc : PtrTgt ta m₂ (.blk bo (oo + 8) .whole) (aO + oo + 8) := ⟨blkO, aO, hbO, htaO, hin, by omega⟩
+    obtain ⟨hIf, hextf, hkf⟩ := hI.cursor_write hk hb hal ho hta (k := 8)
+      (bs := C.ptrFrags (.blk bo (oo + 8) .whole)) (ws := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
+      (by simp [C.ptrFrags, length_bytesOf]) (by simp [C.ptrFrags]; unfold C.vaListSize at hoff; omega)
+      (byteRel_frags htc) hw₂
+    exact ⟨m₂, _, f₂, .inBlock hbO hin, hw₂, hIf, hextf, hkf⟩
+  · obtain ⟨a, m₃, hta', hRv, hI₃, hG, -⟩ := hI.reveal_exists hbO halO
+    rw [htaO] at hta'; cases hta'
+    have e : bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8 =
+        bytesOf (BitVec.ofNat 64 (BitVec.ofNat 64 (aO + (oo + 8))).toNat) 8 := by
+      rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, Nat.add_assoc]
+    have hw₂' := hw₂
+    rw [e] at hw₂'
+    obtain ⟨hIf, hextf, hkf⟩ := hI₃.cursor_write (hk.trans (Keeps.ofGrow hG)) hb hal ho hta (k := 8)
+      (bs := C.ptrFrags (.addr (BitVec.ofNat 64 (aO + (oo + 8)))))
+      (ws := bytesOf (BitVec.ofNat 64 (BitVec.ofNat 64 (aO + (oo + 8))).toNat) 8)
+      (by simp [C.ptrFrags, length_bytesOf]) (by simp [C.ptrFrags]; unfold C.vaListSize at hoff; omega)
+      (byteRel_frags (p := .addr _) rfl) hw₂'
+    exact ⟨m₃, _, f₂, .past hbO (by omega) hRv, hw₂, hIf, (hG.memExt ta).trans hextf, (Keeps.ofGrow hG).trans hkf⟩
 
 /-- The overflow area's cursor (`VaCursor`) of a pointer with a target:
 the target is the cursor's. -/
@@ -625,10 +650,10 @@ open C IR Flat
 variable {ta : TA} {f : FMem}
 
 /-- **`va_arg` from the overflow area** (`vaArgOvf`), at the placement
-`fixA ta S m`, under the cursor's side condition (`VaOvfRoom`). -/
+`fixA ta S m`. -/
 theorem vaArgOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
-    (hW : Avoids ta m W wSel) (hcur : VaOvfRoom m) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {q : Ptr}
+    (hW : Avoids ta m W wSel) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {q : Ptr}
     {tt : Nat} (hpq : p.eval X ρ = some (.ptr q)) (hxa : a.eval FL p = some (BitVec.ofNat 64 tt))
     (htt : PtrTgt ta m q tt) {b : BlockId} {off : Nat} {blk : Block}
     (hres : m.Resolve (m.norm q) C.vaListSize 8 b off) (hb : m.blocks b = some blk)
@@ -653,18 +678,20 @@ theorem vaArgOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     omega
   rcases hovf with rfl | ⟨tovf, htovf, hovfb⟩
   · cases hc <;> (rename_i h; cases h)
-  have hroom := hcur (.inl (.mk hres hb hd₁' hd₂' hd₃')) hc hL
   obtain ⟨blkO, aO, hbO, htaO, hooO, rfl⟩ := vaCursor_tgt htovf hc
   have hltO := hI₃.lt_of_ptrTgt htovf
   have hmL : (M₃.commit ovf true).blocks = M₃.blocks := by simp
   have hkL : Keeps m (M₃.commit ovf true) := hk₃.trans (Keeps.ofBlocks hmL)
+  obtain ⟨hbq, hoq⟩ : bq = bo ∧ oq = oo := by
+    cases hL with | mk h _ _ => cases h; exact ⟨rfl, rfl⟩
+  subst bq oq
+  have htL : PtrTgt ta (M₃.commit ovf true) (.blk bo oo .whole) (aO + oo) :=
+    PtrTgt.congr hmL ⟨blkO, aO, hbO, htaO, hooO, rfl⟩
+  obtain ⟨blkL, -, hbL, halL, -, -, -, -⟩ := (hI₃.commit ovf true).load_loc htL hL
   obtain ⟨ws₂, m₂', v', hld, hL', hnv₂', hI₂, hext₂, hk₂, hv⟩ :=
-    argRead hR hV hkL (hI₃.commit _ _) (PtrTgt.congr hmL (show PtrTgt ta M₃ (.blk bo oo .whole) (aO + oo) from ⟨blkO, aO, hbO, htaO, hooO, rfl⟩)) hL hnv₂
+    argRead hR hV hkL (hI₃.commit _ _) htL hL hnv₂
   -- The moved cursor's target.
-  have hk₃₂ : Keeps M₃ m₂' := (Keeps.ofBlocks hmL).trans hk₂
-  obtain ⟨blkO', hbO', hsO, -, -, -⟩ := keeps_obj hk₃₂ hbO
-  have hroom' : oo + 8 ≤ blkO.size := by unfold Mem.blockSize at hroom; rwa [hbO] at hroom
-  have htc : PtrTgt ta m₂' (.blk bo (oo + 8) .whole) (aO + oo + 8) := ⟨blkO', aO, hbO', htaO, by omega, by omega⟩
+  obtain ⟨blkO', hbO', -, halO', -, -⟩ := keeps_obj hk₂ hbL
   -- The structure's block, after the read.
   have hk₂m : Keeps m m₂' := hkL.trans hk₂
   obtain ⟨blk', hb', -, -, -, hwiff⟩ := keeps_obj hk₂m hb
@@ -681,12 +708,8 @@ theorem vaArgOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
   have hw₁ : writeBytes f (a₀ + off + 0) (bytesOf (BitVec.ofNat 32 g.toNat) 4) = some f := by
     have hl4 : ((ws.drop 0).take 4).length = 4 := by simp; omega
     rw [hb4]; apply writeBytes_self; rw [hl4]; exact readBytes_sub hread (by omega)
-  obtain ⟨f₂, hw₂⟩ := writeBytes_of_read hread (k := 8) (bs := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
-    (by simp [length_bytesOf])
-  obtain ⟨hIf, hextf, hkf⟩ := hI₂.cursor_write hk₂m hb hal ho hta (k := 8)
-    (bs := C.ptrFrags (.blk bo (oo + 8) .whole)) (ws := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
-    (by simp [C.ptrFrags, length_bytesOf]) (by simp [C.ptrFrags]; unfold C.vaListSize at hoff; omega)
-    (byteRel_frags htc) hw₂
+  obtain ⟨m₃, np, f₂, hnext, hw₂, hIf, hextf, hkf⟩ :=
+    hI₂.ovfNext_sim hk₂m hbO' (halO' ▸ halL) htaO hb hal ho hta hoff hread (oo := oo)
   -- The flat step's fields.
   have hst : Cfg.fvaArgStep t.isFlt ws =
       { offAt := 0, src := aO + oo, off' := g.toNat, ovf' := BitVec.ofNat 64 (aO + oo + 8) } := by
@@ -698,7 +721,7 @@ theorem vaArgOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     simp only [Cfg.fvaArgStep, ht, Bool.false_eq_true, ↓reduceIte, List.drop_zero, hgp', h40, decide_false, hsrc,
       hovf']
   refine ⟨_, _, a.temps.set x (ofBytes t.width ws₂), f₂, ?_,
-    .vaArgOvf ht hpq (.mk hres hb hd₁' hd₂' hd₃') hle hc hL' hnv₂' hb' hwr' hnv, hIf,
+    .vaArgOvf ht hpq (.mk hres hb hd₁' hd₂' hd₃') hle hc hL' hnv₂' hb' hwr' hnv hnext, hIf,
     he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)), hk₂m.trans hkf,
     ((hρ.ext (he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)))).set x (hv.ext hextf))⟩
   have hrd : Cfg.loadBytes (fun x => R x || V x) f (a₀ + off) 24 = some ws := by
@@ -722,7 +745,7 @@ theorem vaArgOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
 (`vaArgSseOvf`), as `vaArgOvf_sim`. -/
 theorem vaArgSseOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
-    (hW : Avoids ta m W wSel) (hcur : VaOvfRoom m) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {q : Ptr}
+    (hW : Avoids ta m W wSel) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {q : Ptr}
     {tt : Nat} (hpq : p.eval X ρ = some (.ptr q)) (hxa : a.eval FL p = some (BitVec.ofNat 64 tt))
     (htt : PtrTgt ta m q tt) {b : BlockId} {off : Nat} {blk : Block}
     (hres : m.Resolve (m.norm q) C.vaListSize 8 b off) (hb : m.blocks b = some blk)
@@ -747,18 +770,20 @@ theorem vaArgSseOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cf
     omega
   rcases hovf with rfl | ⟨tovf, htovf, hovfb⟩
   · cases hc <;> (rename_i h; cases h)
-  have hroom := hcur (.inr (.mk hres hb hd₁' hd₂' hd₃')) hc hL
   obtain ⟨blkO, aO, hbO, htaO, hooO, rfl⟩ := vaCursor_tgt htovf hc
   have hltO := hI₃.lt_of_ptrTgt htovf
   have hmL : (M₃.commit ovf true).blocks = M₃.blocks := by simp
   have hkL : Keeps m (M₃.commit ovf true) := hk₃.trans (Keeps.ofBlocks hmL)
+  obtain ⟨hbq, hoq⟩ : bq = bo ∧ oq = oo := by
+    cases hL with | mk h _ _ => cases h; exact ⟨rfl, rfl⟩
+  subst bq oq
+  have htL : PtrTgt ta (M₃.commit ovf true) (.blk bo oo .whole) (aO + oo) :=
+    PtrTgt.congr hmL ⟨blkO, aO, hbO, htaO, hooO, rfl⟩
+  obtain ⟨blkL, -, hbL, halL, -, -, -, -⟩ := (hI₃.commit ovf true).load_loc htL hL
   obtain ⟨ws₂, m₂', v', hld, hL', hnv₂', hI₂, hext₂, hk₂, hv⟩ :=
-    argRead hR hV hkL (hI₃.commit _ _) (PtrTgt.congr hmL (show PtrTgt ta M₃ (.blk bo oo .whole) (aO + oo) from ⟨blkO, aO, hbO, htaO, hooO, rfl⟩)) hL hnv₂
+    argRead hR hV hkL (hI₃.commit _ _) htL hL hnv₂
   -- The moved cursor's target.
-  have hk₃₂ : Keeps M₃ m₂' := (Keeps.ofBlocks hmL).trans hk₂
-  obtain ⟨blkO', hbO', hsO, -, -, -⟩ := keeps_obj hk₃₂ hbO
-  have hroom' : oo + 8 ≤ blkO.size := by unfold Mem.blockSize at hroom; rwa [hbO] at hroom
-  have htc : PtrTgt ta m₂' (.blk bo (oo + 8) .whole) (aO + oo + 8) := ⟨blkO', aO, hbO', htaO, by omega, by omega⟩
+  obtain ⟨blkO', hbO', -, halO', -, -⟩ := keeps_obj hk₂ hbL
   -- The structure's block, after the read.
   have hk₂m : Keeps m m₂' := hkL.trans hk₂
   obtain ⟨blk', hb', -, -, -, hwiff⟩ := keeps_obj hk₂m hb
@@ -775,12 +800,8 @@ theorem vaArgSseOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cf
   have hw₁ : writeBytes f (a₀ + off + 4) (bytesOf (BitVec.ofNat 32 g.toNat) 4) = some f := by
     have hl4 : ((ws.drop 4).take 4).length = 4 := by simp; omega
     rw [hb4]; apply writeBytes_self; rw [hl4]; exact readBytes_sub hread (by omega)
-  obtain ⟨f₂, hw₂⟩ := writeBytes_of_read hread (k := 8) (bs := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
-    (by simp [length_bytesOf])
-  obtain ⟨hIf, hextf, hkf⟩ := hI₂.cursor_write hk₂m hb hal ho hta (k := 8)
-    (bs := C.ptrFrags (.blk bo (oo + 8) .whole)) (ws := bytesOf (BitVec.ofNat 64 (aO + oo + 8)) 8)
-    (by simp [C.ptrFrags, length_bytesOf]) (by simp [C.ptrFrags]; unfold C.vaListSize at hoff; omega)
-    (byteRel_frags htc) hw₂
+  obtain ⟨m₃, np, f₂, hnext, hw₂, hIf, hextf, hkf⟩ :=
+    hI₂.ovfNext_sim hk₂m hbO' (halO' ▸ halL) htaO hb hal ho hta hoff hread (oo := oo)
   -- The flat step's fields.
   have hst : Cfg.fvaArgStep t.isFlt ws =
       { offAt := 4, src := aO + oo, off' := g.toNat, ovf' := BitVec.ofNat 64 (aO + oo + 8) } := by
@@ -792,7 +813,7 @@ theorem vaArgSseOvf_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cf
     simp only [Cfg.fvaArgStep, ht, ↓reduceIte, hgp', h40, decide_false, Bool.false_eq_true, hsrc,
       hovf']
   refine ⟨_, _, a.temps.set x (ofBytes t.width ws₂), f₂, ?_,
-    .vaArgSseOvf ht hpq (.mk hres hb hd₁' hd₂' hd₃') hle hc hL' hnv₂' hb' hwr' hnv, hIf,
+    .vaArgSseOvf ht hpq (.mk hres hb hd₁' hd₂' hd₃') hle hc hL' hnv₂' hb' hwr' hnv hnext, hIf,
     he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)), hk₂m.trans hkf,
     ((hρ.ext (he₃.trans ((MemExt.ofBlocks hmL).trans (hext₂.trans hextf)))).set x (hv.ext hextf))⟩
   have hrd : Cfg.loadBytes (fun x => R x || V x) f (a₀ + off) 24 = some ws := by
@@ -822,12 +843,11 @@ variable {ta : TA} {f : FMem}
 
 /-- **`va_arg`**: a source step at `m` and the flat step to related
 states, or a placement `M` of `m` (`Mem.RevealMore`) with no step, where
-the source goes wrong (`Cfg.Step.vaArgPlacedUB`). Under the overflow
-cursor's side condition (`VaOvfRoom`). -/
+the source goes wrong (`Cfg.Step.vaArgPlacedUB`). -/
 theorem vaArg_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
-    (hW : Avoids ta m W wSel) (hcur : VaOvfRoom m) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool}
+    (hW : Avoids ta m W wSel) {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool}
     {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ (.vaArg x p fn) m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f (.vaArg x p fn) ∨
       ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ (.vaArg x p fn) M ρ' m' := by
@@ -844,15 +864,15 @@ theorem vaArg_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     | vaArgReg ht hp' hg hle hA hL hnv₂ hb₂ hwr _ =>
       rw [hpq] at hp'; cases hp'
       exact vaArgReg_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hA hL hnv₂ hb₂ hwr
-    | vaArgOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ =>
+    | vaArgOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ _ =>
       rw [hpq] at hp'; cases hp'
-      exact vaArgOvf_sim hI hρ hR hV hW hcur hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂ hwr
+      exact vaArgOvf_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂ hwr
     | vaArgSse ht hp' hg hle hA hL hnv₂ hb₂ hwr _ =>
       rw [hpq] at hp'; cases hp'
       exact vaArgSse_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hA hL hnv₂ hb₂ hwr
-    | vaArgSseOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ =>
+    | vaArgSseOvf ht hp' hg hle hc hL hnv₂ hb₂ hwr _ _ =>
       rw [hpq] at hp'; cases hp'
-      exact vaArgSseOvf_sim hI hρ hR hV hW hcur hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂
+      exact vaArgSseOvf_sim hI hρ hR hV hW hpq hxa' htt hres hb hnv (by rw [ht]; rfl) ht hg hle hc hL hnv₂ hb₂
         hwr
   · exact .inr ⟨_, hRM, hex⟩
 
@@ -865,21 +885,21 @@ open C IR Flat
 variable {ta : TA} {f : FMem}
 
 /-- **Instructions, with `va_arg`**: `instr_sim` for every instruction
-but the atomic ones, `va_arg` by `vaArg_sim` (so under `VaOvfRoom`). -/
+but the atomic ones, `va_arg` by `vaArg_sim`. -/
 theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    (hva : VaTgts ta m X a) (hcur : VaOvfRoom m) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f i ∨
       (i.isVaArg = true ∧ ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ i M ρ' m') := by
   cases hva' : i.isVaArg with
   | true =>
     cases i <;> simp only [Instr.isVaArg, reduceCtorEq] at hva'
-    rcases vaArg_sim hI hsym hslot hρ hR hV hW hcur hs with h | h
+    rcases vaArg_sim hI hsym hslot hρ hR hV hW hs with h | h
     · exact .inl h
     · exact .inr ⟨rfl, h⟩
   | false =>
