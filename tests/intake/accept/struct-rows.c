@@ -9,8 +9,8 @@
    `unsigned char *`, a structure assignment through row pointers, and
    one union case (`union U (*)[2]`, read through its members under the
    existing union checks). The two-dimensional array the rows point into
-   is the gcc-built companion's (accept-env/struct-rows.c): such an array
-   as an object of this unit is the next PR's. Its output is fixed
+   is the gcc-built companion's (accept-env/struct-rows.c); such an array
+   as an object of the unit is in since PR 2 (struct-rows-objects.c). Its output is fixed
    (struct-rows.stdout, exit 0). */
 int putchar(int c);
 

@@ -2434,8 +2434,9 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   member `int m[2][3]` zeroes `t.s` whole). A static one is the
   frontend's flattened data, as before.
 * An array of arrays of structures or unions as an object's own type, and
-  (until the arrays-of-structures unblocker, below) a pointer to an array
-  of them, stay outside (`slice.type`); as a member
+  a pointer to an array of them, stayed outside (`slice.type`) until the
+  arrays-of-structures unblocker (below, PR 1 the pointers, PR 2 the
+  objects); as a member
   of an admitted structure or union, it is carried by its enclosing
   aggregate as before (a global `struct S { struct Leaf m[2][3]; int n; }
   g = {.n = 3};` is in; an automatic one with that initialiser
@@ -2481,7 +2482,7 @@ Aggregates PR C left both out. The unblocker admits them in two PRs.
   of structures or unions, with the slice's qualifiers on the array and
   on its element, at any depth through the arrays around it: `struct S
   (*)[8]` (the type C17 gives the decay of `struct S a[2][8]`, an object
-  PR 1 still refuses) and `struct S (*)[2][8]` are slice types (the decay
+  PR 1 still refused) and `struct S (*)[2][8]` are slice types (the decay
   of the latter's `*p`, an array of arrays of structures, and `&*p`,
   whose operand is that array's designator, are PR 2's). A structure or
   union itself is still no element type (`QualType.compObject?` has the
@@ -2536,4 +2537,53 @@ array (its output compared with gcc's), tests/intake/reject/va-list-ptr.c,
 MultidimTests `ptr_to_array_types`, `multidim_programs` and
 `multidim_outside`, and VoidPtrTests (conversions to row pointers).
 
-**PR 2** admits arrays of arrays of structures and unions as objects.
+**PR 2: arrays of arrays of structures and unions as objects.**
+
+* `Slice.QualType.compObject?` admits an array of a positive, fixed
+  number of `compObject?`s, to any depth, with the slice's qualifiers on
+  every array (`struct S a[2][3]`, `union U a[2][3][4]`), and gives the
+  entry and the number of structures or unions in all dimensions (`(c,
+  6)` for `struct S [2][3]`, whose layout is that of `struct S [6]`, C17
+  6.2.5p20), as `QualType.object?` gives the scalar elements of an array
+  of arrays of scalars. Every reader of `compObject?` takes the count as
+  before: `checkCompObj` (the entry's alignment, or 16 for an array of
+  16 bytes or more, the frontend's for a global array and `C.localAlign`'s
+  for a local one), `checkObjTy` (so the designators `a`, `a[i]` and `*p`
+  of a `struct S (*p)[2][3]` are in), `compInitStepNV` and
+  `Typed.vlaBoundExpr`.
+* `Slice.checkConv`'s decay of an array of structures or unions has a
+  third branch: an array of arrays decays to a pointer to its row,
+  `QualType.elem?` of its element (`struct S [2][3]` to `struct S
+  (*)[3]`, C17 6.3.2.1p3), as an array of arrays of scalars does; the
+  branch to `struct S *` now asks a one-dimensional array, so `struct S
+  [2][3]` does not decay to `struct S *`. An array of `va_list` objects
+  (`va_list aps[2]`, `struct __va_list_tag [2][1]`) is an object, but its
+  decay is to a pointer to a `va_list` object, which stays refused
+  (`slice.va-list-ptr`, PR 1), so no `va_list` in it can be used.
+* Initialisers: a static one is the frontend's flattened data, as for
+  any static object; an automatic one stays refused by its rows
+  (`Slice.rowsOnPath`, `slice.init`), as for arrays of arrays of scalars.
+  An automatic one without an initialiser is zeroed by `Step.initAgg`
+  (docs/C-SEMANTICS.md, *Automatic arrays of arrays of structures without
+  an initialiser*, `c17-18`, more defined than C17 and forbidding no
+  optimisation), as `struct S a[2]` is.
+* The semantics and the lowering are unchanged (`C.objSize`,
+  `C.objAlign`, `holdsComp` and `Step.initAgg` are at any depth). The
+  proofs follow through `ElemFacts`' inversion of `compObject?`
+  (`compObject_cases`) and its size (`compObject_objSize`), volatility
+  and held structure.
+
+Decision 72: no new departure. The rows of an array of arrays of
+structures are bounded by the whole object (c17-17) and their decay asks
+no bytes (c17-160), as for arrays of arrays of scalars; the zeroing of
+an automatic one without an initialiser is c17-18's, more defined. With
+PR 2, `&*p` and `&p[0]` of a `struct S (*p)[2][3]` (PR 1's settled
+completeness limit) are in. WinQuake's `r_aclip.c` and `r_draw.c` compile.
+#1233 (arrays of unknown size of structures, `extern struct S a[];`) is
+a separate item.
+
+Tests: MultidimTests `comp_rows` (the objects and their decay),
+`multidim_programs` (WinQuake's two patterns, `*p`, `&*p` and `&p[0]`,
+a member's rows, a static initialiser, a union case) and
+`multidim_outside` (an automatic initialiser, volatile and packed rows,
+an array of `va_list` objects).

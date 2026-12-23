@@ -106,30 +106,10 @@ theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
     (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs c = true) : Good cs q := by
   have reach : ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs d = true :=
     fun _ hr => deepAll_reach hok hr
-  obtain ⟨t, qs, w⟩ := q
-  unfold Slice.QualType.compObject? at hco
-  split at hco
-  · rename_i c' qs' w' heq
-    cases heq
-    split at hco
-    · rename_i hp
-      cases hco
-      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
-      intro c₀ h₀
-      cases h₀; exact reach
-    · cases hco
-  · rename_i c' q' w' n' qs' w'' heq
-    cases heq
-    split at hco
-    · rename_i hp
-      cases hco
-      simp only [Bool.and_eq_true] at hp
-      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem,
-        sliceQuals_vol hp.1.1, sliceQuals_vol hp.1.2], ?_⟩
-      intro c₀ h₀
-      cases h₀; exact reach
-    · cases hco
-  · cases hco
+  refine ⟨compObject_hasVolatile hco, ?_⟩
+  intro c₀ h₀
+  rw [Slice.compObject_heldComp hco] at h₀
+  cases h₀; exact reach
 
 theorem good_of_flt {cs : Array Composite} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
     Good cs q := by

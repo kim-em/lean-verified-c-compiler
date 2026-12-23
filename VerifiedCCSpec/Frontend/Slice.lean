@@ -74,9 +74,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   declared, called and defined (`checkFunction`; the varargs builtins stay
   refused, `checkExpr`). Nothing else: not `__int128`
   or `unsigned __int128`, no
-  pointer to `volatile void`, no array of arrays of structures or unions as an object's own type
-  (a structure or union member of such a type is carried by its enclosing
-  aggregate, as any member is), no
+  pointer to `volatile void`, no
   structure or union parameters or results, no enums, floating values
   or scalar objects (without the flag),
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
@@ -914,16 +912,20 @@ def QualType.object? : QualType → Option (Ty × Nat)
   | t => (QualType.slice? t).map (·, 1)
 
 /-- The object types of the slice that are structures or unions (of the
-unit's table, by entry): a structure or union, or a one-dimensional
-array of a positive, fixed number of them, with the slice's qualifiers
-(`sliceQuals`: `const` or not, never `volatile`).
-The result is the entry and the number of elements (`1` for a structure
-or union). Which entries are in the slice is checked where they are
-used (`checkComps`). -/
+unit's table, by entry): a structure or union, or an array of a
+positive, fixed number of them or, since the arrays-of-structures
+unblocker's PR 2, of such arrays, to any depth (`struct S a[2][3]`), with
+the slice's qualifiers (`sliceQuals`: `const` or not, never `volatile`)
+on every array and on the structure or union.
+The result is the entry and the number of structures or unions, in all
+dimensions (`1` for a structure or union; `(c, 6)` for `struct S [2][3]`,
+whose layout is that of `struct S [6]`: C17 6.2.5p20, as
+`QualType.object?` has it for the scalar elements). Which entries are in
+the slice is checked where they are used (`checkComps`). -/
 def QualType.compObject? : QualType → Option (Nat × Nat)
   | .mk (.composite c) q _ => if sliceQuals q then some (c, 1) else none
-  | .mk (.array (.mk (.composite c) q' _) (.fixed n)) q _ =>
-    if sliceQuals q && sliceQuals q' && n > 0 then some (c, n) else none
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQuals q && n > 0 then (QualType.compObject? e).map (fun (c, m) => (c, n * m)) else none
   | _ => none
 
 /-- The type is `void`, unqualified. -/
@@ -1147,8 +1149,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
       "(only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
-type, a structure or union, a one-dimensional array of either, or an
-array of arrays of a scalar type (`QualType.object?`). -/
+type, a structure or union, or an array, to any depth, of either
+(`QualType.object?`, `QualType.compObject?`; arrays of arrays of
+structures and unions since the arrays-of-structures unblocker's PR 2). -/
 def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
   match QualType.object? q, QualType.compObject? q with
   | some _, _ | _, some _ => ok
@@ -1156,9 +1159,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
-        "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+        "(only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions and arrays, to any depth, of them and of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
     | false => typeReject loc what q
-      "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
+      "(only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types, of structures and unions and of float and double, of fixed, positive lengths in every dimension, structures and unions and arrays, to any depth, of them and of the integer and pointer types and of float and double, const or not, not volatile, not realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)"
 
 
 /-! ### Volatile objects (volatile part (c), c-2c's first flip)
@@ -1669,10 +1672,21 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
           reject "slice.conv" loc "an array-to-pointer decay to another type"
       | _ => reject "slice.conv" loc
           s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
-    | _, some (.ptr (.comp c')) => match QualType.compObject? src with
-      | some (c, _) => if c == c' then ok else
+    -- An array of structures or unions decays to a pointer to its
+    -- element: a structure or union, or since the arrays-of-structures
+    -- unblocker's PR 2 an array of them (`struct S a[2][3]` to
+    -- `struct S (*)[3]`, `QualType.elem?`).
+    | _, some (.ptr (.comp c')) => match QualType.compObject? src, src with
+      | some _, .mk (.array (.mk (.array ..) _ _) _) _ _ => reject "slice.conv" loc
+          "an array-to-pointer decay to another type"
+      | some (c, _), _ => if c == c' then ok else
           reject "slice.conv" loc "an array-to-pointer decay to another type"
-      | none => reject "slice.conv" loc
+      | none, _ => reject "slice.conv" loc
+          s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
+    | _, some (.ptr e') => match QualType.compObject? src, src with
+      | some _, .mk (.array e (.fixed _)) _ _ => if QualType.elem? e == some e' then ok else
+          reject "slice.conv" loc "an array-to-pointer decay to another type"
+      | _, _ => reject "slice.conv" loc
           s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
     | _, _ => reject "slice.conv" loc
         s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"

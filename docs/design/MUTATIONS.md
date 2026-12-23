@@ -4456,6 +4456,15 @@ The arrays-of-structures unblocker's PR 1 (docs/design/SLICES.md, *Arrays of str
 | `aos-elem-qual` | Frontend/Slice | elem?: a row structure's qualifiers are not checked (volatile structures in rows) | MultidimTests `ptr_to_array_types` | |
 | `aos-ptrcomp-rows` | Frontend/Slice | checkPtrComp: a row pointer's structure is not checked (packed rows pass) | MultidimTests `multidim_outside` | |
 
+The arrays-of-structures unblocker's PR 2 (docs/design/SLICES.md, *Arrays of structures*): arrays of arrays of structures and unions as objects, and their decay.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `aos2-comp-count` | Frontend/Slice | compObject?: an array of arrays of structures counts its rows, not its structures | MultidimTests `comp_rows` | |
+| `aos2-comp-quals` | Frontend/Slice | compObject?: an array of structures' own qualifiers are not checked | MultidimTests `comp_rows` | |
+| `aos2-decay-flat` | Frontend/Slice | checkConv: `struct S [2][3]` decays to `struct S *` | MultidimTests `comp_rows` | |
+| `aos2-decay-row` | Frontend/Slice | checkConv: an array of arrays of structures decays to a pointer to any array of structures | MultidimTests `comp_rows` | |
+
 ## Small constructs, C semantics
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Small constructs*,
