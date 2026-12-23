@@ -70,7 +70,8 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
         rcases instr_sim_va hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hs₁ with
           ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
-        swap; · exact .inl (placed hva hrm hno)
+        rotate_left
+        · exact .inl (placed hva hrm hno)
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none

@@ -298,7 +298,8 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
       rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs ha.vaTgts hat hs₁ with
         ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
-      swap; · exact .inl (placed hva hrm hno)
+      rotate_left
+      · exact .inl (placed hva hrm hno)
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
