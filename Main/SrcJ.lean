@@ -149,12 +149,12 @@ theorem sameObjType_S {s : C.Sym} (hs : s ∈ (srcOf Target.x86_64_linux units).
 theorem sameSize_S {s : C.Sym} (hs : s ∈ (srcOf Target.x86_64_linux units).syms)
     {d d' : Nat × GlobalVar} (hd : d ∈ (srcOf Target.x86_64_linux units).objDecls s)
     (hd' : d' ∈ (srcOf Target.x86_64_linux units).objDecls s) {n n' : Nat}
-    (hn : C.objSize (srcOf Target.x86_64_linux units).target ((srcOf Target.x86_64_linux units).comps d.1) d.2.type.ty = some n)
-    (hn' : C.objSize (srcOf Target.x86_64_linux units).target ((srcOf Target.x86_64_linux units).comps d'.1) d'.2.type.ty = some n') :
+    (hn : C.objSize (srcOf Target.x86_64_linux units).target ((srcOf Target.x86_64_linux units).comps d.1) ((srcOf Target.x86_64_linux units).enums d.1) d.2.type.ty = some n)
+    (hn' : C.objSize (srcOf Target.x86_64_linux units).target ((srcOf Target.x86_64_linux units).comps d'.1) ((srcOf Target.x86_64_linux units).enums d'.1) d'.2.type.ty = some n') :
     n = n' := by
   refine hwf.sameSize s (syms_S_J hs) _ (objDecls_S_J hd) _ (objDecls_S_J hd') n n' ?_ ?_
-  · simpa only [(entryRw_rewriteCommon _).type, comps_J, target_J] using hn
-  · simpa only [(entryRw_rewriteCommon _).type, comps_J, target_J] using hn'
+  · simpa only [(entryRw_rewriteCommon _).type, comps_J, enums_J, target_J] using hn
+  · simpa only [(entryRw_rewriteCommon _).type, comps_J, enums_J, target_J] using hn'
 
 theorem alignDef_S {s : C.Sym} (hs : s ∈ (srcOf Target.x86_64_linux units).syms)
     {d : Nat × GlobalVar} (hd : d ∈ (srcOf Target.x86_64_linux units).objDefs s) (hc : d.2.common = false)

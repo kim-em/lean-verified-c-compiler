@@ -192,7 +192,7 @@ def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
       #[{ id := "bounds.volatile", loc := some g.loc,
           message := s!"the global '{g.name}' has a volatile part of a shape the compiler does not lower (only volatile non-enumerated integer and pointer scalars and arrays of fixed length of them, at most 255 array levels)" }]
      else #[]) ++
-    (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites g.type.ty).all (· < maxObjSize) then #[] else
+    (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).all (· < maxObjSize) then #[] else
       #[{ id := "bounds.size", loc := some g.loc,
           message := s!"the global '{g.name}' is of 2^62 bytes or more, beyond the slice's objects" }]) ++
     (match g.init with

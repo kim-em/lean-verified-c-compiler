@@ -92,7 +92,7 @@ variable {a : Act} {m : Mem} {bp b : BlockId} {blk : Block}
 
 /-- `p`'s value. -/
 theorem rdPtr_val {x : String} {t : QualType} {c : Nat} {q : Ptr} (ht : ptrTy t = true)
-    (hacc : accessOf L.target t = some (.ptr, 8)) (hbp : a.locals x = some bp)
+    (hacc : accessOf L.target (L.enums a.unit) t = some (.ptr, 8)) (hbp : a.locals x = some bp)
     (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
     ptrVal ⟨L, a⟩ m (rdPtr x t c) = some q := by
   simp [rdPtr, ptrVal, readPtr, ht, hd, refBlock, hbp, hacc, hp]
@@ -196,7 +196,7 @@ theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} 
       (.stmt (.expr fAsg) k a stk m) := by
   have hl := pb_loc (c := 60) hu hbp hd hp hblk hal hobj hin
   have hr : pureVal ⟨L, a⟩ m (rdPtr "x" tLong 67) = some v := by
-    have ha : accessOf L.target tLong = some (.int 8 true, 8) := rfl
+    have ha : accessOf L.target (L.enums a.unit) tLong = some (.int 8 true, 8) := rfl
     have ht : intTy tLong = true := rfl
     show readVal ⟨L, a⟩ m (.local "x") tLong = some v
     simp only [readVal, ht, hdx, refBlock, hbx, ha, Bool.not_false, Bool.and_self, ↓reduceIte]
@@ -319,16 +319,16 @@ def fBody4 : FunctionBody :=
 def a4 : Act := { unit := 0, fn := default, body := fBody4, locals := fun _ => none, va := none }
 
 /-- `w`'s block is aligned to 16, though its declaration's alignment is 4. -/
-example (cs : Array Composite) : localAlign .x86_64_linux cs lvW = 16 := rfl
+example (cs : Array Composite) : localAlign .x86_64_linux cs #[] lvW = 16 := rfl
 
-theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvW 32 16 :=
+theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs #[] lvW 32 16 :=
   ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
-theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvI 4 4 :=
+theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs #[] lvI 4 4 :=
   ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
 
 theorem w_locals : ∀ x ∈ ["w", "i"], ∃ lv n al, a4.localVar x = some lv ∧
-    LocalObj L3.target (L3.comps a4.unit) lv n al := by
+    LocalObj L3.target (L3.comps a4.unit) #[] lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl

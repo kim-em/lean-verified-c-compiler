@@ -52,7 +52,7 @@ theorem objDefs_table : (linked o).objDefs ⟨some 0, "table"⟩ = [(0, staticDe
 
 theorem funDecls_table : (linked o).funDecls ⟨some 0, "table"⟩ = [] := by rfl
 
-theorem objSize_table : objSize (linked o).target ((linked o).comps 0) (staticDef "table").type.ty = some 48 := by rfl
+theorem objSize_table {es : Array LeanCFrontend.Ast.EnumInfo} : objSize (linked o).target ((linked o).comps 0) es (staticDef "table").type.ty = some 48 := by rfl
 
 theorem initBytes_table : initBytes (linked o) 0 (staticDef "table") 48 = some tableBytes := by rfl
 

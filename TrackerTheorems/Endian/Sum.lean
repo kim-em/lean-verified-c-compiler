@@ -91,13 +91,13 @@ theorem sbLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (sbLV
 theorem sbLV_k_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (sbLV "k") 4 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
-theorem access_tI (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
-theorem access_tU (hT : L.target = Target.x86_64_linux) : accessOf L.target tU = some (.int 4 false, 4) := by
+theorem access_tU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_tcUC (hT : L.target = Target.x86_64_linux) : accessOf L.target tcUC = some (.int 1 false, 1) := by
+theorem access_tcUC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tcUC = some (.int 1 false, 1) := by
   rw [hT]; rfl
-theorem access_tPcUC (hT : L.target = Target.x86_64_linux) : accessOf L.target tPcUC = some (.ptr, 8) := by
+theorem access_tPcUC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tPcUC = some (.ptr, 8) := by
   rw [hT]; rfl
 
 theorem convInt_uint (hT : L.target = Target.x86_64_linux) {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 32) :
@@ -114,7 +114,7 @@ end
 
 theorem pureVal_rdInt {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l₂ : SrcPos} {bx : BlockId} {n : Nat}
     {s : Bool} {al : Nat} {v : Int} (ht : intTy t = true) (hd : declVol X (.local x) = false)
-    (hb : refBlock X (.local x) = some bx) (ha : accessOf X.L.target t = some (.int n s, al))
+    (hb : refBlock X (.local x) = some bx) (ha : accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al))
     (hc : cellVal m bx n s al = some v) :
     pureVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂) = some v := by
   simp only [pureVal]; rw [readVal_eq ht hd hb ha, hc]
@@ -329,16 +329,16 @@ theorem sbSpec (hL : SbLink L u) {m : Mem} {bw : BlockId} {v : Nat} (hok : MemOK
   have hokE : MemOK (sbEntry L u m bw) := MemOK.pushArgs (sbArgs_fit hT bw) hok
   rw [sbBody_body]
   have hloc : ∀ x ∈ ["s"], ∃ lv n al, (sbAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (sbAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (sbAct u m.next).unit) (L.enums (sbAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 4, 4, rfl, (sbLV_s_int hT).obj.local _⟩
+    exact ⟨_, 4, 4, rfl, (sbLV_s_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal ?_
   have hcs₁ : CellAt M₁ (m.next + 2) 4 4 := by
-    simpa using hc₁ 0 (by decide) rfl ((sbLV_s_int hT).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((sbLV_s_int hT).obj.local _ _)
   -- `unsigned s = 0;`
   have hv0 : pureVal ⟨L, sbBAct u m.next⟩ M₁ (.mk (.conv .assign (.mk (.intConst 0) tI .rvalue (ps 22 16 131))
       false false []) tU .rvalue (ps 22 16 131)) = some 0 := by

@@ -129,13 +129,13 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem access_char : accessOf L.target tChar = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_ulong : accessOf L.target tULong = some (.int 8 false, 8) := by rw [hT]; rfl
-theorem size_ulong : C.sizeOf L.target (.int .ulong) = some 8 := by rw [hT]; rfl
-theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem access_int {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tULong = some (.int 8 false, 8) := by rw [hT]; rfl
+theorem size_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .ulong) = some 8 := by rw [hT]; rfl
+theorem scalar_int {es : Array LeanCFrontend.Ast.EnumInfo} : scalarSize L.target es (.int .int) = some 4 := by rw [hT]; rfl
 theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
-theorem volRanges_ulong (cs : Array Composite) : volRanges L.target cs 8 tULong = [] := by rw [hT]; rfl
+theorem volRanges_ulong {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) : volRanges L.target cs es 8 tULong = [] := by rw [hT]; rfl
 
 theorem convInt_int {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) : convInt L.target .int x = x := by
   have hw : L.target.intWidth .int = 32 := by rw [hT]; rfl

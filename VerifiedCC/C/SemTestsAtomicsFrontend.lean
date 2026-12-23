@@ -130,20 +130,20 @@ def bufStr (b : Bool) : String := if b then " buffer" else ""
 
 /-- The atomic node, described, with whether its object has an atomic access
 (and ` buffer` for a buffer form, ` writeBack` for `__sync_val_compare_and_swap`). -/
-def describe : ExprNode → Option String
-  | .atomicLoad obj o b => some s!"load {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
-  | .atomicStore obj _ o b => some s!"store {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
-  | .atomicExchange obj _ o b => some s!"xchg {ordStr o} {(atomicAccessOf T obj.ty).isSome}{bufStr b}"
-  | .atomicRMW op obj _ old o => some s!"rmw {opStr op}{if old then " old" else ""} {ordStr o} {(atomicAccessNV T obj.ty).isSome}"
+def describe (es : Array EnumInfo) : ExprNode → Option String
+  | .atomicLoad obj o b => some s!"load {ordStr o} {(atomicAccessOf T es obj.ty).isSome}{bufStr b}"
+  | .atomicStore obj _ o b => some s!"store {ordStr o} {(atomicAccessOf T es obj.ty).isSome}{bufStr b}"
+  | .atomicExchange obj _ o b => some s!"xchg {ordStr o} {(atomicAccessOf T es obj.ty).isSome}{bufStr b}"
+  | .atomicRMW op obj _ old o => some s!"rmw {opStr op}{if old then " old" else ""} {ordStr o} {(atomicAccessNV T es obj.ty).isSome}"
   | .atomicCompareExchange obj _ _ weak so fo b wb =>
-      some s!"cas{if weak then " weak" else ""} {ordStr so} {ordStr fo} {(atomicAccessNV T obj.ty).isSome}{bufStr b}{if wb then " writeBack" else ""}"
+      some s!"cas{if weak then " weak" else ""} {ordStr so} {ordStr fo} {(atomicAccessNV T es obj.ty).isSome}{bufStr b}{if wb then " writeBack" else ""}"
   | .atomicFence o => some s!"fence {ordStr o}"
   | .atomicSignalFence o => some s!"signalFence {ordStr o}"
   | _ => none
 
 /-- The atomic nodes of `e`, described. -/
-partial def atomics (e : Ast.Expr) : List String :=
-  (describe e.node).toList ++ ((operands e.node).flatMap atomics)
+partial def atomics (es : Array EnumInfo) (e : Ast.Expr) : List String :=
+  (describe es e.node).toList ++ ((operands e.node).flatMap (atomics es))
 
 /-- The atomic nodes of the expression statements and returns of `f`. -/
 def atomicsOf (src : String) : Except String (List String) :=
@@ -151,7 +151,7 @@ def atomicsOf (src : String) : Except String (List String) :=
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
     | some { body := some { body := .block _ ss, .. }, .. } =>
-      .ok (ss.toList.flatMap fun | .expr e => atomics e | .ret (some e) => atomics e | _ => [])
+      .ok (ss.toList.flatMap fun | .expr e => atomics p.enums e | .ret (some e) => atomics p.enums e | _ => [])
     | _ => .error "no function f with a block body"
 
 /-- The symbol a callee names, through conversions. -/

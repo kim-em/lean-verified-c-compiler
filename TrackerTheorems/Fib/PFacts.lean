@@ -48,11 +48,11 @@ section
 variable {L : Linked} {u : Nat} {m : Mem} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_ulong : accessOf L.target tULong = some (.int 8 false, 8) := by rw [hT]; rfl
-theorem size_ulong : C.sizeOf L.target (.int .ulong) = some 8 := by rw [hT]; rfl
+theorem access_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tULong = some (.int 8 false, 8) := by rw [hT]; rfl
+theorem size_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .ulong) = some 8 := by rw [hT]; rfl
 theorem signed_ulong : L.target.isSigned .ulong = false := by rw [hT]; rfl
 theorem width_ulong : L.target.intWidth .ulong = 64 := by rw [hT]; rfl
-theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem scalar_int {es : Array LeanCFrontend.Ast.EnumInfo} : scalarSize L.target es (.int .int) = some 4 := by rw [hT]; rfl
 
 theorem convInt_ulong {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) : convInt L.target .ulong x = x :=
   convInt_unsigned (by decide) (signed_ulong hT) h0 (by rw [width_ulong hT]; exact h1)

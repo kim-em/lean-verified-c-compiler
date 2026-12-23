@@ -463,7 +463,7 @@ theorem compound_placement_ub :
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | compound _ hacc _ hl hc₁ hk har =>
-      have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
+      have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
       cases hl with
       | wide _ hl₁ _ hp _ =>

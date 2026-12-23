@@ -43,6 +43,14 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * a call in with too little stack faults (`callIn_low_faults`), one with
   exactly enough does not, and runs with the stack pointer at the stack's
   bottom (`callIn_low_ok_not_fault`);
+* a temp entry parameter (`Func.resParam`) with a slot parameter: a call
+  in puts the first argument in the temporary (`resParam_callIn_temp`)
+  and stores only the rest to the slots (`resParam_callIn_slot`), faults
+  with too little stack (`resParam_callIn_low_faults`); an internal call
+  stores only the rest to the slots too (`resParam_internal`) and starts
+  the temporary with the first (`resParam_internal_temp`); with exactly
+  the frame's stack a call in runs (`resParam_callIn_fit`), and one of the
+  wrong shape does not fault (`resParam_callIn_low_shape`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
   nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
   it may allocate over mapped memory the units do not own
@@ -366,6 +374,179 @@ theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
   refine Star.silent (.instr rfl) ?_
   exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
+
+/-! ### A temp entry parameter (`Func.resParam`) -/
+
+def rp : Temp .ptr := ⟨0⟩
+def ra : Temp .cint := ⟨1⟩
+
+/-- An IR function of a pointer `p` and an `int` `a`, with `p` in temporary 0 (a temp entry parameter) and `a`
+in slot 0: returning `p` (`rPF`) or `a`, loaded from its slot (`rAF`). -/
+def rFun (name : String) (blk : Block) : Func where
+  name := { name := name }
+  sig := { params := [.ptr, .cint], ret := some (if name = "rp" then .ptr else .cint) }
+  slots := [slot0]
+  params := [(0, .cint)]
+  resParam := some ⟨.ptr, rp⟩
+  entry := 0
+  blocks := [(0, blk)]
+
+def rPF : Func := rFun "rp" { params := [], body := [], term := .ret (some ⟨_, .temp rp⟩) }
+def rAF : Func := rFun "ra" { params := [], body := [.op (.load ra (.slot 0) 4 .plain)], term := .ret (some ⟨_, .temp ra⟩) }
+
+def rCBlock : Block :=
+  { params := [],
+    body := [.op (.call (some ⟨.cint, ra⟩) (.direct ⟨"ra", false⟩) rAF.sig
+      [⟨.ptr, .sym ⟨"rp", false⟩⟩, ⟨.cint, .const (w := .b32) (s := true) 7⟩])],
+    term := .ret (some ⟨_, .temp ra⟩) }
+
+/-- `rc`, an IR function calling `ra` with the address of the function
+block `rp` (`0x1000`, a flat IR value) and 7, and returning the result:
+an internal call of `ra`. -/
+def rC : Func where
+  name := { name := "rc" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, rCBlock)]
+
+def rq : Temp .ptr := ⟨3⟩
+
+def rCPBlock : Block :=
+  { params := [],
+    body := [.op (.call (some ⟨.ptr, rq⟩) (.direct ⟨"rp", false⟩) rPF.sig
+      [⟨.ptr, .sym ⟨"ra", false⟩⟩, ⟨.cint, .const (w := .b32) (s := true) 7⟩])],
+    term := .ret (some ⟨_, .temp rq⟩) }
+
+/-- `rcp`, an IR function calling `rp` with the address of the function
+block `ra` (`0x1010`, a flat IR value) and 7, and returning the result. -/
+def rCP : Func where
+  name := { name := "rcp" }
+  sig := { params := [], ret := some .ptr }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, rCPBlock)]
+
+def unitR : Cfg.Unit where
+  target := "x86_64-linux-gnu"
+  globals := []
+  decls := []
+  funcs := [rPF, rAF, rC, rCP]
+
+def FLR : FlatLayout where
+  symAddr s := if s = ⟨none, "rp"⟩ then some 0x1000 else if s = ⟨none, "ra"⟩ then some 0x1010 else
+    if s = ⟨none, "rc"⟩ then some 0x1020 else if s = ⟨none, "rcp"⟩ then some 0x1030 else none
+  frame s := if s = ⟨none, "rp"⟩ ∨ s = ⟨none, "ra"⟩ ∨ s = ⟨none, "rc"⟩ ∨ s = ⟨none, "rcp"⟩ then some frame32
+    else none
+  stackLo := 0x10000
+  top := 0x20000
+  vols := []
+
+/-- The environment calls `rp` with `0x1234` and 7: the activation starts
+with `0x1234` in temporary 0 (`FTemps.start`), and `rp` returns it. -/
+theorem resParam_callIn_temp : ∃ m, Star (flatLTS [unitR] FLR) (flatInit FLR m1)
+    [.callIn 0x1000 [.mk 64 0x1234, .mk 32 7] [] 0x10000 0x20000, .retOut (some (.mk 64 0x1234)) m]
+      (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
+    ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.ptr, 0x1234⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)
+    (fun _ _ _ => rfl)) (.refl _)
+
+/-- The environment calls `ra` with `0x1234` and 7: the slot holds the
+second argument's bytes, 7 (the slot stores read the arguments after the
+head, `Func.slotArgs`), and `ra` returns it. -/
+theorem resParam_callIn_slot : ∃ m, Star (flatLTS [unitR] FLR) (flatInit FLR m1)
+    [.callIn 0x1010 [.mk 64 0x1234, .mk 32 7] [] 0x10000 0x20000, .retOut (some (.mk 32 7)) m]
+      (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
+    ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent (.instr rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)
+    (fun _ _ _ => rfl)) (.refl _)
+
+/-- `rc` calls `ra` with `rp`'s address and 7: `ra` starts with it (`0x1000`)
+in temporary 0 (`FTemps.start` of the call's arguments), stores only 7 to
+its slot (`Func.slotArgs`), and returns it to `rc`, which returns it. -/
+theorem resParam_internal : ∃ m, Star (flatLTS [unitR] FLR) (flatInit FLR m1)
+    [.callIn 0x1020 [] [] 0x10000 0x20000, .retOut (some (.mk 32 7)) m] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
+    ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent (.call (.internal (gs := [unitR]) (FL := FLR) (s := ⟨none, "ra"⟩) (fl := frame32) rfl rfl rfl rfl
+    rfl (by decide) (Nat.zero_le _) .plain rfl rfl)) ?_
+  refine Star.silent (.instr rfl) ?_
+  refine Star.silent (.retInternal (r := some ⟨.cint, 7⟩) rfl rfl (frameMem_refl _ _ _) rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.cint, 7⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)
+    (fun _ _ _ => rfl)) (.refl _)
+
+/-- `rcp` calls `rp` with `ra`'s address and 7: the internal step starts
+`rp` with that address in temporary 0 (`FTemps.start`), which `rp`
+returns to `rcp`, which returns it. -/
+theorem resParam_internal_temp : ∃ m, Star (flatLTS [unitR] FLR) (flatInit FLR m1)
+    [.callIn 0x1030 [] [] 0x10000 0x20000, .retOut (some (.mk 64 0x1010)) m] (.wait [] m 0x20000 []) := by
+  apply Exists.intro
+  refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl rfl
+    ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
+  refine Star.silent (.call (.internal (gs := [unitR]) (FL := FLR) (s := ⟨none, "rp"⟩) (fl := frame32) rfl rfl rfl rfl
+    rfl (by decide) (Nat.zero_le _) .plain rfl rfl)) ?_
+  refine Star.silent (.retInternal (r := some ⟨.ptr, 0x1010⟩) rfl rfl (frameMem_refl _ _ _) rfl) ?_
+  exact Star.event (.retOut (r := some ⟨.ptr, 0x1010⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)
+    (fun _ _ _ => rfl)) (.refl _)
+
+/-- `FTemps.start` of `rc`'s call's arguments: `rp`'s address in temporary 0, and
+the `.cint` temporary 1, another one, zero. -/
+example : FTemps.start rAF.resParam [⟨.ptr, 0x1000⟩, ⟨.cint, 7⟩] .ptr 0 = 0x1000 ∧
+    FTemps.start rAF.resParam [⟨.ptr, 0x1000⟩, ⟨.cint, 7⟩] .cint 1 = 0 := by decide
+
+/-- With too little stack for the frame, the same call in, of the full
+ABI shape, faults. -/
+theorem resParam_callIn_low_faults :
+    (flatLTS [unitR] FLR).step (flatInit FLR m1) (some (.callIn 0x1000 [.mk 64 0x1234, .mk 32 7] [] 0x10000 0x10010))
+      .fault :=
+  .callInFault (sp' := 0x10010) notInternal_nil rfl rfl ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩ rfl
+    ⟨by decide, by decide, by decide⟩ rfl (by decide)
+
+/-- With exactly the frame's 32 bytes of stack the same call in runs and
+does not fault. -/
+theorem resParam_callIn_fit : (∃ m', (flatLTS [unitR] FLR).step (flatInit FLR m1)
+    (some (.callIn 0x1000 [.mk 64 0x1234, .mk 32 7] [] 0x10000 0x10020))
+    (.run ⟨0, rPF, frame32, 0x10020, 0x20000, FTemps.start rPF.resParam [⟨.ptr, 0x1234⟩, ⟨.cint, 7⟩], [], 0x10000, [],
+      0⟩ [] (.ret (some ⟨_, .temp rp⟩)) [] m')) ∧
+    ¬ (flatLTS [unitR] FLR).step (flatInit FLR m1)
+      (some (.callIn 0x1000 [.mk 64 0x1234, .mk 32 7] [] 0x10000 0x10020)) .fault := by
+  refine ⟨⟨_, .callIn (sp' := 0x10020) (sp := 0x20000) (h := []) (u := 0) (fn := rPF) (fl := frame32)
+    notInternal_nil rfl rfl ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
+    rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl⟩, fun h => ?_⟩
+  cases h with
+  | callInFault _ hf _ _ _ _ hfr hlt =>
+    rw [show findByAddr [unitR] FLR 0x1000 = some (0, rPF) from rfl] at hf
+    cases hf
+    rw [show FLR.frame (symOfRef 0 rPF.name) = some frame32 from rfl] at hfr
+    cases hfr
+    exact absurd hlt (by decide)
+
+/-- With too little stack, a call in of the wrong ABI shape (no head, or
+an SSE head for the pointer) does not fault: the shape is checked
+first (`ofAbiList`). -/
+theorem resParam_callIn_low_shape :
+    ¬ (flatLTS [unitR] FLR).step (flatInit FLR m1) (some (.callIn 0x1000 [.mk 32 7] [] 0x10000 0x10010)) .fault ∧
+    ¬ (flatLTS [unitR] FLR).step (flatInit FLR m1)
+      (some (.callIn 0x1000 [.sse 64 0x1234, .mk 32 7] [] 0x10000 0x10010)) .fault := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · cases h with
+    | callInFault _ hf _ _ hv _ _ _ =>
+      rw [show findByAddr [unitR] FLR 0x1000 = some (0, rPF) from rfl] at hf
+      cases hf
+      revert hv
+      simp [Cfg.Func.paramTys, rPF, rFun, ofAbiList, ofAbi]
 
 /-- `double e2(long, double);` -/
 def e2Sig : Sig := { params := [.int .b64 true, .flt .f64], ret := some (.flt .f64) }
@@ -2851,7 +3032,7 @@ theorem va_ovf_env_read_run :
   have hfit : VaTyFits (.int .int) .cint := by
     intro k ch hk hc
     rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
-    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 4 true) from rfl] at hc
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
     cases hk; cases hc; exact ⟨rfl, rfl⟩
   simp only [SigFits, vfFun, vfCallSig]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -2875,7 +3056,7 @@ theorem vaTysFit_ints (n : Nat) : VaTysFit (List.replicate n (.int .int)) (List.
   have hfit : VaTyFits (.int .int) .cint := by
     intro k ch hk hc
     rw [show C.vaClass LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 1) from rfl] at hk
-    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux (.int .int) = some (.int 4 true) from rfl] at hc
+    rw [show C.chunkOf LeanCFrontend.Target.x86_64_linux #[] (.int .int) = some (.int 4 true) from rfl] at hc
     cases hk; cases hc; exact ⟨rfl, rfl⟩
   induction n with
   | zero => exact .nil

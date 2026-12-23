@@ -74,15 +74,15 @@ operands, with the unit's table `cs`: the lvalue conversion of a
 structure or union without volatile parts, and its assignment, of a
 known padding layout (`LaidOut`); with every operand evaluated and no
 `Red` step, each is undefined (`Step.exprAggUB`, `aggOK_in`). -/
-def AggOK (T : Target) (cs : Array Composite) : ExprNode → QualType → Prop
+def AggOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧ (∃ c, e.ty.ty = .composite c) ∧
-      (objSize T cs e.ty.ty).isSome
-  | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
-      l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty
+      (objSize T cs es e.ty.ty).isSome
+  | .assign l _, _ => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs es l.ty.ty).isSome ∧
+      l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs es l.ty.ty
   | _, _ => False
 
-theorem aggOK_in {T : Target} {cs : Array Composite} {n : ExprNode} {ty : QualType} (h : AggOK T cs n ty)
-    (kids : List RExpr) : AggNodeIn T cs n ty kids := by
+theorem aggOK_in {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {n : ExprNode} {ty : QualType} (h : AggOK T cs es n ty)
+    (kids : List RExpr) : AggNodeIn T cs es n ty kids := by
   unfold AggOK at h
   split at h
   · exact h
@@ -99,16 +99,16 @@ the lvalue for a slice type (`isScalar`) and compare `sliceV? ty` with
 `tyOf e` (`tyOf l`), and a pointer's pointee may keep a typedef
 spelling in one and not the other. The rules read and write at the
 lvalue's type only (`VolStep`). -/
-def VolOK (T : Target) : ExprNode → QualType → Prop
+def VolOK (T : Target) (es : Array EnumInfo) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, ty =>
       e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? e.ty = some τ) ∧
-        (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+        (accessOf T es e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .assign l _, ty =>
       l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? l.ty = some τ) ∧
-        (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
+        (accessOf T es l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _, _ => False
 
-theorem volOK_cases {T : Target} {n : ExprNode} {ty : QualType} (h : VolOK T n ty) :
+theorem volOK_cases {T : Target} {es : Array EnumInfo} {n : ExprNode} {ty : QualType} (h : VolOK T es n ty) :
     (∃ e cf fe rp, n = .conv .lvalue e cf fe rp) ∨ ∃ l r, n = .assign l r := by
   unfold VolOK at h
   split at h
@@ -129,13 +129,13 @@ trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or uni
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
 or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
 have the shape `VolKids` keeps). -/
-def NodeOK (T : Target) (cs : Array Composite) (n : ExprNode) (ty : QualType) : Prop :=
-  NodeInSlice T n ty ∨
+def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNode) (ty : QualType) : Prop :=
+  NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       (∀ c, fty.ret.ty ≠ .composite c) ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T x.ty.ty).isSome) ∨
-    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs n ty ∨ VolOK T n ty
+      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T es x.ty.ty).isSome) ∨
+    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
@@ -248,15 +248,15 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
       GE L a (.mk (.floatConst n) ty cat loc)
   | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
   | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
-  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ es, GE L a e) →
-      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
+  | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ es, GE L a e) →
+      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
 
 /-- `GE.node` at a node that is not a volatile access (`VolOK` is
 `False` there, by its definition), or with the operand shape `hv` of
 one, which the static facts (`Static.lean`) take from the typing. -/
 theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
-    (hn : NodeOK L.target (L.comps a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e)
-    (hv : VolOK L.target n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv) :
+    (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e)
+    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv) :
     GE L a (.mk n ty cat loc) :=
   .node hk hn hes hseq hv
 
@@ -266,8 +266,8 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | val {v fp} : GR L a (.val v fp)
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
-  | op {n ty kids} : NodeOK L.target (L.comps a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target n ty → VolKids n kids) → GR L a (.op n ty kids)
+  | op {n ty kids} : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
+      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target (L.enums a.unit) n ty → VolKids n kids) → GR L a (.op n ty kids)
   /-- A sequenced operator's remaining operand; not a compound literal's
   store being evaluated (`Red.litPick`), whose literal has no rule here. -/
   | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
@@ -419,10 +419,10 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- one of an automatic object of the activation in scope (`x ∈ B`), at
   -- a path (`subobject`) from its declared type: `UnitsAt.noVolObj`
   -- then gives it no `volatile`, from the intake.
-  | .init b off ty => (accessOf L.target ty).isSome ∧
+  | .init b off ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧
       (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
       ∃ x lv path, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧
-        subobject L.target P.composites lv.type path = some (off, ty)
+        subobject L.target P.composites P.enums lv.type path = some (off, ty)
   | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
   | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
   | .switchCond body => GoodSAt fl vo P a B body
@@ -444,9 +444,9 @@ abbrev GoodC := GoodCAt false false
 the activation binds has a block of its type's size. -/
 structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   sizes : ∀ v ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList,
-    (objSize L.target (L.comps a.unit) v.type.ty).isSome
+    (objSize L.target (L.comps a.unit) (L.enums a.unit) v.type.ty).isSome
   bound : ∀ x b, a.locals x = some b → ∃ lv blk, a.localVar x = some lv ∧ m.blocks b = some blk ∧
-    objSize L.target (L.comps a.unit) lv.type.ty = some blk.size
+    objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some blk.size
   /-- It runs a definition of the units. -/
   defn : ∃ sym, L.funDefIn a.unit sym = some (a.fn, a.body)
   /-- Distinct locals have distinct blocks. -/
@@ -455,7 +455,7 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   returns its result in memory (`C.retInMem`; `InArgs`, Quake Q5
   C1b-ii-b): a call in passes one then, and an internal call enters no
   such function (`NodeOK`'s call). -/
-  resDest : a.resDest.isSome = retInMem L.target (L.comps a.unit) a.fn.type.ret.ty
+  resDest : a.resDest.isSome = retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty
   /-- No call out of it has a pending result temporary
   (`Act.outDest`): no function the units call returns a structure. -/
   outDest : a.outDest = none
@@ -511,9 +511,9 @@ is laid out (`LaidOut`, for
 such a structure, or the missing value of a function that reached its
 closing `}` (`Step.retOutMemMissing`). -/
 def RetMemOK (L : Linked) (a : Act) (v : Val) : Prop :=
-  retInMem L.target (L.comps a.unit) a.fn.type.ret.ty = true ∧ LaidOut L.target (L.comps a.unit) a.fn.type.ret.ty ∧
-    ∃ n al, objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n ∧
-      objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al ∧ (v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n)
+  retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true ∧ LaidOut L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty ∧
+    ∃ n al, objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n ∧
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al ∧ (v = .void ∨ ∃ bs, v = .agg bs ∧ bs.length = n)
 
 /-- The runtime expressions of `return x;` in an activation whose result
 is returned in memory (`Typed.retMem`), from its start to its value, by
@@ -530,7 +530,7 @@ inductive RetMemE (L : Linked) (a : Act) : RExpr → Prop
       RetMemE L a (.op (.conv .lvalue (.mk (.var (.local x)) xt xc xl) cf fe rp) t [.src (.mk (.var (.local x)) xt xc xl)])
   | loc {X cf fe rp t p fp} : X.ty.ty = a.fn.type.ret.ty → X.ty.quals.volatile = false →
       RetMemE L a (.op (.conv .lvalue X cf fe rp) t [.loc p fp])
-  | val {bs fp n} : objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → bs.length = n →
+  | val {bs fp n} : objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n → bs.length = n →
       RetMemE L a (.val (.agg bs) fp)
 
 /-- The return's expression context of an activation whose result is
@@ -574,7 +574,7 @@ frontend lifts them to globals (`FunctionBody.locals` lists the
 automatic objects only). -/
 def AutoNoVol (T : Target) (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
-    ∀ path off sty, subobject T P.composites v.type path = some (off, sty) → sty.quals.volatile = false
+    ∀ path off sty, subobject T P.composites P.enums v.type path = some (off, sty) → sty.quals.volatile = false
 
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
@@ -591,11 +591,11 @@ Lower proof needs it to show that the padding mask of `Lc`'s `copy`
 zeroes exactly the padding bytes, so the copy is a C `PadStore`
 (`Frontend.padB_iff`). All are `UnitsAt.memRes`. -/
 def MemResOK (t : Target) (P : Program) : Prop :=
-  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites d.type.ret.ty = true →
-    LaidOut t P.composites d.type.ret.ty ∧ (objSize t P.composites d.type.ret.ty).isSome ∧
-      (objAlign t P.composites d.type.ret.ty).isSome ∧
+  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem t P.composites P.enums d.type.ret.ty = true →
+    LaidOut t P.composites P.enums d.type.ret.ty ∧ (objSize t P.composites P.enums d.type.ret.ty).isSome ∧
+      (objAlign t P.composites P.enums d.type.ret.ty).isSome ∧
       (∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q) ∧
-      Slice.copyTyOk P.composites (P.composites.size + 1) d.type.ret.ty = true
+      Slice.copyTyOk P.composites P.enums (P.composites.size + 1) d.type.ret.ty = true
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag

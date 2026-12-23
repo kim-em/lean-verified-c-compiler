@@ -94,12 +94,14 @@ theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ 
 
 theorem funcPre_of_check {f : Lc.Func} (h : f.check = true) : Linearise.FuncPre f := by
   simp only [Lc.Func.check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hdd, -⟩, hnd⟩, hbound⟩, hsig⟩, hck⟩, hln⟩, hlt⟩, hall⟩, hgo⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hdd, -⟩, hnd⟩, hbound⟩, hsig⟩, hck⟩, hln⟩, hlt⟩, hall⟩, hgo⟩, hrv⟩ := h
   simp only [Lc.Func.dynDeclsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hdd
   refine ⟨fun p hp => hbound _ (by simp; exact .inl ⟨p.2, hp⟩), ?_, hsig,
     scopesIn_of_check _ hck fun x hx => hbound _ (by simp [hx]), hln, hlt, fun l hl => hall l (List.mem_range.2 hl),
-    gotosIn_of_ok hlt (fun x hx => hbound _ (by simp [hx])) hgo, hdd.1, hdd.2⟩
-  exact (List.nodup_append.mp hnd).1
+    gotosIn_of_ok hlt (fun x hx => hbound _ (by simp [hx])) hgo, hdd.1, hdd.2, ?_⟩
+  · exact (List.nodup_append.mp hnd).1
+  · simp only [Bool.or_eq_true, Option.isNone_iff_eq_none] at hrv
+    exact hrv
 
 /-- **`Lc.Ok q → Linearise.Pre q`.** -/
 theorem pre_of_ok {u : Lc.Unit} (h : Lc.Ok u) : Linearise.Pre u := by
