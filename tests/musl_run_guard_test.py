@@ -52,7 +52,9 @@ Checked:
 - in the namespace: the ordinary launch and its record, the same with
   `SIGCHLD` ignored by the caller, with a process of a non-UTF-8 name on
   the host, and with the program's own status 2 or 127, `--library-path`
-  setting the program's `LD_LIBRARY_PATH`, the host's `/lib` unchanged (its listing,
+  setting the program's `LD_LIBRARY_PATH`, the caller's `LD_DEBUG` and
+  `LD_DEBUG_OUTPUT` making no log from the namespace tools, the pending
+  record seen during a run, the host's `/lib` unchanged (its listing,
   and the identity and contents of an existing interpreter file), a
   failed `chdir` or `execve` recorded as not launched, a failed attempt
   replacing an earlier record, the executable resolved by the kernel's
@@ -264,7 +266,7 @@ def run_guard(*args, env=None, cwd=None, tmpdir=None, timeout=60, exe_sha=True, 
     e = dict(env if env is not None else os.environ, TMPDIR=tmpdir or tmp)
     args = ([exe_hash(args, cwd)] if exe_sha else []) + list(args)
     pre = (lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN)) if sigchld_ignored else None
-    r = subprocess.run([sys.executable, "-I", guard] + args, env=e, capture_output=True, text=True, cwd=cwd,
+    r = subprocess.run([sys.executable, "-I", "-B", guard] + args, env=e, capture_output=True, text=True, cwd=cwd,
                        timeout=timeout, preexec_fn=pre)
     return r, sorted(os.listdir(tmp))
 
@@ -418,11 +420,11 @@ try:
     with open(rec, "w") as f:
         json.dump({"launched": True, "evidence": True, "status": 0}, f)
     with open("/dev/full", "w") as full:
-        r = subprocess.run([sys.executable, "-I", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
+        r = subprocess.run([sys.executable, "-I", "-B", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
                             f"--record={rec}", "--", path("ok")], env=dict(os.environ, TMPDIR=path("tmp")),
                            stdout=subprocess.DEVNULL, stderr=full)
     data = record(rec)
-    r2 = subprocess.run([sys.executable, "-I", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
+    r2 = subprocess.run([sys.executable, "-I", "-B", guard, libc, "--sha256=" + "0" * 64, exe_hash(["--", path("ok")]),
                          f"--record={rec}2", "--", path("ok")], env=dict(os.environ, TMPDIR=path("tmp")),
                         stdout=subprocess.DEVNULL, preexec_fn=lambda: os.close(2))
     data2 = record(rec + "2")
@@ -468,9 +470,9 @@ try:
     have_unshare = runs(["unshare", "-rm", "true"])
     ovprobe = have_unshare and runs(["unshare", "-rm", "mount", "--no-mtab", "-t", "overlay", "overlay", "-o",
                                      f"lowerdir={ov}/lower,upperdir={ov}/upper,workdir={ov}/work", f"{ov}/merged"])
-    ns_cases = ["the ordinary launch", "the record", "--library-path", "the host's /lib", "a failed chdir", "a failed execve",
+    ns_cases = ["the ordinary launch", "the record", "--library-path", "LD_DEBUG and LD_DEBUG_OUTPUT from the caller", "the host's /lib", "a failed chdir", "a failed execve",
                 "a failed attempt replaces the record", "the executable resolved by the kernel's rules",
-                "a relative TMPDIR with --cwd", "a descendant left behind", "a signal ends the run", "cancellation",
+                "a relative TMPDIR with --cwd", "a descendant left behind", "a signal ends the run", "the pending record", "cancellation",
                 "SIGCHLD ignored by the caller", "the program's own status 2", "the program's own status 127",
                 "a host process with a non-UTF-8 name"]
     if not ovprobe:
@@ -496,6 +498,18 @@ try:
               and "error" not in data and left == [], data)
         r, left = run_guard(libc, hh, "--library-path=/profile/lib", "--", path("ok"), env=quiet)
         check("--library-path: the program sees LD_LIBRARY_PATH=/profile/lib (status 43)", r.returncode == 43 and left == [], (r.returncode, r.stderr))
+        # The glibc loader's diagnostics in the caller's environment: only
+        # the guard's own Python (the caller's process) writes a log; the
+        # namespace tools (unshare, the helper's Python, mount) do not.
+        dbg = path("lddbg")
+        os.makedirs(dbg, exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-I", "-B", guard, libc, hh, "--exe-sha256=" + g.sha256(path("ok")), "--", path("ok")],
+                             env=dict(quiet, TMPDIR=path("tmp"), LD_DEBUG="libs", LD_DEBUG_OUTPUT=os.path.join(dbg, "log")),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p.wait(timeout=60)
+        logs = sorted(os.listdir(dbg))
+        check("LD_DEBUG and LD_DEBUG_OUTPUT from the caller: no log from the namespace tools (status 42)",
+              p.returncode == 42 and set(logs) <= {f"log.{p.pid}"}, (p.returncode, logs))
         # The caller ignores SIGCHLD: the guard's children's statuses are
         # not lost (the mount's, the program's).
         r, left = run_guard(libc, hh, f"--record={rec}", "--", path("ok"), env=quiet, sigchld_ignored=True)
@@ -561,16 +575,21 @@ try:
         check("a signal ends the run: launch not confirmed, no evidence", r.returncode == 128 + 15 and data.get("launched") is None
               and data.get("evidence") is False and left == [], (r.returncode, r.stderr, data))
         tmp = path("tmp")
-        p = subprocess.Popen([sys.executable, "-I", guard, libc, hh, "--exe-sha256=" + g.sha256(path("ok")), f"--record={rec}", "--", path("ok")],
+        p = subprocess.Popen([sys.executable, "-I", "-B", guard, libc, hh, "--exe-sha256=" + g.sha256(path("ok")), f"--record={rec}", "--", path("ok")],
                              env=dict(os.environ, TMPDIR=tmp, SLEEP="1"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        pending = None
         for _ in range(100):
-            if os.listdir(tmp) and record(rec).get("error") == "the run has not finished":
+            if os.listdir(tmp) and record(rec).get("error") == "the guard's final record was not written":
+                pending = record(rec)
                 break
             time.sleep(0.05)
         time.sleep(0.5)
         p.send_signal(signal.SIGTERM)
         out, err = p.communicate(timeout=30)
         data = record(rec)
+        check("the pending record, seen during the run: launch null, the final record not yet written, no evidence",
+              pending is not None and "launched" in pending and pending["launched"] is None and pending.get("evidence") is False
+              and pending.get("error") == "the guard's final record was not written", pending)
         check("cancellation: SIGTERM to the guard reaches the program, the tree is reaped, no evidence",
               p.returncode == 128 + 15 and data.get("cancelled") == "SIGTERM" and data.get("evidence") is False
               and os.listdir(tmp) == [], (p.returncode, err, data))

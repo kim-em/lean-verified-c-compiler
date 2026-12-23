@@ -7,10 +7,10 @@ the interpreter's identity checked (docs/TRUST.md, *musl's dynamic loader*,
 only: it needs procfs, `unshare` and overlay mounts in a user namespace.
 
 Usage:
-  python3 -I scripts/musl_run_guard.py --libc=LIBC_SO --sha256=HEX
+  python3 -I -B scripts/musl_run_guard.py --libc=LIBC_SO --sha256=HEX
       --exe-sha256=EXEHEX [--record=FILE] [--library-path=DIRS]
       [--cwd=DIR] -- EXE [ARG...]
-  python3 -I scripts/musl_run_guard.py --mode=command --libc=LIBC_SO
+  python3 -I -B scripts/musl_run_guard.py --mode=command --libc=LIBC_SO
       --sha256=HEX --exe-sha256=EXEHEX [--record=FILE]
       [--library-path=DIRS] [--cwd=DIR] [--loader-arg=ARG]... -- EXE [ARG...]
 
@@ -140,8 +140,8 @@ their own evidence, and musl can still exit with 127 before the
 executable's entry). Its destination is read from the arguments before
 any other check, and it must not be an input of the run (by name, by
 the file a symbolic link input leads to, or by identity) nor inside the
-host's `/lib`; a pending record (`launched: null`, `error`: the run has
-not finished, `evidence: false`) is written there before anything else
+host's `/lib`; a pending record (`launched: null`, `error`: the guard's
+final record was not written, `evidence: false`) is written there before anything else
 (an argument error included), and replaced atomically by the final one,
 or, if that final write fails, left as it is, with the guard exiting 2
 even after the program has run: so a record of an earlier run does not
@@ -161,6 +161,10 @@ standard error are best-effort: a failed write, or no stream at all (fd
 status.
 """
 
+import sys
+
+sys.dont_write_bytecode = True  # before the other imports: no `.pyc` written outside scratch
+
 import ctypes
 import hashlib
 import json
@@ -170,7 +174,6 @@ import shutil
 import stat
 import struct
 import subprocess
-import sys
 import tempfile
 
 INTERP = "/lib/ld-musl-x86_64.so.1"
@@ -624,7 +627,12 @@ def run(opts, exe, rec):
     if opts["mode"] == "interp":
         rec["interp"], rec["needed"] = check_exe(data)
     env = pinned_env(opts["library_path"])
-    helper_env = pinned_env(None)
+    # The namespace tools' own environment (unshare, Python, mount): the
+    # caller's without the glibc loader's `LD_*` variables or
+    # `GLIBC_TUNABLES` (`LD_DEBUG_OUTPUT` would make them write files);
+    # the program's (`env`) is untouched.
+    helper_env = {k: v for k, v in pinned_env(None).items()
+                  if not k.startswith("LD_") and k != "GLIBC_TUNABLES"}
     # Resolved in the filesystem's order before mkdtemp, which would
     # normalize `link/..` lexically.
     spelled = os.environ.get("TMPDIR") or "/var/tmp"
@@ -660,10 +668,10 @@ def run(opts, exe, rec):
             envfile = os.path.join(scratch, "env.json")
             with open(envfile, "w") as f:
                 json.dump(env, f)
-            # The helper's own environment has neither pin's variable: the
-            # profile's library path is the program's alone.
+            # The helper's own environment (`helper_env`) has neither pin's
+            # variable: the profile's library path is the program's alone.
             r_fd, w_fd = os.pipe()
-            cmd = ["unshare", "-rm", "--propagation", "private", sys.executable, "-I", os.path.realpath(__file__),
+            cmd = ["unshare", "-rm", "--propagation", "private", sys.executable, "-I", "-B", os.path.realpath(__file__),
                    "--_inside", str(w_fd), upper, work, want, opts["cwd"] or "", snapshot, envfile, "--", exe[0]] + exe[1:]
             try:
                 p, cancelled, old = supervise(cmd, rec, env=helper_env, pass_fds=(w_fd,))
@@ -724,7 +732,7 @@ def main(argv):
         inside(argv[1:])
         return 2
     # Pending: whether the program is launched is not yet known (null).
-    rec = {"launched": None, "evidence": False, "status": None, "error": "the run has not finished"}
+    rec = {"launched": None, "evidence": False, "status": None, "error": "the guard's final record was not written"}
     target = None
     try:
         record = prescan(argv)
