@@ -32,9 +32,10 @@ static initialisers are defined (`C.StartupOK`) is not needed: the
 composition asks it only to choose between this and undefined behaviour
 from startup. Both semantics carry the trace so far, which the contracts
 see; the initial states are the environment in control of the startup
-memory, with the empty trace. `chain_form` is the statement in the shape
-`Main.lower_correct_proved` uses (units with their options, `srcOf .x86_64_linux units = srcL
-(units.map (·.2))`).
+memory, with the empty trace. `chain_form` is the statement for the
+units as elaborated (units with their options, `srcOf .x86_64_linux units = srcL
+(units.map (·.2))`); `Main.lower_correct_proved` uses its form at the
+source the link resolves, `chain_form_at` (`Proof/Lower/CommonsAt.lean`).
 
 This file states it as a `Prop`, so that the statement is fixed and
 checked against the composition; `Lower.correct` (`Proof/Lower/Final.lean`)
@@ -63,9 +64,9 @@ theorem mapM_map' {α β γ ε : Type} (f : α → β) (g : β → Except ε γ)
 instance profilesOfUnits (units : List (Opts × Program)) : Profiles (units.map (·.2)) :=
   { profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
-/-- The statement in the shape `Main.lower_correct_proved` uses
-(`srcOf .x86_64_linux units` is `srcL (units.map (·.2))`, and `lcInit m₀` is
-`(.wait [] m₀, [])`). -/
+/-- The statement for the units as elaborated (`srcOf .x86_64_linux units`
+is `srcL (units.map (·.2))`, and `lcInit m₀` is `(.wait [] m₀, [])`).
+`Main.lower_correct_proved` uses `chain_form_at`, at `srcAt`. -/
 theorem chain_form (h : CorrectStatement) :
     ∀ (units : List (Opts × Program)) (lcs : List Lc.Unit) (E : C.EnvSpec) (m₀ : C.Mem),
       units.mapM (fun u => lower u.2) = .ok lcs →
