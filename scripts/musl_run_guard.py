@@ -26,16 +26,22 @@ the ELF file below is a consistency check of that image, not a check of
 an arbitrary file.
 
 The guard refuses on a host whose machine (`uname -m`) is not `x86_64`,
-a record or scratch directory inside the host's `/lib`, and a `TMPDIR`
-that is not a directory as the kernel resolves it.
+a record or scratch directory whose resolved path is inside the
+directory `/lib` resolves to (a bind alias of that tree it cannot see:
+that is a premise, below), and a `TMPDIR` that is not a directory as the
+kernel resolves it. The scratch filesystem must also permit executing
+the snapshot: on a `noexec` mount the `execve` fails, and the run is
+recorded as not launched.
 
 The launch contract. The guard's record is evidence only under six
 premises, which it does not establish (docs/TRUST.md, *musl's dynamic
-loader*, *Identity*): procfs is mounted at `/proc`; the run is not
-cancelled; the program leaves no descendant running when its own
-process ends; the host's resolution of `/lib` does not change during the
-run; the caller makes one attempt at a time per record destination,
-whose directory's resolution does not change during the run; and no
+loader*, *Identity*): a procfs of the guard's own PID namespace is
+mounted at `/proc`; the run is not cancelled; the program leaves no
+descendant running when its own process ends; the host's resolution of
+`/lib` does not change during the run, and no other mount (a bind mount,
+say) exposes the `/lib` tree under the record or scratch paths; the
+caller makes one attempt at a time per record destination, whose
+directory's resolution does not change during the run; and no
 `binfmt_misc` handler intercepts x86-64 ELF files on the (x86-64) host.
 What the guard does when one of the first three fails is described below
 (it refuses without procfs, and records a cancelled run, or one in whose
@@ -104,8 +110,9 @@ The guard is the process tree's subreaper (`PR_SET_CHILD_SUBREAPER`).
 When the program's process ends, every process left in its tree is
 killed (a running one) or reaped (one that has already exited, a
 zombie, too) before the scratch directory is removed, so the namespace
-and its mounts end with the run, never visible outside it; the host's
-`/lib` is never modified. A run in whose tree any process was left,
+and its mounts end with the run, never visible outside it; the guard
+writes nothing in the host's `/lib` (under the premise that no other
+mount exposes that tree under the record or scratch paths). A run in whose tree any process was left,
 running or exited, is no evidence (`descendants_killed`): a conservative
 count, since an exited child left unreaped breaks no premise. `SIGTERM`,
 `SIGINT`, `SIGHUP` and `SIGQUIT` sent to the guard are passed to the
@@ -122,7 +129,10 @@ The record (`--record`, JSON) gives the mode, the executable's path (the
 file opened) and SHA-256 (with the one given), its interpreter and `DT_NEEDED` names, the
 hashes, the environment pins (`ld_library_path` null when it is
 removed), the loader arguments, the uid the program
-ran as, whether the program was launched, its exit status and whether
+ran as, whether the program was launched, its exit status (in
+`--mode=command`, both are the loader process's: the loader may print
+its usage or list dependencies and exit without entering the
+executable), and whether
 the run is evidence (`evidence`: an ordinary launch of these bytes by
 this interpreter happened, the process tree ended with the program, and
 the run was not cancelled; the run's other premises, docs/TRUST.md, need
@@ -133,17 +143,22 @@ the file a symbolic link input leads to, or by identity) nor inside the
 host's `/lib`; a pending record (`launched: null`, `error`: the run has
 not finished, `evidence: false`) is written there before anything else
 (an argument error included), and replaced atomically by the final one,
-or, if that write fails, left as it is: so a record of an earlier run
-does not survive an attempt whose first write succeeds (if
-that write fails, the guard exits 2 and says so, and the earlier record
-may remain). With one attempt at a time per destination (a premise),
+or, if that final write fails, left as it is, with the guard exiting 2
+even after the program has run: so a record of an earlier run does not
+survive an attempt whose first write succeeds (if that first write
+fails, the guard exits 2 and says so, and the earlier record may
+remain). With one attempt at a time per destination (a premise),
 the record there after the guard exits is that attempt's. An empty
 `--record=` or `--cwd=` is refused. The exit status of
 the guard is the program's (128 + N for signal N), or 2 when an argument,
 a check, the setup or the launch fails, with the reason on standard error
 and in the record (`launched: false`, `error`); the record tells that
 apart from a program's own status 2. A failure to remove the scratch
-directory is reported (`cleanup_error`) and changes neither.
+directory is reported (`cleanup_error`) and changes neither, unless the
+final record cannot then be written (status 2, above). Diagnostics on
+standard error are best-effort: a failed write, or no stream at all (fd
+2 closed when the guard starts), changes neither the record nor the
+status.
 """
 
 import ctypes
@@ -172,18 +187,20 @@ class GuardError(Exception):
 
 
 def say(msg):
-    """A diagnostic on standard error, best-effort: a failed write (a
-    full or closed stream) changes neither the record nor the status."""
+    """A diagnostic on standard error, best-effort: a failed write (a full
+    or closed stream) or no stream at all (`sys.stderr` is None when fd 2
+    was closed at start) changes neither the record nor the status."""
     try:
         sys.stderr.write(f"musl_run_guard: {msg}\n")
         sys.stderr.flush()
-    except (OSError, ValueError, AttributeError):  # AttributeError: no stream (fd 2 closed at start)
+    except (OSError, ValueError, AttributeError):
         pass
 
 
 def outside_lib(path, what):
-    """Refuse PATH (resolved) inside the host's /lib tree, which the guard
-    never modifies."""
+    """Refuse PATH (resolved) inside the directory /lib resolves to, which
+    the guard never writes. A bind alias of that tree elsewhere is not
+    seen here: that no such mount exists is a premise (module docstring)."""
     lib = os.path.realpath("/lib")
     if os.path.commonpath([lib, path]) == lib:
         raise GuardError(f"{what} {path} is inside {lib}, which the guard never writes")

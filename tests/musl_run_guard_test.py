@@ -44,7 +44,9 @@ Checked:
 - the environment pins (`pinned_env`), and an environment entry with an
   empty name refused (`caller_env`); a host machine other than `x86_64`
   refused (`check_host`, with the machine given);
-- command mode: the file hashed is the one run under `--cwd`, with
+- command mode: the loader's operand is the snapshot of the file hashed,
+  not a decoy of the same name in the `--cwd` directory (the stand-in
+  loader's status gives its operand's size), with
   `TMPDIR` absolute or relative, recorded as no evidence (no namespace
   needed);
 - in the namespace: the ordinary launch and its record, the same with
@@ -455,7 +457,7 @@ try:
     for tmpdir, what in [(None, ""), ("tmp", ", TMPDIR relative")]:
         r, left = run_guard("--mode=command", libc, hh, f"--record={rec}", f"--cwd={path('cwd')}", "--", "./t", cwd=work, tmpdir=tmpdir)
         data = record(rec)
-        check(f"command mode: run and recorded as no evidence, the hashed file run under --cwd{what}",
+        check(f"command mode: run and recorded as no evidence, the loader given the hashed file's snapshot, not the --cwd decoy{what}",
               r.returncode == 100 + size_t and data.get("mode") == "command" and data.get("launched") is True
               and data.get("evidence") is False and "not evidence" in data.get("note", "") and left == []
               and data.get("exe") == path("t") and data.get("exe_sha256") == g.sha256(path("t")), (r.returncode, r.stderr, data))

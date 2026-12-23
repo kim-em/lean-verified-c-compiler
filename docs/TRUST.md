@@ -4324,7 +4324,8 @@ they extend this section when they do. Theorem 2D keeps its two images.
     places the checked `libc.so` at `/lib/ld-musl-x86_64.so.1`. It hashes
     `libc.so`, its private copy and the file visible at that path inside
     the namespace before the launch, and never modifies the host's `/lib`
-    (`tests/musl_run_guard_test.py`).
+    (`tests/musl_run_guard_test.py`), given that no other mount exposes
+    that tree under the record or scratch paths (a premise below).
     - It admits only the checked executable: the bytes it reads must have
       the SHA-256 the caller gives for the image `lean-cc --check-image
       --loader=musl` accepted (`--exe-sha256`), as `libc.so`'s must
@@ -4344,14 +4345,19 @@ they extend this section when they do. Theorem 2D keeps its two images.
       (`os.uname`), where an emulator could run the image and resolve
       its interpreter elsewhere. It writes nothing in the host's `/lib`:
       the overlay is private to the namespace, and it refuses a record
-      or scratch directory inside `/lib`.
+      or scratch directory whose resolved path is inside the directory
+      `/lib` resolves to (`--record=/lib` included); a bind alias of that
+      tree it cannot see, which a premise below excludes.
     - The launch contract is six premises, which the guard does not
-      establish: procfs is mounted at `/proc`; the run is not cancelled;
+      establish: a procfs of the guard's own PID namespace is mounted
+      at `/proc`; the run is not cancelled;
       the program leaves no descendant running when its own process
       ends; the host's resolution of `/lib` does not change during the
       run (the overlay is mounted on the directory `/lib` resolved to
       when the helper hashed the interpreter, and the kernel resolves
-      the path again at the `execve`); the caller makes one attempt at
+      the path again at the `execve`), and no other mount (a bind
+      mount, say) exposes the `/lib` tree under the record or scratch
+      paths; the caller makes one attempt at
       a time per record destination, whose directory's resolution does
       not change during the run; and no `binfmt_misc` handler intercepts
       x86-64 ELF files on the x86-64 host (the kernel then runs the
