@@ -322,9 +322,10 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     cases hm'
     exact objPos_popView (objPos_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (objPos_envOps hops (hp _ rfl)))
-  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
+    cases hm'
+    exact objPos_bindParams hb (hO.params hdef) (objPos_bindRes hr (show 0 < Target.x86_64_linux.pointer.size by decide) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl))))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
   | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
