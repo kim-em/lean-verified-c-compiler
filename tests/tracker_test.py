@@ -8823,6 +8823,41 @@ check("programs.toml: nauty-dreadnaut-dense-w64 is nauty-dreadnaut-dense with WO
       and prow_["nauty-dreadnaut-dense-w64"]["defs"] == ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
       and not any(d_.startswith("-DMAXN") for d_ in prow_["nauty-dreadnaut-dense-w64"]["defs"])
       and "| `nauty-dreadnaut-dense-w64` | `[nauty]` |" in rdoc_)
+# nauty's canonical-labelling driver's graphs: canon16.h is what
+# canon16.py writes from dreadnaut-dense.dre (it checks the graphs too).
+c16_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "canon16.py")
+c16_gen_ = subprocess.run([sys.executable, "-I", c16_, "--check"], capture_output=True, text=True)
+check("packages: canon16.h is, byte for byte, what canon16.py writes from dreadnaut-dense.dre", c16_gen_.returncode == 0)
+# ... and the generator refuses what it should, on copies of its inputs.
+# Under $TMPDIR when it is set (/var/tmp otherwise: /tmp is RAM on the shared host).
+c16_dir_ = tempfile.mkdtemp(prefix="vcc-tracker-canon16-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+def c16_run_(dre, hdr, arg="--check"):
+    for f_, t_ in (("canon16.py", None), ("dreadnaut-dense.dre", dre), ("canon16.h", hdr)):
+        with open(os.path.join(os.path.dirname(c16_), f_), "rb") as f:
+            b_ = f.read()
+        with open(os.path.join(c16_dir_, f_), "wb") as f:
+            f.write(t_(b_) if t_ else b_)
+    return subprocess.run([sys.executable, "-I", os.path.join(c16_dir_, "canon16.py"), arg], capture_output=True, text=True)
+c16_rook_ = re.search(rb"rook's graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_shr_ = re.search(rb"Shrikhande graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_cases_ = [
+    ("its own inputs pass", None, None, 0),
+    ("a header with CRLF line ends fails", None, lambda b: b.replace(b"\n", b"\r\n"), 1),
+    ("a changed header fails", None, lambda b: b.replace(b"0x7888", b"0x7889", 1), 1),
+    # The two graphs swapped: the rook's graph then has no 4-clique.
+    ("the two graphs swapped fail", lambda b: b.replace(c16_rook_.group(1), b"\0").replace(c16_shr_.group(1), c16_rook_.group(1))
+     .replace(b"\0", c16_shr_.group(1)), None, 1),
+    # The rook's graph's first adjacency character changed: no longer srg(16, 6, 2, 2).
+    ("a graph that is not srg(16, 6, 2, 2) fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
+     + bytes([c16_rook_.group(1)[1] ^ 1]) + c16_rook_.group(1)[2:]), None, 1),
+    # graph6's alphabet and length: a character 64 below its own, and one extra character.
+    ("a character outside graph6's alphabet fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
+     + bytes([c16_rook_.group(1)[1] - 64]) + c16_rook_.group(1)[2:]), None, 1),
+    ("an overlong graph6 string fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1) + b"?"), None, 1)]
+for d_, dre_, hdr_, want_ in c16_cases_:
+    r_ = c16_run_(dre_, hdr_)
+    check(f"packages: canon16.py --check: {d_}", c16_rook_ is not None and c16_shr_ is not None and r_.returncode == want_)
+shutil.rmtree(c16_dir_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
