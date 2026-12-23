@@ -3529,14 +3529,14 @@ sixth review of PR #142).
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object outside `volShape` not refused | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
 | `c2c-bounds-volshape-int` | Frontend/Bounds | volShape: a volatile integer scalar not a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
 | `c2c-bounds-volshape-other` | Frontend/Bounds | volShape: any other scalar a lowered shape | tests/lean/IntakeTests `bounds_volatile_shapes` | KILLED (2026-12-22) |
-| `c2c-typed-ptrptr-src` | Frontend/Typed | Typed: a pointerToPointer conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
-| `c2c-typed-ptrptr-dst` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_to_volptr_refused` | KILLED (2026-12-22) |
-| `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
-| `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part is typed | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
+| `c2c-typed-ptrptr-src` | Frontend/Typed | Typed: a pointerToPointer conversion of a pointer to a volatile object outside `Slice.volPtrTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
+| `c2c-typed-ptrptr-dst` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to a volatile object outside `Slice.volPtrTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
+| `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-23) |
+| `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part outside `Slice.volObjTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
 | `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volforbidden-addrof` | Frontend/Slice | Slice: the address of an object with a volatile part is not refused | tests/lean/VolFlipTests `vol_addr_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: `volFreeOperand` drops its `volPointee` conjunct, so the operand checks that use it (`volOperands`' default arm, assignment's right operand, pointer arithmetic's integer operand) admit a volatile array's decay | tests/lean/VolFlipTests `vol_decay_uses_refused` | KILLED (2026-12-22) |
-| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: `volForbidden?`'s default arm no longer checks its operands (the read-modify-write, address-of and other explicit arms still do) | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-volforbidden-addrof` | Frontend/Slice | Slice: the address of an object with a volatile part outside `volObjTy` is not refused as an address | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
+| `c2c-slice-volforbidden-conv` | Frontend/Slice | Slice: `volFreeOperand` drops its `volPointee` conjunct, so the operand checks that use it (`volOperands`' default arm, assignment's right operand, pointer arithmetic's integer operand) admit a pointer to a volatile object outside `volPtrTy` | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
+| `c2c-slice-volforbidden-read` | Frontend/Slice | Slice: `volForbidden?`'s default arm no longer checks its operands (the read-modify-write, address-of and other explicit arms still do) | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
 | `c2c-slice-voldecay` | Frontend/Slice | Slice: a volatile array's decay is not admitted | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-int` | Frontend/Slice | Slice: a volatile integer is not a volatile object of the slice | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-volobjty-bool` | Frontend/Slice | Slice: a volatile _Bool is a volatile object of the slice | tests/lean/VolFlipTests `vol_bool_objects_refused` | KILLED (2026-12-22) |
@@ -3549,7 +3549,9 @@ sixth review of PR #142).
 | `c2c-slice-checkobjtyv` | Frontend/Slice | Slice: an object type with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 | `c2c-slice-checklocal` | Frontend/Slice | Slice: an automatic object or parameter with a volatile part is checked as an ordinary one | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
 | `c2c-slice-compinit` | Frontend/Slice | Slice: an initialiser of an automatic object with a volatile part is not refused | tests/lean/VolFlipTests `vol_locals_refused` | KILLED (2026-12-22) |
-| `c2c-slice-memcpy` | Frontend/Slice | Slice: a __builtin_memcpy operand that is a pointer to a volatile object is admitted | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-22) |
+| `c2c-slice-memcpy` | Frontend/Slice | Slice: a __builtin_memcpy operand that is, or is converted to, a pointer to volatile is admitted | tests/lean/VolFlipTests `vol_ptr_memcpy` | KILLED (2026-12-23) |
+| `c2c-slice-align-volptr` | Frontend/Slice | checkAlign: a pointer to volatile or to a function of `sliceP?` alone may have any alignment | tests/lean/VolFlipTests `vol_ptr_align` | KILLED (2026-12-23) |
+| `c2c-slice-ovf-volptr` | Frontend/Slice | checkBuiltinTy: an overflow builtin may store its result through a pointer to volatile | tests/lean/VolFlipTests `vol_ptr_limits_refused` | KILLED (2026-12-23) |
 | `c2c-slice-arraydecay` | Frontend/Slice | Slice: a volatile array's decay is checked as an ordinary one | tests/lean/VolFlipTests `vol_objects_admitted` | KILLED (2026-12-22) |
 
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)

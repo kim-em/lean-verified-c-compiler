@@ -30,7 +30,10 @@ sets).
 * **Refused, completeness limits** (the C-SEMANTICS volatile row): a
   read-modify-write of a volatile lvalue (`Typed.node'`,
   `Slice.ExprNode.volForbidden?`); a conversion of a pointer to volatile
-  to an integer, and as a `__builtin_memcpy` operand; an automatic
+  to an integer, and as a `__builtin_memcpy` operand; a pointer to a
+  volatile object outside `Slice.volObjTy` (a volatile `_Bool`, a
+  volatile pointer object) converted, its address taken or used as an
+  operand; an automatic
   object or parameter with a volatile part and its initialiser
   (`Slice.checkLocal`, `Slice.compInitStep`); a volatile pointer object
   (`Slice.volObjTy`: read after its pointee died, or assigned a dangling
@@ -42,9 +45,8 @@ sets).
 Most theorems are the named tests of mutations of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md); `vol_ptr_types_refused`,
 `vol_ptr_types_admitted`, `vol_decay_conv_admitted`, `vol_addr_admitted`,
-`vol_decay_uses_admitted`, `vol_ptr_memcpy`, `vol_ptr_align`,
-`vol_ptr_limits_refused`, `vol_shapes_refused` and `vol_public_typed`
-are regressions with no mutation row. This module imports no proof, so that a
+`vol_decay_uses_admitted`, `vol_ptr_rmw_refused`, `vol_shapes_refused`
+and `vol_public_typed` are regressions with no mutation row. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
 namespace VerifiedCC.VolFlipTests
@@ -271,6 +273,24 @@ theorem vol_ptr_types_refused : True := by
   run_tac do
     expectEq (verdict "volatile int *volatile q; int f(void) { return *q; }").1.head? (some "slice.volatile")
     expectEq (verdict "volatile int *volatile q; int f(void) { return 0; }").1 ["slice.volatile"]
+  trivial
+
+/-- A pointer to a volatile object outside `Slice.volObjTy` (a volatile
+`_Bool`, a volatile pointer object) is no pointer to volatile of the
+slice (`Slice.volPtrTy`): its conversion from or to another pointer
+(`Typed.node'`'s `pointerToPointer`), its address (`addrOf`, and
+`ExprNode.volForbidden?`'s) and its use as an operand (`volFreeOperand`)
+stay refused (#1190 (a)). -/
+theorem vol_nonvolptr_refused : True := by
+  run_tac do
+    for s in ["void f(volatile _Bool *p) { (void *)p; }", "void f(int *volatile *pp) { (void *)pp; }",
+        "void f(void *q) { (volatile _Bool *)q; }", "void f(void *q) { (int *volatile *)q; }",
+        "int *volatile p; void f(void) { &p; }", "volatile _Bool b; void f(void) { &b; }"] do
+      expectEq (s, (verdict s).2.2) (s, false)
+    for s in ["int *volatile p; void f(void) { &p; }", "volatile _Bool b; void f(void) { &b; }"] do
+      expectEq (s, refusedWith s "the address of an object with a volatile part") (s, true)
+    for s in ["void f(void *q) { (void)(volatile _Bool *)q; }", "void f(void *q) { (void)(int *volatile *)q; }"] do
+      expectEq (s, refusedWith s "an operand with a volatile part, or a pointer to an object with one") (s, true)
   trivial
 
 /-- A read-modify-write through a pointer to volatile: refused by the

@@ -2260,8 +2260,9 @@ def fnIntPtrTy : Ast.QualType :=
   .mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none) [.mk (.int .int) {} none] false true)) {} none)) {} none
 
 /-- **A pointer to a function at `vol := true`** (c-2a-iii-0, with fn-ptr
-F3a): `sliceV?` gives it `slice?`'s type, its signature strict, so
-`vol := true` keeps every function pointer `vol := false` has. -/
+F3a): `sliceV?` gives one with no pointer to volatile in its signature
+`slice?`'s type, so `vol := true` keeps every function pointer
+`vol := false` has. -/
 theorem slice_sliceV_fnptr :
     Frontend.Slice.QualType.sliceAt? true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? false fnIntPtrTy ∧
       (Frontend.Slice.QualType.sliceAt? false fnIntPtrTy).isSome = true := by
