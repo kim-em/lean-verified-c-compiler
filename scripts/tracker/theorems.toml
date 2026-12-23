@@ -263,3 +263,12 @@ statements = ["CSpec", "MachineSpec"]
 summary = "nauty tells the 4 x 4 rook's graph from the Shrikhande graph"
 world = "TrackerTheorems/NautyCanon/World.lean"
 libc = ["putchar", "malloc"]
+
+[[theorem]]
+program = "nauty-canonio"
+kind = "general"
+namespace = "TrackerTheorems.NautyCanonIO"
+ast = "TrackerTheorems/NautyCanonIO/Program.lean"
+file = "TrackerTheorems/NautyCanonIO/Canon.lean"
+statements = ["CanonStatement"]
+summary = "nauty's canonical form decides graph isomorphism, for every graph of 1 to 64 · 2147483 vertices"
