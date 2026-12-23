@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "5ae9caf85d1bd518706e9d8271495296375a5076e7c1fcdf54b1f0e7f523a088",
+  "digest": "6409e76278e7d4a28f0cbd182104d5098321cc91cc024e456f96065745610d54",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
@@ -3111,5 +3111,11 @@
   "script:bench/run.py": [
    "import run  # noqa: E402"
   ]
+ },
+ "scripts/tracker/theorem-proofs.py": {
+  "digest": "8e10902bf82263bbbf314dbdef033c7f6f4b2a6bd90ae65eb01e3a324ea485e2"
+ },
+ "docs/TRACKER.md": {
+  "digest": "8a4211d8b6b3782ec2dccd1352f3a02a931ff9a506c8985e05c14cbc6e59e3e1"
  }
 }
