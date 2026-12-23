@@ -35,6 +35,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
+import externalrows  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -2020,8 +2021,9 @@ def index_bench_files_html(progs, bench, repo):
             + "".join(items) + "</ul>")
 
 
-def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
+def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None, exts=None):
     thms = thms or {}
+    exts = exts or {}
     comps = results.get("compilers", {})
     progs = results.get("programs", [])
     sts = [program_status(p) for p in progs]
@@ -2039,6 +2041,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
                f'<span class="tag is-large">{len(progs)} programs</span></p>')
+    # The external theorems, once each (a row may show on several programs).
+    ext_all = {x["name"]: x for xs in exts.values() for x in xs}
+    if ext_all:
+        # Only a current check counts, and apart from the in-repository
+        # proofs (externalrows.counts).
+        n_chk, n_un = externalrows.counts(x["status"] for x in ext_all.values())
+        out.append(f'<p class="is-center"><span class="tag bg-success">{n_chk} checked externally by the tracker'
+                   f'</span> <span class="tag">{n_un} external, counted as unproved</span> statements of this'
+                   " repository registered as having a theorem in another repository (shown on their"
+                   " programs' pages, for the programs this collection has; only a current check counts,"
+                   " apart from this repository's own proofs)</p>")
     tool = [f"<li>lean-cc: {esc(comps.get('lean-cc', {}).get('version') or 'unknown')}</li>",
             f"<li>gcc: {esc(comps.get('gcc', {}).get('version') or 'unknown')}</li>"]
     if clang_ok:
@@ -2087,8 +2100,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     # --only), with a row saying so.
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
-             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
-             " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+             "<th rowspan=2 title=\"The program's sample theorem, about the unit recorded in its TrackerTheorems"
+             " module, not the binaries of this page; and the external theorems registered for the program,"
+             " each with its check's status\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
@@ -2105,7 +2119,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
         name = p["name"]
         lc = ctime(p, "lean-cc", "-O1")
         cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
-                 theorem_cell(theorem_of(thms, p), results, repo),
+                 theorem_cell(theorem_of(thms, p), results, repo, ext=exts.get(name, ())),
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
         # A runtime ratio links to its program page's account of what
@@ -2512,7 +2526,120 @@ def theorem_of(thms, p):
     return t if ok else None
 
 
-def theorem_cell(t, results, repo, page=False):
+EXT_CHIP = {"current": "bg-success", "stale": "bg-warning", "failed": "bg-error", "unchecked": ""}
+
+
+def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None):
+    """{program: [item]} of the rows of scripts/tracker/externals.toml
+    (externalrows.load, with its checks; a bad table is a DataError), each
+    item a row with its check record (`record`, or None) and its status
+    (`status`, `why`). A row with no record, a record of another identity
+    or a failed one has its status from the record alone
+    (externalrows.status). A proved record is compared, as current or
+    stale, only with the statement's golden file (tests/statement-deps/)
+    as committed at the published revision `rev` (the results' commit, the
+    full hash; None for none): the checkout `root` must be at that
+    revision, with the file on disk its committed one. Otherwise the
+    record is unchecked, so counted as unproved, with the reason. Git runs
+    without the caller's GIT_* variables, which could point it at another
+    repository. `externals`, `results` and `paths` (keyword arguments of
+    externalrows.load) are for tests."""
+    try:
+        entries = (externalrows.load(**(paths or {})) if externals is None
+                   else externalrows.load(externals, **(paths or {})))
+        recs = externalrows.load_results(results or externalrows.RESULTS, entries)
+    except (OSError, ValueError) as e:
+        raise DataError(str(e)) from e
+    genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              env=genv, check=True).stdout
+    # The checkout's commit, resolved once.
+    try:
+        head = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        head = None
+    if head is not None and not REV.fullmatch(head):
+        head = None
+    out = {}
+    for e in entries:
+        rel = os.path.join("tests", "statement-deps", e["statement"] + ".txt")
+        rec = recs.get(e["name"])
+        grev = None
+        if not externalrows.needs_listing(e, rec):
+            st, why = externalrows.status(e, rec, None)
+        elif not (isinstance(rev, str) and REV.fullmatch(rev)):
+            st, why = "unchecked", "the results name no published revision to compare the check with"
+        elif head is None or rev != head:
+            st, why = "unchecked", (f"the generating checkout is at {head[:12] if head else 'no commit'}, not at the"
+                                    " published revision, whose statement listing the check is compared with")
+        else:
+            try:
+                blob = git("cat-file", "blob", f"{head}:{rel}") if git("ls-tree", head, "--", rel).strip() else None
+            except (OSError, subprocess.CalledProcessError) as err:
+                raise DataError(f"cannot read {rel} at {head[:12]}: {err}") from err
+            try:
+                with open(os.path.join(root, rel), "rb") as f:
+                    disk = f.read()
+            except (FileNotFoundError, IsADirectoryError):
+                disk = None
+            except OSError as err:
+                raise DataError(f"cannot read {rel}: {err}") from err
+            if disk != blob:
+                st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
+            else:
+                st, why = externalrows.status(e, rec, blob)
+                grev = head
+        item = dict(e, record=rec, status=st, why=why, golden_rev=grev)
+        for prog in e["programs"]:
+            out.setdefault(prog, []).append(item)
+    return out
+
+
+def aedt(stamp):
+    """A record's UTC time `YYYY-MM-DDTHH:MM:SSZ`, in Sydney time (AEDT or
+    AEST), or UTC if this host has no time zone data."""
+    import datetime
+    t = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    try:
+        import zoneinfo
+        loc = t.astimezone(zoneinfo.ZoneInfo("Australia/Sydney"))
+    except Exception:  # no zoneinfo module or no tz data: UTC, said so
+        return t.strftime("%Y-%m-%d %H:%M UTC")
+    return loc.strftime("%Y-%m-%d %H:%M ") + (loc.tzname() or "")
+
+
+def external_html(x, page=False):
+    """An external theorem (load_externals' item): its summary, the
+    theorem linked at the external repository's commit, and its status
+    (externalrows.LABEL: "checked externally by the tracker" if current,
+    else counted as unproved, never just "proved");
+    on a program's page (`page`) also when and against which lvcc commit it
+    was checked, its axioms and the status's reason."""
+    st, rec = x["status"], x["record"]
+    url = f'{x["repo"]}/blob/{x["commit"]}/{x["theorem_file"]}'
+    short = x["repo"].rsplit("/", 1)[-1]
+    chip = (f'<span class="tag {EXT_CHIP[st]}">{esc(externalrows.LABEL[st])}</span>'
+            .replace('class="tag "', 'class="tag"'))
+    head = (f'<br><span class="tag">external</span> <span class="summary">{esc(x["summary"])}</span>: '
+            f'<a href="{esc(url)}"><code>{esc(x["theorem"])}</code></a> in {esc(short)}@'
+            f'<code>{esc(x["commit"][:12])}</code> {chip}')
+    if not page:
+        return head
+    more = []
+    if rec is not None and st != "unchecked":
+        lc = rec.get("lvcc_commit")
+        more.append(f"checked {esc(aedt(rec['checked_at']))}"
+                    + (f" against lvcc <code>{esc(lc[:12])}</code>" if lc else ""))
+        if rec.get("axioms") and st != "failed":
+            more.append("axioms: " + ", ".join(f"<code>{esc(a)}</code>" for a in rec["axioms"]))
+    more.append(esc(x["why"]))
+    more.append(f'target statement <code>{esc(x["statement"])}</code>, licence {esc(x["licence"])}')
+    return head + '<br><span class="small">' + "; ".join(more) + "</span>"
+
+
+def theorem_cell(t, results, repo, page=False, ext=()):
     """The Theorem column's cell: the row's summary (the fact, in words),
     linked to the C statement's lines at the revision published, if the
     lines were read at that revision (no link otherwise, and a note that
@@ -2521,9 +2648,11 @@ def theorem_cell(t, results, repo, page=False):
     not check them; tests/run.sh's theorems area does); a dash for a
     program with no theorem. On a program's page (`page`), also the C
     statement's text, each statement linked, the proofs named, and what
-    the theorem is about."""
+    the theorem is about. Then the external theorems shown with the
+    program (`ext`, external_html), if any."""
+    more = "".join(external_html(x, page) for x in ext)
     if t is None:
-        return "<td>—</td>"
+        return f'<td class="thm">{more}</td>' if more else "<td>—</td>"
     rev = results.get("commit")
     link = isinstance(rev, str) and REV.match(rev) and t.get("rev") is not None and t["rev"].startswith(rev)
 
@@ -2539,7 +2668,7 @@ def theorem_cell(t, results, repo, page=False):
                  " published revision</span>")
     if not page:
         mark = "" if t["proofs"] else ' <span class="tag">no proof named yet</span>'
-        return f'<td class="thm">{summary}{other}{mark}</td>'
+        return f'<td class="thm">{summary}{other}{mark}{more}</td>'
     parts = [f'<a href="{url(lo, hi)}"><code>{esc(n)}</code></a>' if link else f"<code>{esc(n)}</code>"
              for n, lo, hi in t["statements"]]
     fact = f'<br><code class="fact">{esc(t["fact"])}</code>' if t.get("fact") else ""
@@ -2549,10 +2678,10 @@ def theorem_cell(t, results, repo, page=False):
         mark = ' <span class="tag">no proof named yet</span>'
     about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
              " headers it lists), not this page's binaries.")
-    return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}</td>'
+    return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}{more}</td>'
 
 
-def program_html(p, results, bench, ubs, rs, repo, thm=None):
+def program_html(p, results, bench, ubs, rs, repo, thm=None, ext=()):
     ctx = link_context(results, repo)
     comps = results.get("compilers", {})
     levels = results.get("levels", [])
@@ -2589,6 +2718,9 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     if thm is not None:
         out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo, page=True) + "</tr>")
+    if ext:
+        out.append("<tr><th>External theorem" + ("s" if len(ext) > 1 else "") + "</th>"
+                   + theorem_cell(None, results, repo, page=True, ext=ext) + "</tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
         # collect.py records a failed generation step as one entry,
@@ -2809,11 +2941,13 @@ def sized_row(p, sized):
             and all(os.path.normpath(units[0]) == sized_source(w) for w in ws))
 
 
-def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, sized=None):
+def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, sized=None, exts=None):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
     if thms is None:
         thms = load_theorems()
+    if exts is None:
+        exts = load_externals(rev=results.get("commit"))
     # Every demo row is checked (a DataError) before it is analysed and
     # before any page is written, so a bad one leaves an earlier site as
     # it was.
@@ -2833,10 +2967,11 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, size
     # repository) is distributed.
     shutil.copyfile(os.path.join(REPO, "LICENSE"), os.path.join(out_dir, "static", "LICENSE-Apache-2.0.txt"))
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
-        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms))
+        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms, exts))
     for p in results.get("programs", []):
         with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
-            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p)))
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p),
+                                 exts.get(p["name"], ())))
     # GitHub Pages: serve the files as they are (no Jekyll).
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 

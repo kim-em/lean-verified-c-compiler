@@ -64,8 +64,13 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
-/-- A statement of an operand's lowered code with no step
-(`Lc.Step.instrUB`, `Lc.Step.iteUB`). -/
+/-- A statement of an operand's lowered code with no `CodeStep`: an
+instruction that is no call and has no `InstrStep` (a volatile access,
+which has a `VolInstrStep` instead, included), or an `ite` whose
+condition has no truth value. For a non-volatile head (`CodeHead`),
+`lcStep_code` gives the target's outcome: it goes wrong
+(`Lc.Step.instrUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
+(`Lc.Step.exposeRefused`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
@@ -234,10 +239,9 @@ theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     have hi : Typed.isIntTy e vo = false := by
       cases vo <;> simp only [Typed.isIntTy, Typed.qIsIntTy] <;>
         simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
-    have hid : ∀ k, Slice.identityPtrCast k e.ty ty = false := fun k => by
-      cases hb : Slice.identityPtrCast k e.ty ty
-      · rfl
-      · obtain ⟨τ, hτ⟩ := (identityPtrCast_spec hb).2.1; rw [hsl] at hτ; cases hτ
+    have hid : Typed.isPtr e vo = false := by
+      cases vo <;> simp only [Typed.isPtr, Typed.tyOf] <;>
+        simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
     have hc : Slice.fltConvOk ck e.ty ty = false := by
       simp [Slice.fltConvOk, hfl, hsl]
     rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
@@ -347,8 +351,8 @@ def NoStutter (S : St) (K : Lc.Cont) : Prop :=
 equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
 structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
-    (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx) :
-    Prop where
+    (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx)
+    (c : C.ExprCont) : Prop where
   act : ActRAt fl ps us P a a'
   ctx : X.E = (funcCtx Target.x86_64_linux P a.body).E
   vars : X.vars = funcVars a.body
@@ -356,15 +360,39 @@ structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat)
   stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
   dst : DstChain a'.fn.sig.ret stk'
   mem : MemEq m m'
+  /-- When the function is `MemBody`, the code sets no `resTemp` but at
+  an entry load (`ActRes`, the statement part of `LcRes`). -/
+  res : ActRes a'.fn a'.temps S K
+  /-- A full expression returning its value is of an activation with no
+  result object (`MSAt.expr`). -/
+  retRes : c = .ret → a.resDest = none
+
+/-- The activation after a target step that keeps the stack is related
+(`ActRAt.temps`): when the C activation has a result object, the step
+keeps `resTemp` (`ActRAt.stepStk_resTemp`). -/
+theorem ExprAtAt.stepAct {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.stepStk_resTemp hx.res hst)
+
+/-- So is the activation after a step that is not a call
+(`ActRAt.step_resTemp`). -/
+theorem ExprAtAt.stepActNC {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ stk'' m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk'' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.step_resTemp hx.res hst hnc)
 
 /-- `ExprAtAt` without the floats slice. -/
 abbrev ExprAt := ExprAtAt false
 
 /-- The match of the state, from its parts and `FullMAt`. -/
-theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X} (h : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
-    {e c k} (hf : FullMAt fl us X e c k m (cfg S K).1 (cfg S K).2 a') :
+theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (h : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    {e k} (hf : FullMAt fl us X e c k m (cfg S K).1 (cfg S K).2 a') :
     MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
-  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
+  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst h.retRes
 
 /-- What a full-expression step concludes, at the flag `fl`. -/
 abbrev StepOutAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
@@ -385,17 +413,17 @@ structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
   done : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
   dec : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
   ready : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
@@ -464,7 +492,8 @@ def MidStepAt (fl : Bool) : Prop :=
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    (c = .ret → a.resDest = none) →
+    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn a'.temps S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 
