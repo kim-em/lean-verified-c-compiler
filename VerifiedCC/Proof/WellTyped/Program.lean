@@ -378,9 +378,10 @@ theorem checkSigTy_okP {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : Qu
 them (`checkTy_sigP`). -/
 theorem checkFunType_sigP {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType}
     (h : (checkFunType es loc name f true).rejections.isEmpty = true) :
-    (∀ q ∈ f.params, (Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
-      ((Lower.slicePG es f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true ∨
-        isVoidTy f.ret = true) := by
+    (∀ q ∈ f.params, ((Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
+        ∀ e, q.ty ≠ .enum e) ∧
+      ((((Lower.slicePG es f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true) ∧
+        ∀ e, f.ret.ty ≠ .enum e) ∨ isVoidTy f.ret = true) := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   obtain ⟨hr, hps⟩ := h
@@ -390,12 +391,10 @@ theorem checkFunType_sigP {es : Array EnumInfo} {loc : SrcPos} {name : String} {
     have := (foldl_empty _ (fun q => (if (q.ty matches .enum _) then enumSigReject es loc s!"a parameter of '{name}'" q
         else checkTy es loc s!"a parameter of '{name}'" q true).rejections)
       (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
-    exact checkTy_sigP (enumIf_ok this).2
+    exact ⟨checkTy_sigP (enumIf_ok this).2, (enumIf_ok this).1⟩
   · split at hr
-    · rename_i hv; exact .inr (.inr hv)
-    · rcases checkTy_sigP (enumIf_ok hr).2 with h | h
-      · exact .inl h
-      · exact .inr (.inl h)
+    · rename_i hv; exact .inr hv
+    · exact .inl ⟨checkTy_sigP (enumIf_ok hr).2, (enumIf_ok hr).1⟩
 
 /-- **Every function the unit uses and does not define has a signature of
 the slice** (`Typed.usedDeclsOk`), at `vol := true`. -/
