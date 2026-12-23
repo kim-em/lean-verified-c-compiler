@@ -832,8 +832,8 @@ theorem vaRead_back (hI : MemInv ta m f) {S : List BlockId} {q : Ptr} {b : Block
     (hd₃ : VaPtrField M₂ (Mem.getBytes blkM (off + 16) 8) M₃ reg) :
     ∃ m₁ m₂ m₃, Mem.Decode (m.commit q true) (.int 4 false) (Mem.getBytes blk (off + fo) 4) m₁ (.int g) ∧
       VaPtrField m₁ (Mem.getBytes blk (off + 8) 8) m₂ ovf ∧ VaPtrField m₂ (Mem.getBytes blk (off + 16) 8) m₃ reg ∧
-      MemInv ta m₃ f ∧ RdExt (m.commit q true) m₃ ∧ fixA ta S m₃ = M₃ ∧
-      ∀ x ∈ vaBlocks (m.commit q true) blk off fo, Addressed m₃ x := by
+      MemInv ta m₁ f ∧ MemInv ta m₂ f ∧ MemInv ta m₃ f ∧ RdExt (m.commit q true) m₁ ∧ RdExt m₁ m₂ ∧ RdExt m₂ m₃ ∧
+      fixA ta S m₃ = M₃ ∧ ∀ x ∈ vaBlocks (m.commit q true) blk off fo, Addressed m₃ x := by
   classical
   obtain ⟨blk₀, hb₀, rfl⟩ := fixA_blocks_some hbM
   rw [hb] at hb₀; cases hb₀
@@ -853,7 +853,7 @@ theorem vaRead_back (hI : MemInv ta m f) {S : List BlockId} {q : Ptr} {b : Block
     rw [he₂.eligible, he₁.eligible] at hel; rw [he₂.fragBlocks, he₁.fragBlocks] at hx
     exact hS x (by unfold vaBlocks; simp [hel, hx])
   obtain ⟨m₃, hd₃', hI₃, he₃, rfl, ha₃⟩ := hI₂.vaPtrField_back hS₃ (hI₂.revealMore_fixA S).2.1 hd₃
-  refine ⟨m₁, m₂, m₃, hd₁', hd₂', hd₃', hI₃, he₁.trans (he₂.trans he₃), rfl, fun x hx => ?_⟩
+  refine ⟨m₁, m₂, m₃, hd₁', hd₂', hd₃', hI₁, hI₂, hI₃, he₁, he₂, he₃, rfl, fun x hx => ?_⟩
   unfold vaBlocks at hx
   simp only [List.mem_append] at hx
   rcases hx with (hx | hx) | hx

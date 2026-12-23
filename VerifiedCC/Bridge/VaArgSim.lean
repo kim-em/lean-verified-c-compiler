@@ -140,6 +140,66 @@ theorem decodeOff_eq (hI : MemInv ta m f) {bs : List AByte} {ws : List (BitVec 8
     simp [C.intOfBytes, ofBytes, Nat.mod_eq_of_lt hlt]
   | indet => split at hv <;> cases hv
 
+/-- The flat bytes of a field of the structure, related to its bytes. -/
+theorem field_rel {m' : Mem} {blk : Block} {off : Nat} {ws : List (BitVec 8)} (hwl : ws.length = 24)
+    (hrel : ∀ i (hi : i < 24), ByteRel ta m' (blk.contents (off + i)) (ws[i]'(by omega))) {k n : Nat}
+    (hk : k + n ≤ 24) :
+    ∀ i (hi : i < n), ByteRel ta m' ((Mem.getBytes blk (off + k) n)[i]'(by simp [Mem.getBytes]; omega))
+      (((ws.drop k).take n)[i]'(by simp; omega)) := by
+  intro i hi
+  have := hrel (k + i) (by omega)
+  simp only [Mem.getBytes, List.getElem_map, List.getElem_range, List.getElem_take, List.getElem_drop]
+  rwa [Nat.add_assoc]
+
+/-- **The reading of the `va_list`** at the placement `fixA ta S m` of
+its reveals is one at `m`, at the structure's block and offset, to a
+memory with the invariant, and its values are those the flat bytes of
+the structure spell. -/
+theorem vaGet_sim (hI : MemInv ta m f) {q : Ptr} {tt : Nat} (hq : PtrTgt ta m q tt) {b : BlockId} {off : Nat}
+    {blk : Block} (hres : m.Resolve (m.norm q) C.vaListSize 8 b off) (hb : m.blocks b = some blk) {fo : Nat}
+    (hfo : fo ≤ 4) {S : List BlockId} (hS : S = vaBlocks (m.commit q true) blk off fo)
+    {b' off' : BlockId} {blkM : Block} {M₁ M₂ M₃ : Mem} {g : Int} {ovf reg : Ptr}
+    (hRM : (fixA ta S m).Resolve ((fixA ta S m).norm q) C.vaListSize 8 b' off') (hbM : (fixA ta S m).blocks b' = some blkM)
+    (hd₁ : Mem.Decode ((fixA ta S m).commit q true) (.int 4 false) (Mem.getBytes blkM (off' + fo) 4) M₁ (.int g))
+    (hd₂ : VaPtrField M₁ (Mem.getBytes blkM (off' + 8) 8) M₂ ovf)
+    (hd₃ : VaPtrField M₂ (Mem.getBytes blkM (off' + 16) 8) M₃ reg) :
+    b' = b ∧ off' = off ∧ ∃ m₁ m₂, Mem.Decode (m.commit q true) (.int 4 false) (Mem.getBytes blk (off + fo) 4) m₁ (.int g) ∧
+      VaPtrField m₁ (Mem.getBytes blk (off + 8) 8) m₂ ovf ∧ VaPtrField m₂ (Mem.getBytes blk (off + 16) 8) M₃ reg ∧
+      MemInv ta M₃ f ∧ MemExt ta ta m M₃ ∧ Keeps m M₃ ∧
+      ∃ a₀ ws, ta b = some a₀ ∧ tt = a₀ + off ∧ blk.alive = true ∧ blk.isObject = true ∧
+        off + C.vaListSize ≤ blk.size ∧ readBytes f tt 24 = some ws ∧
+        g.toNat = (ofBytes 32 ((ws.drop fo).take 4)).toNat ∧
+        (ovf = .addr 0 ∨ ∃ t, PtrTgt ta M₃ ovf t ∧ ofBytes 64 ((ws.drop 8).take 8) = BitVec.ofNat 64 t) ∧
+        (reg = .addr 0 ∨ ∃ t, PtrTgt ta M₃ reg t ∧ ofBytes 64 ((ws.drop 16).take 8) = BitVec.ofNat 64 t) := by
+  rw [fixA_norm] at hRM
+  obtain ⟨rfl, rfl⟩ := resolve_same hRM hres
+  obtain ⟨m₁, m₂, m₃, hd₁', hd₂', hd₃', hI₁, hI₂, hI₃, he₁, he₂, he₃, e₃, ha⟩ :=
+    hI.vaRead_back hb (hS ▸ fun x hx => hx) hbM hd₁ hd₂ hd₃
+  have e : M₃ = m₃ := by
+    rw [← e₃]; exact fixA_of_addressed fun x hx blk' hb' => ha x (hS ▸ hx) blk' hb'
+  subst e
+  have hmc : MemExt ta ta m (m.commit q true) := MemExt.ofBlocks (by simp)
+  have hkc : Keeps m (m.commit q true) := Keeps.ofBlocks (by simp)
+  obtain ⟨a₀, hal, ho, hta, hoff, rfl⟩ := hI.va_loc hq hres hb
+  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
+  obtain ⟨hwl, hrel⟩ := hI.read_rel hb hal ho hta hoff hread
+  have hwl' : ws.length = 24 := hwl
+  have hrelc := fun i hi => hmc.byteRel (hrel i hi)
+  have hrel₁ := fun i hi => (he₁.ext ta).byteRel (hrelc i hi)
+  have hrel₂ := fun i hi => (he₂.ext ta).byteRel (hrel₁ i hi)
+  refine ⟨rfl, rfl, m₁, m₂, hd₁', hd₂', hd₃', hI₃, hmc.trans ((he₁.ext ta).trans ((he₂.ext ta).trans (he₃.ext ta))),
+    hkc.trans (he₁.keeps.trans (he₂.keeps.trans he₃.keeps)), a₀, ws, hta, rfl, hal, ho, hoff, hread, ?_, ?_, ?_⟩
+  · exact (hI.commit q true).decodeOff_eq (by simp [Mem.getBytes]) (by simp; omega)
+      (field_rel hwl' hrelc (by omega)) hd₁' hI₁
+  · rcases hI₁.vaPtrField_tgt (by simp [Mem.getBytes]) (by simp; omega) (field_rel hwl' hrel₁ (by omega)) hd₂' hI₂ with
+      h | ⟨t, ht, e⟩
+    · exact .inl h
+    · exact .inr ⟨t, (he₃.ext ta).ptrTgt ht, e⟩
+  · rcases hI₂.vaPtrField_tgt (by simp [Mem.getBytes]) (by simp; omega) (field_rel hwl' hrel₂ (by omega)) hd₃' hI₃ with
+      h | ⟨t, ht, e⟩
+    · exact .inl h
+    · exact .inr ⟨t, ht, e⟩
+
 end MemInv
 
 end VerifiedCC.Bridge
