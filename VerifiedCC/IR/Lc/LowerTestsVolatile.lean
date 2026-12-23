@@ -366,6 +366,16 @@ def accPub (src : String) (f : String := "f") : List String :=
   ["scope [1, 2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot1 t0 al8", "t1 := load ptr @&slot1 al8 char",
    "t2 := truth t1", "t3 := u8((t2 != 0:i32))", "init u8 @&slot2 t3 al1", "t4 := load ptr @&slot1 al8 char",
    "t5 := call h(t4)", "t6 := load u8 @&slot2 al1", "t7 := i32(t6)", "t8 := (t5 + t7)", "ret t8", "end"]
+-- A pointer to volatile as the result of a call through a function
+-- pointer (`LowerTests`' typing guards): the load of the function
+-- pointer and of the argument's slot are ordinary, the call indirect,
+-- and the read through the result a `vload`; as a trailing argument of
+-- a variadic call, an ordinary load of its slot passed as it is.
+#guard accPub "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := call *t0(t1)", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
+#guard accPub "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := call g(1:i32, t0)", "ret t1", "end"]
 #guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
 #guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 

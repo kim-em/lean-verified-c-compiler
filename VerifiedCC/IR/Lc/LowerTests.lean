@@ -2283,7 +2283,8 @@ theorem slice_sliceV_fnptr :
 -- A pointer to volatile as the result of a call through a function
 -- pointer, and as a trailing argument of a variadic call (its type
 -- unchanged by the default argument promotions, C17 6.5.2.2p7): typed at
--- `vol := true` without `vla`, as the parameter is.
+-- `vol := true` without `vla`, as the parameter is (their lowering:
+-- `LowerTestsVolatile`, after `accPub`'s identity-cast guard).
 #guard typedFlags "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" = some [false, true, false, false, false, true, false, false]
 

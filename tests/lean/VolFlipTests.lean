@@ -45,7 +45,7 @@ sets).
 Most theorems are the named tests of mutations of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md); `vol_ptr_types_refused`,
 `vol_ptr_types_admitted`, `vol_decay_conv_admitted`, `vol_addr_admitted`,
-`vol_decay_uses_admitted`, `vol_ptr_rmw_refused`, `vol_shapes_refused`
+`vol_decay_uses_admitted`, `vol_ptr_rmw_refused`, `vol_shapes_refused`, `vol_ptr_ty_shapes`
 and `vol_public_typed` are regressions with no mutation row. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
@@ -275,6 +275,66 @@ theorem vol_ptr_types_refused : True := by
     expectEq (verdict "volatile int *volatile q; int f(void) { return 0; }").1 ["slice.volatile"]
   trivial
 
+/-- A pointer to a qualified type, at the slice's qualifiers. -/
+def ptrTo (q : QualType) : QualType := .mk (.pointer q) {} none
+
+/-- A volatile `t`. -/
+def volOf (t : CType) : QualType := .mk t { volatile := true } none
+
+/-- **The shapes of `Slice.volPtrTy`**, as the predicate and as the
+slice's verdict on a parameter of the type: a chain of pointers, each at
+the slice's qualifiers, ending at a volatile object of `Slice.volObjTy`
+or at `volatile void`, at any depth (`const volatile int ***`, `volatile
+void ***`, `volatile int (*)[3]`), is one; a chain with a volatile
+pointer in it, or ending at a volatile `_Bool`, floating object,
+structure, at a function (`int (**)(volatile int *)`), or at an array of
+length 0 or unknown, is not, and the slice refuses the parameter. -/
+theorem vol_ptr_ty_shapes : True := by
+  run_tac do
+    let vint := volOf (.int .int)
+    let yes := [ptrTo (ptrTo (ptrTo (.mk (.int .int) { const := true, volatile := true } none))),
+      ptrTo (ptrTo (ptrTo (volOf .void))), ptrTo (.mk (.array vint (.fixed 3)) {} none)]
+    let no := [ptrTo (.mk (.pointer (ptrTo vint)) { volatile := true } none), ptrTo (ptrTo (volOf (.int .bool))),
+      ptrTo (ptrTo (volOf (.float .double))), ptrTo (ptrTo (volOf (.composite 0))),
+      ptrTo (ptrTo (.mk (.function (.mk (.mk (.int .int) {} none) [ptrTo vint] false true)) {} none)),
+      ptrTo (.mk (.array vint (.fixed 0)) {} none), ptrTo (.mk (.array vint .incomplete) {} none)]
+    for t in yes do expectEq (Slice.volPtrTy t, (Slice.QualType.sliceP? t).isSome) (true, true)
+    for t in no do expectEq (Slice.volPtrTy t, (Slice.QualType.sliceP? t).isSome) (false, false)
+    let src (d : String) := s!"struct S \{ int a; }; int f({d}) \{ return p != 0; }"
+    admitted [src "const volatile int ***p", src "volatile void ***p", src "volatile int (*p)[3]"]
+    for d in ["volatile int **volatile *p", "volatile _Bool **p", "volatile double **p", "volatile struct S **p",
+        "int (**p)(volatile int *)", "volatile int (*p)[0]", "volatile int (*p)[]"] do
+      expectEq (d, (verdict (src d)).1.head?) (d, some "slice.type")
+  trivial
+
+/-- Arithmetic on `volatile void *` (`Slice.checkNoVoidArith`, at
+`sliceP?`): `p + 1`, `p - q`, `p += 1` and `p++` are the GNU extension
+on an incomplete `void` (C17 6.5.6p2–3, 6.5.2.4p1, 6.5.16.2p1), refused;
+on `volatile void **`, a pointer to a complete pointer object, they are
+admitted. -/
+theorem vol_void_arith_refused : True := by
+  run_tac do
+    for e in ["p + 1", "p - q", "p += 1", "p++"] do
+      let s := s!"void f(volatile void *p, volatile void *q) \{ (void)({e}); }"
+      expectEq (s, refusedWith s "arithmetic on a 'void *'", (verdict s).1.all (· == "slice.expr")) (s, true, true)
+    admitted ["void f(volatile void **p) { ++p; }",
+      "void f(volatile void **p, volatile void **q) { (void)(p - q); (void)(p + 1); p += 1; p++; }"]
+  trivial
+
+/-- A function type's parameter at the volatile-aware view
+(`Slice.QualType.sliceParamsV?`) is unqualified (`plainQuals`): a
+hand-built `int (*)(volatile int *const)` has no `sliceV?` (the frontend
+drops a parameter's top-level qualifiers, C17 6.7.6.3p15), and
+`int (*)(volatile int *)` has one. -/
+theorem vol_fnptr_param_plain : True := by
+  run_tac do
+    let fnp (ps : List QualType) : QualType :=
+      ptrTo (.mk (.function (.mk (.mk (.int .int) {} none) ps false true)) {} none)
+    let vint := volOf (.int .int)
+    expectEq (Slice.QualType.sliceV? (fnp [.mk (.pointer vint) { const := true } none])).isSome false
+    expectEq (Slice.QualType.sliceV? (fnp [ptrTo vint])).isSome true
+  trivial
+
 /-- A pointer to a volatile object outside `Slice.volObjTy` (a volatile
 `_Bool`, a volatile pointer object) is no pointer to volatile of the
 slice (`Slice.volPtrTy`): its conversion from or to another pointer
@@ -356,7 +416,11 @@ theorem vol_ptr_align : True := by
   `volatile int *p = &x`, are refused at every flag, where their plain
   twins are typed at `vla := true`; so is a discarded `(volatile void *)p`
   of an `int *p` (the `vla` arm's `qIsVoidPtr` asks a non-volatile
-  pointee), whose `void *` twin is typed;
+  pointee), whose `void *` twin is typed; and so are a cast to or from
+  `volatile int *`, `volatile int (*)[n]` or `volatile void *`, a null
+  pointer converted to one, the address or decay of a volatile object,
+  and a null pointer stored to a `volatile int *` object, where their
+  plain twins are typed;
 * with the flag off, a cast to `volatile void *` or `const volatile void
   *` is refused (`Typed`'s `pointerToPointer` arm gates `volPtrTy` on
   `vol`), and typed with it on;
@@ -388,6 +452,22 @@ theorem vol_ptr_limits_refused : True := by
       (some [false, false, false, false])
     expectEq (vlaFlags "int f(int n, int *p) { int a[n]; a[0] = 1; (void)(void *)p; return a[0]; }")
       (some [false, false, true, true])
+    -- The matrix: casts to and from each pointer to volatile, the null
+    -- conversion to it, its address and decay, and a null store to one,
+    -- refused at both `vol` under `vla`; their plain twins are typed.
+    let vpre := "static volatile int x; static volatile int xa[2]; volatile int *gp; static int y; static int ya[2]; " ++
+      "int *ip; int f(int n, int *p) { int a[n]; a[0] = 0; "
+    let vlaIn (st : String) := vlaFlags (vpre ++ st ++ "; return a[0]; }")
+    for t in ["volatile int *", "volatile int (*)[n]", "volatile void *"] do
+      for st in [s!"(void)({t})p", s!"(void)(int *)({t})p", s!"(void)({t})0"] do
+        expectEq (st, vlaIn st) (st, some [false, false, false, false])
+    for st in ["(void)&x", "(void)xa", "gp = 0"] do
+      expectEq (st, vlaIn st) (st, some [false, false, false, false])
+    for t in ["int *", "int (*)[n]", "void *"] do
+      for st in [s!"(void)({t})p", s!"(void)(int *)({t})p", s!"(void)({t})0"] do
+        expectEq (st, vlaIn st) (st, some [false, false, true, true])
+    for st in ["(void)&y", "(void)ya", "ip = 0"] do
+      expectEq (st, vlaIn st) (st, some [false, false, true, true])
     for s in ["int f(int *p) { (void)(volatile void *)p; return 0; }",
         "int f(int *p) { (void)(const volatile void *)p; return 0; }"] do
       expectEq (s, vlaFlags s) (s, some [false, true, false, false])
@@ -421,7 +501,9 @@ to a `volatile int *` object, or a read of one, unsequenced against an
 6.5p7), while a read of `p` through `volatile int **q`, of the same
 width, is one (6.5.2.2p10: `q` may be `&p`); a store to or read of a
 `volatile int`, through a pointer or named, unsequenced against a
-`short` access is none, and against a character access is one; a structure member of type `volatile int *` or `int (*)(volatile
+`short` access is none, and against a character access is one; so is
+a store to an `int (*)(volatile int *)` object (8 bytes) against a
+`short` or `int` access, and against a `long` one it is one; a structure member of type `volatile int *` or `int (*)(volatile
 int *)` is initialised without `slice.init`. -/
 theorem vol_ptr_size_init_admitted : True := by
   run_tac do
@@ -444,10 +526,21 @@ theorem vol_ptr_size_init_admitted : True := by
         g ++ "int f(volatile char *p, short *q) { return (*p = 1, 0) + (g(), *q); }"] do
       expectEq (verdict src) (["slice.call-order"], [], true)
     expectEq (Slice.accessSize (.mk (.int .int) { volatile := true } none)) (some 4)
-    -- The sources `C.SemTestsVolCopyFrontend.elab_vp_call` and `elab_vv_calls` step.
+    -- A pointer to a function over a pointer to volatile has its width,
+    -- 8: no conflict with a `short` or `int` access, one with a `long`.
+    let gf := g ++ "static int h(volatile int *p) { return *p; } static int (*fp)(volatile int *); "
+    admitted [gf ++ "int f(short *q) { return (fp = h, 0) + (g(), *q); }",
+      gf ++ "int f(int *q) { return (fp = h, 0) + (g(), *q); }",
+      gf ++ "int f(short *q) { return (*q = 1, 0) + (g(), fp != 0); }"]
+    expectEq (verdict (gf ++ "int f(long *q) { return (fp = h, 0) + (g(), *q); }")) (["slice.call-order"], [], true)
+    expectEq (Slice.accessSize (.mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none)
+      [.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none] false true)) {} none)) {} none)) (some 8)
+    -- The sources of `C.SemTestsVolCopyFrontend.elab_vp_call` and
+    -- `elab_vv_calls`, admitted here; that module steps their copies'
+    -- redexes one by one (one undefined, `RedUB.volCopy`).
     admitted ["void g(void) { int s = 1; int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); }",
-      "volatile int s = 1; void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); " ++
-        "__builtin_memcpy(&d, (void *)vp, 0); }"]
+      "volatile int s = 1; void g(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 4); } " ++
+        "void z(void) { int d; volatile int *vp = &s; __builtin_memcpy(&d, (void *)vp, 0); }"]
   trivial
 
 /-- An automatic object or a parameter with a volatile part, and an

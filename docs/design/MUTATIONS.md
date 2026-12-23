@@ -3534,6 +3534,7 @@ sixth review of PR #142).
 | `c2c-typed-ptrptr-vo` | Frontend/Typed | Typed: a pointerToPointer conversion to a pointer to volatile (`Slice.volPtrTy`) is typed with `vol` off | tests/lean/VolFlipTests `vol_ptr_limits_refused` | not measured |
 | `c2c-typed-ptrptr-vla-void` | Frontend/Typed | Typed: under `vla`, a pointerToPointer conversion to a pointer to qualified volatile `void` is typed | tests/lean/VolFlipTests `vol_ptr_limits_refused` | not measured |
 | `c2c-slice-access-size-vol` | Frontend/Slice | Slice: `accessSize` takes the value view (`sliceP?`), so a volatile scalar has no width and is a call-order conflict with any access | tests/lean/VolFlipTests `vol_ptr_size_init_admitted` | not measured |
+| `c2c-slice-voidarith-strict` | Frontend/Slice | `Slice.checkNoVoidArith`: takes the strict `slice?` view, so arithmetic on `volatile void *` is not refused | tests/lean/VolFlipTests `vol_void_arith_refused` | not measured |
 | `c2c-typed-ptrint` | Frontend/Typed | Typed: a pointerToInt conversion of a pointer to a volatile object is typed | tests/lean/VolFlipTests `vol_decay_conv_refused` | KILLED (2026-12-23) |
 | `c2c-typed-addrof` | Frontend/Typed | Typed: the address of an object with a volatile part outside `Slice.volObjTy` is typed | tests/lean/VolFlipTests `vol_nonvolptr_refused` | KILLED (2026-12-23) |
 | `c2c-slice-volforbidden-rmw` | Frontend/Slice | Slice: a read-modify-write of a volatile lvalue is not refused as a form | tests/lean/VolFlipTests `vol_rmw_refused` | KILLED (2026-12-22) |
@@ -5721,6 +5722,7 @@ is meant to fail, not a verified kill.
 | `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
 | `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
+| `c2c-proto-params-strict` | Frontend/Slice | `Slice.checkProtoParams`: compares the strict `slice?` views, so a merged parameter with only a volatile-aware view is exempt | tests/lean/IntakeTests `unproto_param_merge_checked_vol` | not measured |
 | `unproto-call-twin-unchecked` | Frontend/Slice | callTwin?: the arguments' types of a call through a pointer to a function type without a prototype are not checked for twins | tests/lean/IntakeTests `fnptr_twin_unproto_call` | not measured |
 | `unproto-ind-count-msg` | Frontend/Slice | checkUnprotoCall: a call through a pointer refused only for its number of arguments gets the type restriction's message | tests/lean/IntakeTests `unproto_indirect_count_msg` | not measured |
 | `redecl-shape-params` | Frontend/Slice | checkRedeclShape: a definition's parameter may differ from its composite type's in having a prototype | tests/lean/IntakeTests `redecl_shape_checked` | not measured |
@@ -8142,6 +8144,7 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-twin-vla-size` | Frontend/Slice | twinStmt: a VLA bound's and allocation's size are not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
 | `fnptr-twin-vla-exit` | Frontend/Slice | twinStmt: the jump a `vlaExit` wraps is not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `c2c-fnptr-paramv-plain` | Frontend/Slice | `Slice.QualType.sliceParamsV?`: a function type at the volatile-aware view may have a qualified parameter | tests/lean/VolFlipTests `vol_fnptr_param_plain` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-addr-type` | Frontend/Slice | checkNode: &f may be at a pointer to another function type | tests/lean/IntakeTests `fnptr_addr_type` | not measured |
