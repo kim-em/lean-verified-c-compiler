@@ -129,12 +129,12 @@ variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n₂ : Nat} 
   {kl kc : IntKind} {vr : AExpr} {T : Target}
 
 /-- The redex of a compound assignment. -/
-abbrev compRedex (es : Array EnumInfo) (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool) (ty : QualType)
+abbrev compRedex (o : ArithOp) (k : ArithKind) (l r : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (fe : Bool) (ty : QualType)
     (p : C.Ptr) (f₁ : C.Footprint) (y : Int) (f₂ : C.Footprint) : C.RExpr :=
   .op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]
 
 /-- The facts about the types of a compound assignment the lemmas use. -/
-structure CompTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
+structure CompTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind)
     (wl wc : Bits) (sl sc : Bool) (kl kc : IntKind) : Prop where
   hl : l.ty.ty = .int kl
   hct : ct.ty = .int kc
@@ -152,16 +152,16 @@ theorem compoundConv_intConv {tc fc : ConvKind} (h : Frontend.Typed.compoundConv
     IntConv tc ∧ IntConv fc := by
   cases tc <;> cases fc <;> first | exact absurd h (by decide) | simp [IntConv]
 
-theorem CompTy.htc {T k l ct tc fc wl wc sl sc kl kc} (h : CompTy T k l ct tc fc wl wc sl sc kl kc) : IntConv tc :=
+theorem CompTy.htc {T es k l ct tc fc wl wc sl sc kl kc} (h : CompTy T es k l ct tc fc wl wc sl sc kl kc) : IntConv tc :=
   (compoundConv_intConv h.conv).1
 
-theorem CompTy.hfc {T k l ct tc fc wl wc sl sc kl kc} (h : CompTy T k l ct tc fc wl wc sl sc kl kc) : IntConv fc :=
+theorem CompTy.hfc {T es k l ct tc fc wl wc sl sc kl kc} (h : CompTy T es k l ct tc fc wl wc sl sc kl kc) : IntConv fc :=
   (compoundConv_intConv h.conv).2
 
 /-- `CompoundTail` in the terms of the lowered code: the loaded value is
 an integer, the arithmetic is defined, and the store of its conversion
 succeeds without clashing. -/
-theorem compoundTail_iff {X : C.Ctx} (hty : CompTy X.L.target k l ct tc fc wl wc sl sc kl kc) :
+theorem compoundTail_iff {X : C.Ctx} {es : Array EnumInfo} (hty : CompTy X.L.target es k l ct tc fc wl wc sl sc kl kc) :
     CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x ↔
       ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store c al p (.int (convTo wl sl z)) b off m₄ ∧
@@ -230,14 +230,14 @@ theorem loadV_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p 
 /-- **The lowered load of a compound assignment**: either the operands'
 accesses conflict (with the read of the load), which is undefined, or
 the load is the C load and the stages begin. -/
-theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T es k l ct tc fc wl wc sl sc kl kc)
     (hal : C.alignOf T es l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p))
     (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T es l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
-        C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m) := by
+        C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
@@ -320,7 +320,7 @@ theorem compStage_step {op : ArithOp} {ρ' ρ'' : Cfg.Temps} {cs cs' : List St} 
 
 /-- **The C redex of a compound assignment is undefined** if the load's
 result `x` has no completion: `CombinedLoadUB`. -/
-theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T es k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
@@ -328,7 +328,7 @@ theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = 
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
-    C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m := by
+    C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT hE
   refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
@@ -380,7 +380,7 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
 memory before the combined step, the redex steps to the stored value,
 with the memory after the lowered store; or it is undefined. -/
 theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
-    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T es k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
@@ -390,10 +390,10 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some v ∧
-      C.Red ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m
+      C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m
         (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩,
           ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
-      C.RedWrong ⟨L, A⟩ (compRedex es o k l r ct tc fc fe ty p f₁ y f₂) m := by
+      C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   have hag := compStage_agree h
   cases h with
   | s₁ | s₂ | s₃ => simp [compSets] at hc
@@ -457,12 +457,12 @@ theorem constOf_one {G : Cfg.Ctx} {ρ : Cfg.Temps} (wc : Bits) (sc : Bool) :
 theorem readsBelow_const {hi : Nat} (wc : Bits) (sc : Bool) : ReadsBelow hi (constOf wc sc 1) := ReadsBelow.const
 
 /-- The facts about the types of `++`/`--` the lemmas use. -/
-structure IncTy (T : Target) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl wc : Bits) (sl sc : Bool)
+structure IncTy (T : Target) (es : Array EnumInfo) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (wl wc : Bits) (sl sc : Bool)
     (kl kc : IntKind) : Prop where
   hl : l.ty.ty = .int kl
   hct : ct.ty = .int kc
-  sl' : styOf? _ T (.int kl) = some (.int wl sl)
-  sc' : styOf? _ T (.int kc) = some (.int wc sc)
+  sl' : styOf? es T (.int kl) = some (.int wl sl)
+  sc' : styOf? es T (.int kc) = some (.int wc sc)
   kind : KindR k (.int wc sc)
   /-- The lvalue is not a `_Bool` (`Typed` refuses `++`/`--` on one). -/
   nbl : kl ≠ .bool
@@ -476,7 +476,7 @@ abbrev incRedex (pre inc : Bool) (l : Ast.Expr) (k : ArithKind) (ct : QualType) 
 
 /-- The C redex of `++`/`--` is undefined if the load's result has no
 completion. -/
-theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T k l ct wl wc sl sc kl kc)
+theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T es k l ct wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
@@ -499,7 +499,7 @@ theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T)
 undefined. The value is the new one for a prefix operator, the loaded one
 for a postfix one. -/
 theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ : C.Mem}
-    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T k l ct wl wc sl sc kl kc)
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hty : IncTy T es k l ct wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
