@@ -190,25 +190,25 @@ end
 
 /-- **The own code of `&&`, `||` and `?:`**, at either flag. -/
 theorem cond_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CondHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | logAnd hmr hcr hy hsb =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hE hmr rfl hg' ht') hc
       (fun w fp hr hn => logAnd_ready hr hn hy hsb) (fun _ w fp hr hn => .logAndReady hr hn hy hsb)
   | logOr hmr hcr hy hsb =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hE hmr rfl hg' ht') hc
       (fun w fp hr hn => logOr_ready hr hn hy hsb) (fun _ w fp hr hn => .logOrReady hr hn hy hsb)
   | condVoid hvt hmr hcr hx hy =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
     obtain ⟨⟨c', l', hsrc⟩, -⟩ := tr_op ht
-    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hE hmr rfl hg' ht') hc
       (fun w fp hr hn => condVoid_ready hsrc hvt hr hn hx hy) (fun _ w fp hr hn => .condVoidReady hvt hr hn hx hy)
   | condVal hvt hmr hcr hst hx hy =>
     obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hmr rfl hg' ht') hc
+    exact head_of_readyD trivial hmr hcr (MRAt.catchUp henv.atom hE hmr rfl hg' ht') hc
       (fun w fp hr hn => condVal_ready hvt hr hn hx hy) (fun _ w fp hr hn => .condValReady hvt hr hn hst hx hy)
   | logAndReady hr hn hy hsb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc

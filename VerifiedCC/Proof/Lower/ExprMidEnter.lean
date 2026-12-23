@@ -402,7 +402,7 @@ variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
-theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
+theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
     (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl vo h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧
@@ -411,8 +411,8 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
   have hXT : X.T = Target.x86_64_linux := hAt.T
   cases ho with
   | @compound _ _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hE hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
@@ -443,7 +443,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
           (hva.star hs₀)).2
           hn)).wrongs
   | incDec hl h₁ h₂ hal hk =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
@@ -469,8 +469,8 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
         ((enter_incDec (fl := fl) hAt.enums hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).2 hn)).wrongs
   | @ptrCompound _ _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hE hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
@@ -494,7 +494,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
         ((enter_ptrCompound (fl := fl) hAt.enums hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hAt.enums, hacc]; rfl⟩ hq hy hm (hva.star hs₀)).2 hn)).wrongs
   | ptrIncDec hl hal =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
@@ -513,8 +513,8 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
         ((enter_ptrIncDec (fl := fl) hAt.enums hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hAt.enums, hacc]; rfl⟩ hq hm (hva.star hs₀)).2 hn)).wrongs
   | fcompound hl hr h₁ h₂ hnb hal hk ho hy hz =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hE hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
@@ -535,7 +535,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
         ((enter_fcompound hAt.enums hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
           hm (hva.star hs₀)).2 hn)).wrongs
   | fincDec hl h₁ h₂ hal hk =>
-    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcl := MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨fk, hfk, -⟩ := styOf_flt_inv h₁

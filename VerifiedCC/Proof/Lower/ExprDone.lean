@@ -43,13 +43,13 @@ statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
 theorem InvAt.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hE : X.P.enums = Y.P.enums)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨ht, _⟩ := hinv.typed
   rcases ht with ⟨_, _, ht, _⟩ | ⟨_, _, _, _, hse⟩
   · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
-    · exact MRAt.catchUp hA hm rfl hg ht
+    · exact MRAt.catchUp hA hE hm rfl hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
     · exact (not_MR_sePre hp hv hm).elim

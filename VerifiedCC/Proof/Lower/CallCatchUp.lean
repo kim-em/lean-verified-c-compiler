@@ -100,19 +100,19 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
          obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
-theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {vo : Bool} {kf n callee n₁}
+theorem MCalleeAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} {fl : Bool} {vo : Bool} {kf n callee n₁}
     (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl vo kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
   | indirect h =>
-    rcases MRAt.catchUp hA h rfl hg ht with ⟨v, fp, hs, hv⟩ | hw
+    rcases MRAt.catchUp hA hE h rfl hg ht with ⟨v, fp, hs, hv⟩ | hw
     · exact .inl ⟨v, fp, hs, hv.1⟩
     · exact .inr hw
   | src h =>
     cases h with
     | indirect _ h =>
-      rcases LowRAt.catchUp hA h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
+      rcases LowRAt.catchUp hA hE h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
     | @direct _ fn f _ ln hd hl =>
@@ -132,7 +132,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {vo : 
 
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
-theorem MArgsAt.catchUp {vo : Bool} (hA : AtomR X G L a) {m₀ : C.Mem} :
+theorem MArgsAt.catchUp {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} :
     ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
       (∀ k ∈ ks, TRAt Y fl vo k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
@@ -147,7 +147,7 @@ theorem MArgsAt.catchUp {vo : Bool} (hA : AtomR X G L a) {m₀ : C.Mem} :
     obtain ⟨hn, -, hrb⟩ := MRAt.bounds h
     have hn' := (MArgsAt.bounds hs).1
     have hK := isCtx_mid nd ty pre ks
-    rcases MRAt.catchUp hA h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
+    rcases MRAt.catchUp hA hE h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
     · rcases MArgsAt.catchUp hA hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
         (pre ++ [.val w fp]) with hw' | ⟨ks', ws, fps, hs', hv, hp, hm⟩
       · exact .inl (Wrongs.pre (hsw.ctx hK) (by simpa using hw'))

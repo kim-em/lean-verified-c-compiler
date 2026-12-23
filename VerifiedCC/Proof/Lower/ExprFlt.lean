@@ -405,26 +405,26 @@ section
 variable (hA : AtomR X G L a)
 include hA
 
-theorem head_fneg {vo : Bool} {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty [k]))
+theorem head_fneg (hE : X.P.enums = Y.P.enums) {vo : Bool} {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty [k]))
     (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_fneg hka hcu (hb.2.2 _ rfl) hi) (rb_temp (by omega)) (by omega)
     (step_fneg_stuck hn hka hcu)
 
-theorem head_farith {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
+theorem head_farith (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
     (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.arith op ak x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.arithFltOf X.T ak = some f) (ho : fbinOf op = some o) :
     HeadOKAt L a X G ρ m true (.op (.arith op ak x y fe) ty [ka, kb]) n (.instr (.farith ⟨n₂⟩ o ea eb)) []
       (some ⟨.flt f, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
-  have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-  have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hca := MRAt.catchUp (m := m) hA hE ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcb := MRAt.catchUp (m := m) hA hE hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
@@ -432,14 +432,14 @@ theorem head_farith {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n
     (fun ρ' m' hi => step_farith hn hka ho hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_farith_stuck hn hka ho hca hcb)
 
-theorem head_fcmp {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
+theorem head_fcmp (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
     (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.cmpFltOf X.T ck = some f) :
     HeadOKAt L a X G ρ m true (.op (.cmp op ck x y fe) ty [ka, kb]) n
       (.instr (.set (⟨n₂⟩ : Temp .cint) (.fcmp (cmpOf op) ea eb))) [] (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
-  have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-  have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hca := MRAt.catchUp (m := m) hA hE ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcb := MRAt.catchUp (m := m) hA hE hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hck : C.cmpFltOf L.target ck = some f := by rw [hA.LT, ← hA.T]; exact hk
@@ -447,13 +447,13 @@ theorem head_fcmp {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n�
     (fun ρ' m' hi => step_fcmp hn hck hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_fcmp_stuck hn hck hca hcb)
 
-theorem head_fltConv {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
+theorem head_fltConv (hE : X.P.enums = Y.P.enums) {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
     (hst : FltConvR v t n₁ st) (hv : ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) :
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe rp) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> decide))

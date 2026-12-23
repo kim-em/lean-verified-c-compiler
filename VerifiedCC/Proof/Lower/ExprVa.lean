@@ -43,13 +43,13 @@ theorem vaList_sysv (h : L.target = Target.x86_64_linux) : L.target.vaList = .sy
 /-- **The start of `va_start`**: C catches up on the operand, then the
 lowered `vaStart` is `Red.vaStart`. -/
 theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
-    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m)
+    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hvl := vaList_sysv henv.T
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (fun _ hr => by cases hr) hb.1 fun hst => ?_
@@ -77,13 +77,13 @@ theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty
 /-- **The start of `va_end`**: C catches up on the operand, then the
 lowered `vaEnd` is `Red.vaEnd`. -/
 theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
-    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m)
+    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hvl := vaList_sysv henv.T
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (fun _ hr => by cases hr) hb.1 fun hst => ?_
@@ -106,16 +106,16 @@ end
 
 /-- **The own code of `va_start` and `va_end`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start h =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_startHead henv hg ht h
+    exact va_startHead henv hE hg ht h
   | end_ h =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_endHead henv hg ht h
+    exact va_endHead henv hE hg ht h
 
 end VerifiedCC.Proof.Lower

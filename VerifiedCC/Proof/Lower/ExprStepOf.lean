@@ -227,7 +227,7 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
-theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall X.P.enums s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -241,7 +241,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
     rfl, fun _ h => by cases h; rfl, ?_⟩
-  rcases MLAt.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
+  rcases MLAt.catchUp hA hE hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩
   have hsk' := hsk.ctx hK
@@ -486,7 +486,7 @@ the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 `SettingAt`. -/
 theorem exprCode_volStep {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
-    (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
+    (hAt : AtomR X.E (a'.ctx us) (srcL ps) a) (hE : X.P.enums = Y.P.enums)
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hnc : NotCall X.P.enums S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
@@ -513,7 +513,7 @@ theorem exprCode_volStep {vo : Bool}
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨q, fp, hsk, hpq⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_one _ _)).ctx hK).pre hrs).bad)
@@ -565,12 +565,12 @@ theorem exprCode_volStep {vo : Bool}
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨q, f₁, hskl, hpq⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_two_left _ _ _)).ctx hK).pre hrs).bad)
     have hrsl := hrs.trans ((hskl.ctx (isCtx_two_left _ _ _)).ctx hK)
-    rcases MRAt.catchUp (m := m) hAt hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MRAt.catchUp (m := m) hAt hE hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨v₀, f₂, hskr, hvr⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_two_right _ _ _)).ctx hK).pre hrsl).bad)

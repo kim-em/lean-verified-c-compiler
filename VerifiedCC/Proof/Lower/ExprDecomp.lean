@@ -876,7 +876,7 @@ theorem dec_fincDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ f al} (hl : 
 
 /-- A comma: its first operand's code, then C evaluates the operand and
 takes `commaL`, and the second operand runs. -/
-theorem dec_comma (hA : AtomR X G L a) {x y ty ka n ca ra n₁ cb rb n₂} (ha : MRAt X G ρ m fl ka n ca ra n₁)
+theorem dec_comma (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {x y ty ka n ca ra n₁ cb rb n₂} (ha : MRAt X G ρ m fl ka n ca ra n₁)
     (hy : LowRAt X fl y n₁ cb rb n₂) (hc : ca ++ cb ≠ []) (d : DRAt L a X G Y ρ m fl vo ka n ca ra n₁)
     (dy : cb ≠ [] → GR L a (.src y) → TRAt Y fl vo (.src y) → DecompAt L a X G Y ρ m fl vo (.src y) n₁ cb (MRPAt X G fl n₁ rb n₂))
     (hg : GR L a (.op (.comma x y) ty [ka])) (ht : TRAt Y fl vo (.op (.comma x y) ty [ka])) :
@@ -885,7 +885,7 @@ theorem dec_comma (hA : AtomR X G L a) {x y ty ka n ca ra n₁ cb rb n₂} (ha :
   · subst h0
     have h1 : cb ≠ [] := by simpa using hc
     have hn := (MRAt.bounds ha).1
-    rcases MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp)) with ⟨v, fp, hs, -⟩ | hw
+    rcases MRAt.catchUp (m := m) hA hE ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp)) with ⟨v, fp, hs, -⟩ | hw
     · obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
       have hgy : GR L a (.src y) := .src ((gr_op hg).2.1 y (by simp [seqRest]))
       have hty : TRAt Y fl vo (.src y) := .src (srcT_seqRest hst y (by simp [seqRest]))

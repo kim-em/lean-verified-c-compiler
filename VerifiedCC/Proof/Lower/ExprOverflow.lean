@@ -276,7 +276,7 @@ end
 
 /-- **The own code of the overflow-checking builtins**, at either flag. -/
 theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hg ht hk hargs hs hal hes hc

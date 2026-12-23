@@ -293,7 +293,7 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
 /-- **The `copy` of a structure assignment, its operands' code run**
 (`CopyHeadAt.aggOp`): C catches up on the two designators, then
 `copy_aggLocs`. -/
-theorem copy_aggSteps {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
+theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' : ValueCat} {l' : SrcPos}
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
@@ -334,8 +334,8 @@ theorem copy_aggSteps {fl : Bool} {vo : Bool} {lv e : Ast.Expr} {cf fe : Bool} {
   have hT : X.T = L.target := hA.T.trans henv.T.symm
   have hpad' : ∀ o, o ∈ Compile.aggPad X.T X.P.composites X.P.enums k sz ↔ o < sz ∧ C.PadAt L.target (L.comps a.unit) (L.enums a.unit) lv.ty.ty o := by
     intro o; rw [Compile.mem_aggPad, hT, ← henv.comps, ← henv.enums, ← hk, hpad o]
-  have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-  have hce := MLAt.catchUp (m := m) hA he rfl (gr_kid hgc (by simp)) (tr_kid htc (by simp))
+  have hcl := MLAt.catchUp (m := m) hA hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hce := MLAt.catchUp (m := m) hA hE he rfl (gr_kid hgc (by simp)) (tr_kid htc (by simp))
   have hKl := isCtx_two_left (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty (.op (.conv .lvalue e cf fe rp) rty [ke])
   rcases hcl with ⟨ql, f₁, hsl, hql⟩ | hwl
   · have hKe := (isCtx_two_right (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty (.loc ql f₁)).comp
