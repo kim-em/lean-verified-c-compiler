@@ -92,12 +92,13 @@ WORLD_START = f"{C}.World.start"
 WORLD_LIBC = f"{C}.World.libc"
 WORLD_STDIN = f"{C}.World.stdin"
 # The library functions with a contract in this revision: `WorldFits`
-# refuses a world listing any other, a `stdin` without `getchar`,
-# `getchar` without one, and `getchar` beside `fputs` (`StdinFits`).
-# Checked on drafts too, where a false `WorldFits` has no proof to fail.
-# `StdinFits`'s clause on the link (no unit uses `stdin` in a world with
-# `getchar`) needs the units, and is left to the proof, as `MainFits` is.
-SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs", "getchar"]
+# refuses a world listing any other, one listing `free` without `malloc`
+# (`Common.LibOK`), a `stdin` without `getchar`, `getchar` without one,
+# and `getchar` beside `fputs` (`StdinFits`). Checked on drafts too, where
+# a false `WorldFits` has no proof to fail. `StdinFits`'s clause on the
+# link (no unit uses `stdin` in a world with `getchar`) needs the units,
+# and is left to the proof, as `MainFits` is.
+SUPPORTED_LIBC = ["putchar", "printf", "puts", "fputs", "malloc", "free", "getchar"]
 LIBFN = f"{C}.LibFn"
 # The starts the checker takes: `Common.Start` has `.main` only so far.
 STARTS = [f"{C}.Start.main"]
@@ -559,6 +560,9 @@ def row_verdicts(r, q, ws=None):
     if unsupported:
         return all_("FAIL", f"the row's libc lists {', '.join(unsupported)}, with no contract in this revision"
                             f" (WorldFits: {', '.join(SUPPORTED_LIBC)} only)")
+    if "free" in r["libc"] and "malloc" not in r["libc"]:
+        return all_("FAIL", "the row's libc lists free without malloc, whose blocks are the only ones free's"
+                            " contract accepts (WorldFits: Common.LibOK)")
     if "getchar" in r["libc"] and "fputs" in r["libc"]:
         return all_("FAIL", "the row's libc lists getchar beside fputs, which WorldFits refuses (StdinFits)")
     try:

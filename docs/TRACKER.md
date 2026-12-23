@@ -1004,12 +1004,13 @@ program has:
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
   link is well formed, the world fits it (`Common.WorldFits`: the
-  output functions `putchar`, `printf`, `puts` and `fputs`, and
-  `getchar`, only, with glibc's types, `Common.LibFits`, and in a world
-  with `fputs` glibc's object `stdout`, which the units declare and do
-  not define; a `stdin` exactly when `getchar` is listed, not
-  `getchar` with `fputs`, and with `getchar` no unit using or defining
-  the object `stdin` (or `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
+  output functions `putchar`, `printf`, `puts` and `fputs`, `malloc`
+  and `free` (`free` only with `malloc`), and `getchar`, only, with
+  glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
+  object `stdout`, which the units declare and do not define; a `stdin`
+  exactly when `getchar` is listed, not `getchar` with `fputs`, and with
+  `getchar` no unit using or defining the object `stdin` (or
+  `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
   proofs construct, `Common.StartupClass`, an object no unit defines
   being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
@@ -1023,8 +1024,9 @@ program has:
   writes no byte of `stdout`, and for a program that may expose a block,
   `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
   nothing, from a startup that leaves room for the exposures,
-  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
-  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean`,
+  `VerifiedCCSpec/C/Libc/Stdio.lean` and
+  `VerifiedCCSpec/C/Libc/Alloc.lean`, trusted), no execution has undefined
   behaviour, every library call is to a function the world lists, with
   the conditions its contract cannot see (`Common.CallsOK`: argument
   types compatible with glibc's, `printf`'s promoted to its conversions',
@@ -1126,7 +1128,22 @@ program has:
   make; and in a world with `fputs`, the units may read the object
   `stdout`, which then holds the library's own open stream of byte or no
   orientation, whose control object the units do not use, and whose
-  buffer is not modeled memory. `getchar` (`Libc.getcharFrom`, reading
+  buffer is not modeled memory. The memory management contracts
+  (`Libc.malloc` and `Libc.free`, `VerifiedCCSpec/C/Libc/Alloc.lean`)
+  inherit them too, and add: each call returns, with one response that
+  lists its whole effect (an allocation or a release) and nothing else;
+  `malloc(n)` for `n > 0` returns a non-null multiple of 16, the block
+  it announces fresh and indeterminate (memory enough: a null result is
+  outside the contract); `malloc(0)` returns null with no operation
+  (C17 lets the implementation choose; glibc returns a non-null pointer,
+  so a call of `malloc(0)` is outside the contract); the allocator's
+  own state (its chunk headers among it) is not modeled memory; and
+  `free` is called with a null pointer or with the start of a block,
+  by its provenance, whose last announcement was a `malloc` response's
+  and which has not been freed since (an interior pointer, a double
+  free, or a block `calloc` or foreign code announced is a call the
+  theorem shows the program does not make).
+  `getchar` (`Libc.getcharFrom`, reading
   the world's `stdin`, the row's committed stdin file) inherits the
   same premises on foreign code and the library's own state, and adds:
   `stdin` is open for input, of byte or no orientation, at the start of
@@ -1228,9 +1245,10 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
 without the unit (its `libc` among `putchar`, `printf`, `puts`,
-`fputs` and `getchar`, not `getchar` with `fputs`, and a `stdin` exactly
-when it lists `getchar`, the bytes of the row's programs.toml `stdin`
-file, a file git tracks, compared byte for byte); whether the unit defines a fitting `main` is left to the proof.
+`fputs`, `malloc`, `free` and `getchar`, `free` only with `malloc`, not
+`getchar` with `fputs`, and a `stdin` exactly when it lists `getchar`,
+the bytes of the row's programs.toml `stdin` file, a file git tracks,
+compared byte for byte); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run

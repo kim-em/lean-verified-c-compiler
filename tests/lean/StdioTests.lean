@@ -995,7 +995,7 @@ example : Glibc.lib.check = true := by decide
 example : ({ Glibc.lib with entries := [Glibc.printfEntry, Glibc.putsEntry, Glibc.fputsEntry] } : Library).check = true := by
   decide
 -- The stdio functions are not entries of `Glibc.lib`, so `Libc.build` installs no contract for them.
-example : Glibc.lib.entries.map (·.sym) = ["putchar"] := rfl
+example : Glibc.lib.entries.map (·.sym) = ["putchar", "malloc", "free"] := rfl
 example : (Glibc.header.globals.toList.find? (·.name == "stdout")).map (·.type.ty) = some Glibc.stdoutTy := by decide
 
 /-! ### The world -/
@@ -1292,7 +1292,7 @@ example (S : C.Linked) : StdinFits S { libc := [.putchar], stdin := some inp2 } 
 example (S : C.Linked) : StdinFits S { libc := [.getchar, .fputs, .putchar], stdin := some inp2 } = false := rfl
 -- `LibOK` admits `getchar` (no `fputs`, so `LibFits` is vacuous).
 example (S : C.Linked) : LibOK S wIn :=
-  ⟨by intro fn h; simp [wIn] at h; rcases h with rfl | rfl <;> simp [LibFn.isOut], fun h => by simp [wIn] at h⟩
+  ⟨by intro fn h; simp [wIn] at h; rcases h with rfl | rfl <;> rfl, fun h => by simp [wIn] at h, fun h => by simp [wIn] at h⟩
 
 end Getchar
 

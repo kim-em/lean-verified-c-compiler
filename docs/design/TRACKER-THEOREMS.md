@@ -915,7 +915,9 @@ Each contract is a definition in `VerifiedCCSpec/C/Libc.lean`, beside
 `putchar` and `hostedTop`. That file is trusted, but it is not
 `Correctness.lean` text, so it needs no review hold. It may split into
 `Libc/Stdio.lean`, `Libc/Mem.lean` and `Libc/String.lean` under a
-`Libc.lean` that imports them. Its module documentation and
+`Libc.lean` that imports them. As implemented, `malloc` and `free` are
+in `Libc/Alloc.lean`, imported by `Libc/Glibc.lean` (the umbrella that
+also imports `Libc/Stdio.lean`). Its module documentation and
 docs/TRACKER.md *Theorems* list every premise, as `putchar`'s does.
 
 The rules every contract follows:
@@ -1279,8 +1281,9 @@ digest-checked (section 3.6), so wc's fact is about
 
 ### 4.7 `malloc` and `free`
 
-Sketch: PR 8 fixes the exact contracts and their fixtures; the rules
-are:
+As implemented (`Libc.malloc` and `Libc.free`,
+`VerifiedCCSpec/C/Libc/Alloc.lean`, ahead of the rest of PR 8; fixtures
+in `tests/lean/AllocTests.lean`), the rules are:
 
 - **`malloc(n)`** (7.22.3.4): `pre` is `True`. For `n > 0` the result is
   a pointer `p` with `p % 16 = 0` (glibc's `MALLOC_ALIGNMENT` on x86-64,
@@ -1303,6 +1306,36 @@ are:
   one past its end is refused, and owner `.envHeap` is not enough (every
   announced block has it). Accepting only `malloc`'s results, not
   `calloc`'s, `realloc`'s or `aligned_alloc`'s, is sound by rule 1.
+
+The implementation fixes what the rules leave open:
+
+- **Which response is `malloc`'s** (`Libc.heapOps`): the `extRet`
+  directly after an `.extCall "malloc"` in `log`. The event after a
+  call's `extCall` is always a response to that call, and
+  `Libc.malloc` admits no `envStep` or call in, so it is the call's
+  `extRet`; an allocation in any other event (another function's
+  response, the startup's call in) is not a `malloc` block's.
+  `Libc.mallocLive log a` holds when, of the allocations at `a` and the
+  releases of `a` in `log`, the last is a `malloc` response's
+  allocation, which is the rule above.
+- **The checks are split as for the stdio contracts**: `free.pre` makes
+  the provenance and liveness check (only `pre` sees `PtrView`), and
+  also asks the candidate's kind to be `.object true .envHeap`; the null
+  case is `p.addr = some 0`. `free.allowed` reads the argument's
+  address only: no operation for 0, exactly `[.free a]` otherwise, and
+  a `void` return (`extRet none`).
+- **`malloc`'s ABI values**: the argument and the result are 64-bit
+  (`size_t` and `void *` on x86-64), and the result for `n > 0` is
+  stated non-null explicitly (0 is a multiple of 16), though
+  `EnvOps.alloc` would refuse address 0 too.
+- **Types**: `void *malloc(size_t)` and `void free(void *)`, in unit 0
+  (no composite), and both are entries of `Glibc.lib`, checked against
+  the header unit; their contracts need no `CallsOK` condition
+  (`LibFn.callClause` is `True` for them).
+- **The world**: `LibFn.contract?` gives them their contracts whenever
+  listed (they read neither `stdout` nor the units' bytes), and
+  `Common.LibOK` admits them, refusing a world that lists `free`
+  without `malloc` (so does `scripts/tracker/theorem-proofs.py`).
 
 ### 4.8 `memcpy`, `memset` and `strlen`
 
@@ -2614,7 +2647,8 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
    changes, pointer-valued truth tests, and eventful calls (section
    1.1). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
-   and `BytesAt` `strlen` uses). Its `memcpy` is the tracker-only
+   and `BytesAt` `strlen` uses; its `malloc` and `free` half lands
+   first, on its own, section 4.7). Its `memcpy` is the tracker-only
    `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract, with
    `CallsOK`'s integer-source-byte clause and its split-verdict fixture
    (refused by `CallsOK`, accepted by `memcpyT.pre`). About 500 lines of contracts,

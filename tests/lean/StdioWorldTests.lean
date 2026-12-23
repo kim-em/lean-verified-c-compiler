@@ -187,7 +187,7 @@ theorem worldFits_helperIn_others (u : Ast.Program) (hu : u = uHelperIn ∨ u = 
     LibOK (link [uMain, u]) wG ∧ StartupClass (link [uMain, u]) ∧ MainFits (link [uMain, u]) ∧
       ¬ WorldFits (link [uMain, u]) wG := by
   have hlib : LibOK (link [uMain, u]) wG :=
-    ⟨by intro fn h; simp [wG] at h; rcases h with rfl | rfl <;> simp [LibFn.isOut], fun h => by simp [wG] at h⟩
+    ⟨by intro fn h; simp [wG] at h; rcases h with rfl | rfl <;> rfl, fun h => by simp [wG] at h, fun h => by simp [wG] at h⟩
   rcases hu with rfl | rfl
   · exact ⟨hlib, TrackerTheorems.Top.startupClass_of_check (by decide),
       ⟨0, mainNoUse, emptyBody, by decide, rfl, rfl, by decide, rfl, by decide, rfl, rfl, by decide⟩,

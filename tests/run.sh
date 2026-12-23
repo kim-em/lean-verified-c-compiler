@@ -8801,7 +8801,7 @@ write("otherworld", ow, [x for r in ow for x in
 # contract in this revision (WorldFits), refused before any Lean.
 lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
 write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
-                                                 " revision (WorldFits: putchar, printf, puts, fputs, getchar only)")])
+                                                 " revision (WorldFits: putchar, printf, puts, fputs, malloc, free, getchar only)")])
 # The first proved row with one proof broken, the other kept: the C
 # statement's proof the machine one (a FAIL), the machine statement's its
 # own (a PASS); then the reverse. One failing proof does not fail its
