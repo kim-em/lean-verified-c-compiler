@@ -1920,13 +1920,13 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
     "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
   -- An `aligned` in parentheses around the function's name (GCC 14: 1
-  -- and 2): the pinned frontend ignores it as GCC does (lean-c-frontend#543), so
+  -- for each query): the pinned frontend ignores it as GCC does (lean-c-frontend#543), so
   -- the function is not aligned above 1, the scan admits the queries and
   -- the frontend folds them to GCC's values.
   run_tac expectEq (gnuFoldAll "void (__attribute__((aligned(32))) g)(void);" ["__alignof__(g)",
-    "__alignof__(*g) + __alignof__(*&g)"] none) true
-  run_tac expectEq (["__alignof__(g)", "__alignof__(*g) + __alignof__(*&g)"].map fun e =>
-      nValue ("void (__attribute__((aligned(32))) g)(void);\nint n = " ++ e ++ ";")) [some 1, some 2]
+    "__alignof__(*g)", "__alignof__(*&g)"] none) true
+  run_tac expectEq (["__alignof__(g)", "__alignof__(*g)", "__alignof__(*&g)"].map fun e =>
+      nValue ("void (__attribute__((aligned(32))) g)(void);\nint n = " ++ e ++ ";")) [some 1, some 1, some 1]
   -- Located at the `__alignof__`.
   run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
   trivial
