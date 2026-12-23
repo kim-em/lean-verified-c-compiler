@@ -7,6 +7,7 @@ import TrackerTheorems.Statements
 import VerifiedCC.C.VolChecks
 import LeanCFrontend.Check.WellTyped
 import TrackerTheorems.Stdio
+import TrackerTheorems.Top.StartMem
 
 /-!
 # Tests of the stdio world: selection, `LibFits`, the call clauses and `StepClause`
@@ -14,9 +15,12 @@ import TrackerTheorems.Stdio
 `TrackerTheorems/Common.lean` and `TrackerTheorems/Statements.lean`, on
 concrete links (#1260). Fixtures:
 * `StdinFits` in a world with `getchar`: refused over a link in which
-  a unit uses `stdin` (either unit of two), defines it, or defines
-  `_IO_2_1_stdin_`; accepted with no `stdin` symbol, an unused
-  declaration, or (any link) in a world without `getchar`;
+  a unit uses `stdin` (either unit of two, the second through a helper
+  beside the first's `main`), uses `_IO_2_1_stdin_`, defines it, or
+  defines `stdin`; `WorldFits` refused over the helper's links by
+  `StdinFits` alone, its other conjuncts holding; accepted with no
+  `stdin` symbol, an unused declaration, or (any link) in a world
+  without `getchar`;
 * the selectors (`LibFn.contract?`): `printf` and `puts`, when listed,
   with `stdout` reads in a world with `fputs` and without them in one
   without; `fputs` installed with its type rebased into a unit whose
@@ -141,6 +145,19 @@ def uInDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0 true] 
 def uCtlDef : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "_IO_2_1_stdin_" 0 true] #[]
 def uMain : Ast.Program := prog #[] #[] #[mainNoUse]
 
+/-- `int helper(void) { name; }`: a function other than `main` that uses
+the object `name`, so that a link of `uMain` and its unit has one `main`. -/
+def useNameBody (name : String) (c : Nat) : FunctionBody :=
+  { params := #[], locals := #[], body := .expr (.mk (.var (.global name)) (fileP c) .lvalue default) }
+def helperUse (name : String) (c : Nat) : FunctionDecl :=
+  { decl "helper" mainTy with definition := .external, body := some (useNameBody name c) }
+
+/-- A helper's unit: `stdin`, or glibc's control object `_IO_2_1_stdin_`,
+declared and used by the helper. -/
+def uHelperIn : Ast.Program := prog #[compInc "_IO_FILE"] #[stdinG "stdin" 0] #[helperUse "stdin" 0]
+def uHelperCtl : Ast.Program :=
+  prog #[compInc "_IO_FILE"] #[stdinG "_IO_2_1_stdin_" 0] #[helperUse "_IO_2_1_stdin_" 0]
+
 def wG : World := { libc := [.getchar, .printf], stdin := some [0x61] }
 
 -- Accepted: a unit with no `stdin`, an empty file, and a declaration of `stdin` no unit uses.
@@ -150,10 +167,26 @@ example : StdinFits (link [uInUnused]) wG = true := by decide
 -- Refused: a unit that uses `stdin`, in either position of a two-unit link, one that defines it,
 -- and one that defines glibc's control object.
 example : StdinFits (link [uIn]) wG = false := by decide
-example : StdinFits (link [uMain, uIn]) wG = false := by decide
+example : StdinFits (link [uMain, uHelperIn]) wG = false := by decide
+example : StdinFits (link [uMain, uHelperCtl]) wG = false := by decide
 example : StdinFits (link [uIn, uNone]) wG = false := by decide
 example : StdinFits (link [uMain, uInDef]) wG = false := by decide
 example : StdinFits (link [uMain, uCtlDef]) wG = false := by decide
+-- `WorldFits` refuses the link of `main` and the helper that uses
+-- `stdin`, or the control object, by `StdinFits` alone: its other
+-- conjuncts hold (`LibOK`, `StartupClass`, and `MainFits`, one `main`).
+theorem worldFits_helperIn_others (u : Ast.Program) (hu : u = uHelperIn ∨ u = uHelperCtl) :
+    LibOK (link [uMain, u]) wG ∧ StartupClass (link [uMain, u]) ∧ MainFits (link [uMain, u]) ∧
+      ¬ WorldFits (link [uMain, u]) wG := by
+  have hlib : LibOK (link [uMain, u]) wG :=
+    ⟨by intro fn h; simp [wG] at h; rcases h with rfl | rfl <;> simp [LibFn.isOut], fun h => by simp [wG] at h⟩
+  rcases hu with rfl | rfl
+  · exact ⟨hlib, TrackerTheorems.Top.startupClass_of_check (by decide),
+      ⟨0, mainNoUse, emptyBody, by decide, rfl, rfl, by decide, rfl, by decide, rfl, rfl, by decide⟩,
+      fun h => absurd h.2.1 (by decide)⟩
+  · exact ⟨hlib, TrackerTheorems.Top.startupClass_of_check (by decide),
+      ⟨0, mainNoUse, emptyBody, by decide, rfl, rfl, by decide, rfl, by decide, rfl, rfl, by decide⟩,
+      fun h => absurd h.2.1 (by decide)⟩
 -- The same links in a world without `getchar`: nothing asked of them.
 example : StdinFits (link [uIn]) {} = true := by decide
 example : StdinFits (link [uMain, uInDef]) { libc := [.printf] } = true := by decide

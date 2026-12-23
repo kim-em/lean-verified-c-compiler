@@ -28,8 +28,9 @@ TrackerTheorems` has run, that:
   (that the whole world fits the units is a conjunct of `CSpecOf`, which
   the row's proof proves);
 - a world's `stdin` is the row's: a row listing `getchar` has a stdin
-  file in its programs.toml row (`stdin`, a file of this repository
-  that git tracks, the one collect.py runs the program with), a row
+  file in its programs.toml row (`stdin`, a regular file committed at
+  this repository's HEAD, whose bytes are read from git, the one
+  collect.py runs the program with), a row
   with one lists `getchar`, and the world's `stdin` is `some` of exactly
   that file's bytes (compared byte for byte, its SHA-256 reported), or
   `none` for a row with no stdin file (docs/design/TRACKER-THEOREMS.md
@@ -207,6 +208,26 @@ end TheoremProbe
 """
 
 
+def lean_string(s):
+    """`s` as a Lean string literal: theorem-ast.py's lean_string (the
+    same escapes, so that its lean_unstring reads it back)."""
+    out = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ord(ch) < 0x20 or ch == "\x7f":
+            out.append("\\x%02x" % ord(ch))
+        else:
+            out.append(ch)
+    # As theorem-ast.py writes it: the word scripts/audit_source.py forbids
+    # in Lean source with its first letter escaped.
+    return '"' + "".join(out).replace("ext" + "ern", "\\x65xt" + "ern") + '"'
+
+
 def stmt_check(name, template, module, tag):
     """Lean lines checking that `name` is a definition of a proposition
     declared in `module` whose value is, as written, `template` applied to
@@ -248,16 +269,22 @@ def pair_text(row, ast_module, imports, world_module, libc, fact, stdin=None):
     libc_list = ", ".join(f"{LIBFN}.{x}" for x in libc)
     if stdin is None:
         stdin_part = """  unless sd.isAppOf ``Option.none do
-    throwError "PROBE-PAIR-FAIL the world has a stdin, and the row's programs.toml row no stdin file (WorldFits: a stdin only with getchar, which reads the row's file)"
+    throwError "PROBE-PAIR-FAIL the world has a stdin, and the row's programs.toml row has no stdin file (WorldFits: a stdin only with getchar, which reads the row's file)"
 """
     else:
         path, data = stdin
         what = f"the bytes of the row's stdin file {path} ({len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()})"
+        # The messages naming the path are whole Lean string literals
+        # (lean_string), not interpolated ones: a path may hold any
+        # character, '"', a backslash and '{' included.
+        none_msg = lean_string("PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin"
+                               f" file {path}")
+        bad_msg = lean_string(f"PROBE-PAIR-FAIL the world's stdin is not {what}")
         stdin_part = f"""  unless sd.isAppOfArity ``Option.some 2 do
-    throwError "PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row the stdin file {path}"
+    throwError (toMessageData {none_msg})
   let some got ← liftTermElabM <| withTransparency .all <| TheoremProbe.bytesHex sd.appArg! | throwError "PROBE-PAIR-FAIL the world's stdin is not a list of bytes that reduces to literals"
   unless got == "{data.hex()}" do
-    throwError "PROBE-PAIR-FAIL the world's stdin is not {what}"
+    throwError (toMessageData {bad_msg})
 """
     fact_part = ""
     if fact:
@@ -429,22 +456,33 @@ def axioms_why(stdout, name):
 def row_stdin(q):
     """(path, bytes) of the stdin file of the programs.toml row `q`, or
     None if it has none; ValueError if `stdin` is not a relative path,
-    with no '..', of a regular file of this repository that git tracks
-    (the committed file collect.py runs the program with)."""
+    with no '..', of a regular file committed at this repository's HEAD
+    (the committed file collect.py runs the program with). The bytes are
+    HEAD's, read from git, not the checkout's: the path names exactly one
+    entry of HEAD's tree (matched literally, never as a pattern), a blob
+    of mode 100644 or 100755, not a symbolic link, a submodule or a
+    directory, and its bytes are that blob's."""
     path = (q or {}).get("stdin")
     if path is None:
         return None
     if not (isinstance(path, str) and path and not os.path.isabs(path) and ".." not in path.split("/")):
         raise ValueError(f"its programs.toml stdin {path!r} is not a relative path of this repository with no '..'")
-    full = os.path.join(REPO, path)
-    if not os.path.isfile(full):
-        raise ValueError(f"its programs.toml stdin {path} is not a file of this repository")
-    p = subprocess.run(["git", "-C", REPO, "ls-files", "--error-unmatch", "--", path],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if p.returncode != 0:
-        raise ValueError(f"its programs.toml stdin {path} is not a file git tracks (a committed file)")
-    with open(full, "rb") as f:
-        return path, f.read()
+    git = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    p = subprocess.run(["git", "-C", REPO, "ls-tree", "-z", "HEAD", "--", path],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
+    entries = [e.partition(b"\t") for e in p.stdout.split(b"\0") if e] if p.returncode == 0 else []
+    exact = [meta.split(b" ") for meta, _, name in entries if name == os.fsencode(path)]
+    if len(exact) != 1:
+        raise ValueError(f"its programs.toml stdin {path} is not a file committed at this repository's HEAD")
+    mode, kind, oid = exact[0]
+    if kind != b"blob" or mode not in (b"100644", b"100755"):
+        what = "a symbolic link" if mode == b"120000" else f"a {kind.decode()} of mode {mode.decode()}"
+        raise ValueError(f"its programs.toml stdin {path} is {what} at this repository's HEAD, not a regular file")
+    c = subprocess.run(["git", "-C", REPO, "cat-file", "blob", oid.decode()],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git)
+    if c.returncode != 0:
+        raise ValueError(f"its programs.toml stdin {path}: git cannot read its blob {oid.decode()} at HEAD")
+    return path, c.stdout
 
 
 def programs_rows():

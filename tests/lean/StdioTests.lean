@@ -69,12 +69,15 @@ import TrackerTheorems.Top.Transfer
   `CallsOK` fails (`not_callsOK_unlisted`);
 * `getcharFrom` (section 4.6): `doneCalls` counts completed calls of
   `getchar` only (not another function's, not the pending one, a call
-  completed inside a callback included); with the input `a`, `0xff`, the
+  completed inside a callback included, of a pending call or of a
+  pending `asm` block, and two nested pending calls of one name each
+  counted once it returns); with the input `a`, `0xff`, the
   first byte, `0xff` as 255, and `EOF` with no operation at the end and
   after it (accepted), `EOF` at the first call of an empty file
   (accepted); a wrong byte, `EOF` before the end with or without the
-  byte, `0xff` sign-extended, the byte without its input operation, on
-  descriptor 1, or with an extra read, a byte after the end, an
+  byte, `0xff` sign-extended, the byte without its input operation, as
+  output, as input on descriptor 1, the right return with another
+  byte's input, or with an extra read, a byte after the end, an
   `envStep`, and an argument (refused); the world's selector and
   `StdinFits` (a `stdin` exactly with `getchar`, not beside `fputs`),
   and `LibOK` of a world with `getchar` (`StdinFits`'s link clause is
@@ -1173,6 +1176,28 @@ example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .cal
 -- A pending call alone is not completed.
 example : doneCalls "getchar" [gcCall] = 0 := by decide
 
+/-- An `asm` block with a `"memory"` clobber, which may call back into the units. -/
+def asmMem : LeanCFrontend.Ast.AsmInfo := { template := "", volatile := true, clobbers := #["memory"] }
+
+-- A `getchar` call completed inside a callback from a pending `asm` block
+-- counts: the block's own events neither open nor answer a pending call,
+-- while the block is pending and after it ends (`asmRet`).
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [] [] 0 0] ++
+    gcDone 0x61 [.input 0 0x61] ++ [gcCall]) = 1 := by decide
+example : doneCalls "getchar" ([.callIn 0 [] [] 0 0, .asm asmMem [], .callIn 8 [] [] 0 0] ++
+    gcDone 0x61 [.input 0 0x61] ++ [.retOut (some (.mk 32 0)) (fun _ => none), .asmRet [] [] none, gcCall]) = 1 := by
+  decide
+-- Two pending calls of the same name, the inner made inside a callback of
+-- the outer (the generic count, here of `qsort`): neither counts while both
+-- are pending; the inner counts once it returns, the outer still pending;
+-- and both once the outer returns.
+def nest0 : List Event := [.callIn 0 [] [] 0 0, .extCall "qsort" [] 0, .callIn 8 [] [] 0 0, .extCall "qsort" [] 0]
+example : doneCalls "qsort" nest0 = 0 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none []]) = 1 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none [], .retOut (some (.mk 32 0)) (fun _ => none)]) = 1 := by decide
+example : doneCalls "qsort" (nest0 ++ [.extRet none [], .retOut (some (.mk 32 0)) (fun _ => none), .extRet none []]) = 2 := by
+  decide
+
 theorem getcharFrom_allowed {inp : List (BitVec 8)} {std log args hist V₀ V ev} :
     (getcharFrom inp).allowed std log args hist V₀ V ev ↔ args = [] ∧
       ev = match inp[doneCalls "getchar" log]? with
@@ -1202,7 +1227,8 @@ theorem getcharFrom_refuses {inp : List (BitVec 8)} {log ev} (h : ev ≠ match i
 
 -- Refused: a wrong byte; `EOF` before the end (with or without the byte
 -- read); `0xff` sign-extended (`EOF`'s bits); the byte with no input
--- operation, with it on another descriptor, or with an extra operation;
+-- operation, written as output instead, input on another descriptor, the
+-- right return with another byte's input, or with an extra operation;
 -- a byte after the end; and a response that is not a return.
 example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x62)) [.input 0 0x62]) :=
   getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
@@ -1215,6 +1241,10 @@ example : ¬ (getcharFrom inp2).allowed .c17 log1 [] [] viewAB viewAB (.extRet (
 example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) []) :=
   getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
 example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.output 1 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 1 0x61]) :=
+  getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
+example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB (.extRet (some (.mk 32 0x61)) [.input 0 0x62]) :=
   getcharFrom_refuses (by rw [show doneCalls "getchar" log0 = 0 by decide]; simp [inp2])
 example : ¬ (getcharFrom inp2).allowed .c17 log0 [] [] viewAB viewAB
     (.extRet (some (.mk 32 0x61)) [.input 0 0x61, .read 104 0x68]) :=

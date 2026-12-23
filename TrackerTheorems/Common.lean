@@ -256,7 +256,12 @@ def LibFits (S : C.Linked) (W : World) : Prop :=
 
 /-- **The world's library functions have contracts** in this revision:
 each is an output function (`putchar`, `printf`, `puts`, `fputs`) or
-`getchar`, with glibc's types (`LibFits`). -/
+`getchar`; and, with `fputs`, the link's declarations of `fputs` and
+`stdout` are glibc's (`LibFits`, vacuous in a world without `fputs`).
+The other functions' types are installed in their contracts (for
+`getchar`, `Libc.getcharTy`), and `ExtDefOK` checks a unit's declaration
+of the function it calls against the installed type at the call (C17
+6.2.7p2). -/
 def LibOK (S : C.Linked) (W : World) : Prop :=
   (∀ fn ∈ W.libc, fn.isOut = true ∨ fn = .getchar) ∧ LibFits S W
 
@@ -270,22 +275,31 @@ world has a `stdin` exactly when it lists `getchar`, which reads it
 `getchar` beside `fputs` (in a world with `fputs` the units read
 `stdout`, whose reads the other stdio contracts admit and `getchar`'s,
 one input operation or none at the end of the file, does not); and in a
-world with `getchar` no symbol of the link `S` is named `stdin` or
-`_IO_2_1_stdin_` (`Linked.syms`: no unit defines, or declares and uses,
-glibc's pointer object `stdin` or the stream's control object, of
-either linkage), so the library's own state that `getchar` reads is
-not modeled memory, whose reads its contract does not admit. A world
-without `getchar` asks nothing of `S`. -/
+world with `getchar` no symbol of the link `S` (`Linked.syms`: one a
+unit defines, or declares and uses) has the name `stdin` or
+`_IO_2_1_stdin_`, of external or of internal linkage. This is a check
+of spellings: it keeps glibc's pointer object `stdin` and the stream's
+control object out of the link's symbols, so that neither is a block of
+the startup memory. A symbol of internal linkage with either name
+denotes the unit's own object, not the library's (C17 6.2.2p2-3), and
+is refused too, a restriction of the class of programs. The check does
+not show that the library's state `getchar` reads is not modeled memory,
+whose reads its contract does not admit: the environment can model
+memory no name of the link shows, such as storage it announces, and
+that it does not model that state is a premise of `Libc.getcharFrom`
+(*Foreign code, and the library's own state*). A world without
+`getchar` asks nothing of `S`. -/
 def StdinFits (S : C.Linked) (W : World) : Bool :=
   W.stdin.isSome == W.libc.contains .getchar && !(W.libc.contains .getchar && W.libc.contains .fputs) &&
     (!W.libc.contains .getchar || S.syms.all fun s => s.name != "stdin" && s.name != "_IO_2_1_stdin_")
 
 /-- **The world fits the program** (section 3.2): every library function
-it lists has a contract in this revision (`LibOK`: the output functions
-`putchar`, `printf`, `puts` and `fputs`, and `getchar`, with glibc's
-types), it has a `stdin` exactly when it lists `getchar`, not
-`getchar` with `fputs`, and with `getchar` no unit uses the object
-`stdin` (`StdinFits`), its start fits the
+it lists has a contract in this revision (`LibOK`: each is one of the
+output functions `putchar`, `printf`, `puts` and `fputs`, or `getchar`,
+and with `fputs` the link's declarations of `fputs` and `stdout` are
+glibc's, `LibFits`), it has a `stdin` exactly when it lists `getchar`,
+not `getchar` with `fputs`, and with `getchar` no symbol of the link is
+named `stdin` or `_IO_2_1_stdin_` (`StdinFits`), its start fits the
 program (`MainFits` for `.main`), and the link is one whose startup the
 theorems construct (`StartupClass`). A world that does not fit fails
 the theorem: `WorldFits` is a conjunct of the C theorem. -/

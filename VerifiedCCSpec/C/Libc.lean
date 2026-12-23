@@ -218,10 +218,19 @@ def doneStep (f : String) : List String × Nat → Event → List String × Nat
 
 /-- **The number of completed calls of `f` in the trace `log`**: the
 `extCall`s of `f` that have their matching `extRet` in `log`
-(`doneStep`). A call still pending at the end of `log` is not counted:
-the trace `Contract.allowed` gets ends with the pending call's own
-`extCall` (`ContractOK`), so for a response to a call of `f` this is the
-number of earlier calls of `f` that returned. -/
+(`doneStep`). A call still pending at the end of `log` is not counted,
+whatever event ends `log`: `ContractOK` asks a pending call's contract
+about each response during it, so the trace it passes may end with an
+`envStep` of that call or with a callback's return in it, not only with
+the call's own `extCall`. On a trace that continues (each response in
+it allowed), the calls of `f` it counts are those that returned, and a
+call made inside a callback, of a pending call or of a pending `asm`
+block, is counted once its own `extRet` answers it. For the installed
+`getcharFrom` the trace a response to a call of `getchar` is asked about
+ends with that call's own `extCall`: its contract allows the return
+alone, so on an admissible prefix no `envStep` or callback of the call
+comes before it, and `doneCalls` is then the number of earlier calls of
+`getchar` that returned. -/
 def doneCalls (f : String) (log : List Event) : Nat := (log.foldl (doneStep f) ([], 0)).2
 
 /-- **`getchar`'s contract, reading the fixed input `inp`** (C17
@@ -235,8 +244,12 @@ the number of earlier calls of `getchar` in the trace that returned
   converted to `int` (zero-extended, so `0xff` returns 255, not `EOF`),
   with the one operation `EnvOp.input 0 inp[k]`;
 * otherwise it returns `EOF` with no operation, however many times it is
-  called (7.21.7.1p3: once the end-of-file indicator is set, every
-  later call returns `EOF`).
+  called (7.21.7.1p3: the stream is at end-of-file, which sets its
+  end-of-file indicator, and while the indicator is set `getc` returns
+  `EOF`; under the premises below nothing clears it, as `clearerr`, a
+  successful `fseek`, `rewind` or a successful `ungetc` on `stdin` would,
+  7.21.10.1p2, 7.21.9.2p5, 7.21.9.5p2, 7.21.7.10p4, and the file does
+  not grow).
 No other response is allowed: no other byte, no `EOF` before the end of
 `inp`, no operation on the units' memory, no output, no callback, no
 termination, no operation before the return (`envStep`), and it does
@@ -272,13 +285,22 @@ glibc on Linux does not), and from which nothing but the units' calls of
 program calls no other function of the library on `stdin` (no `ungetc`,
 `scanf` or `fread`, no `fclose` or `freopen` of it; the programs it is
 used with call none, and the sample theorems' `CallsOK` proves that
-every call is to a function the world lists). Each call returns: no
+every call is to a function the world lists). Nor does anything but
+those calls change the position from which `stdin` reads, which would
+change the bytes successive calls deliver without taking one: the open
+file description of descriptor 0 is shared with no stream open for
+writing and no other handle (a write through a descriptor that shares
+it, such as descriptor 1 made a duplicate of descriptor 0, moves the
+shared offset even when it leaves the file's bytes as they were),
+nothing seeks it, and nothing replaces descriptor 0, from startup on.
+Each call returns: no
 read error before the end of `inp`, no read that blocks for ever, and
 no signal that ends the process during the call. A run outside these
 premises (a file of other bytes, one that grows after its end was read,
-a terminal, an input error) is outside the contract, and the guarantee
-ends at the first response that differs from it. The stream's buffer is
-not memory the operations model, as for `putchar`'s (a buffer supplied
+a terminal, a position moved by another handle or a seek, an input
+error) is outside the contract, and the guarantee ends at the first
+call of `getchar` whose real response then differs from it. The
+stream's buffer is not memory the operations model, as for `putchar`'s (a buffer supplied
 with `setvbuf(stdin, …)` or `setbuf(stdin, …)` that is modeled memory,
 which the library would then write, is outside the contract; the
 programs call neither).
@@ -301,7 +323,17 @@ a link in which a unit uses a declaration of `stdin` (or of
 conjunct of `WorldFits`); an unused declaration, through `<stdio.h>`,
 does not make it modeled (C17 6.9p5). Storage of that state the
 environment announces (`EnvOp.alloc`) is outside the contract, as for
-`putchar` and `stdout`.
+`putchar` and `stdout`. The stream `stdin` is fully buffered, as glibc
+buffers a regular file or a pipe (C17 7.21.3p7: standard input is fully
+buffered if and only if it can be determined not to refer to an
+interactive device; the program calls no `setvbuf` or `setbuf`, which
+the world does not list), so that
+glibc's refill of its buffer does not take the path it takes for
+unbuffered or line-buffered input, which reads the pointer `stdout` and
+the state of that stream and may flush it (C17 7.21.3p3: characters are
+transmitted to the host environment when input is requested on such a
+stream). A run with `stdin` unbuffered or line buffered is outside the
+contract.
 
 *Type.* The contract gives `getchar`'s type (`getcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `getchar` with an
