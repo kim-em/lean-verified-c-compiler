@@ -1,4 +1,5 @@
 import VerifiedCCSpec
+import VerifiedCC.C.RetainedFacts
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsLoader
@@ -102,6 +103,7 @@ import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Target.ImageOpaque
 import VerifiedCC.Target.ImageCommons
+import VerifiedCC.Target.ImageCommonsFacts
 import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
@@ -109,6 +111,9 @@ import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ImageCommonsTests
 import VerifiedCC.Target.ElfTests
 import VerifiedCC.Target.PieCommonsTests
+import VerifiedCC.Target.ProviderForTests
+import VerifiedCC.Target.ProviderFitTests
+import VerifiedCC.Target.ForeignForTests
 import VerifiedCC.Spike.LinkedSingle
 import VerifiedCC.IR.Types
 import VerifiedCC.IR.Expr
@@ -254,6 +259,13 @@ import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
+import VerifiedCC.Proof.Lower.CommonsLower
+import VerifiedCC.Proof.Lower.CommonsLowerTests
+import VerifiedCC.Proof.Lower.CommonsIntake
+import VerifiedCC.Proof.Lower.CommonsLts
+import VerifiedCC.Proof.Lower.CommonsAt
+import VerifiedCC.Proof.Lower.CommonsProgress
+import VerifiedCC.Proof.Lower.CommonsAtTests
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
@@ -283,6 +295,7 @@ import VerifiedCC.Proof.Emit.Access
 import VerifiedCC.Proof.Emit.Home
 import VerifiedCC.Proof.Emit.SeqMov
 import VerifiedCC.Proof.Emit.SeqAlu
+import VerifiedCC.Target.OpenFixtures
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
@@ -297,6 +310,7 @@ import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Emit.DataLink
+import VerifiedCC.Proof.Emit.LinkHulls
 import VerifiedCC.Proof.Select.Match
 import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
@@ -323,6 +337,8 @@ import VerifiedCC.Proof.Emit.LayoutWF
 import VerifiedCC.Proof.Emit.IfaceFacts
 import VerifiedCC.Proof.Emit.ForeignPlace
 import VerifiedCC.Proof.Emit.SymPlace
+import VerifiedCC.Proof.Emit.LinkCommons
+import VerifiedCC.Proof.Emit.LinkCommonsTests
 import VerifiedCC.Proof.Emit.SecAlign
 import VerifiedCC.Proof.Emit.SymFields
 import VerifiedCC.Proof.Emit.Gaps
@@ -406,6 +422,7 @@ import VerifiedCC.Proof.Lower.ExprStepAtTests
 import VerifiedCC.Proof.Lower.StmtAt
 import VerifiedCC.Proof.Lower.StmtAtTests
 import VerifiedCC.Proof.Lower.ClosedAtTests
+import VerifiedCC.Proof.Lower.RetainedTests
 import VerifiedCC.Proof.Lower.TotalVolTests
 import VerifiedCC.Proof.Lower.SettingVolTests
 import VerifiedCC.Proof.Lower.CatchUp
@@ -535,6 +552,8 @@ import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Iface.Mx
+import VerifiedCC.Proof.Iface.MxAt
+import VerifiedCC.Proof.Iface.MxAtTests
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsIndet
@@ -594,6 +613,7 @@ import VerifiedCC.Sem.Split
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsCommon
+import VerifiedCC.C.SemTestsCommonRewrite
 import VerifiedCC.C.SemTestsCommonAgree
 import VerifiedCC.C.ObjDefs
 import VerifiedCC.C.SymsFast

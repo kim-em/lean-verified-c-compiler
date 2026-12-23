@@ -191,7 +191,7 @@ rejected -gsplit-dwarf
 
 echo "# code generation (-f)"
 for f in -fpie -fPIE -fpic -fPIC -fno-pie -fno-PIE -fno-pic -fno-PIC -ffunction-sections -fdata-sections \
-         -fvisibility=hidden -fvisibility=default -fno-common -fno-builtin -fno-builtin-memcpy \
+         -fvisibility=hidden -fvisibility=default -fno-common -fcommon -fno-builtin -fno-builtin-memcpy \
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
@@ -209,7 +209,7 @@ for f in "-fPIC -fpie" "-fpie -fPIC" "-fPIE -fpic" "-fpic -fPIE" "-fPIC -fno-PIC
 done
 same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-prefix-map="$work"=/src main.S -o m.o
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
-         -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
+         -fshort-wchar -fpack-struct -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fstack-protector -fstack-protector-strong \
          -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
@@ -371,14 +371,14 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
-# note_fields OBJ: the fields of OBJ's one vcc-unit-9 descriptor (the
+# note_fields OBJ: the fields of OBJ's one vcc-unit-10 descriptor (the
 # NUL-terminated fields of Record.encode), one repr per line, read from
 # the ELF note's exact descriptor bytes (its descsz) in the one
 # .note.vcc.unit section, of the notes whose owner is VCC and whose type
 # is the unit note's (1, UnitRecord.noteType); it fails unless exactly
 # one such descriptor is of that format, ends with a NUL and has exactly
-# 19 fields, the argument count (field 17) and the debug prefix maps'
-# count among them, beside the arguments and the maps those declare.
+# the 20 fields, the arguments the count field 19 declares, and the
+# debug prefix maps' count and maps.
 note_fields() {
   python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
@@ -402,10 +402,10 @@ while off < len(sec):
     if sec[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
         descs.append(sec[d:d + descsz])
     off = d + (descsz + 3) // 4 * 4
-descs = [d for d in descs if d.startswith(b"vcc-unit-9\0")]
+descs = [d for d in descs if d.startswith(b"vcc-unit-10\0")]
 assert len(descs) == 1 and descs[0].endswith(b"\0")
 fs = descs[0][:-1].split(b"\0")
-assert len(fs) >= 19 and len(fs) == 19 + int(fs[17]) + 2 * int(fs[18 + int(fs[17])])
+assert len(fs) >= 21 and len(fs) == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])])
 print("\n".join(repr(f) for f in fs))' "$1"
 }
 # note_field OBJ K: field K of that descriptor (10 the optimisation level,
@@ -437,7 +437,7 @@ while off < end:
     nz, dz, ty = struct.unpack_from("<III", b, off)
     d = off + 12 + ((nz + 3) & ~3)
     fs = b[d:d + dz].split(b"\0")
-    assert b[off + 12:off + 12 + nz] == b"VCC\0" and ty == 1 and fs[0] == b"vcc-unit-9"
+    assert b[off + 12:off + 12 + nz] == b"VCC\0" and ty == 1 and fs[0] == b"vcc-unit-10"
     out.append(fs[7].decode())
     off = d + ((dz + 3) & ~3)
 print(" ".join(out))' "$1"
@@ -515,14 +515,15 @@ if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvc
 else fail "-fstack-clash-protection recording and replay: $(tail -2 "$out/scm.log")"; fi
 # Both spellings on the explicit-source route (a flag-off image, checked
 # with -fno-stack-clash-protection), and a stack-clash flag without
-# --c-unit refused (the frontend options apply to --c-unit only).
+# --c-unit refused (the frontend options apply to --c-unit only), as
+# -fcommon and -fno-common are.
 rm -f "$work/scm0"
 if (cd "$work" && "$cc" -fvcc-require-image-check scm0.o -o scm0 && "$cc" --check-image=scm0 -fno-stack-clash-protection --c-unit=scm.c) > "$out/scm0.log" 2>&1; then
   pass "--check-image --c-unit takes -fno-stack-clash-protection"
 else fail "--check-image --c-unit -fno-stack-clash-protection: $(tail -2 "$out/scm0.log")"; fi
-for f in -fstack-clash-protection -fno-stack-clash-protection; do
+for f in -fstack-clash-protection -fno-stack-clash-protection -fcommon -fno-common; do
   if (cd "$work" && "$cc" --check-image=scm0 "$f") > "$out/scm0.log" 2>&1; then fail "--check-image $f without --c-unit accepted"
-  elif grep -qF -- "-f[no-]stack-clash-protection and -f[no-]strict-flex-arrays) apply to --c-unit only" "$out/scm0.log"; then pass "--check-image $f without --c-unit is refused"
+  elif grep -qF -- "-f[no-]stack-clash-protection, -f[no-]strict-flex-arrays and -f[no-]common) apply to --c-unit only" "$out/scm0.log"; then pass "--check-image $f without --c-unit is refused"
   else fail "--check-image $f without --c-unit: $(tail -1 "$out/scm0.log")"; fi
 done
 

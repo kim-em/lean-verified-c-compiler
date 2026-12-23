@@ -154,7 +154,7 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
 /-- The definition C calls, and its lowering, with their facts. -/
 theorem def_facts {fl vo : Bool} (hS : SettingAt fl vo ps us) {u sym d body}
     (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn ∧
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
       DefOKAt fl P d body fn ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
   obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
   obtain ⟨P', hP', ht⟩ := typed_funDefIn hS.units.typed hdef

@@ -124,7 +124,7 @@ prototyped too, with C's compatibility of the two types: the lowered
 definition's signature is the call's. -/
 theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (hft : Typed.funTypeOk fty fl vo = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
@@ -142,7 +142,7 @@ type the call passes its arguments as (`Slice.CallDefOK`'s second case:
 a call without a prototype, or of a function without one). -/
 theorem call_sig_def {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (hc : C.funCompat (Frontend.Slice.defType d body) (Frontend.Slice.callType fty cargs) = true)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
     fn.sig = sig := by
@@ -389,7 +389,7 @@ and 6.7.6.3p15)
 and the arguments' typing at the prototype (`hal`). -/
 theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
     (habi : Pw (fun (c : CType) (t : Sty) => styOf? Target.x86_64_linux c fl = some t)
       (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
@@ -513,7 +513,7 @@ parameters' passed types, or are `C.ArgExc`'s pointers, 6.5.2.2p6). -/
 theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
     {vs : List C.Val}
-    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn)
     (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
       (Slice.defType d body).params.map (Slice.QualType.sliceAt? vo))
     (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.slice? p.var.type = some τ ∧

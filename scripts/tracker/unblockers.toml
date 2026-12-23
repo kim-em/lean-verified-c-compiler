@@ -308,13 +308,13 @@ issues = []
 
 [[unblocker]]
 id = "common"
-title = "Tentative definitions shared across units (-fcommon)"
+title = "A common definition of a const type (-fcommon or the common attribute)"
 order = 89
 plan = "the-compiler"
 milestone = ""
 prs = []
 issues = []
-note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon emits each tentative definition that supplies its unit's definition as a common symbol, which the linker merges with the others or resolves to the one initialised definition, the extension of C17 J.5.11."
+note = "lean-cc refuses a common definition of an object of const-qualified type, or of an array of const elements (slice.const-common, a completeness limit, docs/COMPLETENESS.md): under -fcommon or __attribute__((common)), `const int k;` is a common symbol that the linker may merge with another unit's definition, and the model cannot place it read-only while that definition's startup block may be writable (VerifiedCC/Compile/Lower.lean, constCommonCheck). Other common definitions, accepted under -fcommon since Q7 PR 5 (docs/DRIVER.md), still meet the frontend's, the slice's and the linked-image check's other refusals."
 
 [[unblocker]]
 id = "unsupported"
@@ -1133,6 +1133,12 @@ code = "slice.global"
 match = "thread-local"
 unblocker = "tls"
 
+# A common definition of a const type (Q7 4c-3): the intake's one refusal
+# specific to commons (docs/COMPLETENESS.md).
+[[rule]]
+code = "slice.const-common"
+unblocker = "common"
+
 [[rule]]
 code = "slice.global"
 unblocker = "attributes"
@@ -1318,12 +1324,6 @@ unblocker = "pic"
 [[rule]]
 code = ["driver.alignof-function", "driver.alignof-assign"]
 unblocker = "gnu-ext"
-
-# The driver's refusal of an option it rejects by design (Driver/Flags.lean).
-[[rule]]
-code = "driver.option"
-match = "^'-fcommon' "
-unblocker = "common"
 
 # -fpic and -fPIC: refused by binaries from before milestone 6's PIC
 # compile side (PIC PR 6a, #243), which accepts them; position-independent

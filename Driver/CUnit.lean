@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCSpec.C.Commons
 import Driver.Frontend
 import Driver.FnAddr
 import Driver.UnitRecord
@@ -401,8 +402,14 @@ directory it is compiled in. At a debug level above 0 the record also
 keeps the debug prefix maps (`debugMaps`) and the compilation directory
 the debug sections name (`compDir`, `debugCompDir`: the physical working
 directory under the maps, so that value depends on the directory only
-as the maps leave it); at level 0 both are empty. -/
-def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
+as the maps leave it); at level 0 both are empty. `transTime` is the
+date and time of translation the intake had, when the unit may have
+used them (`Intake.transTime`: a file it read or a `-D` operand (the whole definition, name and value) names
+`__DATE__` or `__TIME__`, or the preprocessed output holds an
+expansion's text, as a name formed by token pasting leaves it), which the
+replay expands them with (`compileRecorded`). -/
+def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
+    (transTime : Option (String × String) := none) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
   let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
@@ -414,7 +421,8 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
          stackClash := o.codegen.stackClashProtection, level,
          debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
          debugMaps := o.codegen.debugPrefixMap, compDir := if o.codegen.debugLines then debugCompDir o else "",
-         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         cppArgs := o.cppArgs.toList, cpath, cIncludePath,
+         transDate := (transTime.map (·.1)).getD "", transTime := (transTime.map (·.2)).getD "" }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -703,7 +711,11 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
   withReplayCpp scratch r fun fo => do
     -- A replay, not a fresh compile: the #984 intake check is not run
     -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) with
+    -- With the compile's date and time of translation, when its record
+    -- has them (`Record.transDate`), so that `__DATE__` and `__TIME__`
+    -- expand as they did there.
+    let transTime := if r.transDate.isEmpty then none else some (r.transDate, r.transTime)
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.
@@ -730,10 +742,29 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
 
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
-in link order) with the environment (`Open.ifaceOf`, the statements'
-`Main.ifaceOf`). -/
+in the order the check and its model number the units, which the
+statements' component indexing shares; not necessarily the system
+link's command-line order) with the environment: `Open.ifaceOf` of the raw units
+under the common rule (`C.Linked.dropShadowedCommons`, as `Main.srcJ`),
+each with `Profile.base` (where `Main.srcJ` takes each unit's recorded
+profile). The statements read `Open.ifaceOf` of the resolved source
+`Main.srcAt`, which is `srcJ` with the commons a foreign regular
+definition overrides (`Main.overriddenCommons`) made declarations. The
+two agree here by two facts. First, the linked-image check refuses a
+winning foreign regular definition of a name of our commons
+(`ImageCommons.overrideProblems`, `CommonEvidence.notOverridden`). Those
+names are the compiled units' common requests, which correspond, unit by
+unit and name by name, to the source's common definitions
+(`Links.Setting.contribs_perm`, `Links.Setting.unit_contribs`), and the
+model's resolution of a name is `expectedResolution` of those
+contributions with the foreign ones, by component (`LinkOk.res_eq`,
+`LinkWithFacts.linkWith_resolution`), so for an accepted image
+`Main.overriddenCommons` is empty and `srcAt` is `srcJ`.
+Second, `Open.ifaceOf` reads the units, the target and the retained
+names, never a unit's profile, so `srcJ`'s recorded profiles and the
+`Profile.base` given here yield the same interface. -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+  Target.Open.ifaceOf ({ target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } : VerifiedCC.C.Linked).dropShadowedCommons (srcs.map (·.2))
 
 /-- The prototypes of the foreign functions the C units `srcs` refer to,
 and, for their declarations `T f();` without one and with no parameter
