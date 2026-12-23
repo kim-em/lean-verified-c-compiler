@@ -1516,10 +1516,24 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
   --check` (the `theorems` area). The files a unit may depend on are
-  taken from lean-cc's AST record, whose `source.reads` lists the files
-  its preprocessing read, not existence-only lookups (`__has_include`):
-  a header whose existence alone changes the AST is not checked
-  (#1482). The compilers, probes and verifiers the script runs are the
+  taken from lean-cc's AST record: `source.reads`, the files its
+  preprocessing read, and `source.lookups`, every `__has_include`,
+  `__has_include_next` and `__has_embed` lookup with the file it found
+  or none (#1482; a `__has_embed` that finds a resource with a parameter
+  it does not support makes no read of its own, and its lookup records
+  the resource, though an operand of it, a nested query in `limit(...)`,
+  may have read one). A found file is held to the rule a read is,
+  for both kinds of row: a row of one unit may not read or find a
+  fetched record's file, and a unit of a row of several may read or find
+  only this repository's files, its row's record's and the host's system
+  headers (`units_reads_ok`). An absent lookup is accepted, the record
+  keeping it. Both lists are lean-cc's own report of its built-in
+  preprocessor (`frontendSliceFull` in `Driver/Frontend.lean`): `reads`
+  the successful content reads (`Host.readFile`), `lookups` the distinct
+  completed searches of the three operators (`Host.onQuery`, made once
+  for each search, whether the host or the contents cache answered it;
+  not the individual candidates asked of the host), and they are trusted
+  to be complete. The compilers, probes and verifiers the script runs are the
   ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
   and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
   environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,

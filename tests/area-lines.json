@@ -1620,7 +1620,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "55781744a005ea723e2f02dc5d23f9b7b89fa12a74751c20859276ad628d5acc",
+  "digest": "655efeb73f7b75ab9468c6016447c942db1cb9b5da9b94c7b2538b8c508bf247",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
