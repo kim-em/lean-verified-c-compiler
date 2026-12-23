@@ -365,14 +365,16 @@ symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
 theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p.view f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
   have htf := typed_func' ht hf hb
   simp only [Frontend.Typed.func, Bool.and_eq_true] at htf
+  have hRet : ∀ k, f.type.ret.ty ≠ .composite k := by
+    have := sigOf?_notComp (func_inv hfn).2.1; rwa [Frontend.Slice.defType_ret] at this
   have h1 := lowS_good (E := (funcCtx Target.x86_64_linux p b).E)
     (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
-    rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
+    rfl rfl hRet hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)

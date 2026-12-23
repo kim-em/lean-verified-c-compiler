@@ -89,7 +89,7 @@ asm wk $'\t.data\n\t.weak x\n\t.type x, @object\n\t.size x, 4\nx:\n\t.long 9'
 # the winner; the final row is the winner's, of its input size 8.
 for ord in "c32.o s8.o" "s8.o c32.o" "wk.o s8.o c32.o" "c32.o s8.o wk.o"; do
   lnk r2 start.o mainx.o a.o $ord
-  ck "2. a sized regular winner ($ord): accepted, regular" 0 "Resolution.regular" $(ev r2 --unit=$A --print-resolution=x)
+  ck "2. a sized regular winner ($ord): its evidence holds, refused as a foreign override of our common" 1 "a foreign regular definition overrides a common of ours" $(ev r2 --unit=$A)
   row=$(readelf -sW r2 | awk '$8 == "x" { print $3, $4, $5 }')
   [ "$row" = "8 OBJECT GLOBAL" ] && pass "2. ($ord): the final row is the winner's (8 OBJECT GLOBAL)" || fail "2. ($ord): the final row is '$row'"
 done
@@ -194,7 +194,11 @@ ck "8. gcc's large request removed from the witness side only: refused (commonCo
 rm -f l9a.a l9b.a l9t.a la.a
 ar rcs l9a.a s8.o
 lnk r9a start.o mainx.o a.o l9a.a
-ck "9. a member pulled by our pending common: accepted" 0 "accepted" $(ev r9a --unit=$A)
+"$T" $(ev r9a --unit=$A --print-witness) > "$d/ck.out" 2>&1; r=$?
+if [ "$r" = 1 ] && grep -qE '^input [0-9]+ [^ ]*l9a\.a\(s8\.o\) ' "$d/ck.out" \
+   && grep -qF -- "a foreign regular definition overrides a common of ours" "$d/ck.out"; then
+  pass "9. a member pulled by our pending common: in the witness, and refused as a foreign override of our common"
+else fail "9. the member pulled by our pending common: exit $r: $(head -c 600 "$d/ck.out")"; fi
 asm m9 $'\t.text\n\t.globl h9\n\t.type h9, @function\nh9:\n\tret\n\t.size h9, 1\n\t.comm x,16,16'
 cc callh9 'void h9(void); extern int x; int main(void) { h9(); return x; }'
 ar rcs l9b.a m9.o
@@ -403,14 +407,15 @@ ck "25. the same link unsorted: accepted" 0 "accepted" $(ev r25u --unit=$A)
 
 # --- 26. An untyped sized winner (P23): a strong .globl x with .size 4 and
 #     no .type (STT_NOTYPE) in .data preempts ours; GNU ld writes the final
-#     row STT_OBJECT, in both orders: accepted, regular. Its final row
+#     row STT_OBJECT, in both orders: the evidence holds, and the check
+#     refuses the foreign override of our common. Its final row
 #     patched back to STT_NOTYPE: refused (commonRow).
 asm nt4 $'\t.data\n\t.globl x\n\t.size x, 4\nx:\n\t.long 5'
 readelf -sW nt4.o | awk '$8 == "x"' | has NOTYPE && pass "26. the winner's input row is STT_NOTYPE" || fail "26. nt4.o's x is not STT_NOTYPE"
 for ord in "a.o nt4.o" "nt4.o a.o"; do
   lnk r26 start.o mainx.o $ord
   readelf -sW r26 | awk '$8 == "x"' | has OBJECT && pass "26. ($ord) GNU ld writes the final x STT_OBJECT" || fail "26. ($ord) the final x is not STT_OBJECT"
-  ck "26. an untyped sized winner ($ord): accepted, regular" 0 "Resolution.regular" $(ev r26 --unit=$A --print-resolution=x)
+  ck "26. an untyped sized winner ($ord): its evidence holds, refused as a foreign override of our common" 1 "a foreign regular definition overrides a common of ours" $(ev r26 --unit=$A)
 done
 if python3 -I "$src/commons-patch.py" r26 r26n x type 0 && cp r26.map r26n.map; then
   ck "26. its final row patched to STT_NOTYPE: refused (commonRow)" 1 "its type is 0" $(ev r26n --unit=$A)
@@ -448,6 +453,15 @@ cli "CLI: a registered unit beside a replayed unit with a common: commonRegister
   --inject=$A -- --check-image=rc --unit=aux --link-map=rc.map
 cli "CLI: injected units with the map: accepted" 0 "" --inject=$A -- --check-image=rc --link-map=rc.map
 cli "CLI: injected units without --link-map: commonNoMap" 1 "has no link map (--link-map)" --inject=$A -- --check-image=rc
+# The loader (--loader=, MUSL-SH-3) reaches the commons route: a PIE
+# naming musl's interpreter with our common passes under --loader=musl
+# and is refused under the default.
+if cc mainxp 'extern int x; int main(void) { return x; }' -fPIE > rmusl.ld.log 2>&1 \
+    && ld -pie -z now -z relro --emit-relocs -Map=rmusl.map --dynamic-linker=/lib/ld-musl-x86_64.so.1 start.o mainxp.o a.o -o rmusl >> rmusl.ld.log 2>&1; then
+  cli "CLI: a musl-interpreter PIE with our common, --loader=musl: accepted" 0 "" --inject=$A -- --check-image=rmusl --link-map=rmusl.map --loader=musl
+  cli "CLI: a musl-interpreter PIE with our common, the default loader: refused" 1 "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+    --inject=$A -- --check-image=rmusl --link-map=rmusl.map
+else fail "CLI: build the musl-interpreter PIE with our common: $(head -c 400 rmusl.ld.log)"; fi
 ck "the tool's no-map entry: commonNoMap" 1 "has no link map (--link-map)" --image=rc --no-map --unit=$A
 # --link-dir: run from another directory, the map's relative paths read against it.
 ( cd elsewhere && "$T" --cli --inject=a+common=x/4/4@../a.s -- --check-image=../rc --link-map=../rc.map --link-dir="$d" ) > ck.out 2>&1

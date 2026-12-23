@@ -503,11 +503,38 @@ def memberWhole (cs : Array Ast.Composite) (c : Nat) : Option Nat :=
 
 /-! ### Expressions -/
 
-/-- What lowering an expression needs: the target, the unit (for symbol
-linkage) and the function's objects, as slots. -/
+/-- **What the lowering of a function reads from its unit**: the tables
+of structures and unions, of enumerations and of string literals, and
+each name's linkage (`C.declLinkage`). Nothing else of the unit (its
+globals' definition status, initialisers or common flag, say) reaches a
+lowered function, so units with one view lower each function alike
+(`Program.view`): a rewrite of a unit's globals that keeps each name's
+`C.declLinkage` (its first entry's linkage; keeping every entry's name
+and linkage in place does) keeps its functions' lowerings, by
+`congrArg`. -/
+structure UnitView where
+  composites : Array Composite
+  enums : Array EnumInfo
+  strings : Array StringData
+  linkage : String → Option Linkage
+
+instance : Inhabited UnitView := ⟨{ composites := #[], enums := #[], strings := #[], linkage := fun _ => none }⟩
+
+/-- The view of a unit that its functions' lowering reads (`UnitView`). -/
+def _root_.LeanCFrontend.Ast.Program.view (P : Program) : UnitView :=
+  { composites := P.composites, enums := P.enums, strings := P.strings, linkage := C.declLinkage P }
+
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_composites (P : Program) : P.view.composites = P.composites := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_enums (P : Program) : P.view.enums = P.enums := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_strings (P : Program) : P.view.strings = P.strings := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_linkage (P : Program) : P.view.linkage = C.declLinkage P := rfl
+
+/-- What lowering an expression needs: the target, the view of the unit
+(its tables and its symbols' linkage, `UnitView`) and the function's
+objects, as slots. -/
 structure ECtx where
   T : Target
-  P : Program
+  P : UnitView
   /-- The slot of each automatic object, by the frontend's unique name. -/
   slotOf : String → Option SlotId
   /-- The number of each label of the function (`labs`, in source order
@@ -516,7 +543,7 @@ structure ECtx where
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=
-  match C.declLinkage X.P s with
+  match X.P.linkage s with
   | some l => pure ⟨s, l != .external⟩
   | none => fail s!"the symbol '{s}' is not declared"
 
@@ -991,7 +1018,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
   -- would denote its symbol instead (`C.Linked.resolve`), which the intake
   -- rules out (`Slice.checkStrings`).
   | .stringLit s, _ =>
-    if (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
+    if (X.P.linkage s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
     else fail s!"the string literal '{s}' is not one of the unit's"
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
@@ -1322,6 +1349,35 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
     pure [st]
   else pure []
 
+/-- The temporary holding the address of the result object of a
+definition whose result is returned in memory (`C.retInMem`, psABI
+§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`func`) loads it from the
+result slot on entry, and lowers its body with fresher temporaries
+only, so that no code of the body sets it (`resTemp`'s reservation,
+decision D1 of the PR). -/
+def resTemp : Temp .ptr := ⟨0⟩
+
+/-- `return x;` in a definition whose result, of the structure `k`, is
+returned in memory (`C.Step.retOutMem`): the `n` bytes of `x` copied
+into the result object (`resTemp`), with zero at the structure's padding
+bytes (`aggPad`, one of the stores `C.PadStore` allows, as for a
+structure assignment), the pointer fragments among the stored bytes
+exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
+object's address returned. The operand is the lvalue conversion of an
+automatic object's name (`return x;`, the only form the intake of
+C1b-ii-b's last PR will admit, #1359); any other operand is refused. -/
+def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
+  match e with
+  | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
+    if e.ty.quals.volatile || x.ty.quals.volatile then fail "a volatile structure or union result" else
+    match C.objSize X.T X.P.composites e.ty.ty with
+    | some n =>
+      let (s, b) ← sub (lvalue X x floats)
+      pure (.seq s (.seq (.instr (.copy (.temp resTemp) b n (aggPad X.T X.P.composites k n)))
+        (.seq (.instr (.exposeFrags (.temp resTemp) n)) (.ret (some ⟨.ptr, .temp resTemp⟩)))))
+    | none => fail "a structure or union result of unknown size"
+  | _ => fail "a structure or union result that is not the value of an automatic object"
+
 mutual
 /-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
 def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
@@ -1375,9 +1431,12 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | .continue, _ => match X.cont with
     | some n => pure (.exit n)
     | none => fail "continue outside a loop"
-  | .ret (some e), fl => do
-    let (s, v) ← sub (rvalue X.E e fl)
-    pure (.seq s (.ret v))
+  | .ret (some e), fl =>
+    match e.ty.ty with
+    | .composite k => retMem X.E e k fl
+    | _ => do
+      let (s, v) ← sub (rvalue X.E e fl)
+      pure (.seq s (.ret v))
   | .ret none, _ => pure (.ret none)
   | .null, _ => pure .skip
   | .switch e body, fl => do
@@ -1420,14 +1479,39 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 /-- The linkage of a symbol as a reference: internal unless external. -/
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
-/-- Lower a function definition. Its parameters and locals are slots
+/-- Run a lowering from the state whose next fresh temporary is `n`. -/
+def runFrom {α : Type} (n : Nat) (x : LM α) : Except CompileError α := (x.run { next := n }).map (·.1)
+
+/-- **The type a definition is entered at by the compiled code**: its
+entry type (`Slice.defType`), and, for a result returned in memory
+(`C.retInMem`, psABI §3.2.3), a pointer to the result type as the
+result and as a first parameter, the address of the result object the
+caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
+def entryType (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) : FunType :=
+  if C.retInMem T P.composites f.type.ret.ty then
+    match Frontend.Slice.defType f body with
+    | .mk _ ps v p => .mk (C.resSlotTy f) (C.resSlotTy f :: ps) v p
+  else Frontend.Slice.defType f body
+
+/-- The result slot of a definition `f` whose result is returned in
+memory, the slot `id` (after every object of the source): the object
+`C.BindRes` allocates, of type `C.resSlotTy f`, of its size and
+alignment, holding the address of the result object. -/
+def resSlot (T : Target) (f : FunctionDecl) (id : SlotId) : Except CompileError SlotDecl := do
+  let size ← liftOpt "the result slot has no size" (C.sizeOf T (C.resSlotTy f).ty)
+  let align ← liftOpt "the result slot has no alignment" (C.alignOf T (C.resSlotTy f).ty)
+  pure { id, size, align, type := C.resSlotTy f }
+
+/-- Lower a function definition with a scalar or `void` result (one of
+the lowering's types, `sigOf?`; it refuses any other, a structure result
+in registers included). Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's bits read-only and a volatile one's volatile by its
 declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
 tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
@@ -1455,11 +1539,85 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
 
+/-- **The refusal of a `const` common definition** (issue #1077): a
+common definition (`GlobalVar.isCommonDef`) whose type is `const`
+(`C.constObj`). Its read-only flag is a declaration's (`global`), so its
+lowered global would be read-only, while the startup block of the
+symbol's definition, its own or another unit's, may have a bit the model
+lets a store change (`C.Block.WritableAt`: a type `constCovered` does not
+accept in the defining unit; in C a store through a non-`const` lvalue is
+undefined, C17 6.7.3p6, but the model's type walk cannot establish full
+`const` coverage); placing it writable instead would make `linkWith`
+refuse the link when a foreign definition in `.rodata` preempts it
+(`readOnlyObject`, `common_rodata_link`). A
+completeness limit (docs/COMPLETENESS.md), the code
+`lower.const-common`; GCC's default is `-fno-common`. -/
+def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
+  if g.isCommonDef && C.constObj g.type then
+    .error (.rejected #[Frontend.Slice.Rejection.mk "lower.const-common"
+      s!"the global '{g.name}' is a common definition (a tentative definition under -fcommon or the common attribute) of a const type, outside the slice"
+      (some g.loc)])
+  else .ok ()
+
+/-- **Lower a function definition whose result is returned in memory**
+(`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
+lowers the others, with the result slot (`resSlot`), after every object
+of the source, as the first parameter: the compiled code receives the
+caller's address there, as `C.BindRes` binds it before the parameters,
+and returns it (`entryType`). The body first loads the slot into
+`resTemp` and is lowered with temporaries from 1, so that it never sets
+`resTemp`; `return x;` copies into the object it addresses (`retMem`).
+A definition reaching its closing `}` returns `.void`, any INTEGER
+bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
+the environment calls in to no variadic definition, and the slice
+refuses calls of such a definition. -/
+def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func := do
+  let vars := body.params.toList.map (·.var) ++ body.locals.toList
+  let slots ← vars.zipIdx.mapM fun (v, i) => do
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
+  let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
+    pure (i, t)
+  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
+    (sigOf? T (entryType T P f body) floats)
+  if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
+  let rs ← resSlot T f vars.length
+  let L := labs body.body
+  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
+                           lab := fun x => L.idxOf? (some x) }, vars }
+  let b ← runFrom 1 (stmt X body.body floats)
+  let b : Lc.Stmt := .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) b
+  let b := setPaths b b
+  -- The entry's sequence and load at the definition's position, the
+  -- source body's nodes at theirs (`LowerPos.sitePos`).
+  let d := LowerPos.defPos f
+  let pos := match b with
+    | .seq l r => d :: LowerPos.fill d l ++ LowerPos.sitePos d body r
+    | _ => LowerPos.fill d b
+  pure { name := refOf f.symbol f.linkage, sig, slots := slots ++ [rs],
+         tables := { target := T, comps := P.composites, enums := P.enums }, params := (rs.id, .ptr) :: params,
+         va := none, body := b, pos, declPos := some d }
+
+/-- Lower a function definition: `funcMem` for a result returned in
+memory, `funcScalar` otherwise. Until the proofs cover `funcMem`
+(Quake Q5 PR C1b-ii-b, its second and third PRs), it is taken only with
+`sret` (the lowering's own tests, `LowerTestsRetMem`); without it, such
+a definition is lowered by `funcScalar`, which refuses it as before (at
+its result type, `sigOf?`, unless an earlier check of its parameters
+refuses it first), and the intake refuses it anyway. -/
+def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false)
+    (sret : Bool := false) : Except CompileError Lc.Func :=
+  if sret && C.retInMem T P.composites f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
+
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
 `const` object that is not a definition (nor a tentative one) is read-only, whatever the
-frontend's placement flag (`GlobalVar.readOnly` is only for initialised
-definitions): its definition may be in a foreign read-only section, and
+frontend's placement flag (`GlobalVar.readOnly`, which the frontend sets
+by its `isReadOnlyObject` for `const` objects with no volatile part,
+tentative definitions included): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block is read-only storage,
 `object false`, when every declaration is `const`: `C.InitBlock.objEnv`).
 A definition is placed read-only only when the frontend places it so
@@ -1468,9 +1626,22 @@ and every bit of it is `const` (`constCovered`, sound by
 true`, and C lets the program modify every bit its type does not make
 `const` (`C.Block.WritableAt`), so placing a definition with such a bit
 in `.rodata` would make the machine fault where C is defined. A `const`
-definition whose type the check does not accept (one with an enumerated
-type, or nested deeper than `constCoverFuel`) is placed in `.data`. -/
+stored definition whose type the check does not accept (one with an
+enumerated type, or nested deeper than `constCoverFuel`) is placed
+writable (its section is `globalKind`'s: `.data`, or `.bss` when it is
+all zeros).
+A common definition (`GlobalVar.isCommonDef`) is marked `common`, and
+emission requests it as `.comm` (docs/design/COMMONS.md, section 2). It
+has no storage of its own, so its read-only flag is a declaration's
+(`C.constObj` of its type): the object is a strong provider's when one
+exists, ours or foreign, and the linked source then reads the common as
+a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
+link allocates it writable whatever the flag says. A `const` common
+definition is refused (`constCommonCheck`). -/
 def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- The refusal of a `const` common comes first, so that its code is the
+  -- diagnostic whatever else the type is (volatile, or of no size here).
+  let _ ← constCommonCheck g
   -- An object with a volatile part only of the shapes `volScopeB` admits
   -- (volatile part (c), c-2c: integer and pointer scalars and fixed
   -- arrays of them; the intake's `Bounds.volShape`, the same predicate,
@@ -1480,8 +1651,9 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  let readOnly := C.constObj g.type && ((g.readOnly && constCovered T cs g.type) || g.status == .declaration)
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+  let readOnly := C.constObj g.type &&
+    ((g.readOnly && constCovered T cs g.type) || g.status == .declaration || g.isCommonDef)
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init, common := g.isCommonDef }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of
 static storage duration; p7: modifying it is undefined): of the literal's
@@ -1495,11 +1667,15 @@ def strGlobal (T : Target) (d : StringData) : Lc.Global :=
 
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
-(`C.usedSyms`), then the functions likewise. An unused declaration is no
-symbol of the linked program, so that block `i` of the startup memory is
-the same symbol for the C units and for their lowerings. -/
-def unitRefs (P : Program) : List SymRef :=
-  (P.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms P).contains g.symbol).map
+(`C.usedSyms`), or declares and retains (`keep`, `C.Linked.retained`),
+then the functions it defines or uses (`keep` names no functions). An
+unused declaration that is not retained contributes no entry of this
+unit (another unit's definition still makes the name a symbol of the
+link), so that block `i` of the linked startup memory is the same
+symbol for the C units and for their lowerings. -/
+def unitRefs (P : Program) (keep : List String := []) : List SymRef :=
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).map
       (fun g => refOf g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
@@ -1521,18 +1697,24 @@ type's parameter list as lowered; for the declarations the slice admits
 without a prototype it is empty (`Slice.unprotoDeclOk`'s shape check). -/
 def declVariadic (t : FunType) : Bool := t.variadic || !t.prototyped
 
-/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
-def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
-  let syms := unitRefs P
-  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
-  -- unused declaration, one from a header, say, is no symbol of the
-  -- linked program, has no startup block, and is no part of the unit's
-  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`).
+`keep` names the declarations the link retains (`C.Linked.retained`:
+the common definitions its rewrites made declarations, docs/design/COMMONS.md,
+section 3), which stay symbols and globals of the unit as `C.unitSyms`
+keeps them; the compiler lowers each unit as elaborated, with none. -/
+def unit (T : Target) (P : Program) (floats : Bool := false) (keep : List String := []) :
+    Except CompileError Lc.Unit := do
+  let syms := unitRefs P keep
+  -- The objects the unit defines, or declares and uses or retains (as
+  -- `unitRefs`: an unused declaration that is not retained, one from a
+  -- header, say, contributes no entry of this unit: no symbol, no
+  -- startup block and no part of the unit's interface).
   let globals ← (P.globals.toList.filter fun g =>
-    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)
-  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
-  -- a prototype from a header, say, is no symbol of the linked program
-  -- and no part of the unit's interface). Declarations whose types are
+    g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).mapM
+      (global T P.composites)
+  -- The declarations the unit uses (as `unitRefs`: an unused prototype,
+  -- one from a header, say, contributes no entry of this unit and is no
+  -- part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
   -- left out too. A declaration without a prototype (`T f();`, of the
   -- shape `Slice.unprotoDeclOk` admits, called only directly with no
@@ -1549,7 +1731,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
         ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
-    | some b => some <$> func T P f b floats
+    | some b => some <$> func T P.view f b floats
     | none => pure none
   -- The string literals' objects: their symbols (`Lc.Unit.strs`, whose
   -- blocks follow every unit's symbols', `C.Linked.statics`) and their

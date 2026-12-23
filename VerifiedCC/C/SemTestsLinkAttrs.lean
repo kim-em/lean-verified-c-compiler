@@ -3524,7 +3524,8 @@ theorem mP_init : InitMem LP' mP := by
     fun b blk h => by
       rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;>
         exact (Linked.loaderDataOf_nil (by unfold LP' Linked.resolveWith; split <;> rfl) _).symm,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk h ho _ => by
+      rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> simp [pBlk, Block.isObject] at ho⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3792,7 +3793,10 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, fun b blk h => by
       simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
       obtain ⟨s, -, rfl⟩ := h
-      exact (Linked.loaderDataOf_nil hlo b).symm, rfl, by rw [hlo]; rfl⟩
+      exact (Linked.loaderDataOf_nil hlo b).symm, rfl, by rw [hlo]; rfl, fun b blk h _ _ => by
+      simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
+      obtain ⟨s, -, rfl⟩ := h
+      exact trivial⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
     exact ⟨symBlk L b s, by simp [startMem, startMem₀, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩

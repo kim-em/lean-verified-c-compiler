@@ -988,7 +988,8 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   alignments, not the value's, so it refused also a suitably aligned
   value, whose round trip C17 6.3.2.3p7 defines (issue #361). The two
   conversions shown are in now (tests/intake/accept/struct-from-bytes.c),
-  a pointer to an array of structures staying `slice.type` (`(struct S
+  a pointer to an array of structures staying `slice.type` until the
+  arrays-of-structures unblocker's PR 1 (`(struct S
   *)(void *)&x` for an `int x`, and the bare decay `(struct S *)buf` of
   an `unsigned char buf[8]`, are in too since #361's P2): `Conv.ptrToPtr` checks the value's alignment for
   the destination (`C.ptrAlign`) in every placement the memory permits,
@@ -1351,7 +1352,9 @@ its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
 within the limits above: a `va_list` parameter is refused (`slice.abi`),
 and so is `&ap`, a pointer to an array of structures, by its type
-(an array operand of `&` does not decay, C17 6.3.2.1p3), besides the cursor
+(an array operand of `&` does not decay, C17 6.3.2.1p3; `slice.va-list-ptr`
+where the refusal reaches `Slice.typeReject`, also for `va_list *`, since the arrays-of-structures unblocker admitted
+the pointers to arrays of other structures: `Slice.vaEntry`), besides the cursor
 builtins. The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
 `Slice.callType fty args`, the fixed parameters followed by the
@@ -2026,9 +2029,13 @@ arguments. The declaration leaves the parameters open (C17
 6.7.6.3p14), while the image check's contract asserts arity 0, which
 only the unit's own direct calls bear out (with only `void ping();`,
 `void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int
-*)`). The refusal covers the addresses the unit takes; a pointer to the
-same function that foreign code supplies is outside it, a gap of the
-image check's inference filed separately. A program in which one unit
+*)`). The refusal covers the addresses the unit takes. A pointer to the
+same function that foreign code supplies can reach it too, so the
+contract is derived only when no unit has a call through a pointer that
+passes an argument (`ImageCheck.argCallInd`, #1437). Otherwise `f`'s
+contract must come from another unit's prototype or `--foreign`, and
+a link with none is refused even where the lowered code no longer
+mentions `f` (`ImageCheck.unprotoNeed`). A program in which one unit
 calls an external `f` through `int f();` and another through `int
 f(int)`, the environment defining `f` as `int f(int x)`, gets two
 contracts and the image check refuses it, a completeness limit: C17
@@ -2440,7 +2447,8 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and
-  `void`, as before). Not an array of structures or unions, of unknown
+  `void`, as before). Not an array of structures or unions (until the
+  arrays-of-structures unblocker, below), of unknown
   or variable length, or of length 0.
 * `Slice.QualType.object?` flattens an array of arrays to its scalar
   element and the number of scalar elements in all dimensions (`int
@@ -2470,7 +2478,9 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
   member `int m[2][3]` zeroes `t.s` whole). A static one is the
   frontend's flattened data, as before.
 * An array of arrays of structures or unions as an object's own type, and
-  a pointer to an array of them, stay outside (`slice.type`); as a member
+  a pointer to an array of them, stayed outside (`slice.type`) until the
+  arrays-of-structures unblocker (below, PR 1 the pointers, PR 2 the
+  objects); as a member
   of an admitted structure or union, it is carried by its enclosing
   aggregate as before (a global `struct S { struct Leaf m[2][3]; int n; }
   g = {.n = 3};` is in; an automatic one with that initialiser
@@ -2497,4 +2507,135 @@ regressions `backcast_array`, `multidim_programs` and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
 reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
 removed. Missing: automatic initialisers of arrays of arrays, arrays of
-arrays of structures and unions.
+arrays of structures and unions (the latter since in, the
+arrays-of-structures unblocker's PR 2, below).
+
+## Arrays of structures (the arrays-of-structures unblocker)
+
+WinQuake's `r_aclip.c` and `r_draw.c` declare two-dimensional arrays
+of structures (`static finalvert_t fv[2][8];`, an automatic `mvertex_t
+verts[2][100];`). In `fv[i][j]` (C17 6.5.2.1p2, p3, 6.3.2.1p3), `fv`
+decays to a `finalvert_t (*)[8]` and `fv + i` moves `i` rows of eight
+structures; the row `fv[i]` decays to a `finalvert_t *` and the second
+addition moves `j` structures.
+Aggregates PR C left both out. The unblocker admits them in two PRs.
+
+**PR 1: pointers to arrays of structures and unions.**
+
+* `Slice.QualType.elem?` (and `elemV?`, `vmElem?`, which follow it)
+  gives `Ty.arr (Ty.comp c) n` for an array of a positive, fixed number
+  of structures or unions, with the slice's qualifiers on the array and
+  on its element, at any depth through the arrays around it: `struct S
+  (*)[8]` (the type C17 gives the decay of `struct S a[2][8]`, an object
+  PR 1 still refused) and `struct S (*)[2][8]` are slice types (the decay
+  of the latter's `*p`, an array of arrays of structures, and `&*p`,
+  whose operand is that array's designator, are PR 2's). A structure or
+  union itself is still no element type (`QualType.compObject?` has the
+  objects), so `QualType.vlaArr?`, and with it the variable length arrays
+  of structures as objects, are unchanged; the variably modified view
+  `vmElem?` recognises a fixed row of structures under a variable
+  dimension (`struct S (*p)[n][3]`), which the VLA holdback refuses
+  (`slice.vla`) as any such type.
+* `Slice.checkPtrComp` checks the structure or union of a row pointer's
+  rows (`QualType.heldComp?`) as it checks a structure pointer's
+  pointee: `compOk`, so the row's size, the arithmetic's scale, is
+  positive.
+* A pointer to a `va_list` object stays out: `&ap` and `va_list *` are
+  `struct __va_list_tag (*)[1]`, a pointer to an array of the
+  frontend's built-in structure, which the frontend creates at entry 0
+  of the unit's table (`Slice.vaEntry`; `LeanCFrontend.Elab.initState`).
+  `elem?` gives no row type for it; where the refusal reaches
+  `typeReject` it has its own code, `slice.va-list-ptr` (a signature
+  holding one, refused through the function type's messages, may say
+  `slice.type`). A unit whose table holds a structure shaped as the
+  built-in (its tag and members, `Slice.vaShaped`) at another entry (a
+  decoded AST whose table was renumbered, or a structure the program
+  declares with that reserved tag, C17 7.1.3, and those members) is
+  refused whole (`Slice.checkVaTag`, `slice.va-list-entry`), so the index
+  test cannot miss the built-in; a structure of that tag with other
+  members is ordinary, as for `C.isVaListParam`. Access to a `va_list` through a pointer is a
+  later varargs item; a `va_list` held by value in a row's structure is
+  ordinary bytes, as through a pointer to that structure (*Calls of
+  variadic functions*, above).
+* The semantics and the lowering are unchanged: the C semantics is over
+  `CType` (`objSize`, `ptrAlign` with a structure at the innermost depth,
+  `Red.ptrAdd` with the frontend's scale, the row decay), and the
+  lowering was type-generic. The proofs follow (`ElemFacts`: the array
+  case of the element types as two equations; `elem_size_pos` asks the
+  row structure's size positive, which `checkPtrComp` gives).
+
+Decision 72: the rows are bounded by the whole object (c17-17) and
+decay without asking bytes (c17-160), as for arrays of scalars, both
+more defined than C17; the union entries apply to a union row's members
+as to any union's (`slice.union-addr`, `slice.union-unseq`). One entry
+is less defined: a checked conversion to a row pointer from a less
+aligned source (`(struct S (*)[2])raw` for an `unsigned char raw[8]`
+whose recorded alignment is 1) has no step where some permitted
+placement misaligns it, also in a static initialiser, where C17 defines
+the placements that align it: docs/C-SEMANTICS.md `c17-129` (blocking,
+#925), the class already admitted for every checked conversion
+(structure, union and array pointees; ledger 159 A:a).
+
+Tests: tests/intake/accept/struct-rows.c with its gcc-built companion
+tests/intake/accept-env/struct-rows.c, which defines the two-dimensional
+array (its output compared with gcc's), tests/intake/reject/va-list-ptr.c,
+MultidimTests `ptr_to_array_types`, `multidim_programs` and
+`multidim_outside`, and VoidPtrTests (conversions to row pointers).
+
+**PR 2: arrays of arrays of structures and unions as objects.**
+
+* `Slice.QualType.compObject?` admits an array of a positive, fixed
+  number of `compObject?`s, to any depth, with the slice's qualifiers on
+  every array (`struct S a[2][3]`, `union U a[2][3][4]`), and gives the
+  entry and the number of structures or unions in all dimensions (`(c,
+  6)` for `struct S [2][3]`, whose layout is that of `struct S [6]`, C17
+  6.2.5p20), as `QualType.object?` gives the scalar elements of an array
+  of arrays of scalars. One reader uses the count, `checkCompObj` (the
+  entry's alignment, or 16 for an array of 16 bytes or more in all, the
+  frontend's for a global array and `C.localAlign`'s for a local one);
+  the others use only whether the type is one: `checkObjTy` (so the
+  designators `a`, `a[i]` and `*p` of a `struct S (*p)[2][3]` are in),
+  `compInitStepNV`, `checkConv`'s decay and `Typed.vlaBoundExpr` (behind
+  the VLA holdback).
+* `Slice.checkConv`'s decay of an array of structures or unions has a
+  third branch: an array of arrays decays to a pointer to its row,
+  `QualType.elem?` of its element (`struct S [2][3]` to `struct S
+  (*)[3]`, C17 6.3.2.1p3), as an array of arrays of scalars does; the
+  branch to `struct S *` now asks a one-dimensional array, so `struct S
+  [2][3]` does not decay to `struct S *`. An array of `va_list` objects
+  (`va_list aps[2]`, `struct __va_list_tag [2][1]`) is an object, but its
+  evaluated decay is to a pointer to a `va_list` object, which stays
+  refused (`slice.va-list-ptr`, PR 1), as taking such a pointer directly
+  is, so no `va_list` in it can be passed to the varargs builtins;
+  `sizeof aps[1]` (no evaluated decay, C17 6.5.3.4p2) and a structure
+  holding a `va_list` by value, in rows and assigned whole, are ordinary
+  storage.
+* Initialisers: a static one is the frontend's flattened data, as for
+  any static object; an automatic one stays refused by its rows
+  (`Slice.rowsOnPath`, `slice.init`), as for arrays of arrays of scalars.
+  An automatic one without an initialiser has two behaviours in the
+  semantics, as `struct S a[2]` has: `Step.initAgg` zeroes it, the path
+  the compiler takes, and `Step.initIndet` leaves its bytes as they are
+  (docs/C-SEMANTICS.md, *Automatic arrays of arrays of structures without
+  an initialiser*, `c17-18`, more defined than C17 and forbidding no
+  optimisation).
+* The semantics and the lowering are unchanged (`C.objSize`,
+  `C.objAlign`, `holdsComp` and `Step.initAgg` are at any depth). The
+  proofs follow through `ElemFacts`' inversion of `compObject?`
+  (`compObject_cases`) and its size (`compObject_objSize`), volatility
+  and held structure.
+
+Decision 72: no new departure. The rows of an array of arrays of
+structures are bounded by the whole object (c17-17) and their decay asks
+no bytes (c17-160), as for arrays of arrays of scalars; the zeroing of
+an automatic one without an initialiser is c17-18's, more defined. With
+PR 2, `&*p` and `&p[0]` of a `struct S (*p)[2][3]` (PR 1's settled
+completeness limit) are in. WinQuake's `r_aclip.c` and `r_draw.c` compile.
+#1233 (arrays of unknown size of structures, `extern struct S a[];`) is
+a separate item.
+
+Tests: MultidimTests `comp_rows` (the objects and their decay),
+`multidim_programs` (WinQuake's two patterns, `*p`, `&*p` and `&p[0]`,
+a member's rows, a static initialiser, a union case) and
+`multidim_outside` (an automatic initialiser, volatile and packed rows,
+an array of `va_list` objects).

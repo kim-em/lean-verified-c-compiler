@@ -51,7 +51,8 @@ and totality owes it.
 | 3a | `Compile/Lower.lean`, `Lower.unit` (after row 3) | `.internal "lower"` from the lowering's own failure branches: `liftOpt` for a slot (local) or kept global with no object size, a parameter type or definition signature outside the lowering's (`styOf?`, `sigOf?`), and a kept global with a volatile part; and `fail` for malformed input outside its scope (an operand of an unexpected type, a `goto` to a missing label, a `continue` outside a loop, an expression or statement it does not lower) | proved unreachable | `Lower.unit_ok` (`Proof/Lower/Total.lean`), from `Frontend.TypedAt` and no kept global of a volatile part (`Frontend.Bounds.checkGlobal`), through `Lower.total` (lane A), whose premises (`InSlice`, `Bounds`, `Names`, `Typed`, `Scoped`) are the totality premises |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) for the selected unit, against the sections emission gives the prepared unit (`X64.emitUnit o (X64.prepare m) X64.place`), placeable by `Placeable.emitUnit_placeable'`; then `Destruct.unitChecks_prepare` carries the checks across register allocation and SSA destruction, for those fixed sections, to the prepared unit that `emit` checks: `Main.total_intake` |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a structural problem (`emit`'s first check; the code-model check, `X86Asm.Program.checkCodeModel`, is not run: docs/design/COMPILER-ARCH.md, section 3.5) | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (its hypothesis hn) |
-| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5, 4 and 5b pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5b | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a section has a label of a common symbol (`commLabelFree`), checked after rows 5 and 4 pass | proved unreachable | emission's totality (`Emit.total'`): under `NamesOk` a label of a name that is not a local label's is a symbol defined at it, and a common global's symbol is defined as a common one, named once (`emitUnit_commLabelFree`, `Proof/Emit/TotalText.lean`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the prune of the unit of `Opt.run o (middle lc)`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
@@ -405,6 +406,42 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
+**Refused: a `const` common definition** (#1077,
+`slice.const-common`). `Slice.checkGlobal` refuses a common definition
+(a tentative definition under `-fcommon` or the `common` attribute,
+`GlobalVar.isCommonDef`) whose type is `const`, as
+`const int x __attribute__((common));`. Without the refusal its lowered
+read-only flag would be a declaration's (the object may be a foreign
+read-only definition's), while
+the symbol's startup block, its own or another unit's definition's, may
+have bits the startup-block model (`C.Block.WritableAt`) lets a store
+change (a type `constCovered` does not accept in the defining unit, which
+may differ from the common's unit). In C such a store, through a
+non-`const` lvalue, is undefined (C17 6.7.3p6); the model's type walk
+cannot establish the full `const` coverage that would say so. The
+lowering keeps the same refusal (`Lower.constCommonCheck`,
+`lower.const-common`) as a guard. GCC's default is `-fno-common` (since
+GCC 10). Test: `tests/intake/reject/const-common.c`.
+
+**Refused by the linked-image check: a foreign override of a common of
+ours** (#1077, `ImageCommons.overrideProblems`, reported as
+`commonProvider`). A link whose model resolves a name one of our units
+leaves common to a regular definition in a foreign component the link
+selects (an object `lean-cc` did not compile, or an archive member the
+link extracts) is refused. A library member the link does not select
+takes no part, and shared objects fall under the dynamic restrictions.
+The statements read the source as the link resolves it (`Main.srcAt`),
+in which such a common is a declaration, and the interface the driver
+passes is that of the units with no common overridden. Lifting the
+limit needs both the C-link gate and the interface to read the
+overridden set computed from the checked link. WinQuake has none, in the
+reference link checked (the tracker row's 66 sources with `chase-unit.c`
+and `glue.c`, GCC 11.5 `-O1 -std=gnu17 -fcommon`, GNU ld 2.41, `-lm`):
+none of its 608 common names has a global definition in glibc 2.34's
+`libc.so.6`, `libm.so.6` or `libc_nonshared.a`, in `libgcc.a`, or in the
+startup objects (glibc's `crt1`, `crti`, `crtn`; GCC's `crtbegin`,
+`crtend`).
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
@@ -712,6 +749,20 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Newly refused: a foreign function declared `T f();` in a link with a
+call through a pointer that passes an argument** (#1437). Such a call may
+reach `f` by an address foreign code gives and pass the parameters `f`'s
+definition takes, a defined call, so the arity zero its direct calls
+show is no contract for it (`ImageCheck.protosOf`, `argCallInd`). The
+link then has no contract for `f`, and the link model refuses its
+reference (`LinkError.noArity`): `lean-cc` refuses the build, and
+`--check-image` asks for `--foreign=f:N`. Main derived `f:0`, so it
+rejected a truthful `--foreign=f:1` and kept a definition's seven
+INTEGER parameters from the six-INTEGER gate. A call through a pointer
+with no argument does not count. Lifting it for builds means reading the
+foreign definition's arity from the object, or a build-time
+`--foreign`.
+
 **Admitted since the frontend pin of #887: `(void *)0` against a
 function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
 p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)0)`; C17 7.19p3 leaves its spelling to the implementation) and `(F)(void *)0` are admitted:
@@ -834,6 +885,48 @@ its own input. In either case a foreign compilation unit whose root has a
 form the reader does not read is still refused, wherever it is read: in
 the `ld -r` object at the checked link, and in the image at
 `--check-image`.
+
+**Refused under musl's loader: version tables** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl` (`Elf.Loader.musl`), the reader refuses a
+dynamically linked file or shared object that has a version table or
+count: a `DT_VERSYM`, `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_VERDEF` or
+`DT_VERDEFNUM` tag, or a section of type
+`SHT_GNU_versym`, `SHT_GNU_verneed` or `SHT_GNU_verdef`
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_versions`). musl's lookup
+reads the version table only for its hidden bit and ignores version
+names (docs/TRUST.md, *musl's dynamic loader*, *Lookup*), while the
+reader's version checks describe glibc's versioned binding. This is a
+restriction, not a requirement of musl: a musl program linked against a
+library with symbol versions can load, and the check refuses it. musl's
+own `libc.so` defines no versions, so a link against it acquires no
+version requirement from it (the link's own objects can still define
+versions). Lifting the restriction needs a model of musl's
+hidden-bit-only lookup.
+
+**Refused under musl's loader: copy relocations** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl`, an `R_X86_64_COPY` is refused
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_copy`). musl applies it,
+copying from the first eligible definition its lookup finds after the
+executable, but the reader does not check that provider. This is the
+musl profile's rule (docs/design/MUSL-SHARED.md, the PIE ruling), not a
+requirement of musl: for a direct (non-GOT) reference from non-PIC code
+to a library's object, as in link-image's `muslcopy`, GNU ld makes one by
+default (without `-z nocopyreloc`), and the check refuses it. Lifting it is I14.
+
+**Refused under musl's loader: lookups the reader's walk would treat
+otherwise** (MUSL-SH-3). With `--check-image=FILE --loader=musl`, a
+file with neither `DT_GNU_HASH` nor `DT_HASH` is refused (musl's lookup
+reads one unconditionally), and so is a file in which, for some dynamic
+symbol's name, musl's lookup in that file (the name's first entry, if
+`find_sym2` accepts it) and the reader's glibc walk find different
+entries, or the first entry is undefined with a nonzero value
+(`Elf.File.muslLookupDiffers`; `ElfTests.dyn_musl_lookup`,
+`ElfTests.dyn_musl_hash`). Examples, each as the name's first entry in
+its hash chain: an absolute export of value 0, or an indirect function or
+a local entry of nonzero value (which the reader's filter takes and musl
+does not), or any entry musl does not accept followed by one the
+reader's walk takes. musl can load such files. Lifting the
+restriction is I3 and MUSL-SH-5, a model of musl's lookup.
 
 ## Refusals kept for agreement with GCC
 

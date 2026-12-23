@@ -31,7 +31,7 @@ Rejections have one of these reasons, each with its own message:
 
 | Reason | Examples |
 |---|---|
-| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
+| changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants`, `-fkeep-inline-functions` (GCC would emit unused system-header inline functions that the intake prunes, whose calls could change a hidden symbol's binding: #245, `Driver.prunedEmittedRef`) |
 | changes the floating-point profile (docs/design/FLOATS.md: IEEE 754 arithmetic with the default MXCSR control bits, the C library's `math_errhandling`; not Annex F conformance) | `-ffast-math` and the component flags that change the profile (`-funsafe-math-optimizations`, `-ffinite-math-only`, `-fno-signed-zeros`, `-fno-trapping-math`, `-fassociative-math`, `-freciprocal-math`, `-fcx-limited-range`, `-fno-math-errno`; `-fexcess-precision=fast` is accepted), `-Ofast` (its own message: it enables `-ffast-math`), `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
@@ -40,11 +40,23 @@ Rejections have one of these reasons, each with its own message:
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
+| forwarded to the preprocessor, of an option the frontend reads (a completeness limit: lean-c-frontend would not see it, and GCC may or may not act on it, as its preprocessing is or is not part of its compile) | `-Wp,-fcommon`, `-Wp,-fno-common`, `-Xpreprocessor -fcommon`, `-Xpreprocessor -fno-common` (give the flag on the command line) |
 | C23, with C input (*Dialect* below) | `-std=c2x`, `-std=c23`, `-std=gnu2x`, `-std=gnu23`, directly or forwarded (`-Wp,-std=c23`, `-Xpreprocessor -std=c23`) |
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
-example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
+example `-fno-common` (the default; `-fcommon` is accepted too, and
+makes the eligible external tentative definitions common symbols (not
+one an effective `nocommon` keeps ordinary, by the declaration-order rule
+of docs/design/COMMONS.md, nor one of a `const` type, or an array of
+`const` elements, which the intake refuses, `slice.const-common`), each admitted common definition emitted
+as a `.comm` request: docs/C-SEMANTICS.md, *Common symbols*; docs/design/COMMONS.md;
+the last of the two given wins, and the unit record keeps it with the
+preprocessor arguments, so a replay from the records compiles each unit
+under its own, and `--check-image … --c-unit` and `--emit-c-unit` take
+it for the units they compile; forwarded to the preprocessor, `-Wp,` or
+`-Xpreprocessor`, either is refused, in the table above),
+`-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
 
@@ -87,7 +99,7 @@ recognises (`IsAlloca`: lean-c-frontend#365's own node,
 `VerifiedCCSpec/C/Vla.lean`). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-9`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-10`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -851,10 +863,11 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 and `-fvisibility=hidden` or `-fvisibility=default`, for emission: it
 changes no elaborated unit; and `-fstack-clash-protection` or
 `-fno-stack-clash-protection`, the last given, off with neither, the
-setting under which the dynamic-allocation gate runs, *The rule*; and
-the trailing-array level, `-fstrict-flex-arrays=N` and its spellings,
+setting under which the dynamic-allocation gate runs, *The rule*; the
+trailing-array level, `-fstrict-flex-arrays=N` and its spellings,
 *The profile*, the last given, 0 with none, which the link check
-reads), given to `--check-image`, which replays
+reads; and `-fcommon` or `-fno-common`, the last given, `-fno-common`
+with neither, for elaboration), given to `--check-image`, which replays
 them for every `--c-unit`, one common set for all of them (a check from
 the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`. Units compiled with different options (one with `-fPIC`,
@@ -890,7 +903,8 @@ for a `float` or `double` result, in `%xmm0`, or `:int`, the default
 the fixed parameters the prototype specifies: `printf` is `printf:1`, whatever a call passes.
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
 code-model flags, `-fvisibility=hidden` or `-fvisibility=default`,
-`-f[no-]stack-clash-protection` (the gate's setting, the last given), and
+`-f[no-]stack-clash-protection` (the gate's setting, the last given),
+`-fcommon` or `-fno-common` (the last given; `-fno-common` with none), and
 an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;
 `-O0` with none), so that a unit compiled at another level gives its
 assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
@@ -1105,6 +1119,25 @@ PR 21's fifth and tenth reviews). `--check-image
 --c-unit` replays the driver's unit tags (`CUnit.uniqueTag`, in the
 order of the `--c-unit`s), so a link with one file given twice is
 checked as it was linked.
+
+**The loader** (MUSL-SH-3). `--check-image=FILE --loader=musl` checks
+a dynamically linked image for musl 1.2.5's loader rather than glibc's,
+the default (`--loader=glibc`): a dynamically linked executable must name
+musl's interpreter `/lib/ld-musl-x86_64.so.1`, and an executable or a
+shared object is refused with a version table or count, an
+`R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH` table, a symbol name
+that musl's lookup would find otherwise than the reader's walk, or a
+name whose first entry is undefined with a nonzero value
+(`Elf.Loader`, `Elf.File.dynamicErrors`; docs/TRUST.md, *musl's dynamic
+loader*; docs/COMPLETENESS.md). The option, never the file, chooses which
+loader's trusted facts apply; `--emit-unit` refuses it. `--check-image`
+checks the image and exits. Running an admitted dynamically linked
+executable by its interpreter, with its launch recorded
+(`--record=FILE`), is a separate invocation of `scripts/musl_run_guard.py`, which
+checks the executable and the interpreter against SHA-256 digests the
+caller supplies (that they are the checked files' digests is the
+caller's premise) and runs the program by its interpreter in a private
+mount namespace.
 
 **Shared objects** (milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md,
 section 10, D1). `-shared` links a shared object of C units compiled in
@@ -1886,8 +1919,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-9`; a record of another format, such as an
-  older lean-cc's `vcc-unit-8`, which has no trailing-array level,
+* a format word (`vcc-unit-10`; a record of another format, such as an
+  older lean-cc's `vcc-unit-9`, which has no date and time of
+  translation, `vcc-unit-8`, which has no trailing-array level,
   `vcc-unit-7`, which has no compilation directory or
   debug prefix maps, `vcc-unit-6`, which has no debug setting,
   `vcc-unit-5`, which has no stack-clash setting, or
@@ -1949,6 +1983,28 @@ tag's logical inputs and no source fields: *Frozen units*):
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
+* the expansions of `__DATE__` and `__TIME__` at the compile, as the
+  built-in preprocessor spells them, quotes included (`"Dec 22 2026"`,
+  `"21:15:00"`: C17 6.10.8.1p1's forms), when a file it read (the
+  source, a header, an `-include` file) or a `-D` operand (its bytes,
+  name and value) names either macro, or when the preprocessed output
+  holds the text of either expansion (`Intake.transTime`); both empty
+  otherwise, so that the object of a unit that does neither does not
+  depend on when it was compiled. Either scan can record the pair without
+  an actual expansion, and that unit's note then depends on the time of
+  the compile: a name in a skipped group or in a `-D` name
+  (`-DAPP__DATE__=1`) for the byte scan, an ordinary literal that spells
+  the compile's expansion (`"Jan  1 1970"` at epoch 0, say) for the
+  output scan. The replay expands the two macros with them
+  (`CUnit.compileRecorded`), so that it translates as the compile did,
+  whatever the time and `SOURCE_DATE_EPOCH` at the link or the check. A
+  unit that forms either name by token pasting (`__DA ## TE__`, C17
+  6.10.3.3p3 and 6.10.3.4p1) is found by the output scan when the
+  expansion's text survives in the output; one whose expansion leaves no
+  text and that names neither macro records neither, and its replay
+  expands its own (a refusal as stale when the assembly differs). A
+  record with one of the two, or with one not of that form, is
+  refused;
 * the count of the preprocessor arguments (a decimal, NUL-terminated
   like every field; `0` with none), then the arguments in order (`-D`,
   `-U`, `-I`, `-include`, `-pthread`), as `frontendOptions` reads them;
@@ -2402,9 +2458,7 @@ is.
   outside the slice);
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
-  the object. A known limit: the record does not hold the translation
-  time, so the replay expands `__DATE__` and `__TIME__` with its own
-  (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
+  the object. A known limit: `__TIMESTAMP__`
   depends on the modification time of the file it is expanded in (the
   source file or a header) and on the time zone when the replay runs
   (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
@@ -2416,12 +2470,27 @@ is.
   recorded image, when it replays the image's records (not under
   `--loader-only`, nor with the units given by `--unit` or `--c-unit`),
   has the same limit: a changed assembly hash is this stale-record
-  refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
-  accepts: a sign, which GCC takes and the replay's built-in preprocessor
-  does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any replaying `--check-image` makes the
-  expansions of `__DATE__` and `__TIME__` reproducible, not those of
-  `__TIMESTAMP__` (a rebuild alone can fail again a second later);
+  refusal, and a matching one lets the other checks proceed.
+  `__DATE__` and `__TIME__` are not this limit: the record keeps their
+  expansions, which the replay uses (*Checking separate links*), except
+  in a unit whose use the record misses (one both scans miss: a name
+  formed by token pasting, or by a backslash-newline in translation
+  phase 2, C17 5.1.1.2p1, whose expansion leaves no text in the output,
+  as in a feature query), which records neither
+  and so has the limit; and `SOURCE_DATE_EPOCH` does not fix
+  `__TIMESTAMP__` (a rebuild can be stale again when the file's
+  modification time or the applicable time zone rules change). A
+  standalone `--check-image --c-unit` compiles the units it is given
+  from their sources and options, not from the image's notes (even when
+  the image carries records): its compile expands `__DATE__` and
+  `__TIME__` with its own date and time, or those of the
+  `SOURCE_DATE_EPOCH` in effect (plain decimal digits are the portable
+  spelling, a Unix time GCC accepts; the two parsers differ elsewhere:
+  GCC accepts a leading `+` on a supported nonnegative epoch, which the
+  built-in preprocessor does not, and the built-in one reads `1_000` as
+  1000, which GCC refuses, so such a spelling can itself make the two
+  disagree), so one epoch in effect at the
+  compilation and the check makes them reproducible there;
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;

@@ -42,7 +42,8 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-! ### Typing facts of runtime expressions -/
 
-/-- The right operand of a structure assignment (`Typed.aggAssignOk`):
+/-- The right operand of a structure assignment (`Typed.aggAssignOk`) or
+of the return of a result in memory (`Typed.retMem`):
 the lvalue conversion, of a structure or union type, of a designator
 with the typing facts of `Typed.lvalue`. It has no value of a slice
 type (`Typed.expr` does not hold of it); C reads it whole
@@ -53,7 +54,8 @@ def AggSrcT (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
 
 /-- A source expression with the typing facts of `Typed` (at the flag
 `fl`, the floats slice's with `true`), as a value, a designator, a
-callee or the right operand of a structure assignment (`AggSrcT`). -/
+callee or the aggregate operand of a structure assignment or of the
+return of a result in memory (`AggSrcT`). -/
 def SrcTAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr Y e fl false vo = true ∨ Typed.lvalue Y e fl false vo = true ∨ Typed.callee Y e = true ∨ AggSrcT Y fl vo e
 
@@ -232,11 +234,11 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   /-- The lowered context's variadic frame is the C activation's. -/
   va : G.va = a.va
   slot : ∀ x s, X.slotOf x = some s → G.slot s = a.locals x
-  sym : ∀ g ln, C.declLinkage X.P g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
+  sym : ∀ g ln, X.P.linkage g = some ln → G.sym (refOf g ln) = L.resolve a.unit g
   /-- A string literal of the unit, whose symbol it does not declare, is
   its read-only global (`Lower.strGlobal`), the literal's block
   (`C.Linked.strBlock`). -/
-  str : ∀ s, (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+  str : ∀ s, (X.P.linkage s).isNone = true → X.P.strings.any (·.symbol == s) = true →
     G.sym ⟨s, true⟩ = L.strBlock a.unit s
 
 section

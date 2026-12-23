@@ -700,16 +700,17 @@ no structure or union, whose named parameters have a layout (`vaFixed`),
 and whose arguments have classes and chunks, on System V's `va_list`:
 the clause names types only. -/
 theorem not_vaCallOut {L : Linked}
-    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
     (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, -, -, -, -, hor⟩
+  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hvar, -, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
-  · exact hR hd c hc
+  · exact hR hd hvar c hc
   · have := hF hd; rw [hf] at this; cases this
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
     obtain ⟨h₁, h₂⟩ := hA x hx
@@ -979,7 +980,8 @@ theorem vol_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
-    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
+    {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
     (hT : L.target.vaList = .sysvX86_64)

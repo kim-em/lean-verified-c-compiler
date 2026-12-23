@@ -145,8 +145,8 @@ caller provides the space for the value and passes its address as the
 first argument; the callee stores the value there and returns the
 address. This is only the part of the MEMORY class the semantics
 supports (sketch; the definition is normative); the rest is outside the
-domain (`DefCovered`). Its rules are `InArgs.mem`, `Step.retOutMem` and
-`Step.retOutMemMissing`. -/
+domain (`DefCovered`). Its rules are `InArgs.mem` and `BindRes` at
+entry, and `Step.retOutMem` and `Step.retOutMemMissing` at the return. -/
 def retInMem (T : Target) (cs : Array Composite) : CType → Bool
   | .composite c =>
     T.vaList == .sysvX86_64 &&

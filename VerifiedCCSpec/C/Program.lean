@@ -42,6 +42,17 @@ structure Linked where
   read its edition and `Linked.WF.flexLevel` its trailing-array level;
   no other rule reads it yet. -/
   profile : Nat → Profile
+  /-- The declarations unit `u` retains whether or not it uses them, by
+  symbol (docs/design/COMMONS.md, section 3): a common definition that a
+  rewrite of the linked source made a declaration
+  (`Linked.dropShadowedCommons`, `Linked.overrideCommons`) stays a symbol
+  of the link at its own position (`unitSyms`), so the symbols' order,
+  and so the numbering of the startup blocks, is unchanged (for a unit
+  with one global entry per symbol, as the frontend's: retaining a
+  symbol keeps every entry of it), and an entity
+  no unit names (a foreign `int *p = &x;` read through by our code) keeps
+  its block. None for the units as elaborated (`srcOf`). -/
+  retained : Nat → List String := fun _ => []
   /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
   *Linking*): the external symbols of the units' objects that a dynamic
   loader running before the program may write (`EnvOp.loaderWrite`,
@@ -249,9 +260,11 @@ def usedSyms (P : Program) : List String :=
       | _ => none) ++ staticInitRefs i.typed
     | none => [])
 
-/-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
-def unitSyms (u : Nat) (P : Program) : List Sym :=
-  (P.globals.toList.filter fun g => g.status != .declaration || (usedSyms P).contains g.symbol).map
+/-- The symbols unit `u` defines, or declares and uses (`usedSyms`), or
+declares and retains (`keep`, `Linked.retained`). -/
+def unitSyms (u : Nat) (P : Program) (keep : List String := []) : List Sym :=
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || (usedSyms P).contains g.symbol || keep.contains g.symbol).map
       (fun g => symOf u g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (usedSyms P).contains f.symbol).map
       (fun f => symOf u f.symbol f.linkage)
@@ -261,9 +274,10 @@ def dedup {α : Type} [DecidableEq α] : List α → List α :=
   List.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) []
 
 /-- Every symbol of the linked program (defined, or declared and used,
-by some unit), once each, in order of first declaration. Block `i` of the
-startup memory is symbol `i`. -/
-def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P)
+by some unit, or retained, `Linked.retained`), once each, in order of
+first included occurrence (an entry `unitSyms` filters out does not
+count). Block `i` of the startup memory is symbol `i`. -/
+def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P (L.retained u))
 
 /-- The loader's data object that the startup block `b` is
 (`Linked.loaderObjs`, `Block.loaderData`): the name of the external
@@ -339,6 +353,16 @@ C11 6.2.7p2 asks all of them to be compatible). -/
 def Linked.objDecls (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
   (L.unitsOf s).flatMap fun (u, P) =>
     (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage = s)).map (u, ·)
+
+/-- **A common definition** (docs/design/COMMONS.md, sections 2 and 3):
+an external tentative definition with no initialiser whose frontend
+entry is common (`GlobalVar.common`, the frontend's resolved decision
+under `-fcommon` and the `common` and `nocommon` attributes). The one
+predicate the contributions of the statements
+(`Main.sourceContributions`) and the rewrites of the linked source
+(`Linked.dropShadowedCommons`, `Linked.overrideCommons`) read. -/
+def _root_.LeanCFrontend.Ast.GlobalVar.isCommonDef (g : GlobalVar) : Bool :=
+  g.linkage == .external && g.status == .tentative && g.common && g.init.isNone
 
 /-- Of a symbol's definitions, in link order, the first common one
 (`GlobalVar.common`) and every one that is not common: each later common
@@ -813,8 +837,9 @@ def EnvStatic (blk : Block) : Prop :=
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
-chose, or one of the eight fragments, in order, of a pointer stored whole
-(a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
+chose, or one of the eight fragments, in order, of a pointer stored whole,
+with no subobject metadata (`PtrSub.whole`: foreign code gives a block and
+an offset, not a subobject; docs/design/SUBOBJECT-PTR.md §11) (a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
 relocated address of `f` or `y`, which keeps its provenance, as PLAN.md's
 provenance model asks: `ExportReach.word` then shares the block, and the
 units can call `p()` through it). The pointer is to a block the
@@ -831,12 +856,18 @@ duration, so a pointer to one is admitted whatever the environment's
 own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
-    ∃ j b off s tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
-      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off s) k : AByte)) ∧
+    ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off .whole) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
       (if tb.isObject then off ≤ tb.size else off = 0) ∧
       -- Thread-local storage: no startup pointer to an instance.
       (∀ s, L.syms[b]? = some s → ∀ d ∈ L.objDecls s, d.2.threadLocal = false)
+
+/-- A byte that is no fragment of a pointer with subobject metadata
+(`PtrSub.whole`; an address has none), as `EnvBytes` asks in range. -/
+def AByte.Whole : AByte → Prop
+  | .frag (.blk _ _ s) _ | .frag (.amb _ _ _ s) _ => s = .whole
+  | _ => True
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then one per
@@ -909,6 +940,11 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   (`Mem.EnvOps.handoff`), a loader write instead its block's mark
   (`loaderData` above, `Mem.EnvOps.loaderWrite`). -/
   loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
+  /-- Every slot of a function's block and of the environment's objects,
+  past its end too, is `AByte.Whole`: a contract sees them all
+  (`Mem.envView`, `AsmContract.pre`). -/
+  fragsWhole : ∀ b blk, m.blocks b = some blk → (blk.owner = .env ∨ blk.isObject = false) →
+    ∀ i, (blk.contents i).Whole
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

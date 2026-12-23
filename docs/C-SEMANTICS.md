@@ -403,6 +403,32 @@ records the pick for `i`'s class: under its representative `Mem.ambRep i`,
 read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
 alike).
 
+A block or ambiguous pointer also carries the subobject part of its
+provenance (`PtrSub`, `C/Ptr.lean`: a bound, a designation and identity
+evidence; docs/design/SUBOBJECT-PTR.md, section 2.2), and
+`C/PtrSub.lean` defines the functions that compute it at a root, a
+member selection, an array decay, a bit-field designator, a complex
+part, a pointer conversion and a typed reload (section 3). In this
+first part of slice S2a every block and ambiguous pointer the semantics
+makes has `PtrSub.whole`, on two conditions: no rule calls those
+functions, so no rule constructs a sub, and every pointer that enters
+from outside is whole, the environment's startup fragments (`EnvBytes`
+asks for `PtrSub.whole`, and `InitMem.fragsWhole` for every slot of a
+function's block and of an environment object past its end, which an
+`asm` contract sees through `Mem.envView`), an initialiser's relocations, `argv`, and a
+pointer from integer bytes or an ABI value (`Mem.IntToPtr`,
+`Mem.IntToFunPtr`). The existing rules only propagate a sub (arithmetic
+and normalisation keep it, or give `.whole`, as on an ambiguous
+pointer's lower block; a stored fragment carries it), and the
+fragment checks `Mem.wholePtr`, `Mem.WordReach` and `heldBytes` compare
+it as part of a pointer's structural equality, which with only whole
+subs is the comparison of locations they made before. So this part
+changes no program's semantics. The layout relations `Sub` and `Leaf`
+(`Layout.lean`) take a policy of flexible-like trailing arrays
+(`FlexPolicy`, with `Sub.trailElem`; section 3.8); every rule passes
+`FlexPolicy.empty`, under which they have exactly the witnesses they
+had before (`Proof.CStep.sub_empty_iff`, `leaf_empty_iff`).
+
 Generalisations of the spike, each needed by C:
 
 * **Per-block alignment** (`Block.align`). The spike aligned every block
@@ -1299,7 +1325,11 @@ intake checks still applying (since #361's P2, which removed
 `Slice.checkBackCast`, the bare decay `(struct S *)buf` is in too, the
 same value as the variable spelling: an added spelling of this row, a
 settled note of that PR): the type checks
-(a pointer to an array of structures stays `slice.type`), `slice.pun`
+(a pointer to a `va_list` object stays out, `slice.va-list-ptr` where
+`Slice.typeReject` refuses it; conversions to other pointers to arrays
+of structures are in since the arrays-of-structures unblocker's PR 1,
+this entry's case at their row structure's alignment, also in a static
+initialiser: `(struct S (*)[2])raw` for an `unsigned char raw[8]`), `slice.pun`
 and `slice.union-addr`; under the same ruling (ledger 159 A:a). It
 loses this entry's case and no other: a value some permitted placement
 misaligns has no step at the conversion (SemTestsR1
@@ -2609,10 +2639,11 @@ with their decay, indexing (`p[i][j]`), arithmetic and conversions
 `(*(int (*)[3])v)[0]`, `Slice.wideChunk`); the
 compiler lowers them as it does one-dimensional arrays (the frontend's
 `ptrAdd` scale is a row's size, a decay is the row's address, an
-object's slot or block is `objSize` bytes). It still refuses an array of
-arrays of structures or unions as an object's own type (a member of
-that type is carried by an admitted enclosing structure or union, as
-any member is), and every automatic initialisation step whose path meets
+object's slot or block is `objSize` bytes). It refused an array of
+arrays of structures or unions as an object's own type until the
+arrays-of-structures unblocker's PR 2 (a member of that type was carried
+by an admitted enclosing structure or union, as any member is), and it
+still refuses every automatic initialisation step whose path meets
 an array of arrays, the object's own or a member's (`Slice.rowsOnPath`,
 *Refused* below). A static one, `int m[2][3] =
 {{1, 2}, {3}};`, is the frontend's flattened data (`initBytes`), as is a
@@ -2661,20 +2692,21 @@ pointer rule would have to follow (*Known imprecisions*).
 declaration is reached, also with no steps (no initialiser): for `struct
 S a[2][3];` at block scope, as already for `struct S s;` and `struct S
 a[2];`, the semantics gives the members the value zero, where C17
-6.7.9p10 leaves them indeterminate. More defined than C; the intake
-refuses a declaration whose own type is an array of arrays, `struct S
-a[2][3]` (`Slice.checkObjTy`), with or without an initialiser, so no
-compiled program declares one directly (*Known imprecisions*; such a
-member of an admitted structure, `struct T { struct S rows[2][3]; } t;`,
-is covered by `t`'s declaration, zeroed on the `initAgg` path); `struct S s;` and `struct S a[2];` are
-admitted, when they meet the slice's other checks, unless they hold a
-union or are `register`-like
+6.7.9p10 leaves them indeterminate. More defined than C (*Known
+imprecisions*; a member of an admitted structure, `struct T { struct S
+rows[2][3]; } t;`, is covered by `t`'s declaration, zeroed on the
+`initAgg` path); `struct S s;`, `struct S a[2];` and, since the
+arrays-of-structures unblocker's PR 2 (`Slice.QualType.compObject?` at
+any depth), `struct S a[2][3];` are admitted, when they meet the slice's other checks, unless they hold a
+union one of whose members does not cover all of it (`Slice.unionFull`) or are `register`-like
 (`Slice.checkCompInit`, *Structures and unions*, `c17-13`). <a id="c17-18"></a>*More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
-first four (for arrays of arrays: of structures by type, of volatile
-elements by their qualifiers); the last two are more defined than C, and
+first four (for arrays of arrays: of structures by their initialisers'
+rows, `Slice.rowsOnPath`, and the checks a one-dimensional array of
+them meets, since the arrays-of-structures unblocker's PR 2, by type
+before it; of volatile elements by their qualifiers); the last two are more defined than C, and
 reach the compiler through one-dimensional arrays and, since aggregates
 PR C, arrays of arrays (the intake accepts `register int a[3]`, `int
 b[static 2]`, `register int m[2][3];` and `int c[static 2][3]`):
@@ -2738,9 +2770,11 @@ restriction of the intake that the compiler's proofs do not need; a
 static one is flattened data, as before. A step whose path ends before
 such a member is not refused (`struct T { struct S s; int x; } t = {.x
 = 1};` zeroes `t.s` whole). An array of arrays of structures or unions
-is not an object type of the slice as an object's own type
-(`Slice.QualType.object?`; as a member, see above), nor is a pointer to
-an array of them a slice type (`Slice.QualType.elem?`).
+is an object type of the slice since the arrays-of-structures
+unblocker's PR 2 (`Slice.QualType.compObject?`, its decay to a pointer
+to its row, `Slice.checkConv`), and a pointer to an array (of arrays) of
+them a slice type since its PR 1 (`Slice.QualType.elem?`); an automatic
+one's initialiser is refused by its rows as above.
 **No objects of incomplete array type.** An array of unknown length
 (`extern int a[];`, `extern int m[][3];`, `extern struct S s[];`) is not
 a declared type of the semantics (`DeclTypeOK` asks a size, `objSize`;
@@ -3054,6 +3088,78 @@ destination's padding through a character type is defined. Indeterminate member 
   side, scalar `float` and `double` arguments and results are SSE values
   (`ToAbi.f32`, `ToAbi.f64`); a `long double` one is outside the domain
   (`noAbiTy`, `FltCallOut`).
+* <a id="c17-1360-1"></a>**The result slot (`BindRes`, Quake Q5 PR C1b,
+  Q1 (a)).** A call in to a definition whose result `retInMem` puts in
+  memory binds, before the parameters, one more automatic object of the
+  activation: the result slot, of 8 bytes, the type of a pointer to the
+  result type (`resSlotTy`), initialised with the address the call
+  passed first (`InArgs.mem`), as a parameter is with its argument
+  (`BindParams`). The body's exit frees it with the parameters
+  (`Step.callIn`, `.endBlock`). It is the source model's choice of
+  storage for the psABI's hidden pointer; the lowering of PR C1b-ii-b
+  will keep the pointer there. *An allowance of the model: to ordinary C
+  evaluation and to the projected boundary observations it adds or
+  removes no defined behaviour and changes no observable event, except
+  by running out of address space (restriction 1), as every automatic
+  object does.* The slot is no object of the source: no name binds it
+  (`Act.locals`), no declaration lists it, and no rule of C evaluation
+  reads it; the result's destination stays `Act.resDest`. It starts
+  private (`Owner.unit`, not exposed, not shared). Storing the address in
+  it exposes neither the slot nor the result object. The sharing closure
+  scans the bytes of shared blocks only, so the projections that the
+  environment's contracts are stated over do not show it: `SharedView`,
+  and the history `Mem.histView`, whose earlier return snapshots
+  `retMasks` restricts. A return snapshot (`SnapOK`) constrains only the
+  bytes of live shared objects, so it need not hold the slot's bytes.
+  Raw observers do see it:
+  - `envView`, the memory a trusted `asm` statement's precondition
+    (`AsmContract.pre`) gets, keeps private blocks and their bytes, so
+    such a precondition could depend on the slot (on `next`, say, and
+    take `Step.asmS0UB`); the slice admits no `asm` statement
+    (`slice.asm`);
+  - a raw-memory invariant (`CImplementsFrom`'s `Inv`) can tell the
+    slot's block record apart, even after it is freed.
+
+  What the slot changes is:
+  - the memory's `next` and `clock`;
+  - the lifetime history (a block born at entry and dead at the exit,
+    `Block.born`, `Block.died`);
+  - the placements, which must also fit the slot.
+
+  A call in whose slot cannot be placed is `Step.callInUB`, as for a
+  parameter: restriction 1 (a), an allocation with no placement
+  (`SemTestsRestriction1.table`; `SemTestsRetMem.slot_unplaced_ub`),
+  whatever the cause of the failure. That a memory with a consistent
+  placement before entry keeps one with the slot needs the recorded
+  comparisons not to constrain the fresh block (`alloc_consistent`). After a
+  successful entry, a later step that fails only because of the slot's
+  8 bytes takes whatever outcome its own rule gives to a placement that
+  the bytes of a parameter or a local make fail:
+  - the resource fallback of restriction 1 (b), for a reveal or an
+    exposure;
+  - `EnvBadOps.allocBad`, for a foreign allocation that needs the hole
+    the slot takes.
+
+  When the slot removes the last bounded consistent placement,
+  `Mem.Placement` ranges over all consistent placements, as for any
+  automatic object of that size. Then the placements that observations
+  range over can grow, so:
+  - a `Mem.Aligned` premise that held can fail (a checked conversion to
+    a more strictly aligned pointer type, C17 6.3.2.3p7, can take
+    `Step.exprUB` with no reveal; compare
+    `SemTestsPlacement.forced_aligned`);
+  - `KeepsBound` holds vacuously, so a foreign allocation it refused
+    before can succeed where `ValidAddr` holds.
+
+  PR C1b-ii-b will admit the supported memory-result structure
+  definitions (`retInMem` excludes unions, `not_retInMem_union`) only for
+  calls in from the environment. Until PR C2, the slice refuses the calls
+  with structure or union results in the units. The trusted rules for
+  internal calls and returns handle aggregate values without this
+  binding. PR C1b-ii-b will admit only `return x;` there, with `x` an
+  automatic, non-volatile object of the function of exactly the result
+  type, a parameter included. It will refuse a return of any other
+  expression, a completeness limit (issue #1359).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -7413,7 +7519,7 @@ this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
 list the environment wrote whose overflow or register-save address
 decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
 block): `vaArgBad` may judge a reading C steps by; kept out by*
-`slice.va-arg-list` (`Slice.vaArgListMsg`: `va_arg` reads only an
+`slice.va-arg-list` (see [Known imprecisions](#ki-va-env-list); `Slice.vaArgListMsg`: `va_arg` reads only an
 automatic `va_list` object of its function, named directly, used
 nowhere but as the operand of `va_start`, `va_end` and `va_arg`, so
 neither its address nor its decay reaches another function;
@@ -11966,9 +12072,32 @@ too (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
 of one unit into one definition (6.9.2p2). Two units that each have a
-definition of the same symbol do not link (6.9p5: undefined in ISO C;
-GCC's default `-fno-common` rejects it too), so they have no semantics
-(`Linked.WF.oneDef`; common definitions: *Common symbols*).
+non-common definition of the same symbol do not link (6.9p5: undefined
+in ISO C), so they have no semantics (`Linked.WF.oneDef`). Under
+`-fno-common`, GCC's default since GCC 10 and so of the pinned GCC 11
+(docs/TOOLCHAIN.md), GCC makes two units' tentative `int n;` ordinary
+definitions in their objects (6.9.2p2), and GNU ld refuses the
+duplicate definition when it links them. Common definitions of a symbol count as
+one definition there (`objDefs`): two units with common `int n;`
+satisfy the raw `Linked.WF` and describe one object. Compatible types
+(6.2.7p2) are not enough for that: `Linked.WF.commons` also asks each
+common definition's type to have a size (`objSize`), every common
+definition of the name to have the same alignment, and the same volatile
+bytes (`volRanges`). So the same `int` type with an alignment specifier
+in one unit only (`_Alignas(16) int n;`; C17 6.7.5 leaves declarations
+of one object in different units with different alignment specifiers
+undefined) is refused (`common_align_refused`), where GNU ld would take
+the larger alignment. This is
+the GNU common extension (C17 J.5.11), not ISO C, for which 6.9p5 and
+6.9.2p2 make them two definitions (*Common symbols*). All of this is the
+raw `Linked.WF` of the units as elaborated (`srcOf`), under which a
+common definition beside another unit's strong definition is two
+definitions and is refused. The totality statement reads that case
+under the common rule instead (`srcJ`, VerifiedCCSpec/Correctness.lean;
+docs/design/COMMONS.md, section 3): a common definition of a name
+another unit defines strongly becomes a retained declaration
+(`C.Linked.dropShadowedCommons`), so `int x;` (common) in one unit
+beside `int x = 7;` in another is one object there.
 The attributes with which GCC and the frontend may disagree on whether
 an object is common are refused by the driver
 (`Driver.PlacementAttr`; *Refusals kept for agreement with GCC*); a
@@ -11985,10 +12114,17 @@ its overview's common-symbol item). *Sketch; the definitions are
 normative:* the common definitions of a name are one object, the first
 in link order its definition; the refusals are **model restrictions**.
 The semantics without attributes takes the units' assembler text and the
-environment's storage for a common symbol as premises; the linked-image
-check is to refuse foreign storage before the intake admits commons
-(#960). GCC's own stronger alignment of a common symbol is not
-modelled; C17 guarantees only the type's (6.2.8). Tests:
+environment's storage for a common symbol as premises. Three parts keep
+the environment's storage for a common apart: the attribute semantics
+refuses it (`LinkEnv.overrides`, `envStrong`); the linked-image check
+of a link with our commons reads the link's evidence
+(docs/design/COMMON-EVIDENCE.md); and the refinement statements read
+the resolved source (`srcAt`), in which a common of ours the foreign
+code provides is a retained declaration (`C.Linked.overrideCommons`). GCC's own stronger alignment of a common symbol is not
+modelled: the model gives the common the alignment its declaration
+requires, the type's (6.2.8) or a stronger one an alignment specifier
+asks for (`_Alignas`, 6.7.5, or GCC's `aligned` attribute; `GlobalVar.align`), and infers no placement alignment beyond
+that. Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 The linked-image check of a link to which a unit of ours contributes a
 common (docs/design/COMMON-EVIDENCE.md) refuses some links GNU ld
@@ -12003,13 +12139,18 @@ whose declared source extent runs across an evidence piece's boundary
 rows of our names in forms the evidence does not admit (TLS, IFUNC,
 `STB_GNU_UNIQUE`, absolute, or in a merged, string, compressed or group
 section; `commonInputForm`), and a default common of ours that the link
-makes `GLOBAL HIDDEN` (`visibility`), among others; docs/TRUST.md,
-*Links with common symbols of ours*, lists them.
+makes `GLOBAL HIDDEN` (`visibility`), and a foreign regular
+definition that wins one of our common names (`overrideProblems`,
+which does not refuse a losing weak one), among
+others; docs/TRUST.md, *Links with common symbols of ours*, lists them.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
 tentative definition of one object that meet `Linked.WF`: they are one
-zero-filled object. The intake still refuses common symbols
-(`Slice.checkGlobal`).
+zero-filled object. The intake's one refusal specific to common
+definitions is of a `const` type (`slice.const-common`,
+`Slice.checkGlobal`; a completeness limit, docs/COMPLETENESS.md); a
+common definition meets the slice's other restrictions as any global
+does.
 
 **Binding across images** (`VerifiedCCSpec/C/LinkImages.lean`; T-S1 of
 docs/design/MUSL-SHARED.md, ledger 195). A dynamically linked program is
@@ -12131,8 +12272,11 @@ into the executable can, which over-approximates a shared library
 the source semantics (`Main.srcOf`): it changes the visibility of
 unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
-Common symbols: *Common symbols* above; the intake refuses them
-(`Slice.checkGlobal`). The link is an executable, PIE or not, or a
+Common symbols: *Common symbols* above; the intake's one refusal specific
+to common definitions is of a `const` type (`Slice.checkGlobal`,
+`slice.const-common`), the slice's other restrictions applying as to any
+global; the linked-image check refuses a shared object with a common of
+ours (`commonShared`). The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
 `pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
@@ -12745,7 +12889,8 @@ them, which the semantics does not model.
 
 **`common`**: *Common symbols*, under *Linking*. The AST records which
 tentative definitions are common, not the compiler flag; `lean-cc`
-accepts only `-fno-common` (docs/DRIVER.md), and that other units are
+accepts `-fno-common`, the default, and `-fcommon` (docs/DRIVER.md),
+which sets the frontend's rule for each unit, and that other units are
 elaborated as their objects are compiled is a requirement on the
 inputs, not a check.
 
@@ -13153,7 +13298,16 @@ A weak symbol has external linkage (`ResolveOK.weakExt`,
 records `weak` on a block-scope `static` (`frontend_weak_static`).
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
-and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`):
+and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`).
+The table describes the attribute semantics' entry point (`Linked.Resolves`,
+`ResolveOK`). The refinement, no-stuck and safety statements do not go
+through it for commons: they read `srcAt` (VerifiedCCSpec/Correctness.lean;
+docs/design/COMMONS.md, section 3; totality's source premise is on
+`srcJ`), a direct rewrite in which a common
+of the units that a foreign regular definition provides becomes a
+retained declaration of the environment's object
+(`C.Linked.overrideCommons`), so the `envStrong` row's common case,
+`LinkEnv.overrides`, is a refusal of the attribute semantics only:
 
 | Refused | Field | Test |
 |---|---|---|
@@ -13225,8 +13379,9 @@ verbatim (`Program.fileAsms`), but which the semantics does not look at
 (`slice.asm`); and the
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
-The compiler's intake still refuses every common symbol and inline-only
-definition, and every symbol attribute (`SymbolAttrs`: a section, an
+The compiler's intake still refuses a common definition of a `const`
+type (`slice.const-common`), every inline-only definition, and every
+symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
 that a definition refers to, but a lone `visibility` of `default` or
 `hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).
@@ -13487,7 +13642,7 @@ are about the open semantics `openLTS` in an environment `E`.
   `CallAdmits` (over the arguments `InArgs` reads) (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
-  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  result slot, if any (`BindRes`), and then the parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
   `Step.callInUB` decode in: the operations' outcome, which is the
   memory before them when they change nothing and can differ from it,
   since the operations can change what binds (`p_admits_alloc`: before
@@ -16843,8 +16998,9 @@ the entries and references it walks (`[slice.attribute]`; with GNU
 `__asm__` names, see *Linking*: a kept other name's own body is not
 checked), and `common` and `nocommon` set whether the object is a
 common symbol (`GlobalVar.common`), the intake refusing a resulting
-common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
-gives none). A position
+common definition of a `const` type (`[slice.const-common]`) and
+admitting other common symbols that meet the slice's other checks of a
+global (*Common symbols*, under *Linking*). A position
 outside the pointer part where the frontend drops `section` and GCC
 rejects it (a `typedef`'s declarator, `typedef int *P
 __attribute__((section(".bank")));`) is outside this refusal; after a
@@ -17523,10 +17679,12 @@ refusal.
   a conversion to a structure or union pointer is admitted now
   (`checkBackCast`, which refused some forms, is gone since #361's P2),
   and judged by the semantics
-  at the value (`c17-129`), while a pointer to an array of them stays
-  `slice.type`, having lost only that extra diagnostic; the enumerated, atomic,
-  complex and x87 pointees, and pointers to arrays of structures, stay
-  outside the slice. The other exemption stays a model choice: a
+  at the value (`c17-129`), and so, since the arrays-of-structures
+  unblocker's PR 1, is a conversion to a pointer to an array of them
+  (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
+  case, as for a structure pointer), a pointer to a `va_list` object
+  excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
+  enumerated, atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
   the entry on `void *` round trips below).
@@ -17535,9 +17693,10 @@ refusal.
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
   so its members read 0 rather than indeterminate (6.7.9p10). The intake
   admits such objects, when they meet the slice's other checks (type,
-  member, layout and alignment), unless they hold a union by value or are
-  `register`-like (`Slice.checkCompInit`; `c17-13`), and refuses an
-  array of arrays of them by its type (`Slice.checkObjTy`). The fix is for `initAgg`
+  member, layout and alignment), unless they hold by value a union one of
+  whose members does not cover all of it (`Slice.unionFull`) or are
+  `register`-like (`Slice.checkCompInit`; `c17-13`), an array of arrays
+  of them too since the arrays-of-structures unblocker's PR 2. The fix is for `initAgg`
   to apply only to an initialisation with steps, the object's bytes
   otherwise left as allocated (indeterminate).
   (`Step.initIndet` is an alternative for the same `init s #[]`: it
@@ -18003,9 +18162,10 @@ refusal.
   annotations and the silent environment step, the callee address of
   `Event.callIn`, the environment's operations with a call pending
   (`Event.envStep`), the ABI-width events, the I/O operations, and the
-  operations of `exit` and `abort`. A callback whose parameters cannot
-  be placed (`Step.callInUB`) has the ordinary `callIn` event at the
-  target. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
+  operations of `exit` and `abort`. A callback whose joint binding
+  (result slot, then parameters) fails (`Step.callInUB`) keeps its
+  source `callIn` event before `.wrong`; a related target transfer has
+  the ordinary `callIn` event. The target produces no `EnvOp.output`/`EnvOp.input` of its own:
   they are the environment's listed operations, unconstrained there.
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
   environment's specification: the target does not produce it. The main
@@ -18692,6 +18852,38 @@ refusal.
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.
+
+* <a id="ki-va-env-list"></a>**`va_arg` on a list the environment wrote can be undefined where C17
+  defines it** (ledger 214 C, Kim's choice (a): the rule stays).
+  `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some
+  placement of the addresses its reads reveal (`Mem.RevealMore`), *some*
+  reading of the list fails its rule's checks (`VaArgRead`, `¬ Ck`). A
+  list another function wrote holds `overflow_arg_area` and
+  `reg_save_area` as integer bytes, which can decode two ways
+  (`Mem.IntToPtr`'s `.two`, for example next to a zero-size block, or
+  where one exposed object ends at the address another starts). `Red`
+  then steps through one decoding while `vaArgBad` fires through the
+  other, even with no new placement. That is less defined than C17
+  (7.16.1.1p2). `vaArgBad_harmless` (C/VaArgBadHarmless.lean) proves
+  that case (i) is never affected: a list that `va_start` or `va_copy`
+  wrote, or a byte copy of one, reading an area a call laid out. Case
+  (ii) is this one, a list the environment wrote. No compiled `va_arg`
+  reads such a list. It is *kept out by*:
+  - `slice.abi`, which refuses `va_list` parameters
+    (tests/intake/reject/valist-param.c);
+  - `CallInTarget`, which allows no call in to a variadic definition
+    (`SemTestsCallSpec.callInTarget_not_variadic`);
+  - `slice.va-arg-list`, under which `va_arg` reads only an automatic
+    `va_list` of its own function, named directly and used only as the
+    operand of `va_start`, `va_end` and `va_arg`
+    (tests/intake/reject/va-arg-list-{shared,addr,decay}.c).
+
+  See *Variadic functions*. **Admitting `va_list` parameters requires
+  fixing this first.** So does admitting `va_arg` through `va_list *`, or
+  a shared or static list. The fix is the any-reading rule: `vaArgBad`
+  fires only when *every* reading that `Red`'s rules accept at that
+  placement fails the check. It also needs `vaArgBad_harmless` case (ii)
+  to be proved.
 
 ## Validation
 

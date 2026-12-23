@@ -483,6 +483,35 @@ theorem direct_struct_unrevealed_ub {c : CompositeId} (hc : compAlign P.composit
   | fltToFlt _ hsrc => cases hsrc
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `unsigned char buf[8]; (struct S (*)[2])buf` for a `struct S` of
+alignment 4, the row-pointer spelling the intake admits since the
+arrays-of-structures unblocker's PR 1 (C-SEMANTICS `c17-129`, as
+`direct_struct_unrevealed_ub`): a checked conversion to a pointer to an
+array of structures asks the structure's alignment (`ptrAlign`,
+`rowAlign`), so a permitted placement at an odd address leaves the
+conversion no step, where C17 defines it in the placements that align
+`buf` (6.3.2.3p7; `charArrObj_aligned_placement`'s placement at 8). A
+source aligned in every placement converts (SemTestsConvAlign
+`struct_arr_conv_ok`). -/
+theorem direct_struct_rows_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
+    (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT)
+      (.pointer (.mk (.array (.mk (.composite c) {} none) (.fixed 2)) {} none)) (.ptr (.blk 0 0 .whole)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by simp [addsQuals, ucharQT, QualType.ty, CType.same])
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, hc, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`
@@ -1028,7 +1057,8 @@ theorem env_static_startup : InitMem LE mE := by
     fun b blk hb => by
     revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
-    rfl, rfl⟩
+    rfl, rfl, fun b blk hb _ _ => by
+      rcases mE_cases b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact trivial⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

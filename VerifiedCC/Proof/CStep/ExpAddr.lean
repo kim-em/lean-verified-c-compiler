@@ -405,6 +405,12 @@ theorem expAddr_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (expAddr_initialise hin (expAddr_alloc hp))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (expAddr_initAgg hin (expAddr_alloc hp))
 
+theorem expAddr_bindRes {a : Act} {m m' : Mem} {dest : Option Ptr} {rs : List BlockId}
+    (h : BindRes L a m dest m' rs) (hp : ExpAddr m) : ExpAddr m' := by
+  rcases h with _ | ⟨_, _, _, hin⟩
+  · exact hp
+  · exact expAddr_initialise hin (expAddr_alloc hp)
+
 theorem expAddr_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, ExpAddr m → ExpAddr (m.freeAll bs)
   | [], _, hp => hp
   | b :: bs, m, hp => by

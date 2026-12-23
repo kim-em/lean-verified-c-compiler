@@ -2043,8 +2043,8 @@ with a literal, `"hi"` at `u..str.0`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin T units L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
-| `imagestart-startup-unpinned` | VerifiedCCSpec/Correctness | ImageStart: `C.StartupOK` of `m`, not of `pin T units L m`, for the defined start | tests/lean/ImageStartTests `image_start_startup_pinned` | statement-deps (golden) |
+| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin units S L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
+| `imagestart-startup-unpinned` | VerifiedCCSpec/Correctness | ImageStart: `C.StartupOK S` of `m`, not of `pin units S L m`, for the defined start | tests/lean/ImageStartTests `image_start_startup_pinned` | statement-deps (golden) |
 | `pins-syms-only` | VerifiedCCSpec/Correctness | pins: over `syms`, not `statics` | tests/lean/ImageStartTests `pins_Str` | statement-deps (golden) |
 | `imagemem-next-syms` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` | tests/lean/ImageStartTests `str_image_next` | statement-deps (golden) |
 | `imagemem-revealed-syms` | VerifiedCCSpec/Correctness | ImageMem: the revealed-address clause over `syms`, not `statics` | tests/lean/ImageStartTests `str_image_revealed` | statement-deps (golden) |
@@ -3464,7 +3464,7 @@ AST (`vla_nodes_rejected`).
 | `cfr-ofabi-bits` | C/Value | OfAbi.int: no premise that the kind is no bit-field width type | VerifiedCC/C/SemTestsR2 `ofAbi_bits_none` | not measured |
 | `cfr-bitop-bits` | Frontend/Typed | bitOperandOk: a bit-field width type is an operand | IR/Lc/LowerTests `typed_bit_operand_bits` | not measured |
 | `cfr-labels-vlaexit` | Frontend/Typed | labelNames: the labels inside a vlaExit are found | IR/Lc/LowerTests `typed_labels_vlaExit` | not measured |
-| `cfr-slice-common` | Frontend/Slice | checkGlobal: a common symbol is accepted | tests/lean/IntakeTests `common_rejected` | not measured |
+| `cfr-slice-const-common` | Frontend/Slice | checkGlobal: a common definition of a const type is accepted | tests/lean/IntakeTests `const_common_rejected` | not measured |
 | `cfr-slice-freefloat` | Frontend/Slice | checkGlobal: an initialiser with a free floating result is accepted | tests/lean/IntakeTests `freeFloat_rejected` | not measured |
 | `cfr-slice-fenv` | Frontend/Slice | forbidden?: a node flagged fenvAccess is accepted | tests/lean/IntakeTests `fenv_rejected` | not measured |
 | `cfr-slice-quals-align` | Frontend/Slice | plainQuals: a type with an alignment is plain | tests/lean/IntakeTests `aligned_type_rejected` | not measured |
@@ -4446,6 +4446,27 @@ pointers to arrays*), checked by tests/lean/MultidimTests.lean.
 | `mdc-object-depth` | Frontend/Slice | object?: only one-dimensional arrays are objects | MultidimTests `object_multidim` | |
 | `mdc-decay-any` | Frontend/Slice | checkConv: an array decays to a pointer to any slice type | MultidimTests `decay_row` | |
 | `mdc-ptr-target` | Frontend/Slice | CType.slice?: a pointer's target is a slice type only, not an array | MultidimTests `ptr_to_array_types` | |
+
+The arrays-of-structures unblocker's PR 1 (docs/design/SLICES.md, *Arrays of structures*): the built-in `va_list` entry, its diagnostic, and the row structure's check.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `aos-va-entry` | Frontend/Slice | vaEntry: no entry is the built-in va_list structure, so `&ap` has a slice type | MultidimTests `ptr_to_array_types` | |
+| `aos-va-code` | Frontend/Slice | typeReject: a pointer to a va_list object gets slice.type, not slice.va-list-ptr | MultidimTests `multidim_outside` | |
+| `aos-va-tag` | Frontend/Slice | checkVaTag: the built-in va_list structure at another entry is not refused | MultidimTests `multidim_outside` | |
+| `aos-va-shape` | Frontend/Slice | vaShaped: any structure of the tag `__va_list_tag` is shaped as the built-in | MultidimTests `multidim_outside` | |
+| `aos-elem-len` | Frontend/Slice | elemV?: an array of structures of length 0 is a row type at vol := true | MultidimTests `ptr_to_array_types` | |
+| `aos-elem-qual` | Frontend/Slice | elem?: a row structure's qualifiers are not checked (volatile structures in rows) | MultidimTests `ptr_to_array_types` | |
+| `aos-ptrcomp-rows` | Frontend/Slice | checkPtrComp: a row pointer's structure is not checked (packed rows pass) | MultidimTests `multidim_outside` | |
+
+The arrays-of-structures unblocker's PR 2 (docs/design/SLICES.md, *Arrays of structures*): arrays of arrays of structures and unions as objects, and their decay.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `aos2-comp-count` | Frontend/Slice | compObject?: an array of arrays of structures counts its rows, not its structures | MultidimTests `comp_rows` | |
+| `aos2-comp-quals` | Frontend/Slice | compObject?: an array of structures' own qualifiers are not checked | MultidimTests `comp_rows` | |
+| `aos2-decay-flat` | Frontend/Slice | checkConv: `struct S [2][3]` decays to `struct S *` | MultidimTests `comp_rows` | |
+| `aos2-decay-row` | Frontend/Slice | checkConv: the decay of an array of arrays of structures does not check its destination's pointee (any pointer type of the slice) | MultidimTests `comp_rows` | |
 
 ## Small constructs, C semantics
 
@@ -8136,6 +8157,9 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-twin-union` | Frontend/Slice | compTwin: two complete untagged unions are twins only with their members in one order | tests/lean/IntakeTests `fnptr_twin_comp` | not measured |
 | `fnptr-twin-callee` | Frontend/Slice | ExprNode.twin?: an indirect call's callee is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
 | `fnptr-twin-stmt` | Frontend/Slice | twinStmt: an expression statement is not walked | tests/lean/IntakeTests `fnptr_twin_expr` | not measured |
+| `fnptr-twin-stmt-expr` | Frontend/Slice | twinStmt: a GNU statement expression at statement position is not walked (#1383; killed once on the PR, `-j 4`, without the artifact cache) | tests/lean/DriverTests `link_twins` | not measured |
+| `fnptr-twin-vla-size` | Frontend/Slice | twinStmt: a VLA bound's and allocation's size are not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
+| `fnptr-twin-vla-exit` | Frontend/Slice | twinStmt: the jump a `vlaExit` wraps is not walked (#1383; killed once on the PR) | tests/lean/IntakeTests `fnptr_twin_vla` | not measured |
 | `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
 | `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
 | `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
@@ -8326,6 +8350,8 @@ weekly on the hosted runner, never on the merge path).
 | `unproto-decl-shape-va` | Frontend/Slice | unprotoDeclOk: a declaration without a prototype may have an ellipsis | tests/lean/IntakeTests `unproto_decl_shape_checked` | not measured |
 | `typed1-decl-unproto-va` | Frontend/Typed | check: a used declaration without a prototype may have an ellipsis | IR/Lc/LowerTests `typed_decl_unproto_va` | not measured |
 | `img-protos-unproto` | Target/ImageCheck | protosOf: a used foreign declaration without a prototype gives no contract | Target/ImageTests `protos_sse_checked` | not measured |
+| `img-protos-unproto-argcall` | Target/ImageCheck | protosOf: `T f();` gives arity zero though a unit calls through a pointer with arguments (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
+| `img-unproto-need` | Target/ImageCheck | unprotoNeed: no withheld `T f();` needs a contract (#1437) | tests/lean/DriverTests `foreign_unproto_arity` | not measured |
 | `img-protos-unproto-params` | Target/ImageCheck | protosOf: a foreign type without a prototype that lists parameters gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `img-protos-unproto-va` | Target/ImageCheck | protosOf: a foreign type without a prototype with an ellipsis gives a contract | Target/ImageTests `protos_sse_checked` | not measured |
 | `tc-unproto-variadic-in` | C/Value | funCompatIn: a type without a prototype is compatible with another unit's variadic prototype (the link check admits `int f();` against `int f(int, ...)`) | tests/lean/DriverTests `link_compat_c17` | not measured |
@@ -8808,6 +8834,26 @@ Registered and run once on the PR.
 | `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
 | `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
+
+## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
+
+The routes covered: the unit record and the AST record carry the level,
+their copies must agree (`--check-ast-record`), a replayed unit is
+compiled at its unit record's level, and a checked link or image refuses
+kept C units at different levels; the explicit-source image check
+(`--c-unit=`) compiles every source at its own command line's one level,
+and the assembly-only `--emit-c-unit` compiles at level 0, its assembly
+carrying no unit note
+(docs/design/SUBOBJECT-PTR.md, section 3.8). The
+link's level check (`CLinkCheck.flexLevelB`) is proved sound and used by
+`wfCore_sound`, so a mutation dropping it is rejected by that proof
+first; these mutate the record routes. Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
+| `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
+| `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
 
 ## Ledger 188 H a, part A1: the pair classifier for slice.union-unseq
 

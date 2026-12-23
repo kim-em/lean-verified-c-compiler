@@ -70,7 +70,7 @@ as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
 def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ (u : Nat) P d body fn, ps[u]? = some P →
-    Lower.func Target.x86_64_linux P d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
+    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
@@ -162,6 +162,25 @@ theorem retIndetUB_step {i v k a stk m K a' dst K' a'' stk' m'}
     refine ⟨_, .retIndetUB ?_, .inl rfl⟩
     cases v <;> simp_all [C.Passable, C.Val.Indet]
 
+/-- A returning activation of the units has no result object: the units
+return no result in memory (`UnitsAt.noSret`; the lowering of such
+returns exists behind the `sret` switch, PR C1b-ii-b 2c proves its Lower
+simulation and PR 4 admits them), and the activation runs one of their
+definitions (`ActsOK`). -/
+theorem InvAt.retNoMem {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) {v k a stk m}
+    (hinv : InvAt fl vo ps (.ret v k a stk m)) :
+    C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧
+      a.resDest = none := by
+  rcases hinv.sinv.2 with h | ⟨-, hrm, -⟩
+  · exact h
+  · exfalso
+    obtain ⟨sym, hdef⟩ := hinv.acts.1
+    obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
+    obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
+    have := hU.noSret P (List.mem_of_getElem? hP) _ hd _ hbd
+    rw [hU.target, CStep.comps_of_unit hP] at hrm
+    rw [hrm] at this; cases this
+
 /-- **Returning to the environment.** -/
 theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
@@ -179,7 +198,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
         (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt m.extDefs).recordRet) :=
-      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' (hrs.ext _) (hsn.ext _)
+      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) (hinv.retNoMem hU).2.2 hr' hx' (hrs.ext _) (hsn.ext _)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
       (memEq_withExt m₄.recordRet m.extDefs), ?_⟩)⟩
     exact InvAt.step hU hV hst hinv (fun m₅ h₅ => by
@@ -214,13 +233,13 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoV
       rw [freeAll_ext, hk] at h₂'
       exact hno ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
     have hst : C.Step (srcL ps) E log (.ret v k a stk m) none .refused :=
-      C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hinv.1.2.2.2 hr' hx' hno'
+      C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) (hinv.retNoMem hU).2.2 hr' hx' hno'
     exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
 
 /-- A value `Lc` cannot pass to the environment at any choice of
 addresses (no `Cfg.ToAbiRet` at any `withAddrs`): C cannot either, and
 goes wrong. -/
-theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+theorem retOutUB_step {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hno : ¬ ∃ f m₁ r, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) :
@@ -228,8 +247,9 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) hinv.1.2.2.2 (.inl hinv.1.2.1) (fun t ht c hc => by
-      simp at ht; subst ht; exact absurd hc (hinv.1.2.2.1 c)) ?_, .inl rfl⟩
+    obtain ⟨hna, hnc, hnd⟩ := hinv.retNoMem hU
+    refine ⟨_, .retOutUB (hs.notInternal hn) hnd (.inl hna) (fun t ht c hc => by
+      simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩
     rintro ⟨f, m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h
     have := (toAbiRetAt_c hrt h).ext m'.extDefs
@@ -247,6 +267,6 @@ theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR
   | retIndetUB hv => exact retIndetUB_step hms hv
   | retOut hn hr hx hrs hsn => exact retOut_step hU hV hR hms hinv hn hr hx hrs hsn
   | retOutRefused hn hr hx hno => exact retOutRefused_step hU hV hR hms hinv hn hr hx hno
-  | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
+  | retOutUB hn hno => exact retOutUB_step hU hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

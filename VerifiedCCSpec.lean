@@ -9,6 +9,7 @@ import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Ptr
+import VerifiedCCSpec.C.PtrSub
 import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
@@ -16,6 +17,7 @@ import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env

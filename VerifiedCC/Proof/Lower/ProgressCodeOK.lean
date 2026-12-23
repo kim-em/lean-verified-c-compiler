@@ -258,9 +258,13 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
   | .while .. | .doWhile .. | .forTest .. | .forNone .. => AllOK.cons (by trivial) AllOK.nil
   | .brk hk => AllOK.cons (hc.brk _ hk) AllOK.nil
   | .cont hk => AllOK.cons (hc.cont _ hk) AllOK.nil
-  | .retSome hl => by
+  | .retSome _ hl => by
     show AllOK fn (flatS (seqList _) ++ [_]) B
     rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK.append (AllOK.cons (by trivial) AllOK.nil)
+  | .retMem _ _ _ hl => by
+    show AllOK fn (flatS (seqList _) ++ ([_] ++ ([_] ++ [_]))) B
+    rw [(lowL_plain hl).seqFlat]
+    exact (lowL_plain hl).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil)))
   | .retNone => AllOK.cons (by trivial) AllOK.nil
   | .null => AllOK.nil
   | .switch hv hb => by

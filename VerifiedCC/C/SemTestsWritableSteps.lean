@@ -152,10 +152,10 @@ theorem not_constAt_v {O : ObjType} {n j k i s : Nat} {d1 d0 : Composite} {mb : 
     (hd0 : O.comps[0]? = some d0) (hm0 : d0.members[i]? = some mb) (hbf : mb.bitField = none)
     (hc : ∀ c, mb.type.ty ≠ .composite c) (ha : ∀ e l, mb.type.ty ≠ .array e l) (hs : O.size mb.type.ty = some s)
     (hj1 : 8 + mb.offset ≤ j) (hj2 : j < 8 + mb.offset + s) (hk : k < 8) (hq : mb.type.quals.const = false) :
-    ¬ C.ConstAt O n j k := by
+    ¬ C.ConstAt .empty O n j k := by
   rintro ⟨-, hall⟩
-  have h0 : Sub O n [] 0 (.mk (.composite 1) {} none) {} := by
-    have h := Sub.self (O := O) (n := n); rw [hO] at h; exact h
+  have h0 : Sub .empty O n [] 0 (.mk (.composite 1) {} none) {} := by
+    have h := Sub.self (fx := .empty) (O := O) (n := n); rw [hO] at h; exact h
   have h1 := Sub.member (mb := wV) h0 hd1 hm1 rfl
   have h2 := Sub.member (p := [] ++ [.member 1 2]) (o := 0 + wV.offset) (qc := {}) (w := none) (c := 0) h1 hd0 hm0 hbf
   have hl := Leaf.scalar h2 hc ha hs (by simp [wV]; omega) (by simp [wV]; omega) hk
@@ -245,11 +245,12 @@ theorem va_arg_ovf_const_gp :
       (by simpa [vaOvf] using hj) (BitVec.lt_of_getLsbD ‹_›) rfl hc.2⟩ rfl (by va_shape) (.inBlock rfl (by decide))
 
 /-- The subobjects of `struct WB`: itself, its members, and `v`'s. -/
-theorem sub_wb {n p o t q} (h : Sub OWB n p o t q) :
+theorem sub_wb {n p o t q} (h : Sub .empty OWB n p o t q) :
     (o = 0 ∧ t = OWB.type ∧ q.const = false) ∨ (o = 8 ∧ t = vtagTy ∧ q.const = false) ∨
       ((o = 0 ∨ o = 4 ∨ o = 12) ∧ t = uintTy ∧ q.const = false) ∨ (o = 8 ∧ t = cUintTy ∧ q.const = true) ∨
       ((o = 16 ∨ o = 24) ∧ t = voidPtr ∧ q.const = false) := by
   induction h with
+  | trailElem _ hf => simp [FlexPolicy.empty] at hf
   | self => exact .inl ⟨rfl, rfl, rfl⟩
   | member _ hd hm _ ih =>
     have hmm := mem_of_idx hm
@@ -262,13 +263,13 @@ theorem sub_wb {n p o t q} (h : Sub OWB n p o t q) :
     · cases ht
     · cases ht
     · cases ht
-  | elem _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
+  | elem _ _ _ _ ih | famElem _ _ _ _ ih | famElemIn _ _ _ _ _ _ _ _ ih =>
     rcases ih with ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ | ⟨-, ht, -⟩ <;> cases ht
 
 /-- **Every bit of byte 8 of a `struct WB`, `v.gp_offset`'s first, is
 `const`.** -/
-theorem wb_const8 {n k : Nat} (hk : k < 8) : C.ConstAt OWB n 8 k := by
-  have h1 := Sub.member (O := OWB) (n := n) (p := []) (o := 0) (c := 1) (qc := {}) (w := none) (q := {})
+theorem wb_const8 {n k : Nat} (hk : k < 8) : C.ConstAt .empty OWB n 8 k := by
+  have h1 := Sub.member (fx := .empty) (O := OWB) (n := n) (p := []) (o := 0) (c := 1) (qc := {}) (w := none) (q := {})
     (d := wbComp) (i := 2) (mb := wV) Sub.self rfl rfl rfl
   have h2 := Sub.member (p := [.member 1 2]) (c := 0) (qc := {}) (w := none) (d := vaGComp) (i := 0) (mb := vaGcGp)
     h1 rfl rfl rfl
@@ -383,7 +384,7 @@ def LSw : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 def actS : Act := Act.start 0 (fd "main" .external .external (some sBody)) sBody
 
 /-- Bytes 0 to 3 of `struct S2`, `a`, are `const`. -/
-theorem s2_a_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : C.ConstAt (wobj 1) n j k := by
+theorem s2_a_const {n j k : Nat} (hj : j < 4) (hk : k < 8) : C.ConstAt .empty (wobj 1) n j k := by
   refine constAt_members (d := s2Comp) rfl rfl (wobj_scalars 1 _ rfl) rfl (by decide +kernel)
     ⟨0, s2A, rfl, 4, by decide +kernel, Nat.zero_le _, by simpa [s2A] using hj⟩ hk ?_
   intro i mb hmb hb

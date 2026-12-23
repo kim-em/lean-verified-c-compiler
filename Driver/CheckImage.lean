@@ -40,18 +40,29 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... [-fcommon | -fno-common]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR]
+        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR] [--loader=glibc|musl]
         [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
-        [-fvisibility=hidden | -fvisibility=default] [-O<level>]
+        [-fvisibility=hidden | -fvisibility=default] [-fcommon | -fno-common]... [-O<level>]
 ```
 
 The `--foreign` contracts (`parseForeign`) are read by the full model
 check only: `--loader-only` parses them and checks none.
+
+`--loader=` names the dynamic loader the image is checked for
+(`Elf.Loader`; default `glibc`): with `musl`, a dynamically linked
+executable must name musl's interpreter `/lib/ld-musl-x86_64.so.1`
+(`Elf.Loader.interp`), and a dynamically linked file is refused with a
+version table or count, an `R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH`
+table, a name musl's lookup finds otherwise than the reader's walk, or
+a name whose first entry is undefined with a nonzero value
+(`Elf.File.dynamicErrors`, `Elf.File.muslLookupDiffers`; docs/TRUST.md,
+*musl's dynamic loader*). The option chooses which loader's facts apply;
+the file never does.
 
 When a unit contributes a common symbol (`ImageCommons.ourCommonNames`),
 the check is the common-aware one (`checkPathWith`,
@@ -70,10 +81,12 @@ symbols, writable objects, hidden symbols and volatile-access table, the
 last carried unchecked), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs`, the visibility flags `visArgs` and the stack-clash flags
-`stackClashArgs`, wherever they appear; without a code-model flag, the host
-gcc's default; without a visibility flag, the default visibility; without
-a stack-clash flag, no dynamic-allocation gate (`CUnit.dynAllocGate`); each
+`pieArgs`, the visibility flags `visArgs`, the stack-clash flags
+`stackClashArgs` and the common-symbol flags `commonArgs`, wherever they
+appear; without a code-model flag, the host gcc's default; without a
+visibility flag, the default visibility; without a stack-clash flag, no
+dynamic-allocation gate (`CUnit.dynAllocGate`); without a common-symbol
+flag, `-fno-common`; each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
@@ -479,7 +492,7 @@ given: `commonNoMap`); otherwise it is `checkFile`, as before. -/
 def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
     (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
-    (commons : Option CommonInputs := none) :
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) :
     IO (List String × Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked)) := do
   let b ← match snapshot with
     | some (b, _) => pure b
@@ -492,11 +505,11 @@ def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List Fo
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
   if (VerifiedCC.Target.ImageCommons.ourCommonNames units).isEmpty then
-    return (err ++ (checkFile b lst units foreign envRet start iface protos).map toString, none)
+    return (err ++ (checkFile b lst units foreign envRet start iface protos ld).map toString, none)
   match commons.getD (.error [.commonNoMap]) with
   | .error ps => return (err ++ ps.map toString, none)
   | .ok (w, objs) =>
-    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs
+    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs ld
     return (err ++ ps.map toString, if err.isEmpty then acc else none)
 
 /-- Check the linked file `path`, with the `--start` option `start`
@@ -506,8 +519,8 @@ Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
     (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
-    (commons : Option CommonInputs := none) : IO (List String) :=
-  (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) : IO (List String) :=
+  (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons ld
 
 /-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
 with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
@@ -943,6 +956,13 @@ runs (`CUnit.dynAllocGate`): the check of a `--c-unit` re-runs it under
 the setting given, as one from the unit records does under each note's. -/
 def stackClashArgs : List String := ["-fstack-clash-protection", "-fno-stack-clash-protection"]
 
+/-- The common-symbol flags (`LeanCFrontend.Options.fcommon`, the last
+given; `Driver.parse` keeps them with the preprocessor arguments), which
+change whether a tentative definition is a common symbol: the check of a
+`--c-unit` and `--emit-c-unit` compile under the one given, as the
+driver did. -/
+def commonArgs : List String := ["-fcommon", "-fno-common"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
@@ -950,16 +970,17 @@ and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
 and the visibility flags (`visArgs`), which change its symbol table,
 and the stack-clash flags (`stackClashArgs`), the gate's setting,
-and the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
-the profile's, which the link check compares across the units.
+the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
+the profile's, which the link check compares across the units, and
+the common-symbol flags (`commonArgs`).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
     a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
-    stackClashArgs.contains a || a == "-fstrict-flex-arrays" || a == "-fno-strict-flex-arrays" ||
-    a.startsWith "-fstrict-flex-arrays="
+    stackClashArgs.contains a || commonArgs.contains a || a == "-fstrict-flex-arrays" ||
+    a == "-fno-strict-flex-arrays" || a.startsWith "-fstrict-flex-arrays="
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -997,9 +1018,9 @@ options `o`, at that unit's own level (`cUnitLevels`). -/
 def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
   cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-O<level>]`
-(`pieArgs`, `visArgs`, `stackClashArgs`: the last of these is the
-dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-f[no-]common] [-O<level>]`
+(`pieArgs`, `visArgs`, `stackClashArgs`, `commonArgs`: the stack-clash
+flags are the dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
 when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
@@ -1016,8 +1037,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a || commonArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, -fcommon or -fno-common, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -1092,6 +1113,10 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   -- The `--start` option, if given (`startFor`).
   let mut start : Option (Option String) := none
   let mut loaderOnly := false
+  -- The dynamic loader the image is checked for (`--loader=`, `Elf.Loader`):
+  -- the mode chooses it, never the file.
+  let mut loader : VerifiedCC.Target.Elf.Loader := .glibc
+  let mut loaderGiven := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   -- Their profiles and names, aligned with `srcs`, for the link check
@@ -1136,6 +1161,11 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     else if let some v := valueOf "--link-dir=" a then linkDir := some v
     else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
+    else if let some v := valueOf "--loader=" a then
+      loaderGiven := true
+      if v == "glibc" then loader := .glibc
+      else if v == "musl" then loader := .musl
+      else return ← fail s!"lean-cc: --loader={v}: the loader is glibc or musl"
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if let some v := valueOf "--ast-record=" a then astRecords := astRecords.push v
     else if let some v := valueOf "--certificate=" a then
@@ -1147,13 +1177,15 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
   -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
+  if emit.isSome && loaderGiven then
+    return ← fail "lean-cc: --loader= is an option of --check-image, not of --emit-unit"
   -- The frozen units are the image's own (their notes, replayed from
   -- their AST records), and the certificate covers exactly those: given
   -- units, the loader's view alone and `--emit-unit` are other modes.
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection and -f[no-]strict-flex-arrays) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection, -f[no-]strict-flex-arrays and -f[no-]common) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
@@ -1395,7 +1427,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- One parse for the startup symbol and the check
         -- (`ImageCheck.loaderProblems` of the parsed file).
         let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
-        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+        pure ((match p >>= fun f => (f.toRawImage loader).map (f, ·) with
           | .error e => [Problem.elf e]
           | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
@@ -1411,9 +1443,14 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         -- C units themselves, or a member type of their declarations
         -- that the slice refuses (`enumUnitsOK`).
         let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) ((srcProfiles.toList.map (·.2)).zip (srcs.toList.map (·.2)))).map (s!"the C units do not link: " ++ ·)).toList
-        pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
+        let fs := replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits
+        -- A function the C units declare `T f();` whose contract is
+        -- withheld and that no declared contract names (issue #1437,
+        -- `CUnit.unprotoMissing`), mentioned by the code or not.
+        let need := CUnit.unprotoMissing (srcs.toList.map (·.1)) fs
+        pure (wf ++ need ++ (← checkPath path units.toList fs
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
-          (snap.map (·, scratch)) commons))
+          (snap.map (·, scratch)) commons loader))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

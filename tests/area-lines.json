@@ -925,7 +925,7 @@
   ]
  },
  "tests/build-systems/run.sh": {
-  "digest": "9ef9da9357d8f7e296a9351f237f0798956488dc622fa39d2f6f967e497066b2",
+  "digest": "0f68d2ba242a7b757fcdf8852f51d2c7ccf0880a6223589fed5687dd2dae16d6",
   "none": [
    "# Real builds with CC=lean-cc (PLAN.md, milestone 5; docs/TESTING.md,",
    "#        lean-cc's objects (docs/DRIVER.md, *Checking separate links*),",
@@ -1127,7 +1127,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "6a9de16910f52109e8c4fbae65761554378f777a627f4fefc5debd9616f15b42",
+  "digest": "2f792188492dc28f34785fc748980604fcbba8076a80fb3d0454dd127e7eeb66",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1620,7 +1620,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "21c1142670f9bd217f12bef27eedb3a3a1149ac5726f4d5487aae6061e4e0a7a",
+  "digest": "55781744a005ea723e2f02dc5d23f9b7b89fa12a74751c20859276ad628d5acc",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -1711,17 +1711,17 @@
    "alias_refused \"the record over the source\" alias.c -c alias.c -o alias.o -fvcc-ast-record=alias.c",
    "if (umask 077; \"$cc\" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && [ \"$(stat -c %a noacl/perm.rec)\" = \"$want\" ] \\\n&& \"$cc\" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then",
    "elif cmp -s lim.rec fnv1a.rec && has -- \"lim.rec: the record cannot be written\" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1 \\\n&& \"$cc\" --check-ast-record=fnv1a.rec lim.o > /dev/null 2>&1; then",
-   "if \"$cc\" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); assert r[\"config\"][\"codegen\"][\"stackClashProtection\"] is True' \\\n&& \"$cc\" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has \"matches lvsc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = False; json.dump(r, open(\"lvscf.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); del r[\"config\"][\"codegen\"][\"stackClashProtection\"]; json.dump(r, open(\"lvscd.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has \"no member 'config.codegen.stackClashProtection'\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = None; json.dump(r, open(\"lvscn.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscn.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = \"true\"; json.dump(r, open(\"lvscs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscs.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log; then",
-   "if \"$cc\" -g -fdebug-prefix-map=\"$here=/m\" -c \"$here/lvs.c\" -o lvm.o -fvcc-ast-record=lvm.rec > r.log 2>&1 \\\n&& py 'import json, sys; r = json.load(open(\"lvm.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [[sys.argv[1], \"/m\"]], r[\"config\"][\"codegen\"]; assert r[\"source\"][\"compDir\"] == \"/m\", r[\"source\"]' \"$here\" \\\n&& py 'import json; r = json.load(open(\"lvs.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [] and r[\"source\"][\"compDir\"] == \"\", r' \\\n&& \"$cc\" --check-ast-record=lvm.rec lvm.o > k.log 2>&1 && has \"matches lvm.o\" < k.log \\\n&& dbgrec lvm.rec lvmx.rec 'c[\"debugPrefixMap\"] = []' \\\n&& ! \"$cc\" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& dbgrec lvm.rec lvmu.rec 'c[\"debugPrefixMap\"] = c[\"debugPrefixMap\"] + [[\"/vcc-no-such-prefix\", \"/x\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory or preprocessing\" < k.log \\\n&& dbgrec lvm.rec lvmd.rec 'r[\"source\"][\"compDir\"] = \"/elsewhere\"' \\\n&& ! \"$cc\" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory or preprocessing\" < k.log \\\n&& dbgrec lvs.rec lvs0m.rec 'c[\"debugPrefixMap\"] = [[\"/a\", \"/b\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvs0m.rec lvs.o > k.log 2>&1 && has \"debug prefix maps at debug level 0\" < k.log; then",
-   "if \"$cc\" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && \"$cc\" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvsp1.rec\"))[\"config\"][\"codegen\"]; b = json.load(open(\"lvsp0.rec\"))[\"config\"][\"codegen\"]; assert (a[\"optLevel\"], a[\"pie\"], b[\"optLevel\"], b[\"pie\"]) == (\"O1\", 1, \"O1\", 0)' \\\n&& \"$cc\" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has \"matches lvsp1.o\" < k.log \\\n&& \"$cc\" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has \"matches lvsp0.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsp1.rec\")); r[\"config\"][\"codegen\"][\"pie\"] = 0; json.dump(r, open(\"lvsp1x.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log; then",
-   "if \"$cc\" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \\\n&& py 'import json; c = json.load(open(\"lvc.rec\"))[\"config\"][\"codegen\"]; s = json.load(open(\"lvc.rec\"))[\"source\"]; assert (c[\"optLevel\"], c[\"pie\"], c[\"pic\"], s[\"pie\"], s[\"pic\"]) == (\"O1\", 0, 2, 0, 2), (c, s)' \\\n&& \"$cc\" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has \"matches lvc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"pic\"] = 0; json.dump(r, open(\"lvcp.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"source\"][\"pic\"] = 0; json.dump(r, open(\"lvcs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"optLevel\"] = \"O0\"; json.dump(r, open(\"lvcl.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log; then",
+   "if \"$cc\" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec > r.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); assert r[\"config\"][\"codegen\"][\"stackClashProtection\"] is True' \\\n&& \"$cc\" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has \"matches lvsc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = False; json.dump(r, open(\"lvscf.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); del r[\"config\"][\"codegen\"][\"stackClashProtection\"]; json.dump(r, open(\"lvscd.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has \"no member 'config.codegen.stackClashProtection'\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = None; json.dump(r, open(\"lvscn.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscn.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsc.rec\")); r[\"config\"][\"codegen\"][\"stackClashProtection\"] = \"true\"; json.dump(r, open(\"lvscs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvscs.rec lvsc.o > k.log 2>&1 && has \"stack-clash setting is not a boolean\" < k.log; then",
+   "if \"$cc\" -g -fdebug-prefix-map=\"$here=/m\" -c \"$here/lvs.c\" -o lvm.o -fvcc-ast-record=lvm.rec > r.log 2>&1 \\\n&& py 'import json, sys; r = json.load(open(\"lvm.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [[sys.argv[1], \"/m\"]], r[\"config\"][\"codegen\"]; assert r[\"source\"][\"compDir\"] == \"/m\", r[\"source\"]' \"$here\" \\\n&& py 'import json; r = json.load(open(\"lvs.rec\")); assert r[\"config\"][\"codegen\"][\"debugPrefixMap\"] == [] and r[\"source\"][\"compDir\"] == \"\", r' \\\n&& \"$cc\" --check-ast-record=lvm.rec lvm.o > k.log 2>&1 && has \"matches lvm.o\" < k.log \\\n&& dbgrec lvm.rec lvmx.rec 'c[\"debugPrefixMap\"] = []' \\\n&& ! \"$cc\" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& dbgrec lvm.rec lvmu.rec 'c[\"debugPrefixMap\"] = c[\"debugPrefixMap\"] + [[\"/vcc-no-such-prefix\", \"/x\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory, preprocessing or date and time of translation\" < k.log \\\n&& dbgrec lvm.rec lvmd.rec 'r[\"source\"][\"compDir\"] = \"/elsewhere\"' \\\n&& ! \"$cc\" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has \"debug setting, compilation directory, preprocessing or date and time of translation\" < k.log \\\n&& dbgrec lvs.rec lvs0m.rec 'c[\"debugPrefixMap\"] = [[\"/a\", \"/b\"]]' \\\n&& ! \"$cc\" --check-ast-record=lvs0m.rec lvs.o > k.log 2>&1 && has \"debug prefix maps at debug level 0\" < k.log; then",
+   "if \"$cc\" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && \"$cc\" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \\\n&& py 'import json; a = json.load(open(\"lvsp1.rec\"))[\"config\"][\"codegen\"]; b = json.load(open(\"lvsp0.rec\"))[\"config\"][\"codegen\"]; assert (a[\"optLevel\"], a[\"pie\"], b[\"optLevel\"], b[\"pie\"]) == (\"O1\", 1, \"O1\", 0)' \\\n&& \"$cc\" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has \"matches lvsp1.o\" < k.log \\\n&& \"$cc\" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has \"matches lvsp0.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvsp1.rec\")); r[\"config\"][\"codegen\"][\"pie\"] = 0; json.dump(r, open(\"lvsp1x.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record\" < k.log; then",
+   "if \"$cc\" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \\\n&& py 'import json; c = json.load(open(\"lvc.rec\"))[\"config\"][\"codegen\"]; s = json.load(open(\"lvc.rec\"))[\"source\"]; assert (c[\"optLevel\"], c[\"pie\"], c[\"pic\"], s[\"pie\"], s[\"pic\"]) == (\"O1\", 0, 2, 0, 2), (c, s)' \\\n&& \"$cc\" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has \"matches lvc.o\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"pic\"] = 0; json.dump(r, open(\"lvcp.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"source\"][\"pic\"] = 0; json.dump(r, open(\"lvcs.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has \"PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record\" < k.log \\\n&& py 'import json; r = json.load(open(\"lvc.rec\")); r[\"config\"][\"codegen\"][\"optLevel\"] = \"O0\"; json.dump(r, open(\"lvcl.rec\", \"w\"))' \\\n&& ! \"$cc\" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has \"compiles to other assembly than the record names\" < k.log; then",
    "if \"$cc\" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"mq.rec\")); rs = r[\"source\"][\"reads\"]; sf = r[\"intakeInputs\"][\"systemFiles\"]; q = [f for f in rs if f.endswith((\"mq.h\", \"zq.h\", \"aq.h\"))]; assert len(q) == 3 and q == sorted(q) and q[0].endswith(\"aq.h\") and q[2].endswith(\"zq.h\"), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith((\"mq.h\", \"zq.h\", \"aq.h\")) for f in sf), sf'; then",
    "if \"$cc\" -c sm.c -o sm.o -fvcc-ast-record=sm.rec > c7.log 2>&1 \\\n&& py 'import json; r = json.load(open(\"sm.rec\")); rs = r[\"source\"][\"reads\"]; sf = r[\"intakeInputs\"][\"systemFiles\"]; assert any(f.endswith(\"/stdbool.h\") for f in rs) and any(f.endswith(\"/stdint.h\") for f in rs), rs; assert any(f.endswith(\"int.h\") or \"/bits/\" in f for f in sf), sf; assert not any(f.endswith(\"/stdbool.h\") for f in sf), sf'; then",
    "\"$cc\" -fstrict-flex-arrays=3 -c fnv1a.c -o fnv1a3.o -fvcc-ast-record=fnv1a3.rec > fx3.log 2>&1 \\\n&& [ \"$(py 'import json; print(repr(json.load(open(\"fnv1a3.rec\"))[\"config\"][\"profile\"][\"flexArrays\"]))')\" = 3 ] \\\n&& [ \"$(py 'import json; print(repr(json.load(open(\"fnv1a.rec\"))[\"config\"][\"profile\"][\"flexArrays\"]))')\" = 0 ] \\\n&& \"$cc\" --check-ast-record=fnv1a3.rec fnv1a3.o > kfx3.log 2>&1 && has \"matches fnv1a3.o\" < kfx3.log \\\n&& pass \"check: a level-3 unit's record names level 3 and matches its object\" \\\n|| fail \"check: the level-3 unit's record ($(tail -2 fx3.log) $(tail -2 kfx3.log))\""
   ]
  },
  "tests/driver/flags.sh": {
-  "digest": "47f4997eda93fb09cfb8751fd2569598c5a0ac7b3b6e2d13081a92db53d54598",
+  "digest": "b38b7f253a37434d5dc2cf168a3c5985483d0842e4e118418f677ff7e5d78e2e",
   "none": [
    "# (docs/DRIVER.md). This checks argument parsing and pass-through, and,",
    "# (docs/PROFILE.md, CPU features), whatever the host gcc's default -march.",
@@ -1760,7 +1760,8 @@
    "case $du_lean in *\"app is the seed\"*) fail \"-MD solo.S du2.c -o app, app.d a hard link: app not replaced: $du_lean\" ;;",
    "*) fail \"-MD solo.S du2.c -o app, app.d a hard link: lean-cc $du_lean; gcc $du_gcc\" ;; esac",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
-   "mkdir -p \"$work/fxd1\" \"$work/fxd2\" && cp \"$work/fxa.c\" \"$work/fxd1/unit.c\" && cp \"$work/fxb.c\" \"$work/fxd2/unit.c\""
+   "mkdir -p \"$work/fxd1\" \"$work/fxd2\" && cp \"$work/fxa.c\" \"$work/fxd1/unit.c\" && cp \"$work/fxb.c\" \"$work/fxd2/unit.c\"",
+   "elif t1=$(note_field \"$work/fxu1.o\" 4) && t2=$(note_field \"$work/fxu2.o\" 4) && [ -n \"$t1\" ] && [ \"$t1\" != \"$t2\" ] \\\n&& grep -qF -- \"-fstrict-flex-arrays): unit.c (tag $t1) at level 0 and unit.c (tag $t2) at level 3; \" \"$out/fxuu.log\" && [ ! -e \"$work/fxuu\" ]; then"
   ],
   "target:lean-cc": [
    "(cd \"$work\" && \"$cc\" $f -c a.c -o fx.o 2>\"$out/cg.err\"); r=$?",
@@ -2033,7 +2034,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "3059d4db8164a6be2a937b05f99a914462e6550eb041906501874c3089bdcbdc",
+  "digest": "4cd50e0105a0e07861fdef79d3622e35aa8f61ddc54cc4d985aa557b9772eead",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -2092,7 +2093,10 @@
    "# - clink-k2ok.c declares k as clink-k1.c defines it and calls aux, which",
    "# --- Links with a common symbol of ours (tests/link-image/commons.sh,",
    "fail \"commons.sh did not finish: $(tail -3 \"$out/commons.log\")\"",
-   "fail \"commons.sh exited $crc with no FAIL line\""
+   "fail \"commons.sh exited $crc with no FAIL line\"",
+   "# (a completeness restriction, docs/COMPLETENESS.md).",
+   "# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the",
+   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\""
   ],
   "target:lean-cc": [
    "acceptso \"an import through the PLT (labs)\" imp imp",
@@ -2109,7 +2113,7 @@
    "\"$cc\" --emit-unit=alignedData -o \"$out/alignedData.s\" && as \"$out/alignedData.s\" -o \"$out/alignedData.o\" \\\n&& as \"$src/odd.s\" -o \"$out/odd.o\" \\\n&& ld -static --emit-relocs \"${base[@]}\" \"$out/odd.o\" \"$out/alignedData.o\" -o \"$out/misaligned\" \\\n&& \"$cc\" --emit-c-unit=\"$src/aligned-data.c\" -o \"$out/aligned-data.s\" && as \"$out/aligned-data.s\" -o \"$out/aligned-data.o\" \\\n&& ld -static --emit-relocs \"$out/start.o\" \"$out/odd.o\" \"$out/aligned-data.o\" -o \"$out/aligned-c\" \\\n|| fail \"assemble and link the alignment fixtures\"",
    "if \"$cc\" --check-image=\"$out/aligned-c\" --c-unit=\"$src/aligned-data.c\" 2>\"$out/err\" && { \"$out/aligned-c\"; [ $? -eq 7 ]; }; then",
    "elif \"$cc\" --check-image=\"$out/dyndemo-norelro\" --unit=demo --unit=aux --foreign=helper:1 2>\"$out/err\" \\\n&& python3 -I -c 'import subprocess, sys",
-   "\"$cc\" -c \"$fxa/a.c\" -o \"$out/ad-a.o\" && \"$cc\" -c \"$fxa/b.c\" -o \"$out/ad-b.o\" \\\n&& pie \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie\" \\\n&& pie -Wl,-z,ibtplt \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-ibt\" \\\n&& pie -Wl,-z,max-page-size=0x200000 \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-2m\" \\\n&& gcc -pie -Wl,-z,now \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-norel\" \\\n&& pie \"$out/dynMain.o\" -o \"$out/dynm-pie\" \\\n&& \"$cc\" -c \"$out/opt.c\" -o \"$out/opt.o\" && pie -Wl,--hash-style=gnu \"$out/opt.o\" -o \"$out/optpie\" \\\n&& pie -Wl,--hash-style=sysv \"$out/opt.o\" -o \"$out/optpie-sysv\" \\\n&& \"$cc\" -c \"$out/mix.c\" -o \"$out/mix.o\" && pie \"$out/mix.o\" -o \"$out/mixpie\" \\\n&& \"$cc\" -c \"$out/optonly.c\" -o \"$out/optonly.o\" && pie \"$out/optonly.o\" -o \"$out/optonly\" \\\n&& \"$cc\" -c \"$out/envw.c\" -o \"$out/envw.o\" && pie \"$out/envw.o\" -o \"$out/envw\" \\\n&& \"$cc\" -c \"$out/sp.c\" -o \"$out/sp.o\" \\\n&& ld -pie --no-dynamic-linker -z now --emit-relocs \"$out/start.o\" \"$out/sp.o\" -o \"$out/staticpie\" \\\n&& as \"$out/movabs.s\" -o \"$out/movabs.o\" && pie \"$out/sp.o\" \"$out/movabs.o\" -o \"$out/textrel\" 2>/dev/null \\\n|| fail \"link the PIEs\"",
+   "\"$cc\" -c \"$fxa/a.c\" -o \"$out/ad-a.o\" && \"$cc\" -c \"$fxa/b.c\" -o \"$out/ad-b.o\" \\\n&& pie \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie\" \\\n&& pie -Wl,-z,ibtplt \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-ibt\" \\\n&& pie -Wl,-z,max-page-size=0x200000 \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-2m\" \\\n&& gcc -pie -Wl,-z,now \"$out/ad-a.o\" \"$out/ad-b.o\" -o \"$out/adpie-norel\" \\\n&& pie \"$out/dynMain.o\" -o \"$out/dynm-pie\" \\\n&& \"$cc\" -c \"$out/opt.c\" -o \"$out/opt.o\" && pie -Wl,--hash-style=gnu \"$out/opt.o\" -o \"$out/optpie\" \\\n&& pie -Wl,--hash-style=sysv \"$out/opt.o\" -o \"$out/optpie-sysv\" \\\n&& \"$cc\" -c \"$out/mix.c\" -o \"$out/mix.o\" && pie \"$out/mix.o\" -o \"$out/mixpie\" \\\n&& \"$cc\" -c \"$out/optonly.c\" -o \"$out/optonly.o\" && pie \"$out/optonly.o\" -o \"$out/optonly\" \\\n&& \"$cc\" -c \"$out/envw.c\" -o \"$out/envw.o\" && pie \"$out/envw.o\" -o \"$out/envw\" \\\n&& \"$cc\" -c \"$out/sp.c\" -o \"$out/sp.o\" \\\n&& ld -pie --no-dynamic-linker -z now --emit-relocs \"$out/start.o\" \"$out/sp.o\" -o \"$out/staticpie\" \\\n&& ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/sp.o\" -o \"$out/muslpie\" \\\n&& gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/dyn.c\" -o \"$out/muslpie-glibcver\" \\\n&& printf 'int obj = 4;\\nlong labs(long a) { return a < 0 ? -a : a; }\\n' > \"$out/musl-stub.c\" && mkdir -p \"$out/musl-stub\" \\\n&& gcc -shared -nodefaultlibs -fPIC -Wl,-z,now,-soname,libc.so \"$out/musl-stub.c\" -o \"$out/musl-stub/libc.so\" \\\n&& printf 'long labs(long);\\nint main(void) { return (int)labs(-3); }\\n' > \"$out/muslimp.c\" \\\n&& \"$cc\" -c \"$out/muslimp.c\" -o \"$out/muslimp.o\" \\\n&& ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/muslimp.o\" \\\n-L\"$out/musl-stub\" -lc -o \"$out/muslimp\" \\\n&& printf 'extern int obj;\\nint main(void) { return obj; }\\n' > \"$out/muslcopy.c\" \\\n&& gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables \"$out/muslcopy.c\" -o \"$out/muslcopy.o\" \\\n&& ld -pie -z now -z relro --dynamic-linker=/lib/ld-musl-x86_64.so.1 \"$out/start.o\" \"$out/muslcopy.o\" \\\n-L\"$out/musl-stub\" -lc -o \"$out/muslcopy\" \\\n&& as \"$out/movabs.s\" -o \"$out/movabs.o\" && pie \"$out/sp.o\" \"$out/movabs.o\" -o \"$out/textrel\" 2>/dev/null \\\n|| fail \"link the PIEs\"",
    "checka() { \"$cc\" --check-image=\"$1\" --c-unit=\"$fxa/a.c\" --c-unit=\"$fxa/b.c\" --foreign=putchar:1 \"${@:2}\"; }",
    "if \"$cc\" -fvcc-require-image-check \"$fxa/a.c\" \"$fxa/b.c\" \"$out/tls.o\" -o \"$out/tlsdrv\" 2>\"$out/err\" && tlsrun \"$out/tlsdrv\" && tls_ran; then",
    "reject \"the driver's foreign-TLS link runs the image check\" \"independent disassembler: cannot run /nonexistent/objdump\" \\\nenv VCC_OBJDUMP=/nonexistent/objdump \"$cc\" -fvcc-require-image-check \"$fxa/a.c\" \"$fxa/b.c\" \"$out/tls.o\" -o \"$out/tlsdrv-noobj\"",
@@ -2262,8 +2266,10 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "98f116be34af25d7c97c76d1a8d354535245ae5ec3dc6605f2b840f12f900aae",
+  "digest": "b10dbb56cd905dd84a7095153db8b7e4877b6abaa0cd32a5b3db9e4371987bb8",
   "none": [
+   "if python3 -I -c 'import sys",
+   "python3 -I -c 'import sys",
    "# Run the test suite. Assumes `lake build` has been run.",
    "# Usage: tests/run.sh [--only AREA[,AREA...]]",
    "#        tests/run.sh --list",
@@ -2438,7 +2444,7 @@
    "#     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program",
    "{ echo '#include \"h.h\"'; cat \"$fx/a.c\"; } > \"$sl/gone/keep/a.c\"",
    "cp \"$fx/a.c\" \"$sl/gone2/keep/a.c\"",
-   "#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one",
+   "#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): the fixed",
    "gcc -c \"$fx/b.c\" -o \"$sl/gb.o\"",
    "cp \"$sl/src/b.c\" \"$sl/b.c.orig\"; sed -i 's/scale = 3;/scale = 4;/' \"$sl/src/b.c\"",
    "if cmp -s \"$sl/src/b.c\" \"$sl/b.c.orig\"; then fail \"separate link: the fixture edit changed nothing\"",
@@ -2592,6 +2598,7 @@
    "# The folded-remainder gate runs before BoolInit's (Driver/BoolInit.lean's",
    "sub_harness \"emit smoke (tests/emit/smoke.sh)\" \"emit smoke\" \"$out/emit-smoke.log\" \"$erc\"",
    "sub_harness \"regalloc corpus (tests/regalloc-corpus.sh)\" \"regalloc corpus\" \"$out/regalloc-corpus.log\" \"$rrc\" \"\" notes",
+   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-10\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[9] == b\"pic2\" and fs[11] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then",
    "--check-env) [ \"$check_env\" = 0 ] || { echo \"run.sh: --check-env given twice; $usage\" >&2; exit 2; }; check_env=1; shift ;;",
    "[ \"$only_set\" = 0 ] && [ \"$gate\" = 0 ] && [ \"$check_env\" = 0 ] || { echo \"run.sh: --list takes no other option; $usage\" >&2; exit 2; }",
    "echo \"run.sh: --check-env goes with --gate alone; $usage\" >&2; exit 2",
@@ -2644,7 +2651,7 @@
    "pass \"intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0\"",
    "\"theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused\"",
    "# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that",
-   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py\"",
+   "\"scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py\"",
    "\"workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share\"",
    "# job runs every area (docs/TESTING.md, *CI*).",
    "# nightly.yml's long restores CI's Lake cache read only, with ci.yml's",
@@ -2660,7 +2667,9 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
-   "elif ! python3 -I -c 'import sys; b = open(sys.argv[1], \"rb\").read(); fs = b[b.index(b\"vcc-unit-9\\x00\"):].split(b\"\\x00\"); sys.exit(0 if fs[9] == b\"pic2\" and fs[11] == b\"hidden\" else 1)' \"$fxo\" \\\n|| ! LC_ALL=C readelf -sW \"$fxo\" > \"$lk/fx.syms\" \\\n|| ! awk '$8 == \"vcc_lake_add\" || $8 == \"vcc_lake_dot\" { print $8, $5, $6 }' \"$lk/fx.syms\" | sort > \"$lk/fx.vis\" \\\n|| [ \"$(cat \"$lk/fx.vis\")\" != \"$(printf 'vcc_lake_add GLOBAL HIDDEN\\nvcc_lake_dot GLOBAL HIDDEN')\" ]; then"
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
+   "# (Driver/Main.lean). With a shared library's function's address it is",
+   "# by the check (docs/COMPLETENESS.md)."
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2999,7 +3008,7 @@
   ]
  },
  "tests/link-image/commons.sh": {
-  "digest": "c5f8c694c2b44666ec68b039472a1ae7dc4bf7f31aa1d8bfa2c9bb952d48c923",
+  "digest": "da81076f8fc2d9dcb38b8a9faf670b9a87479a8c66ddfde384364206b3d89e20",
   "none": [
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",

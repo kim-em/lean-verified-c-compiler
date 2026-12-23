@@ -376,6 +376,63 @@ theorem foreign_arities : True := by
   run_tac expectEq (foreignUnits.length, CUnit.foreignOf foreignUnits) (2, [{ name := "putchar", arity := 1 }])
   trivial
 
+/-- The contracts `CUnit.foreignOf` derives from the sources `ss`, or
+`none` if any of them fails to elaborate, so that a dropped unit cannot
+make an assertion pass. -/
+def foreignOfSrc (ss : List String) : Option (List VerifiedCC.Target.ImageCheck.ForeignFn) :=
+  (ss.mapM fun s => (VerifiedCC.IR.Lc.LowerTests.parse s).toOption).map CUnit.foreignOf
+
+/-- `CUnit.unprotoMissing` of the sources `ss` against the contracts the
+driver derives from them, or `none` if any fails to elaborate. -/
+def missOfSrc (ss : List String) : Option (List String) :=
+  (ss.mapM fun s => (VerifiedCC.IR.Lc.LowerTests.parse s).toOption).map fun ps =>
+    CUnit.unprotoMissing ps (CUnit.foreignOf ps)
+
+def upPing : String := "void ping();\n"
+def upGet : String := "typedef void (*F)(int *);\nF get(void);\n"
+def upGet0 : String := "typedef void (*G)(void);\nG get(void);\n"
+def upH : String := "typedef int (*H)(int);\nH geth(void);\n"
+
+/-- Issue #1437: a declaration `T f();` gives the contract of arity zero
+(`ImageCheck.protosOf`) only when no unit has a call through a pointer
+that passes an argument, which may reach `f` by an address foreign code
+gives and pass `f`'s parameters (`ImageCheck.argCallInd`): with one, in
+the declaring unit or another, `ping` has no derived contract, and the
+prototyped `get` keeps its own. A call through a pointer with no
+argument and a direct call with arguments of a prototyped function do
+not count; a dormant call through a local pointer does, and so does one
+in either unit order, inside a direct call's argument or an automatic
+initialiser, or passing a `double`, or through a pointer to a type without a prototype
+(`void (*)()`, fn-ptr F3e, #1356; witness 3). A compatible prototype `void ping(int *);`
+used in another unit still gives `ping` its own contract. A withheld
+`ping` is refused when no contract names it, even where the lowered code
+does not mention it (`goto l; ping(); l:`), and not when a prototype or
+the arity-zero contract gives one (`CUnit.unprotoMissing`). -/
+theorem foreign_unproto_arity : True := by
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { ping(); return 0; }"]) (some [{ name := "ping", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet ++
+    "int main(void) { int x = 0; if (x) ping(); get()(&x); return x != 5; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { ping(); return 0; }",
+    upGet ++ "int use(void) { int x = 0; get()(&x); return x; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet0 ++
+    "int main(void) { ping(); get()(); return 0; }"]) (some [{ name := "ping", arity := 0 }, { name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int put(int c);\nint main(void) { ping(); return put(1); }"]) (some [{ name := "ping", arity := 0 }, { name := "put", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "int main(void) { int (*q)(int) = 0; if (q) return q(1); ping(); return 0; }"]) (some [])
+  run_tac expectEq (foreignOfSrc [upGet ++ "int use(void) { int x = 0; get()(&x); return x; }",
+    upPing ++ "int main(void) { ping(); return 0; }"]) (some [{ name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upGet ++ "int main(void) { int x = 0; if (x) ping(); get()(&x); return x; }",
+    "void ping(int *p);\nint use(void) { int x = 0; ping(&x); return x; }"]) (some [{ name := "get", arity := 0 }, { name := "ping", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ "int put(int c);\nint main(void) { ping(); return put(geth()(1)); }"]) (some [{ name := "geth", arity := 0 }, { name := "put", arity := 1 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ "int main(void) { int y = geth()(1); ping(); return y; }"]) (some [{ name := "geth", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ upH ++ upGet0 ++ "int main(void) { ping(); get()(); return geth()(1); }"]) (some [{ name := "geth", arity := 0 }, { name := "get", arity := 0 }])
+  run_tac expectEq (foreignOfSrc [upPing ++ "typedef double (*D)(double);\nD getd(void);\nint main(void) { ping(); return getd()(1.0) > 0; }"]) (some [{ name := "getd", arity := 0 }])
+  run_tac expectEq (missOfSrc [upPing ++ upGet ++ "int main(void) { int x = 0; goto l; ping(); l: get()(&x); return x; }"]) (some [toString (VerifiedCC.Target.ImageCheck.Problem.link (.noArity "ping"))])
+  run_tac expectEq (missOfSrc [upPing ++ upGet ++ "int main(void) { int x = 0; if (x) ping(); get()(&x); return x; }",
+    "void ping(int *p);\nint use(void) { int x = 0; ping(&x); return x; }"]) (some [])
+  run_tac expectEq (missOfSrc [upPing ++ "int main(void) { ping(); return 0; }"]) (some [])
+  run_tac expectEq (foreignOfSrc [upPing ++ "typedef void (*U)();\nU getu(void);\nint main(void) { int x = 0; ping(); getu()(&x); return x; }"]) (some [{ name := "getu", arity := 0 }])
+  trivial
+
 /-- The verified backend's refusals (`verifiedRefusal`): its frames are
 addressed from `%rsp`, so `-fno-omit-frame-pointer` is refused and
 `-fomit-frame-pointer` honoured; `-g` honoured (D1b3a); `-g3` and
@@ -3161,7 +3218,10 @@ twin-plain-a.c, whose `struct S` no function type names; so are the untagged
 structures of sizes 4 and 12 of twin-flex-get.c and twin-flex-call.c.
 Twins no function type names link (twin-plain-a.c, twin-plain-b.c, and
 the untagged pair with no function type), and so do twins found
-compatible (one `struct S { int a; }` in both units). -/
+compatible (one `struct S { int a; }` in both units). A site in the
+body of a statement expression that `Stmt.voidStmtExpr?` recognizes at
+statement position (bare, cast to `void`, or in glibc's `assert` shape)
+counts as the same expression statement does (#1383). -/
 theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-get", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-call", ← linkUnit "twin-get"]) (some false)
@@ -3173,6 +3233,25 @@ theorem link_twins : True := by
   run_tac do expectEq (links? [← linkUnit "twin-plain-a", ← linkUnit "twin-call"]) (some false)
   run_tac do expectEq (links? [← linkUnit "twin-get",
     "struct S { int a; }; int (*get_f(void))(void); int g(struct S *s) { return ((int (*)(struct S *))get_f())(s); }"]) (some true)
+  -- A site in a GNU statement expression at statement position is walked
+  -- (`Slice.twinStmt`, #1383), as the same expression statement is.
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { (void)((int (*)(struct S *))get_f())(s); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  -- The refusal is the twin check's, at the call; the other unit's
+  -- compatible `struct S` links.
+  run_tac expectEq ((["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"].mapM elabUnit?).bind linkProblem |>.map
+      fun m => (m.splitOn "[slice.fnptr-twin]").length > 1 && (m.splitOn "names 'struct S'").length > 1) (some true)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { int a; }; struct S x = { 1 };"]) (some true)
+  -- The two other forms of the statement-position view: cast to `void`,
+  -- and glibc's `assert` shape, `((void)sizeof(T), ({ ... }))`.
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { (void)({ if (1) (void)((int (*)(struct S *))get_f())(s); }); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
+  run_tac expectEq (links? ["struct S { int a; }; int (*get_f(void))(void); void g(struct S *s) { ((void)sizeof(int), ({ if (1) (void)((int (*)(struct S *))get_f())(s); })); }",
+    "struct S { long b; }; struct S x = { 1 };"]) (some false)
   -- A call through a pointer to a function type without a prototype
   -- (fn-ptr F3e), whose arguments' types (`Slice.callType`) name the
   -- unit's twin while the callee's type names none: refused; the same
@@ -4397,31 +4476,73 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate (({ sampleRecord with stackClash := true }.encode.splitOn "\x00").eraseIdx 12))).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 12))).toOption.isNone) true
   -- A format word this lean-cc does not know is another lean-cc's.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-10" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-10', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives another lean-cc compiled)")
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-11" ++ (sampleRecord.encode.drop "vcc-unit-10".length).toString) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-11', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives another lean-cc compiled)")
   -- The trailing-array level (`Profile.flexArrays`, S2a): each of the
   -- four read back (field 7 its digit) and replayed at itself
   -- (`replayDriverOptions`), and a record of the previous format
-  -- (`vcc-unit-8`, which has no level), one without the field and one at
-  -- level 4 are refused.
+  -- (`vcc-unit-8`, which has no level nor date and time of translation),
+  -- one without the field and one at level 4 are refused.
   run_tac (expectEq ((([0, 1, 2, 3] : List (Fin 4)).map fun n =>
     ((UnitRecord.decode { sampleRecord with flexArrays := n }.encode).toOption.map (·.flexArrays),
      ({ sampleRecord with flexArrays := n }.encode.splitOn "\x00")[7]?,
      (CUnit.replayDriverOptions { sampleRecord with flexArrays := n }).cProfile)))
     (([0, 1, 2, 3] : List (Fin 4)).map fun n => (some n, some (toString n.val), { VerifiedCC.C.Profile.ofStd .c99 with flexArrays := n })))
   run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption) (some sampleRecord)
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-8" ++ (("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 7)).drop "vcc-unit-9".length).toString) with
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-8" ++ (("\x00".intercalate ((((sampleRecord.encode.splitOn "\x00").eraseIdx 18).eraseIdx 17).eraseIdx 7)).drop "vcc-unit-10".length).toString) with
     | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-8', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-8', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 7))).toOption.isNone) true
   run_tac (expectEq (match UnitRecord.decode ({ sampleRecord with flexArrays := 3 }.encode.replace "\x00c99\x003\x00" "\x00c99\x004\x00") with
     | .error e => e | .ok _ => "") "a unit record whose trailing-array level is not 0, 1, 2 or 3")
-  -- The previous format, `vcc-unit-6`, which has no debug field, is
+  -- The previous format, `vcc-unit-9`, which has no date and time of
+  -- translation, is refused by name, as it was written (its fields up to
+  -- the include-path variables, then the argument count), not decoded
+  -- with empty ones: no unit is replayed with a guessed translation time.
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-9", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, toString r.flexArrays.val,
+        if r.noWarnings then "w" else "", UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", "", "", "",
+        r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs ++ ["0"]).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-9', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
+  -- The date and time of translation (Q7 PR 6): read back, both empty by
+  -- default, and refused when only one is given or either is not as the
+  -- preprocessor spells it.
+  run_tac (expectEq ((UnitRecord.decode { sampleRecord with transDate := "\"Dec 22 2026\"", transTime := "\"21:15:00\"" }.encode).toOption.map
+    (fun r => (r.transDate, r.transTime))) (some ("\"Dec 22 2026\"", "\"21:15:00\"")))
+  run_tac (expectEq ((UnitRecord.decode { sampleRecord with transDate := "\"Jan  1 1970\"", transTime := "\"00:00:00\"" }.encode).toOption.isSome) true)
+  run_tac (expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (fun r => (r.transDate, r.transTime))) (some ("", "")))
+  -- Values the frontend can emit, at the edges of the calendar and the
+  -- clock: a leap day, the last of a 30-day month, a five-digit year,
+  -- second 59.
+  run_tac (expectEq ([("\"Feb 29 2024\"", "\"23:59:59\""), ("\"Apr 30 2026\"", "\"00:00:00\""),
+      ("\"Feb 29 2000\"", "\"12:00:00\""), ("\"Jan  1 10000\"", "\"00:00:00\"")].map fun (d, t) =>
+    (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isSome)
+    (List.replicate 4 true))
+  run_tac (expectEq ([("\"Dec 22 2026\"", ""), ("", "\"21:15:00\""), ("Dec 22 2026", "\"21:15:00\""),
+      ("\"Dez 22 2026\"", "\"21:15:00\""), ("\"Dec 02 2026\"", "\"21:15:00\""), ("\"Dec 32 2026\"", "\"21:15:00\""),
+      ("\"Dec  0 2026\"", "\"21:15:00\""), ("\"Dec 22 26\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"24:00:00\""),
+      ("\"Dec 22 2026\"", "\"21:15\""), ("\"Dec 22 2026\" x", "\"21:15:00\""), ("\"Dec 22 2026\"", "21:15:00"),
+      -- Days no month of that year has, a year with a leading zero, and
+      -- second 60, none of which the frontend emits.
+      ("\"Feb 31 2026\"", "\"21:15:00\""), ("\"Feb 29 2026\"", "\"21:15:00\""), ("\"Feb 29 1900\"", "\"21:15:00\""),
+      ("\"Apr 31 2026\"", "\"21:15:00\""), ("\"Dec 22 02026\"", "\"21:15:00\""), ("\"Dec 22 2026\"", "\"21:15:60\""),
+      -- Minute 60, and days that are not digits (refused, not a panic).
+      ("\"Dec 22 2026\"", "\"21:60:00\""), ("\"Jan 1x 2026\"", "\"21:15:00\""), ("\"Jan  X 2026\"", "\"21:15:00\"")].map fun (d, t) =>
+    (UnitRecord.decode { sampleRecord with transDate := d, transTime := t }.encode).toOption.isNone)
+    (List.replicate 21 true))
+  -- `namesTranslationTime`: either name, anywhere in the bytes.
+  run_tac (expectEq (["__DATE__", "x__TIME__y", "__DATE", "__TIME_", "", "#define D __DA ## TE__"].map
+    (fun t => namesTranslationTime t.toUTF8)) [true, true, false, false, false, false])
+  -- `expandsTranslationTime`: either expansion's text (without its
+  -- quotes) in the output, stringized too; not another date or time.
+  run_tac (expectEq (["const char *s = \"Jan  1 1970\";", "f(\"\\\"00:00:00\\\"\")", "x = 1;", "\"Jan 1 1970\"", "\"00:00:01\""].map
+    (fun t => expandsTranslationTime t "\"Jan  1 1970\"" "\"00:00:00\"")) [true, true, false, false, false])
+  -- The format from before the debug field, `vcc-unit-6`, is
   -- refused by name: no unit is replayed at a guessed debug level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-6", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-6', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-6', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   -- The debug field (D1b3a): read back, its absence (level 0) too, only
   -- `gL:V` with L 1 or 2 and V 2 to 5, and replayed (`replayDriverOptions`).
   run_tac (expectEq ((UnitRecord.decode { sampleRecord with debugLevel := 2, dwarfVersion := 4, compDir := "/w" }.encode).toOption.map
@@ -4468,44 +4589,44 @@ theorem unit_records : True := by
   run_tac (expectEq ([("/v", []), ("", [("/b", "")]), ("rel", [("/b", "rel")])].map fun (d, m) =>
     (UnitRecord.decode { sampleRecord with cwd := "/", debugLevel := 2, dwarfVersion := 5, compDir := d, debugMaps := m }.encode).toOption.isSome)
     [true, true, true])
-  -- The previous format, `vcc-unit-7`, which has no compilation directory
+  -- An older format, `vcc-unit-7`, which has no compilation directory
   -- or maps, is refused by name.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-9".length).toString) with
+  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-7" ++ (sampleRecord.encode.drop "vcc-unit-10".length).toString) with
     | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-7', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq ((CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.debugLines,
     (CUnit.replayDriverOptions { sampleRecord with debugLevel := 1, dwarfVersion := 4 }).codegen.dwarfVersionOf,
     (CUnit.replayDriverOptions sampleRecord).codegen.debugLines) (true, 4, false))
   -- A current-format note lacking only the debug field (field 13) is
   -- refused, not read as level 0.
   run_tac expectEq ((UnitRecord.decode ("\x00".intercalate ((sampleRecord.encode.splitOn "\x00").eraseIdx 13))).toOption.isNone) true
-  -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
+  -- An older format, `vcc-unit-5`, which has no stack-clash field, is
   -- refused by name: no unit is replayed without the gate's setting.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   -- A record of an older format is named as one, however short (#187's
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   -- An earlier format, `vcc-unit-3`, which has no level or visibility, is
   -- refused by name, not replayed at a guessed level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   -- Both layouts that were `vcc-unit-4` (main's #469, the visibility and
   -- no level; this PR's before the merge, the level and no visibility),
   -- complete, are refused by name too: neither has a field guessed.
   run_tac (expectEq (match UnitRecord.decode (let r := { sampleRecord with hidden := true }
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, "hidden", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-9' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
@@ -5693,7 +5814,7 @@ def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
+  let ik : Driver.Intake := ⟨p, ∅, p, none, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).

@@ -329,6 +329,16 @@ structure Global where
   readOnly : Bool
   /-- `none` for a declaration (defined elsewhere). -/
   init : Option (Array LeanCFrontend.Ast.DataItem)
+  /-- Marked common: `Lower.global` sets it for a common definition
+  (`GlobalVar.isCommonDef`; docs/design/COMMONS.md, section 2), a
+  zero-initialised tentative definition. Emission requests a global as
+  `.comm name, size, align`, with no storage of its own (so that the link
+  allocates it or preempts it by a strong definition), when it is marked,
+  of external linkage and has an `init` (`X64.isComm`). Its `init`
+  is the tentative definition's zero initialisation (C17 6.9.2p2), the
+  record of the unit's startup block; the code reads the object the link
+  resolves the name to, whose bytes a strong provider may give. -/
+  common : Bool := false
   deriving Repr
 
 /-- A function the unit declares but does not define, with its
@@ -377,8 +387,9 @@ structure Unit where
   target : String
   /-- The symbols of the C unit, in the C semantics' order (its globals,
   then its functions: `C.unitSyms`, `Lower.unitRefs`): those it defines,
-  and those it declares and uses (`C.usedSyms`). A declaration the unit
-  does not use is none. The symbols of linked `Lc` units are therefore
+  those it declares and uses (`C.usedSyms`), and those it declares and
+  the link retains (`Lower.unit`'s `keep`, `C.Linked.retained`). A
+  declaration the unit neither uses nor retains is none. The symbols of linked `Lc` units are therefore
   those of the C units, in the same order, and block `i` of the startup
   memory is the same symbol for both (`C.InitMem`). -/
   syms : List SymRef := []

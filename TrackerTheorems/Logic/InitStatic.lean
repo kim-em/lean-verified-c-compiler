@@ -201,9 +201,9 @@ theorem initMem_word (hm : InitMem L m) (hna : noInitAddrs L = true) {b' : Nat} 
         ∃ o s, p = .blk b₀ o s := by
     intro hown hobj
     rcases hm.envBytes b' blk' hb' hown hobj i (by omega) with ⟨v, hv⟩ |
-        ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
+        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
     · rw [hv] at h0; cases h0
-    · have hc : blk'.contents i = .frag (.blk b'' off s') (i - j) := by
+    · have hc : blk'.contents i = .frag (.blk b'' off .whole) (i - j) := by
         have := congrArg (·[i - j]?) hg'
         simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
         simpa [show j + (i - j) = i by omega] using this
@@ -264,16 +264,16 @@ theorem initMem_frag (hm : InitMem L m) (hna : noInitAddrs L = true) {b : Nat} {
         ∃ j, j + 8 ≤ blk.size ∧ Mem.WordReach m (Mem.getBytes blk j 8) b₀ := by
     intro hown
     rcases hm.envBytes b blk hb hown hobj i hi with ⟨v, hv⟩ |
-        ⟨j, b'', off, s', tb, hj, hij, hj8, hg', htb, hown', -⟩
+        ⟨j, b'', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
     · rw [hv] at hc; cases hc
-    · have hc' : blk.contents i = .frag (.blk b'' off s') (i - j) := by
+    · have hc' : blk.contents i = .frag (.blk b'' off .whole) (i - j) := by
         have := congrArg (·[i - j]?) hg'
         simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
         simpa [show j + (i - j) = i by omega] using this
       rw [hc'] at hc; injection hc with hc; subst hc
       rcases hpb with ⟨o', _, ho'⟩ | ⟨_, _, _, _, ho', _⟩ <;> cases ho'
-      exact ⟨tb, htb, hown', j, hj8, .blk b₀ off s', by rw [hg']; simp [Mem.wholePtr, List.range_succ],
-        .inl ⟨off, s', rfl⟩⟩
+      exact ⟨tb, htb, hown', j, hj8, .blk b₀ off .whole, by rw [hg']; simp [Mem.wholePtr, List.range_succ],
+        .inl ⟨off, .whole, rfl⟩⟩
   have intCase : ∀ bs : List AByte, (∀ x ∈ bs, ∃ v, x = .int v) → blk.contents i = bs.getD i .undef → False := by
     intro bs hbs hc'
     rw [hc', List.getD_eq_getElem?_getD] at hc

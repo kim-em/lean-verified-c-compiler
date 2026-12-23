@@ -458,7 +458,7 @@ theorem mfunc_of {f : Mx.Func} (hf : f ∈ (selectWith opt (middleAt oa q)).func
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p true = .ok q) {f : Mx.Func}
     (hf : f ∈ (selectWith opt (middleAt oa q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p fd b true = .ok fn ∧ f = Select.selFunc opt (postFunc oa q fn) ∧
+      Lower.func Target.x86_64_linux p.view fd b true = .ok fn ∧ f = Select.selFunc opt (postFunc oa q fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -609,6 +609,7 @@ theorem global_init {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.
   unfold Lower.global at h
   obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   obtain ⟨sz, hsz, h⟩ := Proof.Lower.bind_ok h
+  obtain ⟨_, -, h⟩ := Proof.Lower.bind_ok h
   cases h; rfl
 
 open Proof.Lower.SliceCheck (rej_append isEmpty_append foldl_empty) in
@@ -978,9 +979,11 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     rw [funTy_some hb]
     have htf := Proof.Lower.typed_func' ht hf hb
     simp only [Typed.func, Bool.and_eq_true] at htf
-    have hfo := htf.1.1.1.1.1.2.1
-    simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-    exact fun q hq => (hfo.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
+    rcases Bool.or_eq_true_iff.1 htf.1.1.1.1.1.2.1 with hfo | hfo
+    · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
+      exact fun q hq => (hfo.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
+    · simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
+      exact fun q hq => (hfo.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
   | none =>
     rw [funTy_none hb]
     have hu : f.symbol ∈ C.usedSyms p := by
