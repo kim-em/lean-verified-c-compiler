@@ -221,6 +221,15 @@ printf '#error stale\n' > "$t/cache/demo/stdio.h"
 expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
+# The same stray file, in a record directory that find can search but not
+# read: the scan cannot list it, so the record is refused, not passed
+# (#1488). (As root, find reads it anyway and sees the stray file.)
+printf '#error stale\n' > "$t/cache/demo/stdio.h"; chmod 0311 "$t/cache/demo"
+if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only must refuse a record directory it cannot list"
+elif { grep -q "demo: cannot list the record directory" "$t/v.log" || { [ "$(id -u)" = 0 ] && grep -q "unexpected file" "$t/v.log"; }; } \
+     && ! grep -q "all checksums verified" "$t/v.log"; then pass "fetch.sh --verify-only refuses a record directory it cannot list (a stray file unseen)"
+else fail "fetch.sh --verify-only, unreadable record directory: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+chmod 0755 "$t/cache/demo"; rm -f "$t/cache/demo/stdio.h"
 
 # Tool records are named: --kind=tool with none named is refused, not a
 # fetch of every tool record.

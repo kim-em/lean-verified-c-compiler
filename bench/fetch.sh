@@ -366,6 +366,13 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       *) die "$name: unexpected file in the cache: $dir/$e (not in tests/MANIFEST; remove it)" ;;
     esac
   done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
+  # A find that fails (a directory it cannot read, the record's own
+  # included) lists only part of the directory, and the loop above sees no
+  # error: the status of a process substitution is not the loop's. So its
+  # status is taken here (wait on $!, the substitution; bash 4.4 or later,
+  # and an earlier bash's error is a refusal too), and a failure refuses
+  # the record (#1488).
+  wait "$!" || die "$name: cannot list the record directory $dir, so a file not in tests/MANIFEST may be hidden in it (make every directory in it readable)"
   for f in "${selects[@]}"; do
     read -r sha dest < <(printf '%s\n' "$f")
     safe_rel "$dest" || die "$name: unsafe select '$dest'"
