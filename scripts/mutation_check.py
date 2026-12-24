@@ -8702,31 +8702,34 @@ def env_recheck(scratch, m, reps):
 # such a command evaluates code while the file is built, which could read
 # a mutated definition and add declarations that the static reach of
 # env_errors does not see. EVAL_EXEMPT lists the ones that only check and
-# throw: (file, line, the line's start) and why. `run_tac` is outside this
+# throw: (file, the line's exact text) and why. An entry names no line
+# number, so lines added above it do not move it; it must match exactly
+# one line of its file holding an EVAL_WORDS substring (none, or two or
+# more, is an error). `run_tac` is outside this
 # invariant (used throughout the tests; the guard on a test module's own
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1175, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 102, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 349, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
-    ("tests/lean/FrozenKernelTests.lean", 226, "#eval show CoreM Unit from do"):
+    ("tests/lean/FrozenKernelTests.lean", "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
+    ("tests/lean/LogicTests.lean", "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 121, "run_cmd do"):
+    ("tests/lean/VolsTests.lean", "run_cmd do"):
         "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
         "should use or a removed refusal lemma is still there; adds no declaration",
 }
@@ -8734,8 +8737,9 @@ EVAL_EXEMPT = {
 
 def eval_errors(base, files):
     """The lines of the root package's `.lean` FILES (in the tree BASE)
-    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, and
-    the exemptions that match no such line."""
+    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, the
+    exemptions that match no such line, and those that match more than one
+    (none of whose lines is exempt)."""
     bad, used = [], set()
     for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
         try:
@@ -8744,15 +8748,21 @@ def eval_errors(base, files):
         except (OSError, UnicodeDecodeError) as e:
             bad.append(f"{file} cannot be read as UTF-8 text: {e}")
             continue
+        hits = {}
         for n, line in enumerate(lines, 1):
             if any(w in line for w in EVAL_WORDS):
-                key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)
-                if key:
-                    used.add(key)
+                if (file, line) in EVAL_EXEMPT:
+                    hits.setdefault((file, line), []).append(n)
                 else:
                     bad.append(f"{file}:{n} evaluates code while it is built ({line.strip()[:60]!r}): move it, or "
                                f"add it to EVAL_EXEMPT with the reason it adds no declaration")
-    bad += [f"EVAL_EXEMPT lists {k[0]}:{k[1]} ({k[2]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
+        for key, ns in hits.items():
+            used.add(key)
+            if len(ns) > 1:
+                bad.append(f"EVAL_EXEMPT lists {file} ({key[1]!r}), which matches {len(ns)} lines "
+                           f"({', '.join(f'{file}:{n}' for n in ns)}): an entry must match exactly one line, so "
+                           f"none of them is exempt")
+    bad += [f"EVAL_EXEMPT lists {k[0]} ({k[1]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
             if k not in used]
     return bad
 
