@@ -9837,7 +9837,10 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
             with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
                 f.write("unsigned long long ran_nextran(void);\nint main(void) { return (int)ran_nextran(); }\n")
             try:
-                r_ = procgroup.run_group(["gcc", "-std=gnu17", "-O1", "-o", os.path.join(rng_dir_, "callrng"),
+                # (naurng.h, which rngstub.c includes, needs nauty.h's
+                # configuration: the rows' defines and the release's headers.)
+                r_ = procgroup.run_group(["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0",
+                                          "-DHAVE_HWPOPCNT=0", "-I", rng_root_, "-o", os.path.join(rng_dir_, "callrng"),
                                           os.path.join(rng_dir_, "callrng.c"), os.path.join(rng_pkg_, "rngstub.c")],
                                          600, tmpdir=rng_dir_)
                 if r_.returncode != 0:
