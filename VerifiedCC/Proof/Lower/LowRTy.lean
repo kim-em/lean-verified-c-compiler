@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.SliceV
+import VerifiedCC.Proof.Lower.AtomPins
 
 /-!
 # The result type of a lowered expression
@@ -93,6 +94,14 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
     simp only [Typed.expr] at ht
     change ValOkAt vo ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | vload _ hs _ _ _ => exact valOkAt_styOf (hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
@@ -506,6 +515,14 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     simp only [Typed.expr] at ht
     change ValOkAt vo ty r ∧ FltOk ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | vload _ hs _ _ _ => exact valOkTAt_styOf (hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
       split at ht

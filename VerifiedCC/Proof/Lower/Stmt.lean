@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.Proof.Lower.GotoPaths
@@ -257,6 +258,7 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
     dsimp only
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
+      rw [qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
       refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
@@ -265,6 +267,7 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
           succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
+      rw [qual_nonAtomic (notAtomic_of_flt hk)]
       refine Succ.bind (succ_styOfF rfl hk) fun t ht => ?_
       refine Succ.bind (succ_alignOfF rfl hk) fun _ _ => ?_
       subst ht
@@ -292,6 +295,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       obtain ⟨⟨⟨hs, he⟩, hte⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
+      rw [qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
       refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht

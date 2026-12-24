@@ -1,0 +1,362 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.SemTests
+import VerifiedCC.Proof.Lower.AtomSim
+
+/-!
+# Tests of the lowering of the atomic operations (docs/design/ATOMICS.md, A5-1)
+
+The value forms of the atomic operations on scalar `_Atomic` integers and
+pointers lower to `aload`, `astore`, `armw` and `afence`
+(`Lower.rvalueNode`), and `_Atomic` objects (globals, locals, arrays,
+members, static initialisers) lower as their non-atomic types do. The
+intake refuses every atomic node until A6, so the sources are lowered
+without the source predicates (`Lower.unit`), and the lowered unit must
+pass the Lc checks (`Lc.Unit.check`). The frontend's preprocessor has no
+`<stdatomic.h>` here, so the generic functions are written as the GCC
+builtins they expand to.
+-/
+
+namespace VerifiedCC.IR.Lc.LowerTestsAtomic
+
+open LeanCFrontend VerifiedCC.IR VerifiedCC.Compile VerifiedCC.IR.Lc.LowerTests
+open VerifiedCC.IR.Lc.LowerTestsVolatile (styS eF)
+
+def ordS : LeanCFrontend.Ast.MemOrder → String := LeanCFrontend.Ast.MemOrder.name
+
+def opS : ARmwOp → String
+  | .xchg => "xchg" | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"
+
+def acc : Lc.Stmt → List String
+  | .instr (.aload (t := t) x p al o fn) => [s!"t{x.idx} := aload {styS t} @{eF p} al{al} {ordS o}{if fn then " fn" else ""}"]
+  | .instr (.astore (t := t) p v al o) => [s!"astore {styS t} @{eF p} {eF v} al{al} {ordS o}"]
+  | .instr (.armw (t := t) op x p v al o fn) =>
+    [s!"t{x.idx} := armw {opS op} {styS t} @{eF p} {eF v} al{al} {ordS o}{if fn then " fn" else ""}"]
+  | .instr (.afence o) => [s!"afence {ordS o}"]
+  | .seq a b => acc a ++ acc b
+  | .ite c a b => [s!"if {eF c}"] ++ acc a ++ ["else"] ++ acc b ++ ["end"]
+  | .block b => ["block"] ++ acc b ++ ["end"]
+  | .loop b => ["loop"] ++ acc b ++ ["end"]
+  | .scope sl b => [s!"scope {sl}"] ++ acc b ++ ["end"]
+  | .label l b => [s!"label {l}"] ++ acc b ++ ["end"]
+  | s => LowerTestsVolatile.acc s
+
+def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p fl with
+    | .ok u => if !u.check then ["Lc check failed"] else
+      match u.funcs.find? (·.name.name == f) with
+      | some fn => acc fn.body
+      | none => ["no function"]
+    | .error (.internal _ m) => [s!"internal: {m}"]
+    | .error e => [reprStr e]
+
+/-! ### Loads and stores: `aload` and `astore` at the object's type, alignment and order -/
+
+-- The lvalue conversion of an `_Atomic` object is a `seq_cst` load
+-- (C17 6.3.2.1p2), simple assignment a `seq_cst` store whose value is
+-- the stored one (6.5.16.1).
+#guard accOf "_Atomic int g; int f(void) { g = 3; return g = 4; }" =
+  ["scope []", "astore i32 @&g 3:i32 al4 seq_cst", "astore i32 @&g 4:i32 al4 seq_cst", "ret 4:i32", "end"]
+#guard accOf "_Atomic int g = 7; static _Atomic long h = 9; int f(void) { static _Atomic int s = 4; return g + s; }" =
+  ["scope []", "t0 := aload i32 @&g al4 seq_cst", "t1 := aload i32 @&s.f.0 al4 seq_cst", "t2 := (t0 + t1)", "ret t2", "end"]
+-- The builtins keep their order; `__atomic_store_n` has no value.
+#guard accOf "int f(int *p) { return __atomic_load_n(p, 0); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := aload i32 @t0 al4 relaxed", "ret t1", "end"]
+#guard accOf "void f(int *p) { __atomic_store_n(p, 1, 3); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := i32(1:i32)", "astore i32 @t0 t1 al4 release", "end"]
+-- An element of an `_Atomic` array, a member of a structure.
+#guard accOf "_Atomic long a[4]; long f(int i) { return a[i]; }" =
+  ["scope []", "t0 := load i32 @&slot0 al4 char", "t1 := i64(t0)", "t2 := ptrAdd &a t1 x8 whole none",
+   "t3 := aload i64 @t2 al8 seq_cst", "ret t3", "end"]
+-- Pointers: an object pointer, and a pointer to a function (read at
+-- `Chunk.fnPtr`, the `fn` flag).
+#guard accOf "_Atomic(int *) p; int *f(int *q) { return p = q; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "astore ptr @&p t0 al8 seq_cst", "ret t0", "end"]
+#guard accOf "typedef int (*fp)(void); _Atomic fp q; fp f(void) { return q; }" =
+  ["scope []", "t0 := aload ptr @&q al8 seq_cst fn", "ret t0", "end"]
+-- A `_Bool` is loaded and stored (its read-modify-writes are refused, below).
+#guard accOf "_Atomic _Bool b; int f(void) { b = 1; return b; }" =
+  ["scope []", "t0 := u8((1:i32 != 0:i32))", "astore u8 @&b t0 al1 seq_cst", "t1 := aload u8 @&b al1 seq_cst",
+   "t2 := i32(t1)", "ret t2", "end"]
+
+/-! ### Exchange and read-modify-writes: `armw` -/
+
+#guard accOf "_Atomic int g; int f(void) { return __atomic_exchange_n(&g, 5, 5); }" =
+  ["scope []", "t0 := i32(5:i32)", "t1 := armw xchg i32 @&g t0 al4 seq_cst", "ret t1", "end"]
+#guard accOf "int f(int *p) { return __atomic_exchange_n(p, 5, 0); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := i32(5:i32)", "t2 := armw xchg i32 @t0 t1 al4 relaxed", "ret t2",
+   "end"]
+-- A fetch builtin computes in the unsigned type (the frontend's
+-- conversion `u32`); the operand is converted to the object's type and
+-- the old value is the result.
+#guard accOf "_Atomic int g; int f(void) { return __atomic_fetch_sub(&g, 5, 2); }" =
+  ["scope []", "t0 := i32(5:i32)", "t1 := u32(t0)", "t2 := i32(t1)", "t3 := armw sub i32 @&g t2 al4 acquire", "ret t3",
+   "end"]
+#guard accOf "_Atomic long long x; long long f(void) { return __atomic_fetch_or(&x, 1, 5) + __atomic_fetch_xor(&x, 2, 5) + __atomic_fetch_and(&x, 3, 5); }" =
+  ["scope []", "t0 := i64(1:i32)", "t1 := u64(t0)", "t2 := i64(t1)", "t3 := armw or i64 @&x t2 al8 seq_cst",
+   "t4 := i64(2:i32)", "t5 := u64(t4)", "t6 := i64(t5)", "t7 := armw xor i64 @&x t6 al8 seq_cst", "t8 := (t3 + t7)",
+   "t9 := i64(3:i32)", "t10 := u64(t9)", "t11 := i64(t10)", "t12 := armw and i64 @&x t11 al8 seq_cst",
+   "t13 := (t8 + t12)", "ret t13", "end"]
+-- Compound assignment and `__atomic_add_fetch`: the new value, computed
+-- again from the old one as C computes it (the computation type, then
+-- back to the object's), after the `armw`.
+#guard accOf "_Atomic int g; int f(void) { return g += 5; }" =
+  ["scope []", "t0 := i32(5:i32)", "t1 := armw add i32 @&g t0 al4 seq_cst", "t2 := i32(t1)", "t3 := (t2 + 5:i32)",
+   "t4 := i32(t3)", "ret t4", "end"]
+#guard accOf "_Atomic short g; int f(void) { return g -= 5; }" =
+  ["scope []", "t0 := i16(5:i32)", "t1 := armw sub i16 @&g t0 al2 seq_cst", "t2 := i32(t1)", "t3 := (t2 - 5:i32)",
+   "t4 := i16(t3)", "t5 := i32(t4)", "ret t5", "end"]
+#guard accOf "_Atomic unsigned char c; int f(void) { return c += 200; }" =
+  ["scope []", "t0 := u8(200:i32)", "t1 := armw add u8 @&c t0 al1 seq_cst", "t2 := i32(t1)", "t3 := (t2 + 200:i32)",
+   "t4 := u8(t3)", "t5 := i32(t4)", "ret t5", "end"]
+#guard accOf "_Atomic unsigned g; unsigned f(void) { g |= 1; g &= 2; return g ^= 3; }" =
+  ["scope []", "t0 := u32(1:i32)", "t1 := u32(t0)", "t2 := armw or u32 @&g t1 al4 seq_cst", "t3 := u32(t2)",
+   "t4 := (t3 | t0)", "t5 := u32(t4)", "t6 := u32(2:i32)", "t7 := u32(t6)", "t8 := armw and u32 @&g t7 al4 seq_cst",
+   "t9 := u32(t8)", "t10 := (t9 & t6)", "t11 := u32(t10)", "t12 := u32(3:i32)", "t13 := u32(t12)",
+   "t14 := armw xor u32 @&g t13 al4 seq_cst", "t15 := u32(t14)", "t16 := (t15 ^ t12)", "t17 := u32(t16)", "ret t17",
+   "end"]
+#guard accOf "int f(int *p) { return __atomic_add_fetch(p, 5, 5); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := i32(5:i32)", "t2 := u32(t1)", "t3 := i32(t2)",
+   "t4 := armw add i32 @t0 t3 al4 seq_cst", "t5 := u32(t4)", "t6 := (t5 + t2)", "t7 := i32(t6)", "ret t7", "end"]
+-- Postfix `++` of a member: the old value.
+#guard accOf "struct S { int y; _Atomic int x; } s; int f(void) { return s.x++; }" =
+  ["scope []", "t0 := ptrAdd &s 4:i64 x1 whole (some 8)", "t1 := i32(1:i32)", "t2 := armw add i32 @t0 t1 al4 seq_cst",
+   "ret t2", "end"]
+
+/-! ### Fences -/
+
+-- `atomic_thread_fence` is `afence` at its order; `atomic_signal_fence`
+-- emits nothing, at every order (docs/design/CONCURRENCY.md 7.1).
+#guard accOf "void f(void) { __atomic_thread_fence(5); __atomic_thread_fence(0); __atomic_signal_fence(5); __atomic_signal_fence(0); }" =
+  ["scope []", "afence seq_cst", "afence relaxed", "end"]
+
+/-! ### Automatic `_Atomic` objects: initialised at the non-atomic type (`init`) -/
+
+#guard accOf "int f(void) { _Atomic int x = 3; return x; }" =
+  ["scope [0]", "init i32 @&slot0 3:i32 al4", "t0 := aload i32 @&slot0 al4 seq_cst", "ret t0", "end"]
+#guard accOf "int f(void) { _Atomic int a[2] = {1, 2}; _Atomic int z; _Atomic int y = {0}; return a[1] + z; }" =
+  ["scope [0, 1, 2]", "init i32 @&slot0 1:i32 al4", "t0 := ptrAdd &slot0 4:i64 x1 whole none", "init i32 @t0 2:i32 al4",
+   "init i32 @&slot2 0:i32 al4", "t1 := i64(1:i32)", "t2 := ptrAdd &slot0 t1 x4 whole none",
+   "t3 := aload i32 @t2 al4 seq_cst", "t4 := aload i32 @&slot1 al4 seq_cst", "t5 := (t3 + t4)", "ret t5", "end"]
+#guard accOf "struct T { _Atomic int x; int y; }; int f(void) { struct T t = {5, 6}; return t.x; }" =
+  ["scope [0]", "t0 := 0:i64", "loop", "if (t0 < 8:i64)", "else", "exit 0", "end", "t1 := ptrAdd &slot0 t0 x1 whole none",
+   "init u8 @t1 0:u8 al1", "t0 := (t0 + 1:i64)", "end", "init i32 @&slot0 5:i32 al4",
+   "t2 := ptrAdd &slot0 4:i64 x1 whole none", "init i32 @t2 6:i32 al4", "t3 := ptrAdd &slot0 0:i64 x1 whole (some 8)",
+   "t4 := aload i32 @t3 al4 seq_cst", "ret t4", "end"]
+
+/-! ### Refused: completeness limits (internal errors of the lowering) -/
+
+-- A read-modify-write with no locked instruction (`*=`, shifts: A7's
+-- `cmpxchg` loop), of a `_Bool`, GCC's nand.
+#guard accOf "_Atomic int g; int f(void) { return g *= 2; }" =
+  ["internal: an atomic read-modify-write outside the lowering's scope"]
+#guard accOf "_Atomic int g; int f(void) { return g <<= 1; }" =
+  ["internal: an atomic read-modify-write outside the lowering's scope"]
+#guard accOf "_Atomic _Bool b; int f(void) { return b += 1; }" = ["internal: an atomic read-modify-write of a _Bool"]
+#guard accOf "int f(int *p) { return __atomic_nand_fetch(p, 5, 5); }" = ["internal: an expression outside the lowering's scope"]
+-- A pointer read-modify-write other than exchange.
+#guard accOf "_Atomic(int *) p; int *f(void) { return p++; }" = ["internal: an expression outside the lowering's scope"]
+-- A floating atomic object, a volatile one.
+#guard accOf "_Atomic double d; double f(void) { return d; }" true =
+  ["internal: an atomic access outside the lowering's scalar types"]
+#guard accOf "int f(volatile _Atomic int *p) { return *p; }" =
+  ["internal: an atomic access outside the lowering's scalar types"]
+-- Compare-exchange, GCC's buffer forms.
+#guard accOf "int f(_Atomic int *p) { int e = 0; return __c11_atomic_compare_exchange_strong(p, &e, 1, 5, 5); }" =
+  ["internal: an expression outside the lowering's scope"]
+#guard accOf "void f(int *p, int *q) { __atomic_load(p, q, 5); }" = ["internal: an expression outside the lowering's scope"]
+
+/-- The lowering of the node `n` of type `ty` alone, with one local `x`
+(slot 0) of type `q`: its code, or the internal error. -/
+def nodeOf (n : Ast.ExprNode) (ty : Ast.QualType) : List String :=
+  let X : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun s => if s = "x" then some 0 else none }
+  match (Lower.rvalueNode X ty n).run {} with
+  | .ok (_, s) => s.out.toList.flatMap acc
+  | .error (.internal _ m) => [s!"internal: {m}"]
+  | .error e => [reprStr e]
+
+/-- `_Atomic int`, and an lvalue `x` of it. -/
+def aInt : Ast.QualType := .mk (.atomic (.int .int) 4 4) {} none
+def xA : Ast.Expr := .mk (.var (.local "x")) aInt .lvalue default
+def iInt : Ast.QualType := .mk (.int .int) {} none
+
+-- An order the operation does not allow is the source's undefined
+-- behaviour, which the lowering never emits (the frontend rejects it
+-- in source, `atomic.invalid-order`).
+#guard nodeOf (.atomicLoad xA .seqCst false) iInt = ["t0 := aload i32 @&slot0 al4 seq_cst"]
+#guard nodeOf (.atomicLoad xA .release false) iInt = ["internal: an atomic load with a store order"]
+#guard nodeOf (.atomicLoad xA .acqRel false) iInt = ["internal: an atomic load with a store order"]
+#guard nodeOf (.atomicStore xA (.mk (.intConst 1) iInt .rvalue default) .acquire false) (.mk .void {} none) =
+  ["internal: an atomic store with a load order"]
+#guard nodeOf (.atomicStore xA (.mk (.intConst 1) iInt .rvalue default) .release false) (.mk .void {} none) =
+  ["astore i32 @&slot0 1:i32 al4 release"]
+-- A read-modify-write whose computation type is narrower than the
+-- object's is refused (C's computation types never are: the integer
+-- promotions, or the fetch builtins' unsigned type of the object's width).
+#guard nodeOf (.atomicRMW (.arith .add (.signed 8) (.mk (.int .schar) {} none) .usualArith .assign false) xA
+  (.mk (.intConst 1) (.mk (.int .schar) {} none) .rvalue default) true .seqCst) iInt =
+  ["internal: an atomic read-modify-write in a narrower type"]
+#guard nodeOf (.atomicRMW (.arith .add (.signed 32) iInt .usualArith .assign false) xA
+  (.mk (.intConst 1) iInt .rvalue default) true .seqCst) iInt =
+  ["t0 := i32(1:i32)", "t1 := armw add i32 @&slot0 t0 al4 seq_cst"]
+-- The buffer form of a load is refused.
+#guard nodeOf (.atomicLoad xA .seqCst true) iInt = ["internal: an expression outside the lowering's scope"]
+
+/-! ### The intake still refuses atomics (until A6) -/
+
+/-- `lowerSrc`'s outcome, briefly. -/
+def outcome (src : String) : String := match lowerSrc src with | .ok _ => "ok" | .error e => e
+
+#guard outcome "_Atomic int g; int f(void) { return g += 1; }" = "rejected [slice.type, slice.atomic]"
+#guard outcome "int f(int *p) { return __atomic_load_n(p, 0); }" = "rejected [slice.atomic]"
+#guard outcome "void f(void) { __atomic_signal_fence(5); }" = "rejected [slice.atomic]"
+
+/-! ### The lowered operations against C's (`AtomSim`)
+
+A 16-byte ordinary object (no volatile byte, `SemTests.bytesObj`), at 16:
+the lowered `aload` of an `_Atomic _Bool` at offset 4 whose byte is 2
+steps, and C's load is undefined (C17 6.2.6.1p5, `aload_sim`); the lowered
+`armw add` of an `_Atomic int` holding 7 is C's `atomic_fetch_add`,
+yielding 7 (`armw_rmw_sim`). -/
+
+namespace E2E
+
+open VerifiedCC.C (Mem)
+open VerifiedCC.Proof.Lower (AtomNoStep aload_sim armw_rmw_sim KindR)
+
+abbrev a : C.Act := C.SemTests.ctxA.act
+abbrev L : C.Linked := C.SemTestsVolatile.L
+
+def G : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+def ρ : Cfg.Temps := Cfg.Temps.init.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 4 .whole))
+
+def ordTy : C.DeclTy := .declared (Lc.SemTests.bytesObj fun _ => false)
+def memAt (c : Nat → C.AByte) : Mem := C.SemTestsVolatile.mem 16 c ordTy
+
+theorem novol {c : Nat → C.AByte} {n : Nat} (h : 4 + n ≤ 16) : NoVolHit (memAt c) 0 4 n := fun blk hb => by
+  simp only [memAt, C.SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  exact Lc.SemTests.bytes_noVolBits _ rfl rfl h (fun _ _ _ _ => rfl)
+
+theorem minv (c : Nat → C.AByte) : C.MInv (memAt c) where
+  bounded b hb := by
+    have : b ≠ 0 := by rintro rfl; simp [memAt, C.SemTestsVolatile.mem] at hb
+    simp [memAt, C.SemTestsVolatile.mem, this]
+  died b blk' hb _ := by
+    by_cases h : b = 0
+    · subst h; simp only [memAt, C.SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+    · simp [memAt, C.SemTestsVolatile.mem, h] at hb
+  consistent := by
+    refine ⟨fun _ => 16, fun b blk' hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by
+      simp [memAt, C.SemTestsVolatile.mem] at hc⟩
+    · by_cases h : b = 0
+      · subst h; simp only [memAt, C.SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        simp [C.SemTestsVolatile.blk, Mem.addrBound, C.Block.Fits]
+      · simp [memAt, C.SemTestsVolatile.mem, h] at hb
+    · by_cases h : b = 0
+      · subst h
+        by_cases h' : b' = 0
+        · exact absurd h'.symm hne
+        · simp [memAt, C.SemTestsVolatile.mem, h'] at hb'
+      · simp [memAt, C.SemTestsVolatile.mem, h] at hb
+
+theorem objPos (c : Nat → C.AByte) : Proof.CStep.ObjPos (memAt c) := fun b blk' hb _ _ => by
+  by_cases h : b = 0
+  · subst h; simp only [memAt, C.SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    simp [C.SemTestsVolatile.blk]
+  · simp [memAt, C.SemTestsVolatile.mem, h] at hb
+
+/-! #### An `_Atomic _Bool` byte of 2 -/
+
+def aBool : Ast.QualType := .mk (.atomic (.int .bool) 1 1) {} none
+def bA : Ast.Expr := .mk (.var (.global "b")) aBool .lvalue default
+def bTy : Ast.QualType := .mk (.int .bool) {} none
+def byte2 : Nat → C.AByte := fun i => if i = 4 then .int 2 else .int 0
+
+theorem accB : Lower.atomAcc L.target (L.enums a.unit) aBool = some (.int .b8 false, 1, false) := by decide
+
+def bload : Instr := .aload (t := .int .b8 false) ⟨1⟩ (.temp (t := .ptr) ⟨0⟩) 1 .seqCst false
+def cbload : C.RExpr := .op (.atomicLoad bA .seqCst false) bTy [.loc (.blk 0 4 .whole) []]
+
+theorem resolveAt {c : Nat → C.AByte} {n al : Nat} (hn : 4 + n ≤ 16) (hal : 20 % al = 0) :
+    (memAt c).Resolve (.blk 0 4 .whole) n al 0 4 :=
+  .blk rfl rfl rfl (by simpa [C.SemTestsVolatile.blk] using hn) (C.SemTestsVolatile.aligned0 rfl rfl hal)
+
+/-- **The lowered load of the `_Bool` steps**, reading 2. -/
+theorem bload_steps : ∃ m', InstrStep G ρ bload (memAt byte2) (ρ.set ⟨.int .b8 false, ⟨1⟩⟩ (.int 2)) m' :=
+  ⟨_, .aload rfl (.mk (resolveAt (by decide) (by decide)) rfl
+    (.int (C.SemTestsVolatile.exposeInts _ [2]) rfl)) (novol (by decide))⟩
+
+/-- **And C's load of it is undefined** (`Step.atomicUB`'s premises): a
+`_Bool` holds only 0 and 1 (C17 6.2.6.1p5). -/
+theorem bload_ub : AtomNoStep L a cbload (memAt byte2) := by
+  obtain ⟨m', h⟩ := bload_steps
+  obtain ⟨v, hv, hc | hub⟩ := aload_sim (L := L) (a := a) (fl := false) (obj := bA) (fp := []) (ty := bTy) accB rfl (minv _) (objPos _) rfl h
+  · exfalso
+    obtain ⟨_, hs⟩ := hc
+    have hv' : v = .int 2 := by
+      have := congrFun hv ⟨.int .b8 false, ⟨1⟩⟩
+      simpa [Cfg.Temps.set] using this.symm
+    subst hv'
+    cases hs with
+    | load _ hacc hl =>
+      rw [show C.atomicAccessOf L.target (L.enums a.unit) bA.ty = some (.bool, 1) by decide] at hacc
+      cases hacc
+      rcases VerifiedCC.Proof.Lower.load_bool_val hl with h₀ | ⟨z, hz, hz'⟩
+      · cases h₀
+      · have : (z.toNat : Int) = 2 := (C.Val.int.inj hz).symm
+        omega
+  · exact hub
+
+/-! #### `atomic_fetch_add` on an `_Atomic int` holding 7 -/
+
+def i7 : Nat → C.AByte := C.SemTestsVolatile.seven
+
+def ct : Ast.QualType := .mk (.int .int) {} none
+
+theorem accI : Lower.atomAcc L.target (L.enums a.unit) aInt = some (.int .b32 true, 4, false) := by decide
+
+def fadd : Instr := .armw .add (⟨1⟩ : Temp (.int .b32 true)) (.temp (t := .ptr) ⟨0⟩) (.const 1) 4 .seqCst false
+
+def cfadd (old : Bool) : C.RExpr :=
+  .op (.atomicRMW (.arith .add (.signed 32) ct .usualArith .assign false) xA (.mk (.intConst 1) ct .rvalue default)
+    old .seqCst) ct [.loc (.blk 0 4 .whole) [], .val (.int 1) []]
+
+/-- **Every step of the lowered `atomic_fetch_add(&x, 1)` is C's**,
+yielding the old value 7, with the same memory. -/
+theorem fadd_sim {ρ' : Cfg.Temps} {m' : Mem} (h : InstrStep G ρ fadd (memAt i7) ρ' m') :
+    ρ' = ρ.set ⟨.int .b32 true, ⟨1⟩⟩ (.int 7) ∧
+      ∃ acc, C.AtomicStep ⟨L, a⟩ (cfadd true) (memAt i7) acc (.val (.int 7) []) m' := by
+  -- The old value is 7.
+  have h7 : ρ' = ρ.set ⟨.int .b32 true, ⟨1⟩⟩ (.int 7) := by
+    cases h with
+    | armw hp _ hl =>
+      cases hp
+      cases hl with
+      | mk hres hb hd =>
+        cases hres
+        simp only [memAt, C.SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        have hd' : Mem.Decode ((memAt i7).commit (.blk 0 4 .whole) true) (.int 4 true)
+            (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ := hd
+        cases hd' with
+        | int he' hi => simp [Mem.intBytes, Mem.intByte] at hi; subst hi; rfl
+        | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
+  subst h7
+  obtain ⟨xi, hxi, hs, -⟩ := armw_rmw_sim (L := L) (a := a) (fl := false) (obj := xA) (old := true) (val := .mk (.intConst 1) ct .rvalue default)
+    (ty := ct) (op := .add) (k := .signed 32) (ct := ct) (wc := .b32) (sc := true) (tc := .usualArith) (fc := .assign) (f₁ := []) (f₂ := []) (yb := 1)
+    accI rfl rfl (by decide) (by decide) (Nat.le_refl _) (KindR.signed (w := .b32)) (.inr (.inl rfl)) (.inr (.inr (.inr (.inl rfl))))
+    LowerTestsVolatile.E2E.noConflict_nil (minv _) (objPos _) rfl rfl h
+  have : xi = 7 := by
+    have := congrFun hxi ⟨.int .b32 true, ⟨1⟩⟩
+    simpa [Cfg.Temps.set] using this.symm
+  subst this
+  exact ⟨rfl, hs 8 (by decide)⟩
+
+end E2E
+
+end VerifiedCC.IR.Lc.LowerTestsAtomic

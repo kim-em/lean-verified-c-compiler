@@ -122,6 +122,11 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
     ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
   | .vincDec hl _ _ _ _ _ => (lowL_jf hl).append rfl
   | .vptrIncDec hl _ _ _ => (lowL_jf hl).append rfl
+  | .aload h _ _ => (lowL_jf h).append (.instr _)
+  | .astore hl _ _ hr | .axchg hl _ hr => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
+  | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .afence => rfl
+  | .asfence => .nil
   | .callVoid hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .fconst32 _ | .fconst64 _ => .nil

@@ -298,6 +298,32 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
       rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
     · cases pre <;> exact .some (.temp (by first | omega | simp))
+  | .aload h _ _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | .astore (ty := ty) hl _ _ hr => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), ?_⟩
+    unfold storeRes; split
+    · exact .none
+    · exact h₆
+  | .axchg hl _ hr => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowR_temps hr
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowR_temps hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | .afence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
+  | .asfence => ⟨Nat.le_refl _, .nil, .none⟩
   | .callVoid hc ha _ _ => by
     obtain ⟨h₁, h₂, -⟩ := calleeR_temps hc
     obtain ⟨h₄, h₅, -⟩ := lowArgs_temps ha

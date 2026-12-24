@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Frontend.IdentityCastFacts
 
@@ -163,6 +164,12 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
   | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ => rfl
   | _, _, _, _, _, _, .trap, _, _ => rfl
   | _, _, _, _, _, _, .assignAgg .., _, _ => rfl
+  | _, _, _, _, _, _, .afence, _, _ | _, _, _, _, _, _, .asfence, _, _ => rfl
+  | _, _, _, _, _, _, .astore .., _, hv => by
+    simp only [Ast.Expr.ty] at hv; simp [storeRes, hv]
+  -- atom: generalised by A5-4
+  | _, _, _, _, _, _, .aload .., ht, _ | _, _, _, _, _, _, .axchg .., ht, _
+  | _, _, _, _, _, _, .armwOld .., ht, _ | _, _, _, _, _, _, .armwNew .., ht, _ => by atom_untyped ht
   | _, _, _, _, _, _, .assign .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
