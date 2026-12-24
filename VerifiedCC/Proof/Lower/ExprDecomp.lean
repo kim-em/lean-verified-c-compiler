@@ -567,6 +567,14 @@ theorem dec_vaStart {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G 
       (MRPAt X G fl n none n₁) :=
   dec_oneR d (fun _ _ _ _ h => .vaStart h) (fun h0 => by subst h0; exact .va (.start h)) hg ht
 
+theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
+    (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
+    (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
+    (hg : GR L a (.op (.vaArg e) ty [k])) (ht : TRAt Y fl vo (.op (.vaArg e) ty [k])) :
+    DecompAt L a X G Y ρ m fl vo (.op (.vaArg e) ty [k]) n (c ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
+      (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
+  dec_oneR d (fun _ _ _ _ h => .vaArg hs hok h) (fun h0 => by subst h0; exact .va (.arg hs hok h)) hg ht
+
 theorem dec_vaEnd {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) :
@@ -1212,6 +1220,8 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
     dec_vaStart (.src h) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .vaEnd h, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_vaEnd (.src h) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, .vaArg hs hok h, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_vaArg hs hok (.src h) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .unreachable, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .trap, _, hg, ht => dec_unfold rfl hg ht fun gg tt => DecompAt.own .trap gg tt
   | _, _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1410,6 +1420,7 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
   | _, _, _, _, _, _, .builtin h hb, _, hg, ht => dec_builtin h hb (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .vaStart h, _, hg, ht => dec_vaStart h (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .vaEnd h, _, hg, ht => dec_vaEnd h (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .vaArg hs hok h, _, hg, ht => dec_vaArg hs hok h (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .logNot h hc', _, hg, ht => dec_logNot h hc' (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .logNotReady hr hn, _, hg, ht => DecompAt.own (.logNotReady hr hn) hg ht
   | _, _, _, _, _, _, .toBool h hc', _, hg, ht => dec_toBool h hc' (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht

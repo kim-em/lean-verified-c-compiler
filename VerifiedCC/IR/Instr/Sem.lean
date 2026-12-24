@@ -32,7 +32,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
 | `farith` | `C.FltArith` (`Red.farith`) |
 | `fconv` | `C.FltConv` (`Conv.fltToFlt`) |
-| `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
+| `vload` | `load`'s read (`LoadAt`, every kind but `entry`, which has no step), then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
@@ -42,6 +42,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
+| `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not the slot's record, `VaEnvArea`, `VaArgOK`, `VaShape`) |
 | `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
 An instruction other than a call or a volatile access with no step is
@@ -55,7 +56,9 @@ as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
 (`Cfg.ExposeFails`): it has no step either, but refuses silently, a
 fault (`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
-an ordinary access to a volatile byte is undefined, `NoVolHit`):
+an ordinary access to a volatile byte is undefined, `NoVolHit`, but for
+an ordinary `load` of kind `entry`, which must instead read one of the
+activation's slots, `LoadOk`):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
 
@@ -80,7 +83,10 @@ def fnChunk : Chunk → Chunk
 
 /-- The read of a `load` (`Instr.load`) at chunk `c`, the chunk of its IR
 type: a read that may pick (`Mem.LoadV`, which may pick an indeterminate
-(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`, `Mem.Load` for
+(currently `.undef`) byte, `Mem.LoadChar`, `Mem.LoadV.wide`) for `char`
+and for `entry` (the entry read of a volatile parameter's bound value,
+whose further condition is `LoadOk`'s; `VolInstrStep.load` rejects
+`entry`), `Mem.Load` for
 `plain`, and for `fnPtr` at the IR type `ptr` (`Chunk.ptr`) a
 `Mem.LoadV` at `Chunk.fnPtr`, C's chunk of a pointer to a function type
 (as `C.chunkOf` gives it), so its bytes are read as C reads them: an
@@ -95,7 +101,7 @@ either pointer chunk), `Mem.Load` at any other (no lowered `load` makes
 one). A pick writes an integer byte, so its completed bytes are no whole
 pointer's and decode by `fnInts`, never `fnWhole`. -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
-  | .char => Mem.LoadV
+  | .char | .entry => Mem.LoadV
   | .plain => Mem.Load
   | .fnPtr => fun m c => match fnChunk c with
     | .fnPtr => Mem.LoadV m .fnPtr
@@ -111,7 +117,9 @@ theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : Block
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
 type's, `Block.VolatileAt`). The ordinary memory instructions
-(`load`, `store`, `init`, `copy`, `vaStart`) are undefined on a volatile bit; the
+(`load` of every kind but `entry`, `store`, `init`, `copy`, `vaStart`)
+are undefined on a volatile bit (an `entry` load asks `LoadOk`'s slot
+condition instead, below); the
 volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
 bindings and the environment's operations, `EnvOps.write`, which these
 rules do not cover). This is an IR restriction, stricter than C: C17
@@ -130,7 +138,12 @@ program with one has volatile bits (its declared blocks classified by
 `DesigMem.volDeclOK_init`; the admitted shapes' bits covered by
 `Main.volsCoveredAt_of_volScope`), and each ordinary load or store the
 lowering emits must miss them: `NoVolHit` of that access, an obligation
-of the access, not of the whole memory. -/
+of the access, not of the whole memory. The one exception is an
+ordinary `load` of kind `entry` (`LoadOk`), the entry read of a volatile
+parameter's bound value, which must read one of the activation's slots
+and may read volatile bits there; the bridge shows separately, from the
+stack layout, that a slot's bytes are in none of the flat layout's
+volatile ranges (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -140,13 +153,37 @@ theorem NoVolHit.of_none {m : Mem} {b : BlockId} {off n : Nat}
   intro blk hb ⟨j, k, _, _, _, hv⟩
   exact h blk hb j k hv
 
+/-- What a `load` read as `ch` asks of its block `b` besides the read
+(`InstrStep.load`): for every kind but `entry`, exactly `NoVolHit` of
+the bytes it reads; for `entry` (the read a function with volatile
+parameters makes on entry of a volatile parameter's bound value, C's
+`paramRead`, which `C.EntryRead` exempts from the volatile rule), that
+`b` is one of the activation's slots (`slot`), whatever its volatile
+bits. The lowering emits `entry` only for those reads, of the
+parameter's slot. -/
+def LoadOk (slot : SlotId → Option BlockId) : LoadKind → Mem → BlockId → Nat → Nat → Prop
+  | .entry, _, b, _, _ => ∃ s, slot s = some b
+  | _, m, b, off, n => NoVolHit m b off n
+
+/-- Every kind but `entry` asks `NoVolHit` exactly. -/
+theorem LoadOk.of_noVolHit {slot : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b : BlockId} {off n : Nat}
+    (hc : ch ≠ .entry) (h : NoVolHit m b off n) : LoadOk slot ch m b off n := by
+  cases ch <;> first | exact h | exact absurd rfl hc
+
+theorem LoadOk.noVolHit {slot : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b : BlockId} {off n : Nat}
+    (hc : ch ≠ .entry) (h : LoadOk slot ch m b off n) : NoVolHit m b off n := by
+  cases ch <;> first | exact h | exact absurd rfl hc
+
 /-- No bit of any block of `m` is volatile (`Block.VolatileAt`, of the
 block's declared type): the memory-wide property that gives every
 `NoVolHit` (`NoVolHit.of_none`). The lowering's invariant no longer
 carries it (the former `InvAt.novol`): since c-2c a startup memory may
 have volatile bits, and the simulation discharges `NoVolHit` per
-access; the bridge only carries Cfg's `NoVolHit` premises through the
-steps it rebuilds. -/
+access; the bridge carries Cfg's `NoVolHit` premises through the steps
+it rebuilds, and for an ordinary `load` of kind `entry`, which asks
+`LoadOk`'s slot condition instead, uses the stack layout: a slot's
+bytes are in none of the flat layout's volatile ranges
+(`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an
@@ -210,7 +247,10 @@ theorem zeroPad_getElem? (pad : List Nat) (bs : List C.AByte) (i : Nat) :
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
 the temporaries and the memory after it. An ordinary access is
-undefined on a volatile byte (`NoVolHit`). -/
+undefined on a volatile byte (`NoVolHit`), except a `load` of kind
+`entry`, which must read one of the activation's slots instead
+(`LoadOk`; the bridge's argument for it is the stack layout's,
+`ActRel.slot_notVol`). -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -221,9 +261,11 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   `.int 1 false` (a signed character load uses `.int 1 true`, reading
   `0xff` as -1), so a `_Bool` load reads its byte as such; the source's check
   of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
-  (`step_loadBool`). -/
+  (`step_loadBool`). Undefined on a volatile bit (`NoVolHit`), except for
+  an `entry` read, which must read one of the activation's slots
+  instead (`LoadOk`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → LoadOk X.slot ch m b off (Cfg.chunkOf t).size →
       InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
@@ -437,6 +479,64 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
       InstrStep X ρ (.vaEnd p) m ρ
         ((m.commit q true).setLive b off false)
+  /-- `va_arg` of the INTEGER class from the register save area
+  (`C.Red.vaArgReg`, for a `T` of one eightbyte): with `gp_offset` at
+  most `48 - 8`, the value is read at `reg_save_area + gp_offset` and
+  `gp_offset` goes up by 8. Only the memory operations are C's: the
+  slot's record (`Mem.vaSlots` at the cursor `VaCursor`, or an
+  environment's area, `VaEnvArea`) and C's type and shape checks
+  (`VaArgOK`, `VaShape`, which need the linked program and the
+  activation) are not asked; where they fail C is undefined, at the
+  placement the reads chose (`C.RedUB.placed`: a `va_list` whose bytes
+  are fragments of a pointer to a block without an address reveals it at
+  an address of C's choosing). As for
+  `vaStart`, undefined on a volatile bit of the structure (`NoVolHit`,
+  `RedUB.volVa`), and on one of the argument's bytes (`NoVolHit` of the
+  read, `RedUB.volVaArg`). -/
+  | vaArgReg {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg q' bq oq m₂ v blk} :
+      t.isFlt = false → p.eval X ρ = some (.ptr q) →
+      C.VaListGet m q b off m₁ gp ovf reg → gp + 8 ≤ C.vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q' → (m₁.commitAdd reg gp).Load (aChunk fn t) 8 q' bq oq m₂ v →
+      NoVolHit m₂ bq oq (aChunk fn t).size →
+      m₂.blocks b = some blk → blk.WritableBytes off 4 → NoVolHit m b off C.vaListSize →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b off ((C.bytesOfInt 4 (gp + 8)).map .int))
+  /-- `va_arg` of the INTEGER class from the overflow area
+  (`C.Red.vaArgOvf`, one eightbyte, so no rounding): read at
+  `overflow_arg_area` (`VaCursor`), which goes past it by 8: a pointer into
+  its block up to one past its end, past that the address alone
+  (`C.VaOvfNext`). The checks are `vaArgReg`'s. -/
+  | vaArgOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ gp ovf reg bo oo bq oq m₂ v blk m₃ np} :
+      t.isFlt = false → p.eval X ρ = some (.ptr q) →
+      C.VaListGet m q b off m₁ gp ovf reg → C.vaGpEnd < gp + 8 →
+      C.VaCursor m₁ ovf bo oo →
+      (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
+      NoVolHit m₂ bq oq (aChunk fn t).size →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
+      C.VaOvfNext m₂ bo (oo + 8) m₃ np →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₃.setAt b (off + 8) (C.ptrFrags np))
+  /-- `va_arg` of the SSE class from the register save area
+  (`C.Red.vaArgSse`): with `fp_offset` (`VaListGetFp`) at most
+  `176 - 16`, read at `reg_save_area + fp_offset`, and `fp_offset` goes
+  up by 16. The checks are `vaArgReg`'s, on `fp_offset`. -/
+  | vaArgSse {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ fo ovf reg q' bq oq m₂ v blk} :
+      t.isFlt = true → p.eval X ρ = some (.ptr q) →
+      C.VaListGetFp m q b off m₁ fo ovf reg → fo + 16 ≤ C.vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q' → (m₁.commitAdd reg fo).Load (aChunk fn t) 8 q' bq oq m₂ v →
+      NoVolHit m₂ bq oq (aChunk fn t).size →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 4) 4 → NoVolHit m b off C.vaListSize →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₂.setAt b (off + 4) ((C.bytesOfInt 4 (fo + 16)).map .int))
+  /-- `va_arg` of the SSE class from the overflow area
+  (`C.Red.vaArgSseOvf`): read at `overflow_arg_area`, which goes past it
+  by 8. The checks are `vaArgOvf`'s, on `fp_offset`. -/
+  | vaArgSseOvf {t : Sty} {x : Temp t} {p : Expr .ptr} {fn : Bool} {m q b off m₁ fo ovf reg bo oo bq oq m₂ v blk m₃ np} :
+      t.isFlt = true → p.eval X ρ = some (.ptr q) →
+      C.VaListGetFp m q b off m₁ fo ovf reg → C.vaFpEnd < fo + 16 →
+      C.VaCursor m₁ ovf bo oo →
+      (m₁.commit ovf true).Load (aChunk fn t) 8 (.blk bo oo .whole) bq oq m₂ v →
+      NoVolHit m₂ bq oq (aChunk fn t).size →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
+      C.VaOvfNext m₂ bo (oo + 8) m₃ np →
+      InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₃.setAt b (off + 8) (C.ptrFrags np))
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose
@@ -483,8 +583,12 @@ it; the source's other premises (its footprint's
 `WriteClash` and, for a store, `NoConflict`; a `_Bool`'s decoding, which a
 byte load does not check) are the lowering proof's to discharge. -/
 inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
-  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`). -/
-  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : p.eval X ρ = some (.ptr q) →
+  /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6; `VolStep.load`).
+  Not of kind `entry`: the entry read of a volatile parameter is an
+  ordinary `load` (`InstrStep.load`, `LoadOk`), with no event; a `vload`
+  marked `entry` has no step. -/
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m₁ v base m₂ m₃ bits} : ch ≠ .entry →
+      p.eval X ρ = some (.ptr q) →
       LoadAt ch m (Cfg.chunkOf t) al q b off m₁ v → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
       VolInstrStep X ρ (.vload x p al ch) m (.vol false (base + off) (.mk t.width bits)) (ρ.set ⟨_, x⟩ v) m₃
   /-- `*p := v` through a volatile lvalue (C17 6.5.16.1p2; `VolStep.store`). -/

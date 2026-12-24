@@ -365,7 +365,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
     rw [hd]; rfl
   refine ⟨hsl, fun x l hxl => ?_⟩
   rw [hX] at hxl
-  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
+  obtain ⟨s₀, _, Sb, nn, hlow, hls₀, hsk⟩ := func_body_seekS hA.fn
   have hx : x ∈ Frontend.Typed.labelNames a.body.body := by
     rw [labelNames_eq]
     have hxl' : (labs a.body.body).idxOf? (some x) = some l := hxl
@@ -373,20 +373,23 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
     obtain ⟨hlt, he, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hxl'
     simp only [beq_iff_eq] at he
     exact List.mem_filterMap.2 ⟨some x, he ▸ List.getElem_mem hlt, rfl⟩
-  have hc := c_seek_label a.body.body hx
+  have hc := c_seek_label s₀ (by rw [labelNames_eq, hls₀, ← labelNames_eq]; exact hx)
   have hs := lowS_seek (swJ_label (X := funcCtx Target.x86_64_linux P a.body) (L := labs a.body.body) rfl hxl)
     hlow rfl
-  rw [← hsk] at hs
-  cases hcs : C.seek (.label x) a.body.body with
+  cases hcs : C.seek (.label x) s₀ with
   | none => rw [hcs] at hc; cases hc
   | some p =>
     rw [hcs] at hs
-    cases hls : Lc.seek (.label l) a'.fn.body with
+    cases hls : Lc.seek (.label l) Sb with
     | none => rw [hls] at hs; exact hs.elim
-    | some q =>
+    | some q₀ =>
       rw [hls] at hs
       obtain ⟨Y, -, -, hp, -⟩ := hs
-      refine ⟨q.1, q.2, rfl, fun ss hss s hs' => ?_⟩
+      have hk := hsk (.label l)
+      simp only [seekScopes, hls, Option.map_some] at hk
+      obtain ⟨q, hq, hqs⟩ := Option.map_eq_some_iff.1 hk
+      refine ⟨q.1, q.2, by rw [hq], fun ss hss s hs' => ?_⟩
+      rw [mem_pathScopes, hqs, ← mem_pathScopes] at hss
       obtain ⟨xs, hxs⟩ := hp.scopes ss hss
       have : some s ∈ xs.map (funcCtx Target.x86_64_linux P a.body).E.slotOf := by
         rw [hxs]; exact List.mem_map_of_mem hs'
@@ -396,7 +399,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
 theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) : Plain rem := by
   induction h with
   | done => exact Plain.nil
-  | step _ _ _ ih =>
+  | step _ _ _ _ ih =>
     obtain ⟨ρ', mL', hst⟩ := ‹∃ ρ' mL', _›
     exact Plain.cons trivial (ih ρ' mL' hst)
 

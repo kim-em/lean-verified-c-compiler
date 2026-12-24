@@ -105,6 +105,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .astore p v _ _ | .armw _ _ p v _ _ _ => ESyms G p ∧ ESyms G v
   | .afence _ => True
   | .vaStart p | .vaEnd p => ESyms G p
+  | .vaArg _ p _ => ESyms G p
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
@@ -530,6 +531,11 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     have := ih (by typed_op ht)
       (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.none⟩
+  case vaArg =>
+    intro fl e ty c l n code p n₁ t _ _ _ ih ht hr
+    have := ih (by typed_op ht)
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs] using hs))
+    exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case unreachable => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case trap => intros; exact ⟨CodeGood.one trivial, RGood.none⟩
   case logNot =>

@@ -77,6 +77,20 @@ theorem _root_.VerifiedCC.C.VaListGet.ext {m m' : Mem} {p b off gp ovf reg} (h :
     have := h3.ext d
     rwa [commit_ext] at this
 
+theorem _root_.VerifiedCC.C.VaListGetFp.ext {m m' : Mem} {p b off fo ovf reg} (h : VaListGetFp m p b off m' fo ovf reg) :
+    VaListGetFp (m.withExt d) p b off (m'.withExt d) fo ovf reg := by
+  cases h with
+  | mk h1 h2 h3 h4 h5 =>
+    refine .mk (h1.ext d) h2 ?_ (h4.ext d) (h5.ext d)
+    have := h3.ext d
+    rwa [commit_ext] at this
+
+theorem _root_.VerifiedCC.C.VaCursor.ext {m : Mem} {p bo oo} (h : VaCursor m p bo oo) : VaCursor (m.withExt d) p bo oo := by
+  cases h with
+  | blk h1 => exact .blk h1
+  | ambLo h1 => exact .ambLo h1
+  | ambHi h1 => exact .ambHi h1
+
 theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     Load (m.withExt d) c al p b off (m'.withExt d) v := by
   cases h with
@@ -109,6 +123,11 @@ theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b o
   · exact LoadV.ext d h
   · revert h
     cases c <;> intro h <;> first | exact LoadV.ext d h | exact Load.ext d h
+  · exact LoadV.ext d h
+
+theorem _root_.VerifiedCC.IR.LoadOk.ext {sl : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b off n}
+    (h : IR.LoadOk sl ch m b off n) : IR.LoadOk sl ch (m.withExt d) b off n := by
+  cases ch <;> exact h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
@@ -159,7 +178,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     (h : InstrStep G ρ i m ρ' m') : InstrStep G ρ i (m.withExt d) ρ' (m'.withExt d) := by
   cases h with
   | set h1 => exact .set h1
-  | load h1 h2 h3 => exact .load h1 (h2.ext d) h3
+  | load h1 h2 h3 => exact .load h1 (h2.ext d) (h3.ext d)
   | store h1 h2 h3 h4 => exact .store h1 h2 (h3.ext d) h4
   | init h1 h2 h3 h4 h5 => exact .init h1 h2 (h3.ext d) h4 h5
   | ptrAdd h1 h2 hw h3 =>
@@ -197,6 +216,22 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
     · exact .inl h5
     · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
+  | vaArgReg h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    rw [setAt_withExt]
+    have h5' := h5.ext d; rw [commitAdd_ext] at h5'
+    exact .vaArgReg h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9
+  | vaArgOvf h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    rw [setAt_withExt]
+    have h5' := h5.ext d; rw [commit_ext] at h5'
+    exact .vaArgOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9 (h10.ext d)
+  | vaArgSse h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    rw [setAt_withExt]
+    have h5' := h5.ext d; rw [commitAdd_ext] at h5'
+    exact .vaArgSse h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9
+  | vaArgSseOvf h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    rw [setAt_withExt]
+    have h5' := h5.ext d; rw [commit_ext] at h5'
+    exact .vaArgSseOvf h0 h1 (h2.ext d) h3 (h4.ext d) h5' h6 h7 h8 h9 (h10.ext d)
 
 /-- The lowered memory's instruction step, from the C memory equal to it
 but for `extCalls`. -/

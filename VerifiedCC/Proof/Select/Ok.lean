@@ -139,6 +139,17 @@ names no slot. -/
 theorem resOK_slots {k : Nat} {o : Mx.Opnd} (h : ResOK k o) : o.slots = [] := by
   cases o <;> simp_all [ResOK, Mx.Opnd.slots]
 
+/-- `va_arg`'s code names only its address's symbols, and calls nothing. -/
+theorem vaArgCode_mem {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
+    (hy : y ∈ Rules.vaArgCode t d a k) :
+    (∀ g ∈ y.refSyms, g ∈ a.refSyms) ∧ (∀ f args r, y ≠ .call f args r) ∧ (∀ f args r, y ≠ .callInd f args r) := by
+  have e : ∀ dsp, Mx.Addr.refSyms { a with disp := dsp } = a.refSyms := fun _ => rfl
+  simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl <;>
+    refine ⟨fun g hg => ?_, fun _ _ _ => Mx.Instr.noConfusion, fun _ _ _ => Mx.Instr.noConfusion⟩ <;>
+    simp_all [Mx.Instr.refSyms, Mx.Opnd.refSyms, Mx.Addr.refSyms]
+
 theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
@@ -179,6 +190,15 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     rcases hs with hs | hs | hs | hs | hs | hs <;>
       first | exact h.2.1 s hs | simp [Mx.Addr.slots] at hs
   | vaEnd p => rw [selInstr_vaEnd]; exact .nil
+  | vaArg x p fn =>
+    rw [selInstr_vaArg]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    refine (CodeIn.slotsIn h.1).append ?_
+    generalize (selAddr (ET opt) p k).2.1 = a at h ⊢
+    intro s hs
+    simp only [Rules.vaArgCode, List.flatMap_cons, List.flatMap_nil, Mx.Instr.slots, Mx.Opnd.slots,
+      List.append_nil, List.mem_append, Mx.Addr.slots, List.not_mem_nil, false_or, or_self] at hs
+    exact h.2.1 s hs
   | _ =>
     rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl]
     exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩ k)

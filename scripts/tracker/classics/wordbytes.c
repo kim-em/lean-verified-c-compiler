@@ -5,13 +5,13 @@
  * read through a pointer kept into a union of an integer and its bytes,
  * with a checksum (software tracker, docs/TRACKER.md).
  *
- * The d72-unions demo: its only construct outside lean-cc's intake is
- * the address of a union member kept in a pointer variable (const
- * unsigned char *p = w.b, slice.union-addr): the semantics cannot tell
- * an access through it from one to the representation of the union's
- * other member, where C17 has distinct objects. It needs no other
- * unblocker. It prints with putchar, and assumes the little-endian
- * layout of x86-64.
+ * The d72-unions demo until UA2′: the address of a union member kept in
+ * a pointer variable (const unsigned char *p = w.b). Taken from the
+ * declared union w (C.rootedLv), it is in lean-cc's intake: an access
+ * through p is opaque on the bytes the members share (C.touchKindAt,
+ * docs/C-SEMANTICS.md). The same address reached through a pointer is
+ * refused (slice.union-addr): wordptr.c, the demo now. It prints with
+ * putchar, and assumes the little-endian layout of x86-64.
  */
 #include <stdio.h>
 
