@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.C.ObjDefs
+import VerifiedCC.Proof.Lower.AutoVol
 
 /-!
 # No volatile bytes in the objects of units that lower
@@ -567,7 +568,7 @@ theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
 
 open VolFree in
 /-- **No subobject of a parameter or an automatic object of a unit that
-lowers is volatile** (`Progress.AutoNoVol`, `ObjsNoVol.auto`):
+lowers is volatile** (`Progress.AutoNoVol`, `SettingAt.autoNoVol`):
 their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
 `Slice.compFunction`, at either flag of the floats slice and whatever
 the flag `vol` of the typing), and so is each
@@ -586,5 +587,40 @@ theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List 
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
 
+
+
+open VolFree in
+/-- **The parameters and automatic objects of a unit that lowers have
+`AutoVolOK`**, always by its case (a): no subobject of them is volatile
+(`autoNoVol_of_inSliceAt`), and none is an automatic volatile object,
+their types having no volatile part (`def_vars_good`). Until the third
+flip, which admits case (b). -/
+theorem autoVolOK_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
+    AutoVolOK Target.x86_64_linux P := by
+  intro d hd b hb
+  have hg : ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, ¬ AutoVolTy v.type := fun v hv hA => by
+    have := (def_vars_good h hd hb v hv).1
+    rw [hA.hasVolatile] at this; cases this
+  exact ⟨fun v hv => .inl (autoNoVol_of_inSliceAt h d hd b hb v hv),
+    fun p hp hA => (hg p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) hA).elim,
+    fun v hv hA => (hg v (List.mem_append_right _ hv) hA).elim⟩
+
+open VolFree in
+/-- So for every unit that lowers (`ObjsVolOK.auto`). -/
+theorem autoVolOK_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt fl vo R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  exact autoVolOK_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
+
+/-- **The objects of the definitions of units that lower** have no
+volatile bit or are automatic volatile objects (`ObjsVolOK.objs`):
+always the first, `objsNoVol_of_lower`, until the third flip. -/
+theorem objsVolOK_objs_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) :
+    ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
+        C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type :=
+  fun u sym d body hd v hv => .inl (objsNoVol_of_lower hl u sym d body hd v hv)
 
 end VerifiedCC.Proof.Lower

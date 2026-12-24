@@ -122,7 +122,7 @@ theorem entry_at (hL : LinkedFrom compileObj units bases commons foreign envRet 
     · obtain ⟨hpre, -⟩ := had _ _ _ _ _ _ _ _ ⟨c₀, hc, by rw [← hceq]; exact h, m₁, he, hok⟩
       rw [hcw] at hn
       have hcs : C.CallerStack stk := hn.2
-      have hS : Proof.Progress.SInvAt true true (srcAt .x86_64_linux units foreign) c₀.1 := by
+      have hS : Proof.Progress.SInvAt ⟨true, true, false⟩ (srcAt .x86_64_linux units foreign) c₀.1 := by
         rw [h1]; exact Proof.Progress.sInv_init (initMemUpTo_pin hm hpl)
       have hM := Proof.Progress.SInvAt.star (unitsAt_of_intake foreign hin) h hS
       rw [hcw] at hM
