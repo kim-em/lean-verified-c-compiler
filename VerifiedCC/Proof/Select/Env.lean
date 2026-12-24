@@ -177,6 +177,21 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     · cases h
   case vaEnd =>
     obtain ⟨-, rfl⟩ := h; exact .refl _
+  case astore =>
+    obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h
+    exact storeBytes_dom hm
+  case armw =>
+    obtain ⟨_, _, _, _, _, _, m₁, hm, -, rfl⟩ := h
+    exact storeBytes_dom hm
+  case afence =>
+    obtain ⟨-, rfl⟩ := h; exact .refl _
+  case vaCopy =>
+    obtain ⟨_, _, _, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, -, m₁, hm, -, rfl⟩ := h
+      exact storeBytes_dom hm
+    · cases h
   case vaArg =>
     obtain ⟨_, _, h⟩ := h
     split at h

@@ -204,6 +204,8 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
     obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .overflow hk (MArgsAt.seqEq ha h₁) h₃ h₄ h₅
   | _, _, _, _, _, _, .memcpy hk ha, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .memcpy hk (MArgsAt.seqEq ha h₁)
+  | _, _, _, _, _, _, .vaCopy ha, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .vaCopy (MArgsAt.seqEq ha h₁)
   | _, _, _, _, _, _, .assignAgg hk hl he hz, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
     rw [seqEq_flat h₂ (by simp [Flat, Leafy])]

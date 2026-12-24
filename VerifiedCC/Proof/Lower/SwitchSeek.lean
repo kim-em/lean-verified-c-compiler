@@ -91,6 +91,7 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .overflow _ ha _ _ _ => (lowArgs_jf ha).append (ovfCode_jf _ _ _ _ _ _ _)
   | .memcpyLen _ => .nil
   | .memcpy _ ha => (lowArgs_jf ha).append (.instr _)
+  | .vaCopy ha => (lowArgs_jf ha).append (.instr _)
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)

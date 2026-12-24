@@ -28,7 +28,7 @@ def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
   | .aload x .. | .armw _ x .. | .vaArg x .. => some x.idx
-  | .store .. | .init .. | .copy .. | .exposeFrags .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -171,6 +171,9 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
       .some (.temp (by omega))⟩
   | .memcpyLen _ => ⟨Nat.le_refl _, .nil, .some .const⟩
+  | .vaCopy ha => by
+    obtain ⟨h₁, h₂, -⟩ := lowArgs_temps ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := lowArgs_temps ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩

@@ -153,21 +153,21 @@ theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.1.2, h.2⟩
 
 theorem stmt_while {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.while c b) fl false vo = true) :
-    Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
+    Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 /-- `stmt_while`'s converse: a `while` of a typed condition and body is typed. -/
-theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl false vo = true) (hc : condTy fl c vo = true)
+theorem stmt_while_of {Y ret} {c : Ast.Expr} {b : Stmt} (he : Typed.expr Y c fl false vo = true) (hc : condTy Y.P.enums fl c vo = true)
     (hb : Typed.stmt Y ret b fl false vo = true) : Typed.stmt Y ret (.while c b) fl false vo = true := by
   cases fl <;> simp only [condTy] at hc <;> simp [Typed.stmt, he, hc, hb]
 
 theorem stmt_doWhile {Y ret} {c : Ast.Expr} {b : Stmt} (h : Typed.stmt Y ret (.doWhile b c) fl false vo = true) :
-    Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
+    Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Typed.stmt, Bool.and_eq_true] at h <;> exact ⟨h.1.1, h.1.2, h.2⟩
 
 theorem stmt_for {fi : ForInit} {Y ret} {c st : Option Ast.Expr} {b : Stmt}
     (h : Typed.stmt Y ret (.for c st b fi) fl false vo = true) :
-    (∀ e, c = some e → Typed.expr Y e fl false vo = true ∧ condTy fl e vo = true) ∧
+    (∀ e, c = some e → Typed.expr Y e fl false vo = true ∧ condTy Y.P.enums fl e vo = true) ∧
       (∀ e, st = some e → Typed.expr Y e fl false vo = true) ∧ Typed.stmt Y ret b fl false vo = true := by
   cases fl <;> simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h <;>
     refine ⟨fun e he => ?_, fun e he => ?_, h.2⟩ <;> subst he
@@ -185,7 +185,7 @@ def TPath (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : List C.Path
   | .seq rest :: fs, t => Typed.stmtList Y ret rest fl false vo = true ∧ TPath Y ret fl vo fs t
   | .block _ :: fs, t | .endSwitch :: fs, t => TPath Y ret fl vo fs t
   | .loopWhile c b :: fs, t =>
-      (Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true) ∧ TPath Y ret fl vo fs t
+      (Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret b fl false vo = true) ∧ TPath Y ret fl vo fs t
   | .loopDo b c :: fs, t => Typed.stmt Y ret (.doWhile b c) fl false vo = true ∧ TPath Y ret fl vo fs t
   | .loopFor c st b i :: fs, t => Typed.stmt Y ret (.for c st b i) fl false vo = true ∧ TPath Y ret fl vo fs t
 
@@ -374,12 +374,12 @@ def SESpecial : C.State → Prop
 
 /-- A function type `Typed.funTypeOk` admits returns no structure or
 union (at either flag and either `vol`). -/
-theorem funTypeOk_notComp {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk f fl vo = true) :
+theorem funTypeOk_notComp {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk es f fl vo = true) :
     ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
-  have h1 := sliceAt_comp (vo := vo) hc
-  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? f.ret | true => Slice.QualType.sliceV? f.ret) =
-      Slice.QualType.sliceAt? v f.ret := by intro v; cases v <;> rfl
+  have h1 := sliceAt_comp (es := es) (vo := vo) hc
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? es f.ret | true => Slice.QualType.sliceV? es f.ret) =
+      Slice.QualType.sliceAt? es v f.ret := by intro v; cases v <;> rfl
   have h2 : Slice.QualType.flt? f.ret = none := by
     revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
     intro hc; simp only [QualType.ty] at hc; subst hc; rfl
@@ -652,7 +652,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
     exact ⟨⟨P, hP, (plug_TR hp.plug hr).2 .val (fun _ h => by cases h),
       hc.notSrc (plug_notSrc hp.plug (fun _ h => by cases h)), hk⟩, typedF_foldlRecordEv evs hf⟩
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, P, B, -, he, -⟩ := hsi
     have ht₀ := hs.1
@@ -670,7 +670,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
-    | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv hb =>
+    | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv _ hb =>
       -- A function with volatile parameters is entered by `volEntry` (`tinv_volEntry`).
       refine ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _) (bindParams_same hb), typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
@@ -678,10 +678,16 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entryIf hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
+      have ht₀ := hs.1
+      obtain ⟨_, _, ht₀, -⟩ := ht₀
+      rw [Progress.internal_retNotComp hp (gr_of_typed he ht₀) hcmp] at hr; cases hr
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
     | externalMem hp =>
@@ -712,9 +718,18 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, typedF_recordEv hs.2 _⟩
   | initAggV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | initAggUB | exprAggUB => trivial
-  | retInternal _ hp =>
+  | retInternal _ _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
+  | retInternalMem | retInternalMemMissing =>
+    exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
+        (fun _ h => nomatch h),
+      fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
   | retIndetUB | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused
     | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
   | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
@@ -737,7 +752,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmConflictTmpsUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

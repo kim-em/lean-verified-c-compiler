@@ -1406,7 +1406,7 @@ theorem knr_float_internal_linked (E : EnvSpec) (log : List Event) {e c k a stk 
     rcases hfty with rfl | rfl <;> exact Linked.compatBy_none (by decide)
   have hd : LK.CompatTy 0 0 (.float .double) (.float .double) := Linked.compatBy_none (by decide)
   refine ⟨a₁, m₁, .internal (u := 0) (sym := "g") (d := knrDecl) (body := knrBody) hp hv hnc rfl rfl rfl rfl rfl rfl
-    (by rw [hu]; exact hc) ?_ ?_ rfl hb, hm⟩
+    (by rw [hu]; exact hc) ?_ ?_ rfl rfl hb, hm⟩
   · rw [hargs, hu]
     exact .cons (.inl hd) .nil
   · intro v hv'
@@ -1431,6 +1431,8 @@ theorem call_vol_param_entry {L' : Linked} {E : EnvSpec} {log e c k a stk m s k'
   cases h
   case internal => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case internalVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
+  case internalMem => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
+  case internalMemVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case internalVa =>
     have hb := ‹BindParams _ _ _ _ _ _ _ _›
     dsimp only

@@ -27,10 +27,13 @@ is sound (`wfCheck L = true → L.WF`). It is not complete: a union's
 correspondence of members is found greedily (`membersCorrB`), which can
 miss one. This file is the driver's, not part
 of the trusted base: what the theorem assumes is `C.Linked.WF` itself.
-Its one check beyond it, `enumOK`, is the gate's: it refuses enumerated,
-complex and atomic members in the structures and unions a linked
-symbol's declarations reach, as the intake does of the symbols a unit
-defines or uses (`Slice.checkLinkReach`).
+Its two checks beyond it are the gate's. `enumOK` (`enumUnitsOK`)
+refuses members of enumerated types outside the slice, and complex and
+atomic members, in the structures and unions a linked symbol's
+declarations reach, as the intake does of the symbols a unit defines or
+uses (`Slice.checkLinkReach`). `twinUnitsOK` refuses a function type
+naming composites of two units that the link check does not find
+compatible (`slice.fnptr-twin`; docs/TRUST.md section 4).
 -/
 
 namespace Driver.CLinkCheck
@@ -1025,8 +1028,9 @@ theorem flexLevelB_sound {L : Linked} (h : flexLevelB L = true) :
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
-refuses, as the intake does, enumerated, complex and atomic members of
-structures and unions a linked symbol's declarations reach. It is
+refuses, as the intake does, enumerated members outside the slice
+(`Slice.memberEnumOk`), complex and atomic members of structures and
+unions a linked symbol's declarations reach. It is
 stricter than `C.Linked.WF` on thread-local objects, which it refuses
 (`symOK`) where `C.Linked.WF` only asks the declarations to agree
 (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the compiler's slice has no
@@ -1119,15 +1123,16 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
-enumerated, complex or atomic type (`Slice.linkFree`): a restriction of
+enumerated type outside the slice (`Slice.memberEnumOk`, with the
+declaring unit's table), or of a complex or atomic type (`Slice.linkFree`): a restriction of
 the slice, which `C.Linked.WF` (comparing these types as C17 6.2.7p1
 does) does not need. The intake refuses this of the symbols a unit
 defines or uses (`Slice.checkLinkReach`); this refuses it of the unused
 declarations of a symbol another unit contributes. -/
 def enumOK (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.linkFree
+  (L.objDecls s).all (fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) (VerifiedCC.Frontend.Slice.linkFree (L.enums d.1))
       (VerifiedCC.Frontend.Slice.QualType.comps d.2.type)) &&
-    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) VerifiedCC.Frontend.Slice.linkFree
+    (L.funDecls s).all fun d => VerifiedCC.Frontend.Slice.reachAll (L.comps d.1) (VerifiedCC.Frontend.Slice.linkFree (L.enums d.1))
       (VerifiedCC.Frontend.Slice.FunType.comps d.2.type)
 
 /-- The walks of `enumUnitsOK`: one per unit (issue #91), of its table,
@@ -1135,27 +1140,28 @@ from the combined roots of every declaration in the unit of a symbol of
 the linked program (`Linked.syms`), which are the declarations `enumOK`
 checks (`Linked.objDecls`, `Linked.funDecls`: a unit's declaration of `s`
 is one whose `symOf` is `s`). -/
-def enumWalks (L : Linked) : List (Array Composite × List Nat) :=
+def enumWalks (L : Linked) : List (Array Composite × Array EnumInfo × List Nat) :=
   let syms := L.syms
   L.units.zipIdx.map fun (P, u) =>
-    (P.composites,
+    (P.composites, P.enums,
       (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage ∈ syms)).flatMap
           (fun g => VerifiedCC.Frontend.Slice.QualType.comps g.type) ++
         (P.functions.toList.filter fun f => decide (symOf u f.symbol f.linkage ∈ syms)).flatMap
           (fun f => VerifiedCC.Frontend.Slice.FunType.comps f.type))
 
 /-- One walk of `enumUnitsOK`: every structure or union reachable from
-`roots` in the table `cs` has no enumerated, complex or atomic member
-(`Slice.linkFree`). -/
-def enumWalk (cs : Array Composite) (roots : List Nat) : Bool :=
-  VerifiedCC.Frontend.Slice.reachAll cs VerifiedCC.Frontend.Slice.linkFree roots
+`roots` in the table `cs` has no member of an enumerated type outside the
+slice (with the unit's enumeration table `es`), nor a complex or atomic
+member (`Slice.linkFree`). -/
+def enumWalk (cs : Array Composite) (es : Array EnumInfo) (roots : List Nat) : Bool :=
+  VerifiedCC.Frontend.Slice.reachAll cs (VerifiedCC.Frontend.Slice.linkFree es) roots
 
 /-- `enumUnitsOK` with its walk `walk` in a monad, so that a test can
 count the walks the link check makes (issue #111): `enumUnitsOK` is it
 with `enumWalk` in `Id` (DriverTests `enum_units_once`). -/
-def enumUnitsOKBy {m : Type → Type} [Monad m] (walk : Array Composite → List Nat → m Bool)
+def enumUnitsOKBy {m : Type → Type} [Monad m] (walk : Array Composite → Array EnumInfo → List Nat → m Bool)
     (L : Linked) : m Bool :=
-  (enumWalks L).allM fun (cs, roots) => walk cs roots
+  (enumWalks L).allM fun (cs, es, roots) => walk cs es roots
 
 /-- `enumOK` of every symbol of the linked program, with one walk of each
 unit's table (`enumWalks`), not one per declaration: each `reachAll`
@@ -1164,7 +1170,7 @@ times table entries (1,000 globals over 4,000 structures: 2.5 s against
 0.2 s, measured). `enumOK`, one walk per declaration, names the symbol
 at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
-  Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
+  Id.run (enumUnitsOKBy (fun cs es roots => pure (enumWalk cs es roots)) L)
 
 /-! ### Twins across units (fn-ptr F3b-ii, `slice.fnptr-twin`)
 
@@ -1272,11 +1278,12 @@ def twinProblem (L : Linked) : String :=
     let twin := match x with
       | some (v, b) => s!"another C unit of the link has {VerifiedCC.Frontend.Slice.compDesc (L.comps v) b}"
       | none => "the unit has another entry"
-    s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names and bit-field widths, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the called type with the function's through the defining unit's tables (or those of one home unit, for a definition outside the checked units) and asks completed entries of two units for one layout (C.CompMatch), leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
+    s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names and bit-field widths, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the called type with the function's through the defining unit's tables (or those of one home unit, for a definition outside the checked units) and asks completed entries of two units for one layout (C.CompMatch), leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
   | none => "the link check fails"
 
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
-with the member-type guard (`enumUnitsOK`), so that `problem`, which has computed
+with the member-type guard (`enumUnitsOK`) and the twin guard
+(`twinUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
   core && enumUnitsOK L && twinUnitsOK L
@@ -1284,16 +1291,20 @@ def wfCheckWith (core : Bool) (L : Linked) : Bool :=
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
 of C units, and the tests): `C.Linked.WF` (`wfCore`), and the slice's
-restriction that no declaration of a linked symbol reaches an
-enumerated, complex or atomic member (`enumUnitsOK`, `enumOK`), as the
-intake refuses of the symbols a unit defines or uses.
+restriction that no declaration of a linked symbol reaches a member of
+an enumerated type outside the slice, or a complex or atomic member
+(`enumUnitsOK`, `enumOK`), as the intake refuses of the symbols a unit
+defines or uses; and that no function type names composites of two
+units that the link check does not find compatible (`twinUnitsOK`,
+`slice.fnptr-twin`).
 
 Enumerated types elsewhere in a declaration's type are compared by
 their definitions (C17 6.2.7p1), and this does not refuse them (issue
 #111): a prototype returning `enum e { A }` does not link with a
 definition returning `enum d { B, C }`, whatever their indices, and
-does with one returning `enum e { A }`. The intake refuses them: an
-enumerated type is not a type of the slice (`Slice.QualType.slice?`).
+does with one returning `enum e { A }`. The intake refuses enumerated
+parameters and results (`Slice.enumSigReject`, until
+docs/design/ENUMS.md E3-ii).
 A caller with elaborated units that have not passed the intake
 (`Slice.check`) gets `C.Linked.WF` from this check, not the slice.
 
@@ -1323,12 +1334,12 @@ theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
   exact wfCore_sound h.1.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
-declaration of which reaches a member whose type is or mentions an
-enumerated, complex or atomic type
+declaration of which reaches a member whose type mentions an enumerated
+type outside the slice, or a complex or atomic type
 (`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated, complex or atomic type; these types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- The first static initialiser of `P` whose typed form names a
@@ -1465,8 +1476,10 @@ def linkedOf (units : List (Profile × Program)) : Linked :=
 
 /-- Why the units `units` (`linkedOf`) do
 not pass the link check (`wfCheck`), if they do not: they do not link
-(`wfCore`), or link but a declaration reaches an enumerated, complex or
-atomic member, outside the slice (`enumOK`); the message names the
+(`wfCore`), or link but a declaration reaches an enumerated member
+outside the slice (`Slice.memberEnumOk`), or a complex or atomic member
+(`enumOK`), or a function type names two units' composites the link
+check does not find compatible (`twinUnitsOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
 initialised object and the thread-local one; units at different levels

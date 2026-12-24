@@ -80,7 +80,7 @@ theorem vState_jInv : Progress.JInv vState :=
 invariant proved, `SInvAt.progress` applies, and the state is not final,
 undefined, a bad environment or a trap, so it steps. -/
 theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD E log vState l s' := by
-  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv with
+  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv trivial with
     h | h | h | h | h
   · cases h
   · cases h

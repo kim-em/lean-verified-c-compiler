@@ -171,6 +171,7 @@ theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Inst
       · have : exec P FL (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
       · rw [he] at h'; cases h'
+  | dynFault h0 _ _ | dynWrong h0 _ => cases i <;> simp [Instr.dynSizeReg] at h0 <;> simp [vexec] at he
   | _ => simp [vexec] at he
 
 section Item

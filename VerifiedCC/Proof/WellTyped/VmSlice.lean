@@ -24,27 +24,27 @@ private theorem filter_vla_none {o : Option Ty} : (o.map Ty.vla).filter (fun x =
   cases o <;> simp [Ty.hasVla]
 
 mutual
-theorem cvmSlice_eq : ∀ t : CType, (CType.vmSlice? t).filter (fun x => !x.hasVla) = CType.slice? t
+theorem cvmSlice_eq {es : Array EnumInfo} : ∀ t : CType, (CType.vmSlice? es t).filter (fun x => !x.hasVla) = CType.slice? es t
   | .int k => by simp only [CType.vmSlice?, CType.slice?]; split <;> simp [Ty.hasVla]
   | .pointer (.mk .void q _) => by simp only [CType.vmSlice?, CType.slice?]; split <;> simp [Ty.hasVla]
   | .pointer (.mk (.composite c) q _) => by simp only [CType.vmSlice?, CType.slice?]; split <;> simp [Ty.hasVla]
   | .pointer (.mk (.int k) q a) => by
-    show ((QualType.vmElem? (.mk (.int k) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.int k) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.int k) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.int k) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.enum k) q a) => by
-    show ((QualType.vmElem? (.mk (.enum k) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.enum k) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.enum k) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.enum k) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.float k) q a) => by
-    show ((QualType.vmElem? (.mk (.float k) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.float k) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.float k) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.float k) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.complex k) q a) => by
-    show ((QualType.vmElem? (.mk (.complex k) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.complex k) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.complex k) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.complex k) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.pointer p) q a) => by
-    show ((QualType.vmElem? (.mk (.pointer p) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.pointer p) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.pointer p) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.pointer p) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.array e n) q a) => by
-    show ((QualType.vmElem? (.mk (.array e n) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.array e n) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.array e n) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.array e n) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.function (.mk r ps v p)) q a) => by
     simp only [CType.vmSlice?, CType.slice?]
@@ -52,15 +52,17 @@ theorem cvmSlice_eq : ∀ t : CType, (CType.vmSlice? t).filter (fun x => !x.hasV
     · split <;> simp [Option.filter, Ty.hasVla]
     · rfl
   | .pointer (.mk .nullptr q a) => by
-    show ((QualType.vmElem? (.mk .nullptr q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk .nullptr q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk .nullptr q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk .nullptr q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
   | .pointer (.mk (.atomic b s x) q a) => by
-    show ((QualType.vmElem? (.mk (.atomic b s x) q a)).map Ty.ptr).filter _ = (QualType.elem? (.mk (.atomic b s x) q a)).map Ty.ptr
+    show ((QualType.vmElem? es (.mk (.atomic b s x) q a)).map Ty.ptr).filter _ = (QualType.elem? es (.mk (.atomic b s x) q a)).map Ty.ptr
     rw [filter_map_noVla (f := Ty.ptr) (fun _ => rfl), vmElem_eq]
-  | .void | .enum _ | .float _ | .complex _ | .array _ _ | .function _ | .composite _ | .nullptr
+  | .enum e => by
+    simp only [CType.vmSlice?, CType.slice?]; cases enumSliceKind? es e <;> simp [Ty.hasVla]
+  | .void | .float _ | .complex _ | .array _ _ | .function _ | .composite _ | .nullptr
   | .atomic .. => by simp [CType.vmSlice?, CType.slice?]
 
-theorem vmElem_eq : ∀ q : QualType, (QualType.vmElem? q).filter (fun x => !x.hasVla) = QualType.elem? q
+theorem vmElem_eq {es : Array EnumInfo} : ∀ q : QualType, (QualType.vmElem? es q).filter (fun x => !x.hasVla) = QualType.elem? es q
   | .mk (.array e (.fixed n)) q _ => by
     rcases notComp_or e with ⟨c, q', w', rfl⟩ | hc
     · rw [vmElem_arr_comp, elem_arr_comp]; split <;> simp [Ty.hasVla]
@@ -95,8 +97,8 @@ end
 
 /-- `vmSlice?` is `slice?` on a type that is not variably modified: the
 two agree once the run-time lengths (`Ty.vla`) are filtered out. -/
-theorem vmSlice_eq (q : QualType) :
-    (QualType.vmSlice? q).filter (fun x => !x.hasVla) = QualType.slice? q := by
+theorem vmSlice_eq {es : Array EnumInfo} (q : QualType) :
+    (QualType.vmSlice? es q).filter (fun x => !x.hasVla) = QualType.slice? es q := by
   cases q with
   | mk t q _ =>
     simp only [QualType.vmSlice?, QualType.slice?]; split
