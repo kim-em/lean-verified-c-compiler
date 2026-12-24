@@ -13,8 +13,8 @@ import VerifiedCC.Proof.Alloc.Keep
 
 The facts about `prepare` (allocation, then destruction) that the proofs
 downstream use: it refines (`prepare_correct`, `Alloc.correct` then
-`Destruct.correct`), keeps `Mx.Ok`, emission's checks and the interim condition
-(`prepare_ok`, `unitChecks_prepare`, `noDynForms_prepare`), and keeps the unit's names,
+`Destruct.correct`), keeps `Mx.Ok`, emission's checks and the interim conditions
+(`prepare_ok`, `unitChecks_prepare`, `noDynForms_prepare`, `noAtomForms_prepare`), and keeps the unit's names,
 globals, declarations and signatures.
 -/
 
@@ -62,6 +62,25 @@ theorem noDynForms_prepare {m : Mx.Unit} (h : Emit.NoDynForms m) : Emit.NoDynFor
     obtain ⟨i1, hi1, rfl⟩ := hi0
     have := h f0 hf0 lb1 h1 i1 hi1
     cases i1 <;> simp_all [Instr.rename, Mx.Instr.isDyn]
+  · rfl
+
+-- atom: removed by A3-ii
+/-- **Allocation and destruction make no atomic operation**
+(`Emit.NoAtomForms`, the interim condition of `emit`): allocation renames
+registers, and destruction adds only moves. -/
+theorem noAtomForms_prepare {m : Mx.Unit} (h : Emit.NoAtomForms m) : Emit.NoAtomForms (prepare m) := by
+  rw [prepare_eq]
+  intro f hf lb hlb i hi
+  simp only [unit_funcs, Alloc.unit_funcs, List.map_map, List.mem_map, Function.comp_def] at hf
+  obtain ⟨f0, hf0, rfl⟩ := hf
+  rcases mem_body hlb hi with ⟨lb0, h0, hi0⟩ | ⟨d, s, rfl⟩
+  · have hb : (Regalloc.func f0).blocks = f0.blocks.map fun lb => (lb.1, lb.2.rename (Regalloc.colour f0)) := rfl
+    rw [hb] at h0
+    obtain ⟨lb1, h1, rfl⟩ := List.mem_map.mp h0
+    simp only [Block.rename, List.mem_map] at hi0
+    obtain ⟨i1, hi1, rfl⟩ := hi0
+    have := h f0 hf0 lb1 h1 i1 hi1
+    cases i1 <;> simp_all [Instr.rename, Mx.Instr.isAtomic]
   · rfl
 
 /-- **Allocation and destruction refine**, on `Mx.Ok` units. -/

@@ -386,6 +386,8 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
   | dynAlloc _ _ _ => exact QCode.stackProbed QCode_nil
   | alloca _ _ => exact QCode.stackProbed QCode_nil
   | release _ => exact QCode.stackProbed QCode_nil
+  -- atom: removed by A3-ii
+  | aload | astore | axchg | axadd | alock | afence => exact QCode.stackProbed QCode_nil
   | _ =>
     apply QCode.stackProbed
     simp only [SCtx.instr, QCode_append, QCode_cons, QCode_nil, and_true]
@@ -536,6 +538,7 @@ theorem emitUnit_stackProbed (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assig
       exact emitFunc_probed o _ fi f (ha f)
   all_goals cases hk
 
+-- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 /-- **S1a**: every code section of every unit `emit` produces from an
 allocator whose assignment of every `Mx.Func` (not only those of `u`)
 keeps values out of `%rsp` is `StackProbed`. -/
@@ -549,7 +552,9 @@ theorem emit_stackProbed {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignmen
     · split at h
       · split at h
         · split at h
-          · cases h; exact emitUnit_stackProbed o u alloc ha
+          · split at h
+            · cases h; exact emitUnit_stackProbed o u alloc ha
+            · cases h
           · cases h
         · cases h
       · cases h

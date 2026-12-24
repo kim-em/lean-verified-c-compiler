@@ -302,6 +302,10 @@ load's access: after its `callPre`. -/
   /-- **No function has a dynamic-stack instruction** (`Emit.NoDynForms`,
   the interim condition of `emit`, `emit_noDynForms`). -/
   noDyn : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoDynForms un
+  -- atom: removed by A3-ii
+  /-- **No function has an atomic operation** (`Emit.NoAtomForms`, the
+  interim condition of `emit`, `emit_noAtomForms`). -/
+  noAtom : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoAtomForms un
 
 /-! ## Ordinary accesses under `ordReserved`
 
@@ -362,6 +366,9 @@ theorem exec_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = tr
     | exact .inr rfl
     | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => .inr rfl
     | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => WrongOr.bind (.inr rfl) fun _ =>
+        WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
+    | exact WrongOr.bind (.inr rfl) fun _ => WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
+    | exact WrongOr.bind (.inr rfl) fun p => WrongOr.bind (loadBytes_wrongOr hR m p _) fun _ =>
         WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
 
 theorem accReserved_ord {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} (x : Nat)

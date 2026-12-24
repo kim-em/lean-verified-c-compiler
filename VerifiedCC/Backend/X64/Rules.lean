@@ -60,10 +60,13 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call, a volatile access nor a dynamic-stack instruction:
-the instructions a rule's code may contain. -/
+/-- Neither a call, a volatile access nor a dynamic-stack instruction (nor,
+until docs/design/ATOMICS.md's PR A3-ii, an atomic operation): the
+instructions a rule's code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
+  -- atom: removed by A3-ii (atomics are not emitted yet, `Emit.NoAtomForms`)
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
@@ -85,7 +88,7 @@ def Opnd.refSyms : Opnd → List SymRef
   | _ => []
 
 /-- The symbols an `Mx` instruction names: its addresses' (a volatile
-access's included) and a direct call's target. -/
+or atomic access's included) and a direct call's target. -/
 def Instr.refSyms : Instr → List SymRef
   | .mov _ _ src | .movx _ _ _ src => src.refSyms
   | .store _ a src => a.refSyms ++ src.refSyms
@@ -94,6 +97,7 @@ def Instr.refSyms : Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => a.refSyms
   | .vstore _ a src => a.refSyms ++ src.refSyms
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.refSyms
   | _ => []
 
 end Mx

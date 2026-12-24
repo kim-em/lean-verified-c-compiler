@@ -1255,6 +1255,11 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
     obtain ⟨⟨un, hu, hfm⟩, -⟩ := hbody.2.2.2.frameOK
     have hi : _ ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
     exact absurd (hP.noDyn _ _ hu _ hfm _ (block_mem hb) _ hi) (by simp [Mx.Instr.isDyn])
+  -- atom: removed by A3-ii (`emit` refuses atomic operations, `Placed.noAtom`)
+  | aload | astore | axchg | axadd | alock | afence =>
+    obtain ⟨⟨un, hu, hfm⟩, -⟩ := hbody.2.2.2.frameOK
+    have hi : _ ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+    exact absurd (hP.noAtom _ _ hu _ hfm _ (block_mem hb) _ hi) (by simp [Mx.Instr.isAtomic])
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

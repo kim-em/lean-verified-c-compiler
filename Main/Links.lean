@@ -160,6 +160,7 @@ theorem lower_mem : ∀ (pos : Nat) (es : List EItem) (d : Link.SDir), d ∈ (EI
         · exact .inl ⟨y, List.mem_cons_of_mem _ hy, rfl⟩
         · exact .inr h
 
+-- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 /-- The fields of an emitted object. -/
 theorem emit_fields (h : emit o m al = .ok obj) :
     obj.sections = (emitUnit o m al).sections ∧ obj.defs = (emitUnit o m al).defs ∧
@@ -171,7 +172,9 @@ theorem emit_fields (h : emit o m al = .ok obj) :
     · split at h
       · split at h
         · split at h
-          · cases h; exact ⟨rfl, rfl, rfl⟩
+          · split at h
+            · cases h; exact ⟨rfl, rfl, rfl⟩
+            · cases h
           · cases h
         · cases h
       · cases h
