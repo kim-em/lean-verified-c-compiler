@@ -2419,7 +2419,11 @@ def load_theorems(path=THEOREMS, root=REPO):
     result by both). `rev` also asks the program module to be the
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
-    declaration theorem-proofs.py checks."""
+    declaration theorem-proofs.py checks. A general row (theoremrows.GENERAL)
+    is not among them: the Theorem column shows one fact of a sample run.
+    An entry of externals.toml, a general statement's or another's, shows
+    on the pages of the programs it names, with its status, whatever that
+    is (load_externals)."""
     # The table is read once: the rows are parsed from, and the revision
     # checked against, the same bytes.
     with open(path, encoding="utf-8") as f:
@@ -2434,6 +2438,8 @@ def load_theorems(path=THEOREMS, root=REPO):
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
+        if r["kind"] == theoremrows.GENERAL:
+            continue
         prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
                                               r["proofs"])
         with open(os.path.join(root, file), encoding="utf-8") as f:

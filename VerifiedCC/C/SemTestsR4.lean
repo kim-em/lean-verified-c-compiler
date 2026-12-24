@@ -18,7 +18,7 @@ semantics*):
   (`EnvBytes`), and function pointers from integer bytes:
   `env_callback_bytes` (`Decode.fnInts`, `chunkOf`);
 * one definition per external function: `ext_def_fixed`
-  (`ExtDefAgrees`), `ext_call_binds` (`CallStep.external`);
+  (`ExtDefAgrees`), `ext_call_recorded` (`CallStep.external`);
 * preconditions with the trace: `second_call_pre_ub` (`Contract.pre`,
   `CallStep.external`);
 * the precondition of `exit` when `main` returns: `main_ret_pre_checked`
@@ -48,8 +48,8 @@ semantics*):
   `env_alloc_outside_area_ok`, and `env_alloc_over_unrevealed_any` (the
   allocation the area rules out, which the semantics accepts without
   it);
-* contracts do not see the definitions calls bound (lane A7):
-  `env_view_ignores_extDefs` (`Mem.sharedView`), `ext_pre_blind`
+* contracts do not see the record of the external calls (lane A7):
+  `env_view_ignores_extCalls` (`Mem.sharedView`), `ext_pre_blind`
   (`CallStep.external`), `main_ret_pre_blind` (`CStep.mainRet`).
 -/
 
@@ -242,24 +242,60 @@ theorem env_callback_bytes :
 
 /-! ### One definition per external function: `int f();` called as `f()`, then `f(1)` -/
 
-/-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
-is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
-no definition matches it. -/
-theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" 0 voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
-  rintro ⟨-, hag, -, hargs⟩
-  have h := hag (0, voidFty, false) (by simp [Mem.bindExt])
-  simp only [Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl⟩ := h
-  cases hargs rfl with
-  | extra hv => cases hv
+/-- A prototyped function type compatible with one that is not variadic
+is not variadic (C17 6.7.6.3p15; as `SemTestsFnPtr.compat_fun_not_variadic`,
+restated here so that this file does not import that one's tests). -/
+theorem compat_fun_not_variadic {L : Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = false) (hg : g.prototyped = true) :
+    g.variadic = false := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hg ⊢
+  subst hf hg
+  cases p <;> simp_all [funCompatIn]
 
-/-- A call to the environment records the definition it found, so later
-calls see it. -/
-theorem ext_call_binds (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+/-- The memory after the call `f()` through `int f();`, home 0. -/
+def mF0 : Mem := Mem.empty.recordExt "f" 0 ⟨0, noProtoTy, [], []⟩
+
+/-- After the call `f()` through `int f();`, a call `f(1)` is undefined
+(C17 6.5.2.2p6): the definition must match both calls (`ExtDefAgrees`),
+and with no ellipsis allowed (6.7.6.3p15, `int f();` is not variadic)
+no parameter list takes both no arguments and one. -/
+theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any mF0 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
+  rintro ⟨⟨-, hpro, -, -, hdecl⟩, hag, -, hargs⟩
+  obtain ⟨rfl, hcs⟩ := hag _ (by simp [mF0, Mem.recordExt]; rfl)
+  have hv : t.variadic = false :=
+    compat_fun_not_variadic
+      (hdecl (0, { fd "f" .external .none none with type := noProtoTy })
+        (by rw [show LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] from rfl]; simp))
+      rfl hpro
+  have h1 := (hcs ⟨0, noProtoTy, [], []⟩ (by simp)).2 hpro
+  have h2 := hargs hpro
+  generalize t.params.map (·.ty.nonAtomic) = ps at h1 h2
+  cases h1 with
+  | nil => cases h2 with | extra hv' => simp [hv] at hv'
+  | extra hv' => simp [hv] at hv'
+
+/-- `f()` itself is defined there, so the record of the first call is
+what rules `f(1)` out: with the definition `int f(void)`, home 0. -/
+example : ExtCallOK LNP EnvSpec.any Mem.empty 0 "f" noProtoTy [] [] 0 voidFty false := by
+  refine ⟨⟨by decide, rfl, by decide, by simp [EnvSpec.any, Contract.any], ?_⟩, by simp [ExtDefAgrees, Mem.empty], ?_, fun _ => ?_⟩
+  · intro d hd
+    have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
+    rw [this] at hd; simp at hd; subst hd
+    exact Linked.compatTy_none (by decide)
+  · exact Linked.compatTy_none (by decide)
+  · exact .nil
+
+/-- A call to the environment records itself (`Mem.recordExt`), so later
+calls are checked against it. -/
+theorem ext_call_recorded (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
     (sp : Nat) (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
-    ∃ d, m'.extDefs sym = some d := by
+    ∃ d, m'.extCalls sym = some d := by
   cases h with
   | external | externalMem => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
 
@@ -876,37 +912,37 @@ theorem env_alloc_area_violation :
       (.extRet (some (.mk 32 0)) [.alloc 16 8]) :=
   ⟨rfl, .inl (env_alloc_over_unrevealed_bad log).2⟩
 
-/-! ### The environment does not see the definitions calls bound (lane A7)
+/-! ### The environment does not see the record of the external calls (lane A7)
 
-`Mem.extDefs` is the semantics' bookkeeping of the definitions of the
+`Mem.extCalls` is the semantics' bookkeeping of the definitions of the
 external functions (`ExtDefAgrees`); the compiled IRs do not keep it. A
 contract that reads it would tell C and `Lc` apart, so the contracts see
 memory through the shared view (`Mem.sharedView`, #237), which has no
-`extDefs`, and their arguments through `Mem.argView`, which reads none. -/
+`extCalls`, and their arguments through `Mem.argView`, which reads none. -/
 
-/-- The view forgets the bookkeeping: changing `extDefs` does not change
+/-- The view forgets the bookkeeping: changing `extCalls` does not change
 what any precondition sees. -/
-theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
-    (d : String → Option (Nat × FunType × Bool)) :
-    c.pre std log (vs.map ({ m with extDefs := d } : Mem).argView) ({ m with extDefs := d } : Mem).sharedView ↔
+theorem env_view_ignores_extCalls (c : Contract) (std : Std) (vs : List Val) (m : Mem)
+    (d : String → Option (Nat × List ExtCall)) :
+    c.pre std log (vs.map ({ m with extCalls := d } : Mem).argView) ({ m with extCalls := d } : Mem).sharedView ↔
       c.pre std log (vs.map m.argView) m.sharedView := by
-  rw [Mem.argView_extDefs, Mem.sharedView_extDefs]
+  rw [Mem.argView_extCalls, Mem.sharedView_extCalls]
 
-/-- ... in particular the binding an external call makes
-(`CallStep.external`, `Mem.bindExt`) is invisible to every later
+/-- ... in particular the record an external call makes
+(`CallStep.external`, `Mem.recordExt`) is invisible to every later
 contract, as to the call's own precondition. -/
-theorem ext_pre_blind (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) :
-    (m.bindExt sym h t knr).sharedView = m.sharedView ∧ (m.bindExt sym h t knr).argView = m.argView :=
-  ⟨Mem.sharedView_extDefs m _, Mem.argView_extDefs m _⟩
+theorem ext_pre_blind (m : Mem) (sym : String) (h : Nat) (c : ExtCall) :
+    (m.recordExt sym h c).sharedView = m.sharedView ∧ (m.recordExt sym h c).argView = m.argView :=
+  ⟨Mem.sharedView_extCalls m _, Mem.argView_extCalls m _⟩
 
-/-- The memory after a call bound `int f(void)`. -/
-def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
+/-- The memory after the call `f()` was recorded. -/
+def boundMem : Mem := mF0
 
-/-- Returning 0 from `main` after a call bound `f` calls `exit`, whose
-precondition decides as in the memory with no binding
+/-- Returning 0 from `main` after a call of `f` was recorded calls `exit`,
+whose precondition decides as in the memory with no record
 (`CStep.mainRet`): every contract's verdict is the same. -/
 theorem main_ret_pre_blind (c : Contract) (std : Std) (v : Val) :
     c.pre std log [boundMem.argView v] boundMem.sharedView ↔ c.pre std log [Mem.empty.argView v] Mem.empty.sharedView := by
-  rw [boundMem, Mem.bindExt, Mem.argView_extDefs, Mem.sharedView_extDefs]
+  rw [boundMem, mF0, Mem.recordExt, Mem.argView_extCalls, Mem.sharedView_extCalls]
 
 end VerifiedCC.C.SemTestsR4

@@ -78,7 +78,7 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {D : LdC} {n : Nat} {sg : Bo
 
 /-- The read's touch. -/
 abbrev LdC.touch (M : Mem) (S : IAS) (n : Nat) (sg : Bool) : Touch :=
-  ⟨false, S.bo, S.off, (Chunk.int n sg).size, false, false, MemberRepr M S.bo S.off S.Lx, touchKind (.int n sg) S.Lx⟩
+  ⟨false, S.bo, S.off, (Chunk.int n sg).size, false, false, MemberRepr M S.bo S.off S.Lx, touchKindAt M S.bo S.off (.int n sg) S.Lx⟩
 
 theorem wat_touch {M : Mem} {fp : Footprint} (hf : WAt S.bx fp) : WAt S.bx (fp ++ [LdC.touch M S n sg]) :=
   wat_append hf (wat_reads fun t ht => by simp at ht; subst ht; rfl)

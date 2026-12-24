@@ -85,11 +85,11 @@ theorem LInv.keeps (h : LInv L E u bf bp bc N bi j m) (hk : KeepsE m m') (hok : 
   cell := by rw [hk.cellVal h.bi_lt]; exact h.cell
   iblk := by obtain ⟨blk, hb, ha, hs⟩ := h.iblk; exact ⟨blk, hk.blocks_of h.ok.fresh hb, ha, hs⟩
 
-theorem LInv.bindExt (h : LInv L E u bf bp bc N bi j m) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
+theorem LInv.recordExt (h : LInv L E u bf bp bc N bi j m) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
     (hx : ExtCallOK L E m u "putchar" pcFty [.int .int] [.int x] hh t knr) :
-    LInv L E u bf bp bc N bi j (m.bindExt "putchar" hh t knr) where
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+    LInv L E u bf bp bc N bi j (m.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x]⟩) where
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   pb := h.pb
   fb := h.fb
   hN := h.hN
@@ -101,7 +101,7 @@ theorem LInv.bindExt (h : LInv L E u bf bp bc N bi j m) {hh : Nat} {t : FunType}
 theorem LInv.incr (h : LInv L E u bf bp bc N bi j m) (hj : j ≤ 38) :
     LInv L E u bf bp bc N bi (j + 1) (storeMem m bi 4 ((j : Int) + 1)) where
   ok := h.ok.storeMem (fun blk hb => by obtain ⟨blk', hb', -, hs⟩ := h.iblk; rw [hb] at hb'; cases hb'; exact hs) _ _
-  ext := h.ext.of_ext (storeMem_extDefs _ _ _ _)
+  ext := h.ext.of_ext (storeMem_extCalls _ _ _ _)
   pb := by
     obtain ⟨⟨blk, hb, ha, hk⟩, blk', hb', ha', hk'⟩ := h.pb
     exact ⟨⟨blk, by rw [storeMem_blocks_ne (by have := h.lt.2.1; bomega), hb], ha, hk⟩,

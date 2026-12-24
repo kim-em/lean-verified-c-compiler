@@ -125,7 +125,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
   | _ => left; first | exact rfl | exact trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
-is one in a C memory equal to it but for `extDefs`. -/
+is one in a C memory equal to it but for `extCalls`. -/
 theorem codeStep_memEq {s s' : St} {ρ' : Cfg.Temps} {mC mL mL' : C.Mem} (hm : MemEq mC mL)
     (h : CodeStep G ρ mL s ρ' mL' s') : ∃ mC', CodeStep G ρ mC s ρ' mC' s' ∧ MemEq mC' mL' := by
   cases h with
@@ -141,8 +141,8 @@ theorem codeStuck_memEq {s : St} {mC mL : C.Mem} (hm : MemEq mC mL) (h : CodeStu
     refine ⟨h.1, ?_⟩
     rcases h.2 with h₂ | ⟨hva, m₁, hr, hno⟩
     · exact .inl (instrStuck_memEq hm h₂)
-    · refine .inr ⟨hva, m₁.withExt mC.extDefs, ?_, instrStuck_memEq (MemEq.of_withExt _ _ _) hno⟩
-      have := hr.ext mC.extDefs
+    · refine .inr ⟨hva, m₁.withExt mC.extCalls, ?_, instrStuck_memEq (MemEq.of_withExt _ _ _) hno⟩
+      have := hr.ext mC.extCalls
       rwa [← hm.eq_withExt] at this
   | ite c _ _ => exact fun v hv => by rw [← truth_memEq_lc hm]; exact h v hv
   | _ => exact h.elim
@@ -530,7 +530,7 @@ theorem exprCode_volStep {vo : Bool}
     · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
       have hsim : (∃ v fp', ρ' = a'.temps.set ⟨t, ⟨n₁⟩⟩ v ∧
           C.VolStep (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
-            (mL'.withExt m.extDefs)) ∨
+            (mL'.withExt m.extCalls)) ∨
           VolUBAt (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
         rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
         · rcases vload_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hk hpq hvi' with
@@ -543,7 +543,7 @@ theorem exprCode_volStep {vo : Bool}
           · exact .inr hub
       rcases hsim with ⟨v, fp', rfl, hvs⟩ | hub
       · have hty := vload_tyOK hk hvi rfl
-        have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extDefs) fl (.val v fp') n₀ []
+        have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extCalls) fl (.val v fp') n₀ []
             (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := .val (valR_set hty) (rb_temp (by omega)) (by omega)
         have hme := hmc _ _ _ [] hval (agree_set bl.1 v)
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
@@ -587,8 +587,8 @@ theorem exprCode_volStep {vo : Bool}
     · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
       obtain ⟨rfl, hsim⟩ := vstore_sim (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc₀ hcr₀ hs' hk hpq hvr.1 hvi'
       rcases hsim with ⟨b, off, hvs⟩ | hub
-      · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extDefs) fl
-            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKind c₀ lv⟩]))
+      · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extCalls) fl
+            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off c₀ lv⟩]))
             n₀ [] (some ⟨t, v⟩) _ :=
           .val hvr br.2.2 (by omega)
         have hme := hmc _ _ _ [] hval (AgreeBelow.refl _)

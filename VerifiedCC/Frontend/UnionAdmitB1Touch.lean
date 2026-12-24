@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Frontend.UnionAdmitB1
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # B1: the touch of an access (ledger 188 H a, A2)
@@ -115,12 +116,13 @@ theorem touchedList_src (es : List Expr) : C.touchedList (es.map C.RExpr.src) = 
 
 /-- What an access's touch has: it is at the block and offset of the
 redex's first operand, the result is passed, its size and kind are the
-chunk's when `l`'s type has one, and if its `repr` flag is set then
+chunk's when `l`'s type has one (the kind with its opacity taken
+off, `C.TouchKind.base`), and if its `repr` flag is set then
 some `C.MemberRepr` holds of `l` (a flag that is not set says nothing).
 Matching these to a designation's path is `new_entry`'s work. -/
 def TouchOk (X : C.Ctx) (l : Expr) (x y : C.RExpr) (t : C.Touch) : Prop :=
   (∃ n ty s f ks, x = .op n ty (.loc (.blk t.blk t.off s) f :: ks)) ∧ Passed y [] ∧
-    (∀ c al, C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → t.size = c.size ∧ t.kind = C.touchKind c l) ∧
+    (∀ c al, C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → t.size = c.size ∧ t.kind.base = C.touchKind c l) ∧
     (t.repr = true → ∃ m b off, C.MemberRepr m b off l = true)
 
 /-- The touches of an access step, from its designator `p`: each is at
@@ -129,10 +131,10 @@ theorem touchOk_of {X : C.Ctx} {l : Expr} {n : ExprNode} {ty : QualType} {f : C.
     {ks : List C.RExpr} {b off : Nat} {t : C.Touch} {cs : C.Chunk} {al₀ : Nat} {m₀ : C.Mem} {w : Bool}
     {v : C.Val} {fp : C.Footprint} {s : C.PtrSub}
     (hacc : C.accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (cs, al₀))
-    (ht : t = ⟨w, b, off, cs.size, false, false, C.MemberRepr m₀ b off l, C.touchKind cs l⟩) :
+    (ht : t = ⟨w, b, off, cs.size, false, false, C.MemberRepr m₀ b off l, C.touchKindAt m₀ b off cs l⟩) :
     TouchOk X l (.op n ty (.loc (.blk b off s) f :: ks)) (.val v fp) t := by
   subst ht
-  exact ⟨⟨_, _, _, _, _, rfl⟩, by simp [Passed], fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, rfl⟩,
+  exact ⟨⟨_, _, _, _, _, rfl⟩, by simp [Passed], fun c al h => by rw [hacc] at h; cases h; exact ⟨rfl, C.touchKindAt_base _ _ _ _ _⟩,
     fun hr => ⟨_, _, _, hr⟩⟩
 
 theorem accessOf_none {X : C.Ctx} {l : Expr} (h : C.chunkOf X.L.target (X.L.enums X.act.unit) l.ty.ty = none)
@@ -214,7 +216,7 @@ theorem access_made {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m 
   case ptrIncDec hacc' hlv _ _ _ =>
     node_tac; amb_tac; obtain ⟨_, rfl⟩ := loadV_notAmb hn hlv; made_tac
     rcases ht with ht | ht <;> exact touchOk_of hacc' ht
-  case intPtrAdd hacc' _ hlv _ _ _ _ _ =>
+  case intPtrAdd hacc' _ hlv _ _ _ _ _ _ =>
     node_tac; amb_tac; obtain ⟨_, rfl⟩ := loadV_notAmb hn hlv; made_tac
     rcases ht with ht | ht <;> exact touchOk_of hacc' ht
   case loadAgg hty _ _ _ _ =>

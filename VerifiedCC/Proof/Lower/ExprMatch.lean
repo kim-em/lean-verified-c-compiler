@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Lower.MidStage
 `exprMatch us : EMatch` (`Frame.lean`), the `EM` of `ExprFacts`:
 
 * `cur X e c k a m mL code B a'` (`FullM`, with the C memory `m` equal to
-  the lowered one `mL` but for `extDefs`; or `MidM`): the code still to run is that of
+  the lowered one `mL` but for `extCalls`; or `MidM`): the code still to run is that of
   the operand match (`MR`, in the lowered activation's evaluation context
   and temporaries, and the C memory), then the code of the full
   expression's use and of the continuation (`FullR`). Or a condition of a
@@ -112,7 +112,7 @@ theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B 
   MidMAt.head h
 
 /-- **The expression match**, at the flag `fl`. The memories are equal
-(but for `extDefs`), or a combined redex is in between its lowered load
+(but for `extCalls`), or a combined redex is in between its lowered load
 and store (`MidMAt`). -/
 def exprMatchAt (fl : Bool) (us : List Lc.Unit) : EMatch where
   cur X e c k _ m mL code B a' := (FullMAt fl us X e c k m code B a' ∧ MemEq m mL) ∨ MidMAt fl us X e c k m mL code B a'

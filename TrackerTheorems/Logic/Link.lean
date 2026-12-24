@@ -360,10 +360,10 @@ macro "agree_va_reg" r:ident : tactic => `(tactic| (
   rcases ‹(VaCursor _ _ _ _ ∧ _ ∧ _) ∨ VaEnvArea _ _› with ⟨h1, h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
     apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inl ⟨h1, h2, (hA.va _ hu _ _ _).2 h3⟩
   · apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inr h1))
 
 set_option hygiene false in
@@ -371,10 +371,10 @@ macro "agree_va_ovf" r:ident : tactic => `(tactic| (
   rcases ‹(Mem.vaSlots _ _ _ = _ ∧ _) ∨ VaEnvArea _ _› with ⟨h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
     apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inl ⟨h2, (hA.va _ hu _ _ _).2 h3⟩
   · apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inr h1))
 
 set_option maxHeartbeats 8000000 in
@@ -395,18 +395,18 @@ theorem red_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit
   all_goals agree_cases
 
 /-- `VaArgLoad` reads its link only for the target. -/
-theorem vaArgLoad_agree {L L' : Linked} {a : Act} (hT : L'.target = L.target) {m : Mem} {p : Ptr} {ty : QualType}
+theorem vaArgLoad_agree {L L' : Linked} {a : Act} (hT : L'.target = L.target) (hE : L'.enums a.unit = L.enums a.unit) {m : Mem} {p : Ptr} {ty : QualType}
     {c : Chunk} {bq : BlockId} {oq : Nat} {m₂ : Mem} (h : VaArgLoad ⟨L, a⟩ m p ty c bq oq m₂) :
     VaArgLoad ⟨L', a⟩ m p ty c bq oq m₂ := by
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
-    exact .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6
+    exact .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
   | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
-    exact .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6 h7 h8 h9
+    exact .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9
   | sse h1 h2 h3 h4 h5 h6 =>
-    exact .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6
+    exact .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
   | sseOvf h1 h2 h3 h4 h5 h6 =>
-    exact .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6
+    exact .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
 
 /-- `VaArgRead` reads its link for the target and the type check of the
 slot read (`CtxAgree.va`, a unit below `B`: `NB`): the reads at `L'`
@@ -415,24 +415,25 @@ theorem vaArgRead_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' 
     {ty : QualType} {Ck : Prop} (hN : NB B m) (h : VaArgRead ⟨L, a⟩ m p ty Ck) :
     ∃ Ck', VaArgRead ⟨L', a⟩ m p ty Ck' ∧ (Ck' → Ck) := by
   have hT := hA.at_.target
+  have hE := hA.at_.enums
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
-    refine ⟨_, .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6, ?_⟩
+    refine ⟨_, .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
     rintro ⟨⟨bo, oo, u, t, sf, ⟨hc, hs, hk⟩ | he'⟩, hsh⟩
     · exact ⟨⟨bo, oo, u, t, sf, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩, hsh⟩
     · exact ⟨⟨bo, oo, u, t, sf, .inr he'⟩, hsh⟩
   | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
-    refine ⟨_, .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
+    refine ⟨_, .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
     rintro ⟨⟨u, t, sf, hs, hk⟩ | he', hsh⟩
     · exact ⟨.inl ⟨u, t, sf, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩, hsh⟩
     · exact ⟨.inr he', hsh⟩
   | sse h1 h2 h3 h4 h5 h6 =>
-    refine ⟨_, .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6, ?_⟩
+    refine ⟨_, .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
     rintro ⟨bo, oo, u, t, sg, ⟨hc, hs, hk⟩ | he'⟩
     · exact ⟨bo, oo, u, t, sg, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩
     · exact ⟨bo, oo, u, t, sg, .inr he'⟩
   | sseOvf h1 h2 h3 h4 h5 h6 =>
-    refine ⟨_, .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT]; exact h2) h3 h4 h5 h6, ?_⟩
+    refine ⟨_, .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
     rintro (⟨u, t, sg, hs, hk⟩ | he')
     · exact .inl ⟨u, t, sg, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩
     · exact .inr he'
@@ -447,10 +448,10 @@ theorem redUB_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.un
   revert hN
   induction h <;> intro hN
   case volVaArg hr hl hb ht hs =>
-    exact .volVaArg hr (vaArgLoad_agree hT hl) hb (by rw [hVT]; exact ht) (by dsimp only; rw [hT]; exact hs)
+    exact .volVaArg hr (vaArgLoad_agree hT hE hl) hb (by rw [hVT]; exact ht) (by dsimp only; rw [hT, hE]; exact hs)
   case vaArgBad hr hrd hnc hs =>
     obtain ⟨Ck', h', himp⟩ := vaArgRead_agree hA (NB.of_eq hN (Mem.RevealMore.va hr)) hrd
-    exact .vaArgBad hr h' (fun hc => hnc (himp hc)) (by dsimp only; rw [hT]; exact hs)
+    exact .vaArgBad hr h' (fun hc => hnc (himp hc)) (by dsimp only; rw [hT, hE]; exact hs)
   all_goals agree_cases
 
 set_option maxHeartbeats 8000000 in
@@ -520,12 +521,6 @@ theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs}
     have ih := ih hA
     apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps, hA.enums, hA.declTy]) <;> assumption
 
-theorem bindRes_agree {a : Act} (hA : AgreeAt L L' a.unit) {m p m' rs} (h : BindRes L a m p m' rs) :
-    BindRes L' a m p m' rs := by
-  cases h with
-  | none => exact .none
-  | _ => apply_case_ctor BindRes <;> (try simp only [hA.target, hA.comps, hA.declTy]) <;> assumption
-
 theorem toAbiRet_agree (hT : L'.target = L.target) {cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) :
     ToAbiRet L' cs es m t v m' a := by
   cases h <;> apply_case_ctor ToAbiRet <;> (try simp only [hT]) <;> assumption
@@ -541,7 +536,7 @@ theorem volStep_agree {a : Act} (hA : AgreeAt L L' a.unit) {r m ev r' m'} (h : V
 theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m ev r' m'} (hN : NB B m)
     (h : AtomicVolStep L a r m ev r' m') : AtomicVolStep L' a r m ev r' m' := by
   have hT := hA.at_.target
-  cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT]) <;>
+  cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT, hA.at_.enums]) <;>
     first | assumption | exact atomicStep_agree hA hN ‹_›
 
 theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by
