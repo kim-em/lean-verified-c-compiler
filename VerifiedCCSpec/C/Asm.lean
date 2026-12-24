@@ -230,11 +230,13 @@ def asmItems (info : AsmInfo) (outs ins : Array Ast.Expr) (rs : List RExpr) : Li
       ins.toList.map (fun e => fun r => ({ output := false, rw := false, reg := false, ty := e.ty, res := r, repr := lvRepr e, rooted := rootedLv e } : AsmItem)))
     rs
 
-/-- The kind of a touch the block's entry makes for an operand of `n`
-bytes at offset `off` of block `b` in `m` (`AsmArgs`): `plain`, or, for
-an operand that is not rooted (`AsmItem.rooted`) on bytes that two
-members of a union may share (`SharedBytes`), `TouchKind.opaque`, as for
-an ordinary access (`touchKindAt`). -/
+/-- The kind of a touch the block's entry makes for a register output
+of `n` bytes at offset `off` of block `b` in `m` (`AsmArgs.outW`, the
+read and the write of `AsmArgs.outRW`; memory operands and inputs make
+no entry touch): `plain`, or, for an operand that is not rooted
+(`AsmItem.rooted`) on bytes that two members of a union may share
+(`SharedBytes`), `TouchKind.opaque`, as for an ordinary access
+(`touchKindAt`). -/
 def asmKindAt (m : Mem) (b : BlockId) (off n : Nat) (rooted : Bool) : TouchKind :=
   if !rooted && SharedBytes m b off n then .opaque .plain else .plain
 

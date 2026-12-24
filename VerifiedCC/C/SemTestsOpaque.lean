@@ -36,10 +36,12 @@ two members of a union share in the block's declared layout
   shared bytes only (`agg_deref_opaque`), and plain through the union's
   name (`agg_rooted_plain`);
 * an inline-asm operand records whether it is rooted (`asm_items_rooted`:
-  `*p` is not, `u.i` is), and the block's entry touches a register
-  output that is not rooted opaquely on the shared bytes
-  (`asm_deref_opaque`, `asm_rooted_plain`), so `"+r"(*p)` beside an
-  unsequenced write of `u.i` does not conflict (`asm_opaque_no_conflict`).
+  the output `*p` is not, the output `u.i` is, a register input never
+  is), and the kind of the block's entry touches for a register output
+  that is not rooted is opaque on the shared bytes (`asm_deref_opaque`,
+  `asm_rooted_plain`), so a touch of that kind beside an unsequenced
+  write of `u.i` does not conflict (`asm_opaque_no_conflict`, on
+  hand-built touches).
 -/
 
 namespace VerifiedCC.C.SemTestsOpaque
@@ -130,16 +132,26 @@ theorem agg_deref_opaque :
 theorem agg_rooted_plain :
     aggTouchesAt uMem (ex (.var (.local "u")) uTy) false 0 0 4 = aggTouches false 0 0 4 := by decide
 
-/-- `asm ("" : "+r"(*p) : "r"(u.i))`: `*p` is not rooted, `u.i` is. -/
+/-- `u.i` read as a register input (an lvalue conversion, as the
+frontend elaborates `"r"(u.i)`). -/
+def uIval : Ast.Expr := rv (.conv .lvalue uI false false []) intTy
+
+/-- `asm ("" : "+r"(*p) : "r"(u.i))`: the output `*p` is not rooted;
+`asm ("" : "+r"(u.i) : "r"(u.i))`: the output `u.i` is. A register
+input is an rvalue, never rooted (its own evaluation records its read). -/
 theorem asm_items_rooted :
-    (asmItems SemTestsAsm.addInfo #[derefP] #[uI] [.loc (.blk 0 0 .whole) [], .val (.int 1) []]).map (·.rooted) =
-      [false, true] := by decide
+    (asmItems SemTestsAsm.addInfo #[derefP] #[uIval] [.loc (.blk 0 0 .whole) [], .val (.int 1) []]).map (·.rooted) =
+        [false, false] ∧
+      (asmItems SemTestsAsm.addInfo #[uI] #[uIval] [.loc (.blk 0 0 .whole) [], .val (.int 1) []]).map (·.rooted) =
+        [true, false] := by decide
 
 theorem asm_deref_opaque : asmKindAt uMem 0 0 4 false = .opaque .plain := by decide
 theorem asm_rooted_plain : asmKindAt uMem 0 0 4 true = .plain := by decide
 
-/-- The write of `"+r"(*p)` on `u`'s bytes and an unsequenced `u.i = 2`:
-no conflict, the operand's touch being opaque. -/
+/-- A touch with the kind the block's entry gives the write of `"+r"(*p)`
+on `u`'s bytes (`asmKindAt`, built by hand here, not derived from
+`AsmArgs`) and an unsequenced `u.i = 2`: no conflict, the operand's touch
+being opaque. -/
 theorem asm_opaque_no_conflict :
     ¬ Conflict [⟨true, 0, 0, 4, false, false, false, asmKindAt uMem 0 0 4 false⟩]
       [⟨true, 0, 0, 4, false, false, false, touchKindAt uMem 0 0 intC uI⟩] := by

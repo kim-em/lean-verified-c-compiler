@@ -6324,9 +6324,11 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 |---|---|---|---|---|
 | `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
 | `m72-union-addr-rooted` | Frontend/Slice | Slice.unionAddr: the address of a member of a declared union (C.rootedLv) is refused too | tests/lean/StructsTests `d72_union_addr` | not measured |
-| `m72-union-cmp` | Frontend/Slice | Slice.unionCmp: a comparison of a union member's address moved by pointer arithmetic is not refused | tests/lean/StructsTests `d72_union_cmp` | not measured |
-| `m72-union-cmp-elem` | Frontend/Slice | Expr.unionPtrMoved: the address of an element of a union member's array (&u.a.x[2]) is not taken for a moved one | tests/lean/StructsTests `d72_union_cmp` | not measured |
-| `m72-union-cmp-moved` | Frontend/Slice | Expr.unionPtrMoved: a member address under pointer arithmetic is not taken for a moved one | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp` | Frontend/Slice | Slice.unionCmp: a comparison of a pointer from a union member's address is not refused | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-right` | Frontend/Slice | Slice.unionCmp: only the left operand is checked | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-elem` | Frontend/Slice | Expr.unionPtrVia: a pointer below &* (an element, a converted pointer) is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-moved` | Frontend/Slice | Expr.unionPtrVia: a member address under pointer arithmetic is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-assign` | Frontend/Slice | Expr.unionPtrVia: an assignment's value is not followed to its right operand | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |

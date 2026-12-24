@@ -386,13 +386,15 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   decision-72 refusals*), the
   address of a union's member or a subobject of one reached through an
   lvalue that does not name a declared object (`&p->c`, `&f()->c`; not
-  `&g.c` or `g.b`, `C.rootedLv`, since UA2′), other than where it
-  is dereferenced directly (`*&p->c`, `(&*p)->c`, `*(&*p->b + 1)`; not through a
+  `&g.c` or `g.b`, `C.rootedLv`, since UA2′), other than where it is
+  passed directly to a confined parameter (`Slice.confinedParam`) or
+  dereferenced directly (`*&p->c`, `(&*p)->c`, `*(&*p->b + 1)`; not through a
   conditional's arms, `*(flag ? &p->c : &p->c)`) (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
   `*(&p->c + (1 - 1))` is refused), a comparison or difference of a
-  union member's address moved by pointer arithmetic, even from a
-  declared object (`g.a.x + 2 == g.b.y + 1`, `slice.union-addr`, #1506),
+  pointer whose value comes from a union member's address within the
+  expression, even from a declared object (`&g.a.x == &g.b.y`,
+  `g.a.x + 2 == g.b.y + 1`, `slice.union-addr`, #1506),
   and, in a full expression with a
   write not at its root, two union member accesses with the write
   through a union member, or a union member access and a dereference

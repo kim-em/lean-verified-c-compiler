@@ -210,7 +210,8 @@ theorem voidptr_conversions : True := by
 its dereference, and the inline views below; with, as controls,
 conversions between `void *` and integer types, in the slice since #440
 PR 3b. Where an expectation lists `slice.union-addr`, the union's members
-are reached through `gp` (`union u g, *gp = &g`): since UA2′ the same
+are reached through a pointer (`gp` for `union u g, *gp = &g`, or a
+parameter `p`), an lvalue that is not rooted: since UA2′ the same
 addresses taken from the declared `g` (`C.rootedLv`) are admitted. -/
 theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void *f(void *p) { return p + 1; }") ["slice.expr"]

@@ -5330,7 +5330,7 @@ end
 /-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
 array's decay, when `e` is a member of a union or a subobject of one
 (`Expr.unionPath`) and its syntax does not name it from a declared object
-(`C.rootedLv`: `&p->u.a`, `&a[i].u.b`, `&f().u.c` are refused; `&u.a`,
+(`C.rootedLv`: `&p->u.a`, `&a[i].u.b`, `&f()->u.c` are refused; `&u.a`,
 `&s.u.b[1]`, `u.c` decayed are not). A rooted lvalue's root is a
 variable or a compound literal, whose block has the declared layout of
 its type (`Linked.declTy`, `Step.allocLocals`, `InitBlock`). An access
@@ -5353,51 +5353,52 @@ def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   else ok
 
 mutual
-/-- The pointer is made from the address of a union member, or of a
-subobject of one (`Expr.unionPtr`), by pointer conversions and pointer
-arithmetic (`u.a.x + 2`, `(char *)&u.a + 4`, `&u.a.x[1] + 1`), or is
-that address itself. -/
+/-- The pointer's value comes from the address of a union member, or of a
+subobject of one (`Expr.unionPath`), taken by `&` or an array's decay:
+directly, through any conversion but a load (`.conv .lvalue`), pointer
+arithmetic, `&*` and a member or element of what it points to (C17
+6.5.3.2p3, 6.5.2.1p2: `&*(const int *)(u.a.x + 1) + 1`, `&u.a.s[1].f`),
+or as the value of an assignment, a comma's right operand or a
+conditional's arm (6.5.16p3, 6.5.17p2, 6.5.15p4: `(q = u.a.x + 2)`).
+A pointer loaded from an object (`q` itself, later) is not followed. -/
 def Expr.unionPtrVia (cs : Array Composite) : Expr → Bool
-  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ | .mk (.conv .cast e _ _ _) _ _ _ => Expr.unionPtrVia cs e
+  | .mk (.conv .lvalue _ _ _ _) _ _ _ => false
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ =>
+    Expr.unionPath cs e || Expr.unionLvVia cs e
+  | .mk (.conv _ e _ _ _) _ _ _ => Expr.unionPtrVia cs e
   | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
-  | e => Expr.unionPtr cs e
-  termination_by structural x => x
-
-/-- `Expr.unionPtrVia` with pointer arithmetic applied on the way, also
-inside the address of an element (`&u.a.x[2]`, `&*(u.a.x + 2)`, C17
-6.5.2.1p2, 6.5.3.2p3) or of a member of one (`&u.a.s[1].f`):
-`Expr.unionLvMoved`. -/
-def Expr.unionPtrMoved (cs : Array Composite) : Expr → Bool
-  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ | .mk (.conv .cast e _ _ _) _ _ _ => Expr.unionPtrMoved cs e
-  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
-  | .mk (.addrOf e) _ _ _ | .mk (.conv .arrayDecay e _ _ _) _ _ _ => Expr.unionLvMoved cs e
+  | .mk (.assign _ r) _ _ _ | .mk (.comma _ r) _ _ _ => Expr.unionPtrVia cs r
+  | .mk (.cond _ t e) _ _ _ => Expr.unionPtrVia cs t || Expr.unionPtrVia cs e
   | _ => false
   termination_by structural x => x
 
 /-- The lvalue is reached, through members and `__real__`/`__imag__`,
-from the dereference of a pointer that `Expr.unionPtrMoved` holds of. -/
-def Expr.unionLvMoved (cs : Array Composite) : Expr → Bool
-  | .mk (.member e _ _) _ _ _ | .mk (.complexPart _ e) _ _ _ => Expr.unionLvMoved cs e
-  | .mk (.deref p _) _ _ _ => Expr.unionPtrMoved cs p
+from the dereference of a pointer that `Expr.unionPtrVia` holds of. -/
+def Expr.unionLvVia (cs : Array Composite) : Expr → Bool
+  | .mk (.member e _ _) _ _ _ | .mk (.complexPart _ e) _ _ _ => Expr.unionLvVia cs e
+  | .mk (.deref p _) _ _ _ => Expr.unionPtrVia cs p
   | _ => false
   termination_by structural x => x
 end
 
 /-- `[slice.union-addr]` at a pointer comparison or difference (`==`,
-`!=`, `<`, `-`) of which an operand is a union member's address moved by
-pointer arithmetic (`Expr.unionPtrMoved`: `u.a.x + 2 == u.b.y + 1`,
-`&u.a.x[2] == &u.b.y[1]`).
-Two such pointers one past the ends of distinct members' arrays have the
-same address, and the semantics compares addresses within a block
-(`Mem.PtrEq`), where C17 may have them unequal (6.5.9p6), so the
-comparison could steer the program where C17 does not
-(docs/C-SEMANTICS.md, *Pointer equality across union members*,
-issue #1506); the spelling through a stored pointer is that recorded
-imprecision. -/
+`!=`, `<`, `-`) of which an operand's value comes from a union member's
+address (`Expr.unionPtrVia`: `&u.a.x == &u.b.y`, `u.a.x + 2 == u.b.y +
+1`, `&u.a.x[2] == &u.b.y[1]`). The semantics compares addresses within a
+block (`Mem.PtrEq`), so two pointers into distinct members at the same
+offset, or one past the end of one member's array where another's
+subobject starts, compare equal, where C17 has them unequal (6.5.9p6:
+distinct objects, neither at the beginning of the other, and not arrays
+one of which immediately follows the other), and the comparison could
+steer the program where C17 does not (docs/C-SEMANTICS.md, *Pointer
+equality across union members*, issue #1506). Relational comparisons
+and differences of pointers into distinct objects are undefined in C17
+(6.5.8p5, 6.5.6p9) and refused alike, conservatively. A pointer stored
+first and compared later is that recorded imprecision. -/
 def unionCmp (cs : Array Composite) (loc : SrcPos) (a b : Expr) : Result :=
-  if Expr.unionPtrMoved cs a || Expr.unionPtrMoved cs b then
+  if Expr.unionPtrVia cs a || Expr.unionPtrVia cs b then
     reject "slice.union-addr" loc
-      "a comparison or difference of a pointer made from the address of a union member by pointer arithmetic: one past the end of one member's array may compare equal to a pointer into another member, where C17 may have them unequal (docs/C-SEMANTICS.md, decision 72, #1506)"
+      "a comparison or difference of a pointer made from the address of a union member: pointers into two members at the same address compare equal in the semantics, where C17 may have them unequal (docs/C-SEMANTICS.md, decision 72, #1506)"
   else ok
 
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
