@@ -1243,8 +1243,10 @@ theorem storeBytes_ne_stuck (R ro : Nat → Bool) (m : Mx.FMem) (p : Nat) (bs : 
   · split at hs <;> cases hs
 
 /-- What an atomic read-modify-write (or store) at `x` does in `Mx`: it
-goes wrong, or reads the `w` bytes `bs` at `x`'s address, writes the
-bytes of `V bs` there, and leaves the registers `ρf bs`. -/
+goes wrong, or the `w` bytes at `x`'s address are accessible and read as
+`bs` (for a read-modify-write, the bytes it reads; for a store, only a
+witness that they are mapped, which the `xchg` of its code needs), it
+writes the bytes of `V bs` there, and leaves the registers `ρf bs`. -/
 def AtomStep (P : List Mx.Unit) (FL : Bridge.FlatLayout) (a : Mx.Act) (m : Mx.FMem) (i : Mx.Instr) (w : Bits)
     (x : Mx.Addr) (V : List (BitVec 8) → BitVec 64) (ρf : List (BitVec 8) → Mx.Regs) : Prop :=
   ∀ R, Mx.exec P FL R a m i = .wrong ∨ ∃ p bs m', Mx.addrOf FL a x = some p ∧
@@ -1563,8 +1565,8 @@ theorem simAt_axadd {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
   have := match_after_atomDst hP.valid hb hdrop hterm hbody (hvs dst (by simp [Mx.Instr.vregs])) hinv hpost
   rwa [ldVal_eq w bs hlen, ← low_ofBytes hlen] at this
 
-/-- **`afence` at a body position**: its code (`mfence`, or nothing)
-changes no state the match sees. -/
+/-- **`afence` at a body position**: its code, one `mfence`, moves the
+`pc` and changes no `MachineData`. -/
 theorem simAt_afence {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}

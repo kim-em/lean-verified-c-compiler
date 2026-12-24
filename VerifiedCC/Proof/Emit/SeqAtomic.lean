@@ -18,8 +18,10 @@ toolkit's own stepping lemmas, as the floats' unsigned conversions are
   one write of the object's bytes; `mfence` changes nothing. Kraken's
   semantics ignores the `lock` prefix: under the sequential semantics a
   locked instruction is its unlocked one.
-* Sequences on `[rcx]` with the source in `rax`: `seq_storeProg`,
-  `seq_exchangeProg`, `seq_xaddCore`, `seq_rmwProg`, `seq_fenceProg`.
+* Sequences on `[rcx]` with the source in `rax`: `seq_exchangeProg`,
+  `seq_xaddCore`, `seq_rmwProg`, `seq_fenceProg` (a store's code is
+  `seq_storeAt`'s `mov` or `seq_exchangeProg`'s `xchg`, by its order:
+  `instr_astore`).
 * Whole instructions (`SCtx.instr`): `instr_astore`, `instr_axchg`,
   `instr_axadd`, `instr_alock`, `instr_afence`.
 -/
@@ -43,8 +45,8 @@ section One
 variable {Q : MachineState → Prop} {s : MachineData} {p : Std.Rco Int64} {next : MachineData → Effects}
   {jmp : Int64 → MachineData → Effects} [Kraken.Labels] [SymbolResolver]
 
-/-- `xchg [a], R` at width `w`: one read and one write of the `w`
-bytes at `A`; `[A] := R`, then `R :=` the old bytes. -/
+/-- `xchg [a], R` at width `w`: one read and one write of the
+`w.bytes` bytes at `A`; `[A] := R`, then `R :=` the old bytes. -/
 theorem wpA_xchgM {w : Width} {lock : Bool} {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)}
     (hp : I.canExec p) (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat w.bytes = some bs)
     (hW : ∀ x, A.toNat ≤ x → x < A.toNat + w.bytes → ¬ I.ReadOnlyAt x) (hS : NatAv Av A.toNat w.bytes)
@@ -72,8 +74,9 @@ theorem wpA_mstoreSt {w : Width} {A : BitVec 64} {old : List (BitVec 8)} {v : w.
     WpA I s.dmem Av F Q (MachineData.store { s with status := fl } A v ret) :=
   wpA_mstore (s := { s with status := fl }) hr hW hS hn
 
-/-- `xadd [a], R` at width `w`: one read and one write of the `w` bytes
-at `A`; `[A] := R + [A]`, then `R :=` the old bytes; the flags any. -/
+/-- `xadd [a], R` at width `w`: one read and one write of the
+`w.bytes` bytes at `A`; `[A] := R + [A]`, then `R :=` the old bytes.
+Kraken computes the status flags; the continuation holds for any. -/
 theorem wpA_xaddM {w : Width} {lock : Bool} {R : Reg64} {a : AddrExpr} {A : BitVec 64} {bs : List (BitVec 8)}
     (hp : I.canExec p) (ha : eaddr s a p = A) (hr : readBytes (byte s.dmem) A.toNat w.bytes = some bs)
     (hW : ∀ x, A.toNat ≤ x → x < A.toNat + w.bytes → ¬ I.ReadOnlyAt x) (hS : NatAv Av A.toNat w.bytes)
@@ -171,14 +174,7 @@ theorem readBytes_storeInt_isSome {m : DataMem} {A n : Nat} {x : Int} {lo k : Na
     · have := hk i hi
       rw [hn, List.getElem?_eq_getElem (by omega)] at this; cases this
 
-theorem HomeWritable.storeInt {c : FCtx} {s : MachineData} {v : Mx.VReg} {A n : Nat} {x : Int}
-    (hA : A + n ≤ 2 ^ 64) (h : HomeWritable c I s v) :
-    HomeWritable c I { s with dmem := Mem.storeInt s.dmem (BitVec.ofNat 64 A) n x } v :=
-  fun k hk => ⟨readBytes_storeInt_isSome hA (h k hk).1, (h k hk).2⟩
-
 /-! ### The sequences on `[rcx]`, the source in `rax` -/
-
-theorem atomAt_op : X86Asm.Block.Addr.op atomAt = atReg .rcx 0 := rfl
 
 section Seqs
 variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData}
@@ -209,10 +205,6 @@ theorem seq_xaddCore {sub : Bool} {w : Bits} {bs : List (BitVec 8)}
       (d.regs.get64 .rax).truncate (kw w).bits = leVal (kw w) bs → Q d) :
     SeqWpA I F Av Q pc (sized (xaddCore sub w)) s := by
   letI := I.exe.labels; letI := I.exe.resolver
-  have hlo : ∀ (r : Reg64s) (v : BitVec (kw w).bits), RegsKeep ⟨r, s.zmms, s.status, s.df, s.fsBase, s.gsBase, s.dmem⟩
-      ⟨r.set (.low .rax (kw w)) v, s.zmms, s.status, s.df, s.fsBase, s.gsBase, s.dmem⟩ [.rax] := by
-    intro r v x hx
-    exact get64_set_low_other _ _ _ (fun e => hx (by simp [e]))
   cases sub with
   | false =>
     refine SeqWpA.one (wpA_xaddM (bs := bs) hS.head (eaddr_atReg0 _ _ _) hr hW hav fun fl => ⟨⟨rfl, ?_⟩, trivial⟩)
@@ -275,9 +267,10 @@ theorem HomeWritable.of_store {c : FCtx} {s d : MachineData} {v : Mx.VReg} {A : 
 section Instrs
 variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx}
 
-/-- After a read-modify-write with a result: an intermediate state
-`m` with only scratch registers changed and the object's bytes written,
-then the store of the result to `dst`'s home. -/
+/-- After a read-modify-write with a result: an intermediate state `m`
+that keeps every general register but the scratch ones and the
+direction flag, with the object's `n` bytes at `A` written with `v`,
+then the store of `X` to `dst`'s home (`StoredHome`). -/
 def RmwPost (c : FCtx) (s e : MachineData) (A : BitVec 64) (n : Nat) (v : Int) (dst : Mx.VReg) (X : BitVec 64) :
     Prop :=
   ∃ m, RegsKeep s m scratchRegs ∧ m.df = s.df ∧ m.dmem = Mem.storeInt s.dmem A n v ∧ StoredHome c m e dst X
@@ -297,7 +290,7 @@ theorem seq_srcAddr {src : Mx.VReg} {a : Mx.Addr} {A x : BitVec 64}
         hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
 
 /-- **A read-modify-write with a result** (`axchg`, `axadd`): the source
-and address, a `core` on `[rcx]` that writes `V x` there and leaves the
+and address, a `core` on `[rcx]` that writes `V` there at width `w` and leaves the
 old value's low bits in `rax`, then the zero-extended old value to
 `dst`'s home. -/
 theorem seq_rmwDst {w : Bits} {dst src : Mx.VReg} {a : Mx.Addr} {core : Code} {A x : BitVec 64}
@@ -390,8 +383,9 @@ theorem instr_axadd {sub : Bool} {w : Bits} {dst src : Mx.VReg} {a : Mx.Addr} {A
     fun d h1 h2 h3 h4 => hk d h1 h2 ?_ h4
   rw [h3, hmA, hmx, hm.dmem]
 
-/-- **`alock`**: the operation's result to the object; no register but
-scratch ones changes. -/
+/-- **`alock`**: the operation's result to the object; no general
+register but the scratch ones changes (the status flags may), and the
+direction flag is kept. -/
 theorem instr_alock {op : Mx.LockOp} {w : Bits} {src : Mx.VReg} {a : Mx.Addr} {A x : BitVec 64}
     {bs : List (BitVec 8)}
     (hS : Spans I pc (sized (c.instr (.alock op w a src))))

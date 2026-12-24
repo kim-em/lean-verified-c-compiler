@@ -877,7 +877,7 @@ theorem stV_ne_nil (c : FCtx) (v : Mx.VReg) (R : Reg64) : c.stV v R ≠ [] := by
   · unfold stRsp; split <;> simp
 
 /-- The instructions of `simAt_straight`: `mov`, `movx`, `alu`, `shift`,
-`setcc`, `neg`, `not`. -/
+`setcc`, `neg`, `not`, and `aload` (`mov` from memory). -/
 def StraightK : Mx.Instr → Prop
   | .mov .. | .movx .. | .alu .. | .shift .. | .setcc .. | .neg .. | .not .. | .aload .. => True
   | _ => False

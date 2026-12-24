@@ -105,8 +105,8 @@ register (`xchg` and `xadd` need one).
 |---|---|---|---|
 | `aload w dst a` | `mov`'s from memory | `aload` | `mov`'s sequence (`loadAt`: `movzx` at 8 and 16 bits, `mov` at 32 and 64) |
 | `astore w o a src` | `store`'s; `o` chooses only the code | `astore` | `storeProg`: `mov` for relaxed and release, else `xchg` |
-| `axchg w dst a src` | with `src`'s value and the old word read first: `*a := src`, then `dst :=` the old word | `armw xchg` | `exchangeProg` (`xchg`) |
-| `axadd sub w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old ± y`, wrapping, then `dst := old` | `armw add`/`sub`, the old value used | `fetchAddProg` / `fetchSubProg` (`neg`, then `lock xadd`) |
+| `axchg w dst a src` | with `src`'s value and the old word read first: `*a := src`, then `dst :=` the old word, zero-extended | `armw xchg` | `exchangeProg` (`xchg`) |
+| `axadd sub w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old ± y`, wrapping, then `dst := old`, zero-extended | `armw add`/`sub`, the old value used | `fetchAddProg` / `fetchSubProg` (`neg`, then `lock xadd`) |
 | `alock op w a src` | `*a := *a op src`, wrapping, no result | `armw add`/`sub`/`and`/`or`/`xor`, the old value unused | `rmwProg` (`lock op`) |
 | `afence` | nothing | `afence seq_cst` | `fenceProg .seqCst` (`mfence`) |
 
@@ -135,9 +135,9 @@ register (`xchg` and `xadd` need one).
   conversions (docs/design/FLOATS.md, section 9), A3-ii emits the blocks'
   directives it uses (all but `aload`'s, above) literally and proves them
   with Proof/Emit's own stepping lemmas. The contracts stay in the asm library, unused by this proof.
-- **Selection's choice.** A4 may make the forms `Straight` (rules
-  produce them, through `exec`) or select them by fixed rules, as the
-  volatile accesses are; either is A4's.
+- **Selection's choice.** The forms are `straight` (A3-ii), so rules
+  may produce them, through `exec`; A4 chooses whether rules or fixed
+  rules, as for the volatile accesses, select them.
 
 **A3-i's interim refusals, which A3-ii removed** (each was marked
 `-- atom: removed by A3-ii` in the code):

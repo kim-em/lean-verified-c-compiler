@@ -2465,7 +2465,7 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok
 /-- **`Emit.total`**: from the checker's specification on emission's
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
 on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
-(`unitChecks`, owed). -/
+(`unitChecks`, a premise here, which `Main.total_intake` discharges). -/
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
     Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true →
       ∃ obj, emit o m al = .ok obj :=

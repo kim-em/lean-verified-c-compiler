@@ -464,10 +464,10 @@ def atomOp : Mx.LockOp → X86Asm.Atomic.RmwOp
 address. -/
 def atomAt : X86Asm.Block.Addr := ⟨.rcx, 0⟩
 
-/-- An atomic read-modify-write with a result at width `w` on `[rcx]`,
-the source in `rax`, which gets the old value: `lock xadd`
+/-- An atomic fetch-add or fetch-sub at width `w` on `[rcx]`, the source
+in `rax`, which gets the old value: `lock xadd`
 (`X86Asm.Atomic.fetchAddProg`), after `neg` for a subtraction
-(`fetchSubProg`); or `xchg` (`exchangeProg`). -/
+(`fetchSubProg`). -/
 def xaddCore (sub : Bool) (w : Bits) : Code :=
   if sub then X86Asm.Atomic.fetchSubProg (kw w) atomAt .rax else X86Asm.Atomic.fetchAddProg (kw w) atomAt .rax
 
