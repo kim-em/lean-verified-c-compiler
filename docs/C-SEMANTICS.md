@@ -15527,29 +15527,43 @@ over-approximation, and refuses more than the programs it is for:
   `Slice.checkAggPlaced` and sequenced), except where pointers to two
   distinct instances of one union type that overlap inside another
   object reach the expression, `(p->x = 1u) + (q->x = 2u)` with `union I
-  { unsigned x; int y; }` (with an `unsigned char x` it is refused by
-  the next clause): handed over by the environment from a union of its
-  own (*Not yet kept out*, *Pointers the environment hands over*,
-  #1097), or made by the program converting a pointer to an enclosing
-  union to two structure types each containing a `union I` (#455); it may
-  still meet the next clause (`(p->c = 1) + p->c` with a character
-  member). Also a full expression with a member access to
-  a union, a dereference, a write, other than at its root, through a
-  union member or a dereference, and an access of character type or of
-  `_Bool` through a union member or a dereference (`((g.i = 2) != 0) + *q`,
-  `g.i = (*q = 1)`, `*q = (g.i = 2)` with an `unsigned char *q`): `q`
-  may be the address of `g`'s byte member that the environment computed
-  from `&g`, which the units' code cannot see, and a character access
-  through it is a representation access (a `_Bool` access counts as
-  one, `Touch.Same` taking it as a byte access). Without a character or
-  `_Bool` access
-  (`((g.l = 2) != 0) + (long)*q` with a `long long *q` and `union {
-  long l; long long ll; } g`), the expression
-  conflates two members only through a pointer the environment hands
-  over, or one the program converts, or obtains by reinterpreting or
-  copying the representation of a pointer to the union, and is admitted
-  since U1 (*Not yet kept out*, *Pointers the environment hands over*;
-  #455). Tests:
+  { unsigned x; int y; }`. Such accesses are not rooted (`C.rootedLv`),
+  so since UA1′, in a block with a declared layout, they are `opaque` on
+  the bytes two members share and conflict with nothing
+  ([c17-1519-1](#c17-1519-1)); the pair stays undefined only in storage
+  with no declared layout (allocated storage or a foreign component's
+  private union; [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)),
+  reached through a pointer the environment hands over (*Not yet kept
+  out*, *Pointers the environment hands over*, #1097) or that the program
+  converts (#455); it may still meet the next clause (`(p->c = 1) +
+  p->c` with a character member). Also a full expression with a member
+  access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
+  pointer `a`), a dereference, a write, other than at its root, through
+  a union member or a dereference, and an access of character type or of
+  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
+  `p` may point into storage with no declared layout, where `q` may be
+  the address of a byte member of the union that the environment
+  computed or the program converted, which the units' code cannot see,
+  and a character access through it is a representation access (a
+  `_Bool` access counts as one, `Touch.Same` taking it as a byte
+  access). Since UA4′ (folded into d72-unions U1) a full expression
+  whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
+  is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
+  a rooted lvalue names part of a variable, whose block has a declared
+  layout (`Linked.declTy`; compound literals are outside the slice), so
+  an access through a pointer that meets it is `opaque` on the bytes two
+  members share and conflicts with nothing (c17-1519-1), and a rooted
+  dereference (`*&g.c`, `g.b[0]`) names its member as a member access
+  does, which the first clause sees. Without a character or `_Bool`
+  access (`((p->l = 2) != 0) + (long)*q` with a `long long *q`, `p`
+  pointing into allocated storage holding a `union { long l; long long
+  ll; }`), the expression conflates two members only through a pointer
+  the environment hands over, or one the program converts, or obtains by
+  reinterpreting or copying the representation of a pointer to the
+  union, into storage with no declared layout, and is admitted since U1
+  (*Not yet kept out*, *Pointers the environment hands over*; #455,
+  #1507). Tests:
   tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c,
   tests/lean/StructsTests `d72_union_unseq_members`.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin in a
@@ -16591,51 +16605,65 @@ profile refusal):
   + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
   unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
   Since d72-unions U1, also beside an access to a member of a union the
-  units name, where `slice.union-unseq` no longer refuses a dereference
-  without an access of character or `_Bool` type (coordinator ruling on U1, option
-  (a); the entry widened, no refusal added): with `union U { long l;
-  long long ll; } g`, `((g.l = 2) != 0) + (long)*q` for a `long long *q`
-  holding `&g.ll`. The corpus shapes U1 admits (WjCryptLib's SHA-1 `z
-  += v + (block->l[i & 15] = rol(block->l[(i + 13) & 15] ^ ..., 1))`,
-  zlib's `tree[n].Dad = tree[m].Dad = (ush)node` in trees.c, SQLite's
-  `pLoop->u.btree.nEq = pLoop->nLTerm = nKeyCol` and `pOut->u.i =
+  units name through an lvalue that is not rooted, where
+  `slice.union-unseq` no longer refuses a dereference without an access
+  of character or `_Bool` type (coordinator ruling on U1, option (a);
+  the entry widened, no refusal added), in storage with no declared
+  layout: with `union U { long l; long long ll; } *p` pointing into
+  allocated storage, `((p->l = 2) != 0) + (long)*q` for a `long long *q`
+  holding `&p->ll`. Beside a rooted access (`g.l` for a variable `g`)
+  the access through `q` is `opaque` on the shared bytes since UA1′, and
+  the expression is defined ([c17-1519-1](#c17-1519-1)); since UA4′ such
+  an expression is admitted with a character access too (`((g.i = 2) !=
+  0) + *q` for an `unsigned char *q`), for the same reason. The corpus
+  shapes U1 admits (WjCryptLib's SHA-1 `z += v + (block->l[i & 15] =
+  rol(block->l[(i + 13) & 15] ^ ..., 1))`, zlib's `tree[n].Dad =
+  tree[m].Dad = (ush)node` in trees.c, SQLite's `pLoop->u.btree.nEq =
+  pLoop->nLTerm = nKeyCol` and `pOut->u.i =
   p->apCsr[pOp->p1]->seqCount++`) are admitted by the rule
   (`slice.union-unseq`) and defined in their programs; they would reach
   this gap only if a pointer they dereference designated another member
-  of the union they name. The direction is
-  the entry's: the semantics takes two members with the same bytes for
-  one object (`Touch.Same`) and the expression for undefined, where C17
-  has two objects. It applies only when such a pointer designates a
-  member other than the one the expression names or writes: a pointer
-  the environment hands over (ruling 7 of #1042), or a pointer the
-  program converts, or obtains by reinterpreting or copying the
+  of the union they name in storage with no declared layout. The
+  direction is the entry's: the semantics takes two members with the
+  same bytes for one object (`Touch.Same`) and the expression for
+  undefined, where C17 has two objects. It applies only when such a
+  pointer designates a member other than the one the expression names or
+  writes, in storage with no declared layout (in a block with one, the
+  access through the pointer is `opaque` on the shared bytes, c17-1519-1;
+  [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)):
+  a pointer the environment hands over (ruling 7 of #1042), or a pointer
+  the program converts, or obtains by reinterpreting or copying the
   representation of a pointer to the union (6.7.2.1p16 and, for an
   enclosing structure, p15; 6.3.2.3p1 from `void *`; 6.3.2.3p5 and p6
   through an integer, implementation-defined and kept by GCC; 6.5.2.3p3
   through another union's member; `__builtin_memcpy` or a byte copy;
   each on the supported x86-64 GCC profile, where the result is a valid
-  pointer to the member, 6.2.5p28 not guaranteeing it in general),
-  the gap of a member reached through a converted pointer (#455, ruling
-  on #1086 round 1: `*(long *)(unsigned long)&g + (g.ll = 1)`, `long *p
-  = (long *)&g; ... *p + (g.ll = 1)`, and `x.pu = &g; long *p = x.pl;
-  ... *p + (g.ll = 1)` for `union P { union U *pu; long *pl; } x`,
-  tests/lean/IntakeTests). In such an expression, one with a member
-  access to a union, a dereference and a write not at its root, a
+  pointer to the member, 6.2.5p28 not guaranteeing it in general), the
+  gap of a member reached through a converted pointer (#455, ruling on
+  #1086 round 1: `*(long *)(unsigned long)&p->u + (p->u.ll = 1)`, `long
+  *q = (long *)&p->u; ... *q + (p->u.ll = 1)`, and `x.pu = &p->u; long
+  *q = x.pl; ... *q + (p->u.ll = 1)` for `union P { union U *pu; long
+  *pl; } x`, with `p` pointing into allocated storage; with a variable
+  `g` for `p->u` they are defined since UA1′, tests/lean/IntakeTests).
+  In such an expression, one with a member access to a union whose
+  lvalue is not rooted, a dereference and a write not at its root, a
   character or `_Bool` access through a union member or a dereference (a
   representation access, *A byte member reached through a pointer*)
   stays refused, as do two distinct members named by the expression;
   with no member access, character writes through converted pointers
   were already admitted (the #455 entries of tests/lean/IntakeTests).
   The same holds for two instances of one union type the units name,
-  handed over from inside a union the environment defines (`union {
-  union I a; union I b; } u` passing `&u.a` and `&u.b` to a function
-  with `(p->x = 1u) + (q->x = 2u)`, `x` an `unsigned`): every member access selects `(I,
-  x)`, which `slice.union-unseq` admits, yet the two stores are to
-  distinct overlapping objects (digest-185 second opinion, finding 3;
-  a type-classed `Touch.Same` does not separate them, the types being
-  equal). A `_Bool` access counts as a character one there (finding 2:
-  `(p->x = 1u) + (*q = 0)` with a `_Bool *q` holding `&u.b` of `union {
-  union I i; _Bool b; } u` stays refused).
+  handed over from inside a union the environment defines in storage
+  with no declared layout (a foreign component's private `union { union
+  I a; union I b; } u` passing `&u.a` and `&u.b` to a function with
+  `(p->x = 1u) + (q->x = 2u)`, `x` an `unsigned`): every member access
+  selects `(I, x)`, which `slice.union-unseq` admits, yet the two stores
+  are to distinct overlapping objects (digest-185 second opinion, finding
+  3; a type-classed `Touch.Same` does not separate them, the types being
+  equal; for a union with a symbol the units name the stores are
+  `opaque` since UA1′). A `_Bool` access counts as a character one there
+  (finding 2: `(p->x = 1u) + (*q = 0)` with a `_Bool *q` holding `&u.b`
+  of `union { union I i; _Bool b; } u` stays refused).
   Fix issue: #1097 (a type-classed `Touch.Same`, and object identity for
   the same-type spelling).
 * *Passing or returning an indeterminate value or a dangling pointer*

@@ -243,9 +243,10 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     an array's elements, also through `&*`; not through a conditional);
   - `slice.union-unseq`: a full expression writing through a union
     member, not at its root, with union member accesses that select at
-    least two distinct `(composite, member index)` pairs; or with a union member access, a dereference, a
-    write not at its root through a union member or a dereference, and
-    a character or `_Bool` access through either;
+    least two distinct `(composite, member index)` pairs; or with a
+    union member access whose union is not rooted (`C.rootedLv`), a
+    dereference, a write not at its root through a union member or a
+    dereference, and a character or `_Bool` access through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
@@ -5542,7 +5543,9 @@ def Expr.localName? : Expr → Option String
 
 /-- What a full expression does, for the decision-72 refusals of
 `fullChecks`: which members of unions its member accesses select
-(`unionSel`, each `(composite, index)` once), whether it writes, other than at its root, to an lvalue whose member path
+(`unionSel`, each `(composite, index)` once), whether one of them is
+of a union lvalue that is not rooted (`unionUnrooted`, `C.rootedLv`: one
+that may designate storage with no declared layout), whether it writes, other than at its root, to an lvalue whose member path
 passes through a union (`unionWrite`), whether it has a dereference
 (`deref`) and a write, other than at its root, to an lvalue through a
 union member or a dereference (`riskyWrite`: one that may share bytes
@@ -5582,6 +5585,7 @@ for a read-modify-write, read (`rootWrite`, `rootRead`), and its writes
 other than at its root (`nestedWrites`). -/
 structure FullFacts where
   unionSel : List (Nat × Nat) := []
+  unionUnrooted : Bool := false
   unionWrite : Bool := false
   deref : Bool := false
   riskyWrite : Bool := false
@@ -5601,7 +5605,8 @@ structure FullFacts where
   nestedWrites : List NestedWrite := []
 
 def FullFacts.join (a b : FullFacts) : FullFacts :=
-  { unionSel := a.unionSel ++ b.unionSel.filter (!a.unionSel.contains ·), unionWrite := a.unionWrite || b.unionWrite,
+  { unionSel := a.unionSel ++ b.unionSel.filter (!a.unionSel.contains ·),
+    unionUnrooted := a.unionUnrooted || b.unionUnrooted, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     reprAcc := a.reprAcc || b.reprAcc,
     pun2 := a.pun2 || b.pun2,
@@ -5660,7 +5665,9 @@ def Expr.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
   termination_by structural x => x
 
 def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
-  | .member e c i, _ => { unionSel := if compIsUnion cs c then [(c, i)] else [] } ++ Expr.facts cs es addr track e
+  | .member e c i, _ =>
+    { unionSel := if compIsUnion cs c then [(c, i)] else [],
+      unionUnrooted := compIsUnion cs c && !VerifiedCC.C.rootedLv e } ++ Expr.facts cs es addr track e
   | .conv .toVoid e _ _ _, root => Expr.facts cs es addr track e root
   | .assign a b, root =>
     let ops := FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b)
@@ -5812,29 +5819,51 @@ initialiser's value).
   member's is kept placed and sequenced by `Slice.checkAggPlaced`),
   unless pointers to two distinct instances of one union type that
   overlap inside another object reach the expression (`(p->x = 1u) +
-  (q->x = 2u)` with `union I { unsigned x; int y; }`): handed over by
-  the environment from a union of its own (*Pointers the environment
-  hands over*, #1097), or made by the program by converting a pointer
-  to an enclosing union to two structure types that each contain a
-  `union I` (#455); neither is kept out here. Also refused: a member access to a union, a dereference, a
-  write, other than at the root, through a union member or a
-  dereference, and an access of character or `_Bool` type through a union member
-  or a dereference (`((g.i = 2) != 0) + *q` with `q` an `unsigned char
-  *`): `q` may be the address of `g`'s byte member computed by the
-  environment from `&g`, and a character access through it is a
-  representation access (`C.lvRepr`; *A byte member reached through a
-  pointer*). Without a character or `_Bool` access, such an expression conflates
-  two members only where a pointer the environment hands over, or one
-  the program converts, or obtains by reinterpreting or copying the
-  representation of a pointer to the union (6.7.2.1p16 and p15,
-  6.3.2.3p1, p5 and p6, 6.5.2.3p3), designates a member other than the
-  one the expression names: the documented gaps *Pointers the
-  environment hands over* and a member reached through a converted
-  pointer (#455), not kept out here. A `_Bool` access, which `Touch.Same`
-  also treats as a byte access, counts as a character one: the slice has
-  no `_Bool` member in the units (`Slice.memberOk`), but a union the
-  environment defines may hold one beside a union the units name
-  (`union { union I i; _Bool b; } u` handing over `&u.i` and `&u.b`).
+  (q->x = 2u)` with `union I { unsigned x; int y; }`). Such accesses are
+  not rooted (`C.rootedLv`), so in a block with a declared layout they
+  are `opaque` on the bytes two members share and conflict with nothing
+  (docs/C-SEMANTICS.md, c17-1519-1); the pair stays undefined here only
+  in storage with no declared layout (allocated storage, `untyped`, or
+  the environment's own static storage, `unknown`; #1507), reached
+  through pointers the environment hands over (*Pointers the environment
+  hands over*, #1097) or that the program converts (#455), which is not
+  kept out here.
+  Also refused: a member access to a union whose lvalue is not rooted
+  (`p->c`, `a[i].u.c` for a pointer `a`), a dereference, a write, other
+  than at the root, through a union member or a dereference, and an
+  access of character or `_Bool` type through a union member or a
+  dereference (`((p->i = 2) != 0) + *q` with `q` an `unsigned char *`):
+  `p` may point into storage with no declared layout, where the
+  semantics keeps the syntactic classification (#1507) and takes a
+  character access through `q` to the byte of a distinct member, the
+  environment's or a converted pointer's, for a representation access
+  (`C.lvRepr`; *A byte member reached through a pointer*). Where every
+  union member access is rooted, the expression is not refused: a
+  rooted lvalue names part of a variable (a compound literal is outside
+  the slice), a block with a declared layout, so an access that
+  overlaps it is to that block, and one that is not rooted is `opaque`
+  on the bytes two members share and conflicts with nothing
+  (c17-1519-1); a rooted dereference (`*&g.c`, `g.b[0]`) names its
+  member as a member access does, so with a rooted write through a union
+  member the pair selects two distinct members (the first clause) or
+  one; and a rooted write through no union member overlaps a union
+  member only as an aggregate containing it, as without the
+  dereference; two accesses neither rooted nor through a union member
+  are as in an expression with no union member access, which this rule
+  never refused. Without a character or `_Bool` access, such an
+  expression conflates two members only where a pointer the
+  environment hands over, or one the program converts, or obtains by
+  reinterpreting or copying the representation of a pointer to the union
+  (6.7.2.1p16 and p15, 6.3.2.3p1, p5 and p6, 6.5.2.3p3), designates a
+  member other than the one the expression names, in storage with no
+  declared layout (elsewhere the access through it is `opaque`): the
+  documented gaps *Pointers the environment hands over* and a member
+  reached through a converted pointer (#455, #1507), not kept out here.
+  A `_Bool` access, which `Touch.Same` also treats as a byte access,
+  counts as a character one: the slice has no `_Bool` member in the
+  units (`Slice.memberOk`), but a union the environment defines may
+  hold one beside a union the units name (`union { union I i; _Bool b;
+  } u` handing over `&u.i` and `&u.b`).
 * `[slice.call-order]`: a write other than at the root with another
   access unsequenced with it that may be to the same object
   (`mayMeet`), and a call (or a builtin) whose body may run between
@@ -5879,8 +5908,9 @@ initialiser's value).
   here. Two caveats, gaps this rule does not keep out, as they are not
   kept out without a call: where the semantics takes two distinct
   objects for one (`Touch.Same`, union members of the same size at the
-  same offset reached through pointers the environment hands over or,
-  beside a member the expression names, converted pointers, #455), a
+  same offset reached through pointers the environment hands over or
+  converted pointers, in storage with no declared layout: #455, #1507;
+  in a declared one such an access is `opaque`, c17-1519-1), a
   pair is undefined here only (docs/C-SEMANTICS.md, *Pointers the
   environment hands over*); and `__builtin_expect`'s erased call
   boundary (*`__builtin_expect`'s erased call boundary and dropped
@@ -5901,9 +5931,9 @@ def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
   (if 2 ≤ f.unionSel.length && f.unionWrite then
     reject "slice.union-unseq" e.loc
       "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
-  else if !f.unionSel.isEmpty && f.deref && f.riskyWrite && f.reprAcc then
+  else if f.unionUnrooted && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a union member access, a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a member access to a union that is not rooted (a variable, a compound literal, or a member or element of one), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc

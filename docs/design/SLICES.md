@@ -390,8 +390,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   only an array's elements are exempt, also through `&*`, so
   `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
   write not at its root, union member accesses selecting at least two
-  distinct `(composite, member index)` pairs with the write through a union member, or a union member
-  access, a dereference and a character or `_Bool` access through a union member
+  distinct `(composite, member index)` pairs with the write through a union member, or a member
+  access to a union that is not rooted (`C.rootedLv`), a dereference and a character or `_Bool` access through a union member
   or a dereference with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of

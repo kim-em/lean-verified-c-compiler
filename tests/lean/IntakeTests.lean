@@ -4008,10 +4008,13 @@ theorem fnptr_call_bounds :
 #guard (ids? "void *__builtin_memcpy(void *, const void *, unsigned long); int __builtin_abs(int); typedef int (*A)(int); typedef void *(*M)(void *, const void *, unsigned long); static int apply(A f, int x) { return f(x); } M m(void) { return &__builtin_memcpy; } A r(void) { return __builtin_abs; } int h(void) { return apply(__builtin_abs, -1); }").isNone
 -- `&*p` reads no object through `p` (C17 6.5.3.2p3), so it is no union
 -- access beside a union member's write (`Expr.facts`); `*p == 0` and a
--- `*q` load are the controls.
+-- `*q` character load beside a store through a union pointer are the
+-- controls (an `int` load beside a variable's member is admitted since
+-- d72-unions U1 and UA4′).
 #guard ids? "typedef int (*F)(int); static int id(int x) { return x; } int h(void) { union { int n; unsigned u; } a = {0}; F p = id; return (a.n = 1) + (&*p == 0); }" == some []
 #guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + (&*q == 0) + (&q[0] == 0); }" == some []
-#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some ["slice.union-unseq"]
+#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some []
+#guard ids? "union A { int n; unsigned u; }; int h(union A *pa) { unsigned char x = 0; unsigned char *q = &x; return (pa->n = 1) + *q; }" == some ["slice.union-unseq"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); static F *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*(&make)(); return 0; }" == some ["slice.expr"]
@@ -6197,7 +6200,7 @@ theorem pun_read_premise : True := by
       ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (*q = 1); }"), some ["slice.pun-unseq"]),
       ((rdS ++ "struct S *r; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (r->n = 1); }"), some ["slice.pun-unseq"]),
       ((rdS ++ "int a[2]; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (a[1] = 1); }"), some ["slice.pun-unseq"]),
-      ((rdS ++ "union V { int i; unsigned u; } v; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (v.i = 1); }"), some ["slice.union-unseq", "slice.pun-unseq"]),
+      ((rdS ++ "union V { int i; unsigned u; } v; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (v.i = 1); }"), some ["slice.pun-unseq"]),
       -- Not risky: a declared scalar and a member of a declared structure (the
       -- root store of the full expression is sequenced, so not counted).
       ((rdS ++ "int x; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (x = 1); }"), some []),
