@@ -50,7 +50,7 @@ open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 variable (log : List Event)
 
-/-- `x = 1;`, a statement of the tests (its contents do not matter). -/
+/-- `1;`, a placeholder statement of the tests (its contents do not matter). -/
 def sx : Stmt := .expr (ex (.intConst 1))
 
 /-- `--n > 0`, the condition of the loop (its contents do not matter). -/

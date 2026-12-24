@@ -97,8 +97,9 @@ end
 
 /-! ### The function body -/
 
-/-- **The function body** of an activation of the units is `GoodS` with
-the parameters in scope, its jumps inside loops, its labels distinct
+/-- **The function body** of an activation of the units is `GoodSAt` at
+the units' flags with the parameters in scope, its `break`s inside a
+loop or `switch` and its `continue`s inside a loop, its labels distinct
 and its names distinct. -/
 theorem body_good (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
     GoodSAt ⟨fl, vo, false⟩ P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
