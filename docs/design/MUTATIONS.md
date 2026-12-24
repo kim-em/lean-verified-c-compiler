@@ -9066,6 +9066,8 @@ hunks carry the new column, with the same change.
 | `a52-conv-from` | Frontend/Typed | atomConv: the conversion back from the computation type may be any | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
 | `a52-fence-type` | Frontend/Typed | a fence of any type is typed | tests/lean/AtomTypedTests `atom_results` | not measured |
 | `a52-init-view` | Frontend/Typed | atomView: an _Atomic subobject is initialised at its atomic type, which has no slice type | tests/lean/AtomTypedTests `atom_init_typed` | not measured |
+| `a52-init-vol-drop` | Frontend/Typed | atomVolInit: no subobject is a volatile atomic one, so its store is typed at its base type | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
+| `a52-init-vol-above` | Frontend/Typed | atomVolInit: an enclosing volatile object is not looked at (`C.volAbove`) | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
 
 ## Quake Q5 PR 4a: the intake admits memory-result definitions
 

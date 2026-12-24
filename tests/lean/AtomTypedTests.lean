@@ -119,7 +119,9 @@ theorem atom_rmw_typed : True := by
 /-- The fences. -/
 theorem atom_fence_typed : True := by
   run_tac do
-    for s in ["void f(void) { __atomic_thread_fence(5); }", "void f(void) { __atomic_signal_fence(0); }"] do
+    for s in ["void f(void) { __atomic_thread_fence(5); }", "void f(void) { __atomic_signal_fence(0); }",
+        "void f(void) { __atomic_thread_fence(4); }", "void f(void) { __atomic_signal_fence(4); }",
+        "void f(void) { __atomic_thread_fence(2); }", "void f(void) { __atomic_signal_fence(3); }"] do
       expectEq (s, onlyAtom s) (s, "true false")
   trivial
 
@@ -131,7 +133,41 @@ theorem atom_init_typed : True := by
       expectEq (s, onlyAtom s) (s, "true false")
   trivial
 
+/-- The supported integer forms are typed at every value of `floats` and
+`vol` (not only the ones `typed` fixes). -/
+theorem atom_flags_typed : True := by
+  run_tac do
+    for s in ["_Atomic int g; int f(void) { return g; }", "_Atomic int g; void f(void) { g = 3; }",
+        "int f(int *p) { return __atomic_exchange_n(p, 1, 5); }", "_Atomic int g; int f(void) { return g += 1; }",
+        "void f(void) { __atomic_thread_fence(5); }", "void f(void) { _Atomic int x = 5; }"] do
+      match parse s with
+      | .ok p =>
+        for fl in [false, true] do
+          for vo in [false, true] do
+            expectEq (s, fl, vo, Typed.checkAt fl p false vo true) (s, fl, vo, true)
+      | .error e => throwError e
+  trivial
+
 /-! ### Source-level: refused at `atom := true` too -/
+
+/-- The explicit initialiser of a volatile `_Atomic` subobject, directly,
+as an array element, or through an enclosing volatile object, is refused
+in both store branches (`atomVolInit`, as `Lower.initStep` refuses it);
+the non-volatile controls are typed. -/
+theorem atom_init_volatile_refused : True := by
+  run_tac do
+    for (s, want) in [("void f(void) { volatile _Atomic int x = 5; }", false),
+        ("void f(void) { volatile _Atomic int a[2] = {1, 2}; }", false),
+        ("struct I { _Atomic int x; }; struct O { volatile struct I i; }; void f(void) { struct O o = {{5}}; }", false),
+        ("struct I { _Atomic int x; }; void f(void) { volatile struct I i = {5}; }", false),
+        ("struct I { _Atomic int x; }; struct O { struct I i; }; void f(void) { struct O o = {{5}}; }", true),
+        ("void f(void) { _Atomic int a[2] = {1, 2}; }", true)] do
+      match parse s with
+      | .ok p =>
+        for fl in [false, true] do
+          expectEq (s, fl, Typed.checkAt fl p false true true) (s, fl, want)
+      | .error e => throwError e
+  trivial
 
 /-- The buffer forms, compare-exchange and GCC's nand. -/
 theorem atom_forms_refused : True := by
@@ -156,7 +192,8 @@ theorem atom_rmw_types_refused : True := by
         "_Atomic double d; double f(void) { return d; }",
         "_Atomic _Bool b; int f(void) { return b += 1; }",
         "_Atomic _Bool b; int f(void) { return b++; }",
-        "_Atomic _Bool b; int f(void) { return b |= 1; }"] do
+        "_Atomic _Bool b; int f(void) { return b |= 1; }",
+        "_Atomic int x; int f(void) { return x += 0.5; }"] do
       expectEq (s, typed s true) (s, "false")
   trivial
 

@@ -25690,6 +25690,20 @@ MUTATIONS += [
          hunks=[('def atomView (atom : Bool) (q : QualType) : QualType := if atom then atomBase q else q',
                  'def atomView (atom : Bool) (q : QualType) : QualType := q')],
          test=(ATOM_TYPED_TESTS, 'atom_init_typed')),
+    dict(id='a52-init-vol-drop',
+         what='Typed: atomVolInit: no subobject is a volatile atomic one, so its store is typed at its base type',
+         file=TYPED,
+         hunks=[('def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : QualType) : Bool :=\n'
+                 '  sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.P.composites ty path.toList)',
+                 'def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : QualType) : Bool :=\n'
+                 '  false')],
+         test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
+    dict(id='a52-init-vol-above',
+         what='Typed: atomVolInit: an enclosing volatile object is not looked at (C.volAbove)',
+         file=TYPED,
+         hunks=[('  sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.P.composites ty path.toList)',
+                 '  sty.ty.isAtomic && sty.quals.volatile')],
+         test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
 ]
 
 if __name__ == "__main__":
