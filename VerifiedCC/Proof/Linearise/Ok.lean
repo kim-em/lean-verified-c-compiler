@@ -47,7 +47,7 @@ def ScopesIn (S : List SlotId) : Lc.Stmt → Prop
   | .scope ss b => (∀ s ∈ ss, s ∈ S) ∧ ScopesIn S b
   | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => ScopesIn S b
   | .dynExit _ b => b.labels = [] ∧ ScopesIn S b
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .alloca .. => True
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => True
 
 /-- Every `goto` of `s` jumps to a label below `N`, through scopes of
 slots in `S`. -/
@@ -56,7 +56,7 @@ def GotosIn (S : List SlotId) (N : Nat) : Lc.Stmt → Prop
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => GotosIn S N b
   | .goto l path => l < N ∧ ∀ ss ∈ path, ∀ s ∈ ss, s ∈ S
   | .dynExit _ b => GotosIn S N b
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => True
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => True
 
 /-- What linearisation needs of an `Lc` function. -/
 structure FuncPre (f : Lc.Func) : Prop where
@@ -417,7 +417,8 @@ theorem go_spec {S : List SlotId} {N : Nat} : ∀ (s : Lc.Stmt) {P : List Label}
     exact ⟨hi₁, TailOK.cons (instOK_alloc hs.1) hk₁, hn₁⟩
   | .ret v, _, _, _, _, hi, _, _, _, _, _, _ =>
     ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go], by simp [go]⟩, Nat.le_refl _⟩
-  | .trap, _, _, _, _, hi, _, _, _, _, _, _ =>
+  | .trap, _, _, _, _, hi, _, _, _, _, _, _ | .callMem .., _, _, _, _, hi, _, _, _, _, _, _
+  | .endFull, _, _, _, _, hi, _, _, _, _, _, _ =>
     ⟨hi, ⟨by simp [go, Cfg.Term.edges], by simp [go], by simp [go]⟩, Nat.le_refl _⟩
   | .label l b, P, env, k, st, hi, hk, he, hs, hg, hN, hd | .case l _ _ b, P, env, k, st, hi, hk, he, hs, hg, hN, hd
   | .dflt l b, P, env, k, st, hi, hk, he, hs, hg, hN, hd => by
@@ -486,7 +487,7 @@ theorem chain_prefix : ∀ (cs : List (Expr .cint × Tail)) (fb : Tail) (st : St
 theorem go_prefix : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) (st : St),
     ∃ new, (go s env k st).2.blocks = st.blocks ++ new
   | .skip, _, _, _ | .instr _, _, _, _ | .exit _, _, _, _ | .ret _, _, _, _ | .trap, _, _, _ => ⟨[], by simp [go]⟩
-  | .dynAlloc .., _, _, _ | .dynFree _, _, _, _ | .alloca .., _, _, _ => ⟨[], by simp [go]⟩
+  | .dynAlloc .., _, _, _ | .dynFree _, _, _, _ | .alloca .., _, _, _  | .callMem .., _, _, _  | .endFull, _, _, _ => ⟨[], by simp [go]⟩
   | .dynExit _ j, env, k, st => by simpa only [go] using go_prefix j env k st
   | .seq a b, env, k, st => by
     obtain ⟨n₁, h₁⟩ := go_prefix b env k st

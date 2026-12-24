@@ -44,7 +44,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hds hk hLR hax hsuf => exact Goal.step (rel_resume hck hds hk hLR hax hsuf hs') (.extRet h2 h3 h4)
+      | pending hck hds hk hLR hax hsuf htm => exact Goal.step (rel_resume hck hds hk hLR hax hsuf hs' htm) (.extRet h2 h3 h4)
   | @callIn _ _ f args ops lo top u fn m₁ m₂ vs σ m₃ bs eb h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨lf, rfl, h2'⟩ := callInTarget_iff.1 h2
     obtain ⟨b, blk, f', h2a, h2b, h2c, h2d, h2e, hfi, hva⟩ := h2'
@@ -60,7 +60,7 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
       (k := .scope bs .stop) (a := { Lc.Act.start u lf vs with slots := σ }) (L := bs) (m := m₃) (env := []) hlf hdl
       ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] bs bs))
       (fun y b hy _ => bindParams_none hbp hy)
-      (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs)
+      (Suffix.blk hentry) (recordEv_rel (ev := .callIn f args ops lo top) hs) rfl
     have hc : cact { Lc.Act.start u lf vs with slots := σ } bs = Cfg.Act.start u (lineariseFunc lf) σ bs vs := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
     rw [hc] at hr
@@ -76,13 +76,14 @@ theorem step_wait (hok : ∀ U ∈ us, OkD U) {stk : List Cfg.Frame} {stk' : Lis
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hds hk hLR hax hsuf => exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf) hs')) .envIdle
+      | pending hck hds hk hLR hax hsuf htm =>
+        exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf htm) hs')) .envIdle
   | envStep h2 =>
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | pending hck hds hk hLR hax hsuf =>
-        exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf) hs')) (.envStep h2)
+      | pending hck hds hk hLR hax hsuf htm =>
+        exact Goal.step (.wait (.cons (.pending hck hds hk hLR hax hsuf htm) hs')) (.envStep h2)
   | envBad h => exact Goal.step .envWrong (.envBad (envViolation hs h))
 
 /-- Every `Lc` step of the environment is one of the linearised units. -/
@@ -221,7 +222,7 @@ is stuck too. -/
 theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) (hck : a.fn.check = true)
     (hsi : SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env s k t)
     (hLR : LR (lineariseFunc a.fn) a.slots Δ L k.scopes) (hLA : L.Nodup ∧ ∀ b ∈ L, b < m.next ∧ ULive m b)
-    (hsuf : Suffix (lineariseFunc a.fn) t) (hstk : StackR stk stk') :
+    (hsuf : Suffix (lineariseFunc a.fn) t) (hstk : StackR stk stk') (htm : a.tmps = []) :
     (∃ s', Star (Lc.lts us E) (.stmt s k a stk' m, lg) [] s' ∧ (Lc.lts us E).Stuck s') ∨
       ∃ l c, Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a L) stk m) l c := by
   classical
@@ -258,10 +259,12 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
             | retOut _ hT' hE' hrs' hsn' =>
+              rw [htm, List.append_nil] at hE'
               obtain ⟨m₁', hT'', he⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
               rw [C.Mem.withAddrs_none] at hT''
               exact hex ⟨m₁', _, _, _, _, hT'', by rw [← he]; exact hE', hrs', hsn'⟩
             | retOutRefused _ hT' hE' hno' =>
+              rw [htm, List.append_nil] at hE' hno'
               obtain ⟨m₁', hT'', he⟩ := hB _ _ _ hT'
               refine hrf ⟨⟨_, m₁', _, _, hT'', by rw [← he]; exact hE'⟩, ?_⟩
               rintro ⟨m₁, x, m₃, m₄, h₁, h₂, h₃⟩
@@ -296,12 +299,12 @@ theorem Goal.rel {i : Nat} {s : Lc.State} {lg l c} (g : Goal us E i s lg l c) : 
 theorem step_goal (hok : ∀ U ∈ us, OkD U) {i t s lg l t'} (h : Rel us i t s) (hsv : SV t) (hla : LA t)
     (hs : Cfg.Step instrSem (us.map linearise) E lg t l t') : Goal us E i s lg l t' := by
   cases h with
-  | run hck hds hsi hLR hax hsuf hstk =>
-    exact step_run hok _ (Nat.lt_succ_self _) hck hds hsv.1 hla hsi hLR hax hsuf hstk hs
-  | enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy =>
-    exact step_enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy hla hsv.1 hs
-  | chain hck hds hk hs' hd hLR hax hbb hbc _ hstk hcc hne hpre =>
-    exact step_chain hck hsv.1.2 hds hk hs' hd hLR hax (LA.act hla).1 hbb hbc hstk hcc hne hpre hs
+  | run hck hds hsi hLR hax hsuf hstk htm =>
+    exact step_run hok _ (Nat.lt_succ_self _) hck hds hsv.1 hla hsi hLR hax hsuf hstk htm hs
+  | enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy htm =>
+    exact step_enter hck hds hj hl hfs hA hent hsuf hstk hLR hax hKb hnd hfr hdy htm hla hsv.1 hs
+  | chain hck hds hk hs' hd hLR hax hbb hbc _ hstk hcc hne hpre htm =>
+    exact step_chain hck hsv.1.2 hds hk hs' hd hLR hax (LA.act hla).1 hbb hbc hstk htm hcc hne hpre hs
   | wait hstk => exact step_wait hok hstk hs
   | halted => cases hs
   | trapped => cases hs
@@ -361,8 +364,8 @@ def sim (hok : ∀ U ∈ us, OkD U) : BSim (Cfg.lts (us.map linearise) E) (Lc.lt
     rintro i ⟨t, lg⟩ ⟨s, lg'⟩ ⟨h, h2, -, hla⟩ hnf
     dsimp only at h2; subst lg'
     cases h with
-    | run hck _ hsi hLR _ hsuf hstk =>
-      rcases run_progress lg hck hsi hLR (LA.act hla) hsuf hstk with h | ⟨l, c, h⟩
+    | run hck _ hsi hLR _ hsuf hstk htm =>
+      rcases run_progress lg hck hsi hLR (LA.act hla) hsuf hstk htm with h | ⟨l, c, h⟩
       · exact .inr (.inl h)
       · exact .inr (.inr (.inr (.inr ⟨l, (c, lg ++ l.toList), h, rfl⟩)))
     | @enter _ _ a stk _ _ _ K _ _ _ rs σ₁ m₁ L LK _ hck _ _ _ _ _ _ hsuf =>

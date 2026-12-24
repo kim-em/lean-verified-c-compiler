@@ -57,7 +57,7 @@ theorem markEntry_setPaths (B : Lc.Stmt) : ∀ s, setPaths B (markEntry s) = mar
   | .seq a b => by simp only [markEntry, setPaths, markEntry_setPaths B a, markEntry_setPaths B b]
   | .instr i => by cases i <;> rfl
   | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem markSeq_setPaths (B : Lc.Stmt) : ∀ k s, setPaths B (markSeq k s) = markSeq k (setPaths B s)
   | 0, _ => rfl
@@ -66,12 +66,12 @@ theorem markSeq_setPaths (B : Lc.Stmt) : ∀ k s, setPaths B (markSeq k s) = mar
   | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _ | _ + 1, .block _
   | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
   | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => by simp only [markSeq, markEntry_setPaths]; rfl
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => by simp only [markSeq, markEntry_setPaths]; rfl
 
 theorem markInits_setPaths (B : Lc.Stmt) (k : Nat) : ∀ s, setPaths B (markInits k s) = markInits k (setPaths B s)
   | .scope ss t => by simp only [markInits, setPaths, markSeq_setPaths]
   | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem LowEntryAt.setPaths {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat} (B : Lc.Stmt)
     (h : LowEntryAt fl X body n S n') : LowEntryAt fl X body n (setPaths B S) n' := by
@@ -114,7 +114,7 @@ theorem seekScopes_markEntry (J : Lc.JumpTo) : ∀ s, seekScopes J (markEntry s)
       simp_all [Lc.PathFrame.scopes]
   | .instr i => by cases i <;> rfl
   | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem seekScopes_markSeq (J : Lc.JumpTo) : ∀ k s, seekScopes J (markSeq k s) = seekScopes J s
   | 0, _ => rfl
@@ -127,7 +127,7 @@ theorem seekScopes_markSeq (J : Lc.JumpTo) : ∀ k s, seekScopes J (markSeq k s)
   | _ + 1, .instr _ | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
   | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
   | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => seekScopes_markEntry J _
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => seekScopes_markEntry J _
 
 theorem seekScopes_markInits (J : Lc.JumpTo) (k : Nat) : ∀ s, seekScopes J (markInits k s) = seekScopes J s
   | .scope ss t => by
@@ -136,7 +136,7 @@ theorem seekScopes_markInits (J : Lc.JumpTo) (k : Nat) : ∀ s, seekScopes J (ma
     cases h1 : Lc.seek J (markSeq k t) <;> cases h2 : Lc.seek J t <;>
       simp_all [Lc.PathFrame.scopes]
   | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 /-- The entry statement's lowering is the lowering of a statement with
 the definition's labels (the body, or `C.volEntry`), up to the jump
