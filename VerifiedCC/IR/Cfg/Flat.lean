@@ -47,9 +47,13 @@ promoted:
   may hold anything afterwards (`FrameMem`).
 * **Volatile bytes.** An ordinary access (`FAct.instr`) to a byte of the
   volatile parts of the units' static objects (`FlatLayout.vols`) is
-  undefined too (`ordReserved`), as an ordinary access to a volatile
-  byte is on the block side (`IR.NoVolHit`); a volatile access
-  (`FAct.vinstr`) is not.
+  undefined too: `ordReserved` rejects a hit byte in the layout's static
+  volatile ranges, as an ordinary access to a volatile byte is on the
+  block side (`IR.NoVolHit`); a volatile access (`FAct.vinstr`) is not.
+  The block side's one exception, an ordinary `load` of kind `entry` of
+  an activation's slot (`IR.LoadOk`), needs none here: the bridge shows
+  from stack-slot placement that a slot is in none of those ranges
+  (`ActRel.slot_notVol`).
 * **The stack is finite.** A call whose frame would reach below
   `FL.stackLo` faults (`fault`, the spike's `callFault`): the back end
   probes each new page, so the machine faults in the guard.
@@ -501,6 +505,30 @@ def _root_.VerifiedCC.IR.ARmwOp.bits {n : Nat} : ARmwOp → BitVec n → BitVec 
   | .or, x, y => x ||| y
   | .xor, x, y => x ^^^ y
 
+/-- What `va_arg` does with a `va_list` whose 24 bytes are `hd`
+(psABI §3.5.7, one eightbyte; `sse` for a floating argument): the offset
+member it uses (`gp_offset` at 0, or `fp_offset` at 4), the address it
+reads the argument at (`src`: the register save area's plus the offset
+while that leaves room, else `overflow_arg_area`), and the new offset
+and `overflow_arg_area`, one of them moved past the argument and the
+other as it was. -/
+structure FVaArg where
+  offAt : Nat
+  src : Nat
+  off' : Nat
+  ovf' : BitVec 64
+
+def fvaArgStep (sse : Bool) (hd : List (BitVec 8)) : FVaArg :=
+  let offAt := if sse then 4 else 0
+  let off := (ofBytes 32 ((hd.drop offAt).take 4)).toNat
+  let ovf := ofBytes 64 ((hd.drop 8).take 8)
+  let reg := ofBytes 64 ((hd.drop 16).take 8)
+  let inReg := decide (off ≤ (if sse then 160 else 40))
+  { offAt
+    src := if inReg then (reg + BitVec.ofNat 64 off).toNat else ovf.toNat
+    off' := if inReg then off + (if sse then 16 else 8) else off
+    ovf' := if inReg then ovf else ovf + 8 }
+
 /-- One instruction other than a call or a volatile access (those are
 `FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
@@ -623,6 +651,26 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
       pure (a.temps.set x old, m')
   | .afence _ => pure (a.temps, m)
+  /- `va_arg` (varargs-defs PR 2-ii): the `va_list` object's 24 bytes at
+  `p` are read (`fvaArgStep`); the argument is read at the register save
+  area's address plus the class's offset (`gp_offset`, or `fp_offset`
+  for a floating `t`) while that offset leaves room for it (at most
+  `48 - 8`, or `176 - 16`), else at `overflow_arg_area`; then the offset
+  and `overflow_arg_area` are stored back, the one the read moved past
+  it (by 8 for an INTEGER, 16 for an SSE register slot, 8 in the
+  overflow area) and the other with its own bytes, as selection's
+  branch-free code does (`Rules.vaArgCode`). Undefined where the 24
+  bytes run past `2 ^ 64`, as for `va_start`. -/
+  | @Instr.vaArg t x p _ => do
+      let addr ← a.eval FL p
+      if addr.toNat + 24 ≤ 2 ^ 64 then
+        let hd ← loadBytes R m addr.toNat 24
+        let st := fvaArgStep t.isFlt hd
+        let bs ← loadBytes R m st.src (t.width / 8)
+        let m₁ ← storeBytes R W m (addr.toNat + st.offAt) (bytesOf (BitVec.ofNat 32 st.off') 4)
+        let m₂ ← storeBytes R W m₁ (addr.toNat + 8) (bytesOf st.ovf' 8)
+        pure (a.temps.set x (ofBytes t.width bs), m₂)
+      else none
   /- `va_start` (varargs-defs PR 1b-ii): a program store of the
   `va_list` object's 24 bytes at `p` (`fvaListBytes`): `gp_offset` and
   `fp_offset`, the function's variadic offsets (`Func.va`), the

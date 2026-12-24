@@ -51,7 +51,9 @@ new-value form's result from it (7.1), and the C operation's own
 undefined cases (a signed overflow of `+=`, 6.5p5) are the source's,
 which the lowering's proof meets there: `ARmwOp.apply` wraps at the
 object's width, as the locked instructions do. An atomic access is
-undefined on a volatile byte (`NoVolHit`), as an ordinary one is; 1.4's
+undefined on a volatile byte (`NoVolHit`), as an ordinary access governed by
+that predicate is (every ordinary access but an entry read, `LoadKind.entry`,
+which asks `LoadOk`'s slot condition instead); 1.4's
 N1 keeps volatile atomics out of the intake.
 
 Not in these forms, and refused at intake until a later PR of the

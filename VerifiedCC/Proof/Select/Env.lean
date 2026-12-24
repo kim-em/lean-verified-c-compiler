@@ -185,6 +185,13 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     exact storeBytes_dom hm
   case afence =>
     obtain ⟨-, rfl⟩ := h; exact .refl _
+  case vaArg =>
+    obtain ⟨_, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, _, _, _, m₁, hm₁, m₂, hm₂, -, rfl⟩ := h
+      exact (storeBytes_dom hm₁).trans (storeBytes_dom hm₂)
+    · cases h
   all_goals
     first
     | (cases h; done)

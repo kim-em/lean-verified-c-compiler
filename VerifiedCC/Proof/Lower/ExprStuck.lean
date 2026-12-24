@@ -88,7 +88,7 @@ theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_loadV hl) hin) hu)⟩
+    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (.of_noVolHit (readKind_ne_entry _ _ _) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_loadV hl) hin) hu))⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 

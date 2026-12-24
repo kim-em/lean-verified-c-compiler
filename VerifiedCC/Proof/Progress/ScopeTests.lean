@@ -108,6 +108,11 @@ theorem scS_label :
       (false, true, true) := by
   decide +kernel
 
+/-- The operand of a `va_arg` is scoped (`scN`): `va_arg(x, T)` with
+`x` out of scope is not `Scoped`. -/
+theorem scN_vaArg : (scN [] (.vaArg readX), scN ["x"] (.vaArg readX)) = (false, true) := by
+  decide
+
 /-- The operand of a builtin is scoped (`scN`). -/
 theorem scN_builtin :
     (scN [] (.builtin (.popcount 32) #[readX] "" false), scN ["x"] (.builtin (.popcount 32) #[readX] "" false)) = (false, true) := by

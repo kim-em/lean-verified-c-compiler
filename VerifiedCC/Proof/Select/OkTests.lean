@@ -243,7 +243,7 @@ theorem dyn_forms_not_progOk :
       ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [{ id := 1 }] }] ∧
       Bridge.StaticFn ptrAddDynOnly ∧ Bridge.StaticFn ptrDiffDynOnly := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVa, dynAllocOnly, allocaOnly,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVaArg, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
 /-! ### The selection boundary's inexact negative distance
@@ -335,8 +335,14 @@ theorem va_accepted :
 theorem va_static :
     Bridge.StaticFn vaStartOnly ∧ Bridge.StaticFn vaEndOnly ∧ Bridge.StaticFn plainLoadOnly := by
   refine ⟨?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isVaArg,
       vaStartOnly, vaEndOnly, plainLoadOnly, fn1, ret7]
+
+/-- `va_arg` (varargs PR 2-ii): selection lowers it by its fixed rule
+(`Rules.vaArgRule`), so its premise accepts it too. -/
+def vaArgOnly : Cfg.Func := fn1 [.op (.vaArg (t := .cint) ⟨1⟩ (.slot 0) false)] ret7
+
+theorem vaArg_accepted : ShapeExtra.check (unitOf vaArgOnly) = true := by decide
 
 /-! ### Volatile accesses (volatile part (c))
 

@@ -319,7 +319,7 @@ theorem exposeFrags_intByte {M M' : Mem} {bs : List AByte} (h : Mem.ExposeFrags 
       | undef => exact absurd rfl hu
     · exact ih (fun q j hq => hwf q j (by simp [hq])) x hx hu
 
-theorem intBytes_isSome {m : Mem} {bs : List AByte} (h : ∀ x ∈ bs, (m.intByte x).isSome) :
+theorem intBytes_isSome_of {m : Mem} {bs : List AByte} (h : ∀ x ∈ bs, (m.intByte x).isSome) :
     (m.intBytes bs).isSome := by
   unfold Mem.intBytes
   induction bs with
@@ -371,7 +371,7 @@ theorem load_int_again {m m₁ m₁' : Mem} {n : Nat} {s : Bool} {al : Nat} {q :
       cases hD' with
       | int _ _ => exact ⟨_, rfl⟩
       | indet _ _ he hnone =>
-        have := intBytes_isSome (exposeFrags_intByte he (hwf blk hb) |> fun h x hx => h x hx (hnu x hx))
+        have := intBytes_isSome_of (exposeFrags_intByte he (hwf blk hb) |> fun h x hx => h x hx (hnu x hx))
         rw [hnone] at this; cases this
 
 end VerifiedCC.Bridge
