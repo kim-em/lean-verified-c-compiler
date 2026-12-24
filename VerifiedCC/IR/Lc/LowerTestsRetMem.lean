@@ -198,18 +198,16 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
 #guard (funcOf srcEnd "f").map (fun fn => (fn.slots.length, fn.params.length)) = some (0, 0)
 
 -- The unit's lowering takes `funcMem` too; the compiler's lowering,
--- with the intake, refuses the unit (`Compile.lower`'s `sourceCheck`).
+-- with the intake, admits the unit since Quake Q5 PR 4 (`Compile.lower`'s
+-- `sourceCheck`, `Slice.retMemDefOk`).
 #guard (match parse src₁ with
   | .ok p => match Lower.unit Target.x86_64_linux p with
     | .error _ => false
     | .ok q => q.funcs.map (fun fn => (fn.sig.params, fn.sig.ret, fn.resParam, fn.slots.length)) =
         [([.ptr, .int .b64 true], some .ptr, some ⟨.ptr, ⟨0⟩⟩, 2)]
   | .error _ => false)
--- The refusal is the result type's alone (`srcEnd` has no other).
 #guard (match parse srcEnd with
-  | .ok p => match Compile.lower p with
-    | .error (.rejected rs) => rs.size == 1 && rs.all (·.id == "slice.type")
-    | _ => false
+  | .ok p => (Compile.lower p).isOk
   | .error _ => false)
 
 -- Other definitions are lowered by `funcScalar`: no temp entry

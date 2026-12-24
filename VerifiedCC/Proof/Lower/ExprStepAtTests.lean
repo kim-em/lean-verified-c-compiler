@@ -320,7 +320,7 @@ the callee's linkage or the signature (the fixtures make no call). -/
 def ppI : Instr → String
   | .set (t := t) x e => s!"t{x.idx}:{tyS t} := {ppE e}"
   | .load (t := t) x p al ch =>
-    s!"t{x.idx}:{tyS t} := load{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
+    s!"t{x.idx}:{tyS t} := load{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ppE p} @{al}"
   | .store (t := t) p v al => s!"store<{tyS t}> {ppE p} {ppE v} @{al}"
   | .init (t := t) p v al => s!"init<{tyS t}> {ppE p} {ppE v} @{al}"
   | .ptrAdd x p k sc wh => s!"t{x.idx}:ptr := ptrAdd {ppE p} {ppE k} *{sc} whole {wh}"
@@ -338,7 +338,7 @@ def ppI : Instr → String
   | .farith (f := f) x op a b => s!"t{x.idx}:{tyS (.flt f)} := farith {ctor (reprStr op)}({ppE a}, {ppE b})"
   | .fconv (f' := f') x a => s!"t{x.idx}:{tyS (.flt f')} := fconv({ppE a})"
   | .vload (t := t) x p al ch =>
-    s!"t{x.idx}:{tyS t} := vload{match ch with | .char => " char" | .fnPtr => " fnptr" | .plain => ""} {ppE p} @{al}"
+    s!"t{x.idx}:{tyS t} := vload{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ppE p} @{al}"
   | .vstore (t := t) p v al => s!"vstore<{tyS t}> {ppE p} {ppE v} @{al}"
   | .ptrAddDyn x p k sub st => s!"t{x.idx}:ptr := ptrAddDyn {ppE p} {ppE k} sub {sub} *{ppE st}"
   | .ptrDiffDyn x p q st => s!"t{x.idx}:i64 := ptrDiffDyn({ppE p}, {ppE q}) /{ppE st}"
@@ -350,6 +350,7 @@ def ppI : Instr → String
   | .afence o => s!"afence {ctor (reprStr o)}"
   | .vaStart p => s!"vaStart {ppE p}"
   | .vaEnd p => s!"vaEnd {ppE p}"
+  | .vaArg (t := t) x p fn => s!"t{x.idx}:{tyS t} := vaArg {ppE p} fn {fn}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

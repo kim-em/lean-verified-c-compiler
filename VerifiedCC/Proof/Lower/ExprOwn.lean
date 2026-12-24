@@ -47,9 +47,9 @@ theorem AdvAt.of_cum {fl : Bool} {ρ' : Cfg.Temps} {k : C.RExpr} {m' : C.Mem} {n
 /-- A head whose own code is one instruction other than a call. -/
 theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : Option AExpr} (hc : Cfg.isCall i = false)
     (hs : ∀ ρ' m', InstrStep G ρ i m ρ' m' → CUm L a G ρ' k m m' r) (hr : RB n' r) (hn : n ≤ n')
-    (hw : (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') → Wrongs L a k m) :
+    (hw : (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') → Wrongs L a k m) (hva : i.isVaArg = false := by rfl) :
     HeadOKAt L a X G ρ m fl k n (.instr i) [] r n' := by
-  refine ⟨fun ρ' m' s' h => ?_, fun h => hw h.2⟩
+  refine ⟨fun ρ' m' s' h => ?_, fun h => hw (h.2.of_not_va hva)⟩
   cases h with
   | instr h => simpa [flatS] using AdvAt.of_cum (fl := fl) (hs _ _ h) hr hn
 

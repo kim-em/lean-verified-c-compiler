@@ -134,6 +134,8 @@ def table : List (Name × Class) := [
   (``RedUB.volCopy, neither),  -- a volatile object touched
   (``RedUB.volBitField, neither),  -- a volatile object touched
   (``RedUB.volVa, neither),  -- a volatile object touched
+  (``RedUB.volVaArg, neither),  -- a volatile object touched by a `va_arg` read, at a placement the rule chooses
+  (``RedUB.vaArgBad, neither),  -- a `va_arg` whose checks fail at a placement the rule chooses: a pointer piece read as an integer, not a want of addresses
   (``RedUB.volAgg, neither),  -- a volatile object touched
   -- `AtomicUBSome`
   (``AtomicUBSome.farithBack, neither),  -- a result that does not convert back

@@ -700,7 +700,7 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
           cases ha
           refine hnc 0 1 _ _ (by decide) rfl rfl
             ⟨⟨false, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩ <;>
-            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, lv, lvRepr]
+            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, lv, lvRepr, asmKindAt, rootedLv]
         | outW h => exact absurd h (by vdecide)
         | outRW h => exact absurd h (by vdecide)
         | outMem h => exact absurd h (by decide)
@@ -941,8 +941,8 @@ theorem asm_memory_shares_input :
 are refused: they overlap in every placement. -/
 theorem overlap_refused {m₀ : Mem} {items : List AsmItem} (hrm : Mem.RevealMore mem m₀)
     (hd : AsmOutsDisjoint T #[] m₀ items)
-    (h0 : items[0]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0 .whole) [], repr := false })
-    (h1 : items[1]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0 .whole) [], repr := false }) :
+    (h0 : items[0]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0 .whole) [], repr := false, rooted := true })
+    (h1 : items[1]? = some { output := true, rw := false, reg := true, ty := intTy, res := .loc (.blk 0 0 .whole) [], repr := false, rooted := true }) :
     False := by
   have hb0 := revealMore_keep hrm (b := 0) rfl rfl
   have hr0 : Mem.Resolve m₀ (.blk 0 0 .whole) 4 4 0 0 := .blk hb0 rfl rfl (by decide) (aligned hb0 rfl (by decide))

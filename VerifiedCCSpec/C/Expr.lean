@@ -401,8 +401,10 @@ inductive TouchKind where
   declared layout, or where that layout is not known for certain
   (`SharedBytes`, `unionShared`, which then answer `true` even in a
   block with no union). Recorded so by the scalar and aggregate
-  producers (`touchKindAt`, `aggKindAt`); inline-asm operands and direct
-  bit-field accesses keep their kind. Such an access may be to any of the
+  producers (`touchKindAt`, `aggKindAt`) and for the touches a block's
+  entry makes for an inline-asm register output through such an lvalue
+  (`asmKindAt`; memory operands make none, and register inputs are
+  evaluated as expressions); direct bit-field accesses keep their kind. Such an access may be to any of the
   union's members there, distinct objects (C17 6.2.5p20), so it is not
   taken for the same scalar object as any other access (`Touch.Same`):
   more defined than C17 where it is in fact to the same member
@@ -2599,14 +2601,15 @@ format has no rule). -/
   up for `T` (`gp_offset` above `48 - 8 w`): the value is read at
   `overflow_arg_area`, rounded up to 16 for a 16-byte `T` (its
   alignment), and `overflow_arg_area` goes past it by `8 w` (psABI
-  §3.5.7). The rounding is of the address (`vaOvfOff`): of the block's
+  §3.5.7): in its block or one past its end, a pointer into it, and
+  past that the address alone (`VaOvfNext`). The rounding is of the address (`vaOvfOff`): of the block's
   address when it has one, as one the environment allocated does, and
   otherwise of the offset, which is the address's in a block aligned to
   16, as the units' overflow areas are; a pointer into a block with
   neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
-  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk} :
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk m₃ np} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
@@ -2617,8 +2620,8 @@ format has no rule). -/
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
-      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w) .whole)))
+      VaOvfNext m₂ bo (o' + 8 * w) m₃ np →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp) (m₃.setAt b (off + 8) (ptrFrags np))
   /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
   `vaClass`), from the register save area, as the psABI's algorithm
   reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
@@ -2653,10 +2656,10 @@ format has no rule). -/
   /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
   once the vector registers are used up (`fp_offset` above `176 - 16`):
   the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
-  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s, but
+  past it by 8 (psABI §3.5.7; `VaOvfNext`, as `vaArgOvf`). The checks are `vaArgSse`'s, but
   `overflow_arg_area` must name an area (`VaCursor`) even for an
   environment-owned one, as it is the address read. -/
-  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk} :
+  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk m₃ np} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
       VaCursor m₁ ovf bo oo →
@@ -2664,8 +2667,8 @@ format has no rule). -/
       ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
-      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8) .whole)))
+      VaOvfNext m₂ bo (oo + 8) m₃ np →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp) (m₃.setAt b (off + 8) (ptrFrags np))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
@@ -3801,6 +3804,74 @@ inductive RevealPick (T : Target) (es : Array EnumInfo) (r : RExpr) (m : Mem) : 
   | pick {m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick T es m₀ r b off xs.length → Mem.PickAt m₀ b off xs m₁ →
       RevealPick T es r m m₁
 
+/-- The argument slot `va_arg(ap, T)` reads (`Red.vaArgReg`,
+`vaArgOvf`, `vaArgSse`, `vaArgSseOvf`, up to and including their
+`Mem.Load` of the argument, without their slot, type and shape checks or
+their store of the moved cursor): the structure at `p` read, the
+register save area or the overflow area selected by the offset, and the
+argument loaded at chunk `c` from offset `oq` of block `bq`, in memory
+`m₂`. -/
+inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → BlockId → Nat → Mem → Prop
+  | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | sse {c b off m₁ fo ovf reg q bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+  | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo → (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
+      VaArgLoad X m p ty c bq oq m₂
+
+/-- The reads of `va_arg(ap, T)` (`VaArgLoad`'s) and the checks `Ck` the
+matching rule (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`)
+then asks of the values read: the slot's record (`Mem.vaSlots` at the
+cursor `VaCursor`) and the type check (`VaArgOK`), or an environment's
+area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`). -/
+inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
+  | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
+      m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
+      VaArgRead X m p ty
+        ((∃ bo oo u t sf, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧
+            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
+          (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
+  | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
+      VaCursor m₁ ovf bo oo → m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
+      o' = vaOvfOff blo w oo → (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
+      VaArgRead X m p ty
+        (((∃ u t sf, m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+            VaEnvArea m₁ bq) ∧
+          (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
+  | sse {c b off m₁ fo ovf reg q bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      VaArgRead X m p ty
+        (∃ bo oo u t sg, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
+            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
+  | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo → (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
+      VaArgRead X m p ty
+        ((∃ u t sg, m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+          VaEnvArea m₁ bq)
+
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
@@ -4061,6 +4132,52 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
       m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize (fun _ => 255) →
       RedInSlice X.L.target (X.L.enums X.act.unit) r → RedUB X r m
+  /-- A `va_arg(ap, T)` whose read of the argument (`VaArgLoad`: the
+  slot the register save area or the overflow area gives, `c.size` bytes
+  at the chunk of `T`) touches an object defined `volatile` (`VolTouch`,
+  by the bytes: the slot is reached through the list's pointers, no
+  designation). Only byte-level corruption of the list reaches this: the
+  argument slots the list's own `va_start` and `va_arg` give are no
+  volatile objects, so a slot that touches one comes from bytes written
+  into the list, which C17 gives no meaning (7.16.1.1p2 reads the next
+  argument): a `reg_save_area` written as the address of a `static
+  volatile long g` and a `gp_offset` of 0, then `va_arg(ap, long)`,
+  would read `g`. The read is
+  judged at some placement of the addresses it reveals (`Mem.RevealMore`,
+  as `placed`: the placement is the implementation's choice). Only where
+  the rules apply (`RedInSlice`). -/
+  | volVaArg {ap ty p fp m m₁ c bq oq m₂ blk} : Mem.RevealMore m m₁ → VaArgLoad X m₁ p ty c bq oq m₂ →
+      m₂.blocks bq = some blk → VolTouch X none blk oq c.size (fun _ => 255) →
+      RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
+      RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
+  /-- A `va_arg(ap, T)` whose reads (`VaArgRead`), at some placement of
+  the addresses they reveal (`Mem.RevealMore`, as `placed`: the placement
+  is the implementation's choice), give values that fail the matching
+  rule's checks: no next argument of `T` there (C17 7.16.1.1p2). The
+  reads are the same at every placement under the hypotheses of
+  `VaArgBadHarmless.vaArgBad_harmless`: the list has integer bytes as
+  its offsets, a whole pointer into a block as `overflow_arg_area` and a
+  whole pointer as `reg_save_area` (`OrdList`; as a compiled unit's
+  `va_start` writes it, its `va_arg` keeps it while the overflow cursor
+  stays within its block or one past its end, and `va_copy` and a byte
+  copy keep it), and a slot recorded at an integer type holds no piece
+  of a pointer to an object without an address (`SlotOK`; as a call lays
+  the slots out). Apart from the environment's lists below, they can
+  differ only for pieces of a pointer to an object without an address in
+  the list or in the argument's slot, which only a program's writes
+  produce (7.16p3 gives that storage no meaning): such a `va_arg` is so
+  judged at each placement. A list the environment wrote as integer
+  bytes, whose addresses may decode ambiguously (`Mem.IntToPtr`'s
+  `.two`), may be judged undefined where `Red` steps: less defined than
+  C17 (docs/C-SEMANTICS.md, *Known imprecisions*), kept out by
+  `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
+  function that does not escape; another function's `va_start` and
+  `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),
+  `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
+  functions*). -/
+  | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
+      RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
+      RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m
   /-- A whole read or store of a structure or union (`accessed`:
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;
