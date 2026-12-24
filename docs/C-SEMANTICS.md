@@ -346,7 +346,9 @@ through a pointer to a `va_list` structure neither const nor volatile, at
 naming no structure or union, on the decay of an automatic `va_list`
 object of the function, named directly and used only as the operand of
 `va_start`, `va_end` and `va_arg` (`Slice.checkVaUses`, `slice.expr`,
-`slice.va-arg-comp`, `slice.va-arg-list`), `va_start` and
+`slice.va-arg-comp`, `slice.va-arg-list`; and an automatic `va_list`
+object with an initialiser is refused whether or not `va_arg` reads it,
+`slice.va-list-init`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -3271,6 +3273,64 @@ destination's padding through a character type is defined. Indeterminate member 
   its object as it was, exposed or not (C17 6.3.2.3p5, p6). Only a
   return to the environment exposes the objects such pointers point to
   (`Step.retOutMem`, `Mem.ExposeFrags`).
+* <a id="c17-1568-1"></a>**The lifetime of a call out's result buffer
+  (psABI §3.2.3, C17 6.2.4p8; Quake Q5 PR C2-ext).** A call to the
+  environment whose result `retInMem` puts in memory passes the address
+  of a buffer for the result, storage of the caller's
+  (`CallStep.externalMem`). This buffer is the ABI's, not a C object:
+  C17 6.2.4p8 gives a non-lvalue expression of structure or union type
+  an object, with temporary lifetime, only when the type has an array
+  member, at any depth of nesting (`struct S { struct T { long a[3]; }
+  t; }` qualifies through `t.a`), and that object need not be at a
+  unique address and modifying it is undefined. That object is the
+  value's, not the ABI storage the caller provides before the call. The
+  model gives every such buffer the lifetime 6.2.4p8 gives that object.
+  The call records it among the full expression's temporaries
+  (`ExprCont.addTmp`) and in the caller's activation (`Cont.addBase`);
+  `Step.extRet` reads the result from it as bytes (`ExtRetVal`) without
+  freeing it and clears the pending metadata (`Act.outDest := none`);
+  `Step.tmpsEnd` frees it when the evaluation of the full expression
+  ends. Before this row the return freed it. The boundaries are those of
+  `ExprCont.tmps`: a bound of a variable length array declarator is its
+  own full expression (`.vlaBound`), so a buffer of a call in one bound
+  is freed before the next bound is evaluated, where C17 6.8p4 has one
+  implicit full expression for all of them; a bound in a type name
+  (`sizeof (int[(g(), n)])`) is part of its enclosing full expression,
+  and the buffer lives until that ends. A jump out of a statement
+  expression that abandons the full expression leaves the buffer
+  allocated until the caller's activation returns, which frees it, as
+  [c17-1544-1](#c17-1544-1) says for an internal call.
+
+  The buffer is placed and shared with the environment but never
+  exposed (`Mem.Reveal`, `Block.shared`; not `Mem.Expose`): no
+  conversion of an integer to a pointer (`Mem.IntToPtr`, `Mem.Cand`),
+  no pointer decoded from bytes and no pointer from the environment
+  (`OfAbi`) gets its provenance, before the return or after it. So no
+  C access reaches it: the caller gets the result as a value (`.agg`).
+  An integer equal to its address converts to a pointer without the
+  buffer's provenance: with no other candidate, to one with no
+  provenance (`.addr`), as it would once the buffer is freed; at the
+  buffer's base an adjacent exposed object can supply its one-past
+  pointer, which designates no byte (C17 6.5.6p8) and so cannot be a
+  callback's result destination. A pointer the environment passes with
+  that address (a callback's argument or result destination) is
+  decoded the same way.
+
+  The longer lifetime changes no outcome of a direct C access, but it
+  has other effects. The buffer's addresses stay in use until it is
+  freed, so an address observation of the same full expression cannot
+  see them reused: where the environment stores the hidden address in
+  `saved`, `(g(&saved), (uintptr_t)__builtin_alloca(1) == saved)` could
+  be true before and is false now. Placing a later object of the same
+  full expression can fail where it could reuse them before: a refusal
+  (`CallStep.placeMemRefused`, *Restrictions*, restriction 1), the
+  undefined behaviour restriction 1(b) gives an access that needs an
+  address none fits (`Step.volUB`, `Step.initVolUB` for a fresh
+  `volatile` object), or the bounded-placement imprecision of
+  [c17-129](#c17-129). The environment can read and write the buffer
+  through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until it is
+  freed, and a later call's contract sees it in its views, so its
+  precondition's verdict can depend on it (docs/TRUST.md).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -8024,7 +8084,27 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet` or `VaListGetFp`, as every read
-  of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  of the structure is), which may reveal or expose blocks as any pointer read does.
+  `VaEnvArea` asks only the slot's block's owner, not that the environment
+  started the list: a list whose bytes the units wrote, with the selected
+  area (its `reg_save_area`, or its `overflow_arg_area` for the overflow
+  rules) in storage the environment owns (an argument string, an external
+  object), meets it too, and a `va_arg` on such a list whose other premises
+  hold (its load succeeds: the area is long enough and aligned, and no
+  other undefined behaviour applies) would be defined where C17 makes it
+  undefined (no `va_start` or `va_copy` made the list fit for `va_arg`,
+  7.16.1.1p2). The disjunct is sound for compiled programs only because the
+  intake keeps every such list out: in a compiled program a list that
+  `va_arg` reads gets a usable area pointer only from `va_start`, or from
+  `va_copy` of such a list (its declaration otherwise zeroes it or leaves
+  it indeterminate, and `va_arg` only advances its cursors):
+  `slice.va-list-init` refuses every initialiser of an automatic `va_list`
+  (tests/intake/reject/va-list-init-{env,null,unread,copy}.c), and
+  `slice.va-arg-list` refuses a `va_arg` whose operand is not an automatic
+  list of the function named directly, or whose list escapes or is a
+  copy of one that does (`vaTainted`). Tying
+  `VaEnvArea` to a list the environment passed in is a later varargs item
+  (#1552). <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks nothing of `src`'s bytes, its pointers' provenance
   included: an external variadic function with no variadic argument may
   leave both unwritten
@@ -8155,7 +8235,7 @@ imprecisions*); every other operand and type is refused, a completeness
 limit, with a message of its own (`float`, which arrives as `double`;
 `_Bool`, the character types and `short`, which arrive as `int`;
 `__int128`, `long double` and the complex types; structures and unions;
-any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg`
+any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). Separately, an automatic `va_list` object declared with an initialiser is refused whether or not `va_arg` reads it (`slice.va-list-init`, tests/intake/reject/va-list-init-*.c): C17 allows the initialiser (6.7.9), but it can write a list that `VaEnvArea` accepts, though only `va_start` and `va_copy` make a list fit for `va_arg` (7.16.1.1p2); a completeness limit, not a C17 constraint. The compiled `va_arg`
 is the psABI's algorithm (§3.5.7), as a branch-free sequence that
 stores both cursor fields (the unchanged one rewritten with its own
 bytes) and compares a `double`'s `fp_offset` with 160, where GCC

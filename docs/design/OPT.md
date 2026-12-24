@@ -1696,6 +1696,10 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   calls and frees reproducing the source's bytes; the temporary related
   to the stored value's round trip; any further startup fact, added to
   `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+  SSA of the non-floating temporaries (`Cfg.SsaInt`) is rebuilt for the
+  functions promotion rewrites only, by the helper M3-a supplies
+  (`Compile.ssaSel`, `Opt.correct_sel`, `Opt.ssaInt_ssaSel`;
+  docs/design/SSA.md, section 3.6).
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
