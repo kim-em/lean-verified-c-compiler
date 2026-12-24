@@ -5787,6 +5787,20 @@ private def vlaStmts : List Stmt :=
 #guard [false, true].all fun fl => vlaStmts.all fun s =>
   (VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl false,
    VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl true) == (false, true)
+-- A bound's object (`vlaBound`'s target) of `size_t` at an alignment other
+-- than its access's 8 is refused (`Typed.boundObjOk`), as is one of `int`;
+-- at 8 it is accepted. (A frontend tree has the hidden bound objects at 8.)
+private def vlaXb (q : QualType) (al : Nat) : VerifiedCC.Frontend.Typed.Ctx :=
+  { P := unit #[], vars := [{ lv "b" q with align := al }] }
+theorem vla_bound_obj_misaligned_refused :
+    ([false, true].all fun fl => [1, 2, 4, 16].all fun al =>
+      !VerifiedCC.Frontend.Typed.stmt (vlaXb ulQ al) intQ (.vlaBound "b" i0) fl true) = true := by
+  decide +kernel
+theorem vla_bound_obj_accepted :
+    ([false, true].all fun fl =>
+      VerifiedCC.Frontend.Typed.stmt (vlaXb ulQ 8) intQ (.vlaBound "b" i0) fl true &&
+        !VerifiedCC.Frontend.Typed.stmt (vlaXb intQ 8) intQ (.vlaBound "b" i0) fl true) = true := by
+  decide +kernel
 #guard (elab? ptrStatic).any fun p => (markerTy? p).any fun t => p.globals.toList.any fun g =>
   [false, true].all fun fl =>
     (VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl false,

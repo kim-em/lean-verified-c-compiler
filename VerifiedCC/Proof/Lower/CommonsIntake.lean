@@ -65,6 +65,7 @@ theorem memberOk_ctxRw (N : List String) (X : Ctx) : memberOk (ctxRw N X) = memb
 theorem fits_ctxRw (N : List String) (X : Ctx) : fits (ctxRw N X) = fits X := rfl
 theorem isVlaObj_ctxRw (N : List String) (X : Ctx) : isVlaObj (ctxRw N X) = isVlaObj X := rfl
 theorem varTy_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).varTy = X.varTy := rfl
+theorem boundObjOk_ctxRw (N : List String) (X : Ctx) : boundObjOk (ctxRw N X) = boundObjOk X := rfl
 theorem vars_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).vars = X.vars := rfl
 theorem T_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).T = X.T := rfl
 theorem enums_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P.enums = X.P.enums := rfl
@@ -122,8 +123,10 @@ theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl v
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
   all_goals (intros; first
     | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
+        boundObjOk_ctxRw, vars_ctxRw,
         find_rewriteProg, Option.any_map, vmStatic_rewriteCommon, *]; done)
     | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, retMem_ctxRw, enums_ctxRw, rewriteProg_enums, varTy_ctxRw, find_rewriteProg,
+        boundObjOk_ctxRw, vars_ctxRw,
         Option.any_map, vmStatic_rewriteCommon, *]))
 
 end Typed

@@ -2504,6 +2504,13 @@ MUTATIONS += [
          file=TYPED,
          hunks=[('(!Slice.volPointee ty || vo && Slice.volPtrTy ty)\n', '(!Slice.volPointee ty || Slice.volPtrTy ty)\n')],
          test=("tests/lean/VolFlipTests.lean", "vol_ptr_limits_refused")),
+    dict(id="vla-typed-bound-obj-align",
+         what="Typed: under vla, a bound's object (vlaBound's target) of size_t may have an alignment other than its "
+              "access's, so Step.vlaBoundV's store can fail with no rule (the intake refuses such a tree instead)",
+         file=TYPED,
+         hunks=[("qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2",
+                 "qIsSizeT X.P.enums X.T v.type")],
+         test=(INTAKE_TESTS, "vla_bound_obj_misaligned_refused")),
     dict(id="c2c-typed-ptrptr-vla-void",
          what='Typed: under vla, a pointerToPointer conversion to a pointer to qualified volatile void is typed',
          file=TYPED,

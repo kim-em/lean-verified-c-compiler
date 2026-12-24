@@ -206,7 +206,8 @@ removing the refusals (pre-7b, section 10):
   VM-only AST; 7b's tests accept it.
 * **`Typed` and `Scoped`.** `Frontend.Typed` states the typing facts of
   the VLA statements and nodes the lowering's proof uses (the hidden
-  bound object's type `size_t`, the canonical allocation size and the
+  bound object's type `size_t` and its alignment, `Typed.boundObjOk`,
+  the canonical allocation size and the
   stride expressions' type `size_t`),
   and `Scoped` the declaration lifetimes of the arrays and the saved
   bounds, with a traversal of the VLA statements and of the VLA

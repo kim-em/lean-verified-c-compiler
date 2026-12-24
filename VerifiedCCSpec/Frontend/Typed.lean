@@ -449,6 +449,17 @@ def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
   -- operand's value whatever its type).
   (q.ty matches .int _) && QualType.slice? es q == some (.int T.sizeT)
 
+/-- The object a declarator's bound is stored in (`Stmt.vlaBound`'s
+target, `C.Step.vlaBoundV`): of type `size_t` (`qIsSizeT`), at the
+alignment of its access (`C.accessOf`). The frontend gives the hidden
+bound objects `__vla_bound.N` that alignment; an object of another one
+is a tree the frontend does not produce, refused here, so that the
+bound's store does not fail on a misaligned object (it has no rule then:
+the semantics gives it no undefined behaviour, decision 72). Its size is
+`size_t`'s by its type. -/
+def boundObjOk (X : Ctx) (v : LocalVar) : Bool :=
+  qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2
+
 /-- `q` is a promoted integer type (C17 6.3.1.1p2): `int`, `long`, `long
 long` or their unsigned types, the type of a VLA bound expression. -/
 def qIsPromoted (es : Array EnumInfo) (q : QualType) : Bool :=
@@ -1028,8 +1039,9 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- modified declaration that is not of a variable length array
   -- (`isVmObj`): an object of the function, and a global of no linkage,
   -- lifted from the block and defined, whose type is the marker's with
-  -- its variable dimensions erased (`vmBacks`).
-  | .vlaBound b sz, fl, true, vo => (X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo && qIsPromoted X.P.enums sz.ty
+  -- its variable dimensions erased (`vmBacks`). A bound's object has the
+  -- layout of `size_t` (`boundObjOk`).
+  | .vlaBound b sz, fl, true, vo => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo && qIsPromoted X.P.enums sz.ty
   | .vlaAlloc a sz al, fl, true, vo => (X.vars.find? (·.name == a)).any (fun v =>
       (Slice.QualType.vlaObject? X.P.enums v.type).isSome && v.align == al) && expr X sz fl true vo && qIsSizeT X.P.enums X.T sz.ty
   | .vlaFree xs, _, true, _ => xs.toList.all (isVlaObj X)
