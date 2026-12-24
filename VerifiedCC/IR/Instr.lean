@@ -21,7 +21,8 @@ access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
 to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart` and `vaEnd` to
 `Red.vaStart` and `Red.vaEnd`, `vaArg` to `Red.vaArgReg`, `vaArgOvf`, `vaArgSse` and
-`vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read as `LoadAt` reads, at C's chunk of the object), `ptrTruth` to `truth`, `copy` to
+`vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read as `LoadAt` reads, at C's chunk of the object, except a
+`_Bool`'s, read at the IR's unsigned one-byte chunk, `load_achunk`), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -150,11 +151,11 @@ inductive Instr where
   -- instructions (docs/design/CONCURRENCY.md 7.1); with one thread the
   -- order changes nothing (`C.Mem.ALoad`, `C.Mem.AStore`, `C.Mem.ARmw`).
   /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`),
-  read as `kind` says, as for `load` (`LoadKind`, `IR.LoadAt`): `char`
-  for an object whose chunk picks (`C.Mem.LoadV`, as `C.Mem.ALoad`
-  reads), `fnPtr` for one of a pointer-to-function type (`C.Chunk.fnPtr`,
+  read as `kind` says, as for `load` (`LoadKind`, `IR.LoadAt`), in this
+  order: `fnPtr` for an object of a pointer-to-function type (`C.Chunk.fnPtr`,
   which the IR type `ptr` alone does not tell apart from a pointer to an
-  object), `plain` for a `_Bool` (`C.Mem.Load`; its chunk does not pick,
+  object), `char` for another object whose chunk picks (`C.Mem.LoadV`, as
+  `C.Mem.ALoad` reads), `plain` for a `_Bool` (`C.Mem.Load`; its chunk does not pick,
   and the IR type, `.int .b8 false`, alone does not tell it apart from an
   `unsigned char`'s, which does). -/
   | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder) (kind : LoadKind)

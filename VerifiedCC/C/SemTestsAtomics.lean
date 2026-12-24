@@ -1234,7 +1234,7 @@ theorem cas_writeback_readonly_ub : AtomicUBSome ctxA casRWRO (aMem 5 0) := by
     have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
       .mk (.blk rfl rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 rfl rfl)) rfl (.int (exposeInts _ (bytesOfInt 4 5)) rfl)
     rw [int5] at this; exact this
-  exact .casOkWBBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) hx h4
+  exact .casOkWBBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) (Mem.LoadV.ofLoad hx (by simp)) h4
     (same_int _ _) (fun ⟨_, _, _, _, hb, hw, _⟩ => by simp [aMem] at hb; subst hb; exact absurd hw.1 (by decide))
 
 /-- `desired` the missing value of a call that reached the `}` of a

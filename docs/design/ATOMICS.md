@@ -39,7 +39,7 @@ of C7b). This note does not restate them.
 
 | instruction | C rule | x86-64 (7.1) |
 |---|---|---|
-| `aload x p al o k` | `AtomicStep.load`, read as an ordinary `load` of kind `k` reads (`LoadAt`; the lowering's `readKind`): `char` (`Mem.LoadV`, picking) for an object whose chunk picks, `fnPtr` (`Chunk.fnPtr`) for a pointer to a function, `plain` (`Mem.Load`) for a `_Bool`, whose chunk does not pick | `mov` |
+| `aload x p al o k` | `AtomicStep.load`, read as an ordinary `load` of kind `k` reads (`LoadAt`; the lowering's `readKind`, in this order): `fnPtr` (`Chunk.fnPtr`) for a pointer to a function, `char` (`Mem.LoadV`, picking) for another object whose chunk picks, `plain` (`Mem.Load`) for a `_Bool`, whose chunk does not pick | `mov` |
 | `astore p v al o` | `AtomicStep.store` | `mov`, or `xchg` for `seq_cst` |
 | `armw op x p v al o k` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
 | `afence o` | `AtomicStep.fence` (`atomic_thread_fence`) | nothing, or `mfence` for `seq_cst` |

@@ -373,9 +373,10 @@ def initI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr
 
 /-- The access of an atomic operation on an object designated through an
 lvalue of type `q` that the lowering makes: its IR type `t`, its
-alignment `al` and how it is read (`readKind`, `Instr.aload`'s kind: an
-object whose chunk picks is read as `char`, one of a pointer to a
-function as `fnPtr`, a `_Bool` as `plain`), for an object that is not volatile (a volatile
+alignment `al` and how it is read (`readKind`, `Instr.aload`'s kind, in
+this order: an object of a pointer to a function as `fnPtr`, another
+whose chunk picks as `char`, a `_Bool` as `plain`), with `q` not
+volatile-qualified (a volatile
 atomic access is outside the lowering, docs/design/ATOMICS.md, 1.4's
 N1), lock-free on the target (`C.atomicAccessOf`: C has no atomic
 operation on another, the frontend calls `libatomic`), of an integer or

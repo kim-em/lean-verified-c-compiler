@@ -120,8 +120,9 @@ the order. With one thread they are the ordinary read and store
 (`Mem.LoadV`, `Mem.Store`): the value read is decoded from the bytes of
 the memory the step is given, and an indeterminate byte of an object that
 is not `register`-like is picked as an ordinary read picks it
-(`Mem.LoadChar.pick`, `Mem.LoadV.wide`: C17 3.19.3, 6.2.6.1p3–5, and
-7.17.2.1p2, an atomic object read as its non-atomic type's value). The
+(`Mem.LoadChar.pick`, `Mem.LoadV.wide`: C17 3.19.3, 6.2.6.1p3–5; the
+value read has the lvalue's non-atomic type, 6.3.2.1p2, and an atomic
+object not initialised is indeterminate, 7.17.2.1p2). The
 concurrency milestone gives them their meaning in the memory model. -/
 
 /-- An atomic load with order `o`. -/
@@ -450,7 +451,7 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | casOkWBBack {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al b off m₁ v al' be oe m₂ e m₃} :
       casOrdersOk so fo = true → atomicAccessNV X.L.target (X.L.enums X.act.unit) obj.ty = some (c, al) →
       ex.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
-      m.Load (casChunk c) al p b off m₁ v → m₁.Load (casChunk c) al' pe be oe m₂ e →
+      Mem.ALoad so m (casChunk c) al p b off m₁ v → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ true → (¬ ∃ m₃', m₃.CasWriteBack b off c.size be oe m₃') →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false true) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
   /-- A compare-exchange whose `*expected`, read, and on failure written,
@@ -470,18 +471,22 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
       accessOf X.L.target (X.L.enums X.act.unit) ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
       VolTouch X (some ex) blk oe c.size (fun _ => 255) →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
-  /-- An atomic operation that has no step once
-  the bytes its read reads are picked (`AtomicPick`: the indeterminate
+  /-- An atomic operation through a non-volatile-qualified lvalue
+  (`AtomicPick` takes `atomicAccessNV`) that has no step once one reveal
+  (`Mem.RevealMore`) and then one pick of the bytes its read reads (`AtomicPick`: the indeterminate
   bytes of an object that is not `register`-like, as `Mem.LoadV` picks
-  them), in some placement, is undefined, as `RedUB.picked` has it for
+  them) leave it none, is undefined, as `RedUB.picked` has it for
   the ordinary operations: the bytes are the implementation's choice, so
   an operation that reads them and computes with them must be defined for
   every pick (C17 3.19.3). Only an operation of the slice
   (`AtomicNodeIn`, as `RedInSlice` for `RedUB.picked`): one outside it has
   no step for any bytes and is stuck, not undefined. `x += 1` on an uninitialised `_Atomic int`
   overflows for the pick `INT_MAX` (6.5p5, 6.5.16.2p3); the fetch
-  builtins compute in the unsigned type and wrap (7.17.7.5p3), so no
-  pick makes their arithmetic undefined. -/
+  functions' signed arithmetic is two's complement with no undefined
+  result (7.17.7.5p3), which the pinned frontend elaborates, with the GNU
+  fetch builtins, as arithmetic in the unsigned type, so no pick makes
+  their arithmetic undefined. A volatile load or exchange is not judged
+  so, though its object read is `Mem.LoadV` too. -/
   | pickedRMW {op obj val old o ty p y f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
       AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicRMW op obj val old o) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m₁ acc r' m') →

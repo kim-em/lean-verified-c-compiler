@@ -196,7 +196,7 @@ theorem chunkOf_of_atomicAccessOf {T : Target} {es : Array EnumInfo} {q : QualTy
   · cases hac; assumption
   · cases hac
 
-/-- **The access `atomAcc` admits**: of an object that is not volatile, at
+/-- **The access `atomAcc` admits**: through a non-volatile-qualified lvalue, at
 C's lock-free chunk and alignment, the lowered type's chunk (`ChunkR`),
 read as an ordinary read through the object's lvalue is (`readKind`). -/
 theorem atomAcc_spec {T : Target} {es : Array EnumInfo} {q : QualType} {fl : Bool} {t : Sty} {al : Nat} {lk : LoadKind}

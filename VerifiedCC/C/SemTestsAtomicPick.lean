@@ -25,7 +25,12 @@ four-byte object of `SemTestsIndet` (`uMem`, block 0):
 * `fetch_add_picked_steps`, `fetch_add_not_ub`: `atomic_fetch_add`
   (`SemTestsAtomics.fetchAddOp`, computed in `unsigned int`, wrapping,
   7.17.7.5p3) has a step for every pick in every placement, so no rule of
-  `AtomicUBSome` makes it undefined.
+  `AtomicUBSome` makes it undefined;
+* `bool_no_atomic_pick`, `bool_cas_atomic_pick`: the picked rules read
+  an `_Atomic _Bool` at `_Bool`'s chunk, which does not pick, except a
+  compare-exchange, at `casChunk`'s, which does;
+* `intPtrAdd_not_picked`: an operation outside the slice
+  (`AtomicNodeIn`) is stuck, not undefined by a pick.
 -/
 
 namespace VerifiedCC.C.SemTestsAtomicPick
@@ -35,7 +40,7 @@ open VerifiedCC.C.SemTests (ctxA blk0 mem1)
 open VerifiedCC.C.SemTestsIndet (uBlk uMem pickMem pick_read pick4Mem pick4_bytes revealMore_one)
 open VerifiedCC.C.SemTestsIndetPick (maxBytes pick4_stable aligned_u)
 open VerifiedCC.C.SemTestsIndetScalar (exposeFrags_ints intBytes_ints)
-open VerifiedCC.C.SemTestsAtomics (aIntTy lv rmwR addOp fetchAddOp accNV_aInt conv_int)
+open VerifiedCC.C.SemTestsAtomics (aIntTy aBoolTy lv rmwR addOp fetchAddOp accNV_aInt conv_int)
 
 /-! ### `_Bool` reads never pick; character reads do -/
 
@@ -160,6 +165,29 @@ theorem fetch_add_not_ub : ¬ AtomicUBSome ctxA fetchR uMem := by
       | mk hb _ _ _ =>
         simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact hn (fetch_add_picked_steps o a b c d)
+
+/-! ### Which reads `AtomicPick` picks
+
+The picked rules take the bytes at the chunk the operation reads: a
+`_Bool` object's (`Chunk.bool`) does not pick, so no load, exchange or
+read-modify-write of an `_Atomic _Bool` is judged over picks; a
+compare-exchange reads at `casChunk`, the representation's chunk
+(`.int 1 false` for `_Bool`, since it compares representations,
+7.17.7.4p3, NOTE p4), which picks. -/
+
+/-- No `AtomicPick` of an `_Atomic _Bool` for an operation other than a
+compare-exchange: its chunk does not pick (`Chunk.picks`). -/
+theorem bool_no_atomic_pick {p : Ptr} {m m₁ : Mem} : ¬ AtomicPick ctxA aBoolTy false p m m₁ := by
+  rintro ⟨c, al, _, _, _, _, hacc, hpc, -⟩
+  rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) aBoolTy = some (.bool, 1) from rfl]
+    at hacc
+  cases hacc; simp [Chunk.picks, Chunk.wide] at hpc
+
+/-- A compare-exchange of an `_Atomic _Bool` picks its byte, at
+`casChunk .bool`: the never-written byte of `uMem` picked as `x`. -/
+theorem bool_cas_atomic_pick (x : BitVec 8) : ∃ m₁, AtomicPick ctxA aBoolTy true (.blk 0 0 .whole) uMem m₁ :=
+  ⟨_, .bool, 1, uMem, 0, 0, [x], rfl, rfl, rfl, .refl,
+    .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _), .mk rfl rfl rfl ⟨0, Nat.zero_lt_one, rfl⟩⟩
 
 /-! ### Only an operation of the slice
 

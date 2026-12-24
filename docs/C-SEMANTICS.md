@@ -692,6 +692,9 @@ rule*), apart from the character read below:
   that the volatile rules give an event (`VolAbi`'s values: a volatile
   complex access has no event, `RedUB.volCplxLoad`, and the lowering
   refuses volatile floating accesses) (`VolStep.load`, which writes the pick back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`).
+  The atomic accesses of an object (`Mem.ALoad`, `Mem.ARmw`,
+  `Mem.ACasFail`) are `Mem.LoadV` reads too and pick as the ordinary ones
+  do (*Atomics*, *Picked reads*).
   Reads that do not pick:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
@@ -705,9 +708,7 @@ rule*), apart from the character read below:
     indeterminate byte read so stays indeterminate, less defined than
     C17 where the type has no non-value representation, and kept out by
     the driver's `profile.atomics` and by `slice.atomic`, #504's,
-    *Atomics*). The atomic accesses of the object itself (`Mem.ALoad`,
-    `Mem.ARmw`, `Mem.ACasFail`) are `Mem.LoadV` reads and pick as the
-    ordinary ones do;
+    *Atomics*);
   * `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`, `Red.vaArgSse`,
     `Red.vaArgSseOvf`, `Mem.Load`): of the
     `va_list` structure, whose fields are wider than a byte, and of an
@@ -9221,19 +9222,29 @@ the wrappers into the memory model's operations, from this label.
 ordinary read does, an operation that computes with the value read is
 judged over every pick, as `RedUB.picked` judges the ordinary operators
 (C17 3.19.3: the value is unspecified, the implementation's choice, not
-the program's): an atomic operation of the slice (`AtomicNodeIn`) with no
-step once the bytes its read reads are picked, after any reveal
-(`AtomicPick`: at the object's chunk, a compare-exchange's `casChunk`,
+the program's): an atomic operation of the slice (`AtomicNodeIn`),
+through a non-volatile-qualified lvalue, with no step once one reveal and
+then one pick of the bytes its read reads are made (`AtomicPick`, on
+`atomicAccessNV`: at the object's chunk, a compare-exchange's `casChunk`,
 when that chunk picks), is undefined (`AtomicUBSome.pickedRMW`,
 `pickedLoad`, `pickedExchange`, `pickedCas`, through `Step.atomicUBSome`).
 This adds undefined behaviour only where C17 already has it for the value
 picked: a signed overflow of an atomic compound assignment, `x += 1` on
 an uninitialised `_Atomic int` for the pick `INT_MAX` (6.5p5,
 6.5.16.2p3), or pointer arithmetic out of the object (6.5.6p8). The
-fetch functions and the GNU fetch builtins compute in the unsigned type
-and wrap (7.17.7.5p3), so `atomic_fetch_add` and `atomic_fetch_sub` on
-such an object have a step for every pick and are not undefined by it; a
-load and an exchange have a step for every pick too.
+fetch functions' signed arithmetic is two's complement with no undefined
+result (7.17.7.5p3); the pinned frontend elaborates them, and the GNU
+fetch builtins, as arithmetic in the unsigned type, so `atomic_fetch_add`
+and `atomic_fetch_sub` on such an object have a step for every pick and
+are not undefined by it. A pick does not itself take away the step of a
+load or an exchange that is otherwise defined (its order, 7.17.7.2p2, and
+the object's writability, 6.7.3p6, are checked apart from it). A volatile
+load or exchange is not judged over picks, though its object read is
+`Mem.LoadV` too. A compare-exchange
+of an `_Atomic _Bool` reads at `casChunk`, `.int 1 false`, and so picks:
+it compares representations (7.17.7.4p3, NOTE p4), and `_Bool` has
+non-value representations (6.2.6.1p5), so the pick adds no undefined
+behaviour beyond C17's.
 
 **Memory orders.** An order has no effect with one thread: it only
 constrains what other threads may observe (5.1.2.4, 7.17.3). An order
