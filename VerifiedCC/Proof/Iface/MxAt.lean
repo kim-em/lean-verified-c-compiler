@@ -490,7 +490,7 @@ theorem objDef_align {L : C.Linked} (hwf : L.WF) {s : C.Sym} (hs : s ∈ L.syms)
 /-! ### The fields of `IfaceMx` at a rewritten link -/
 
 section
-variable {os : List Opts} {ps : List Ast.Program} {lcs : List Lc.Unit} {O : Nat → List Rules.Rule} {objs : List Obj}
+variable {os : List Opts} {ps : List Ast.Program} {lcs : List Lc.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj}
   {S : C.Linked} {ρ : GlobalVar → GlobalVar}
 
 theorem funDefs_nil_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) {n : String}
@@ -504,7 +504,7 @@ theorem funDefs_nil_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) {n :
   obtain ⟨hlk, rfl⟩ := symOf_none hs
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs (lower_ok hlow).2.2) f hf b hb
-  have hm := Proof.Emit.mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (postFunc (optsAt os u) U lf)))
+  have hm := Proof.Emit.mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u).1 (O u).2 (postFunc (optsAt os u) U lf)))
     (by rw [(unit_select_middleAt _ U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
   simp [selFunc_post, (Proof.Lower.func_name hfn), cfg_symOfRef_refOf, hlk, C.symOf] at this
@@ -931,7 +931,7 @@ end At
 
 section CommEnvAt
 variable {units : List (Opts × Ast.Program)} {foreign : List Target.Link.Component} {os : List Opts}
-  {lcs : List Lc.Unit} {O : Nat → List Rules.Rule} {objs : List Obj}
+  {lcs : List Lc.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj}
 
 /-- The link's premise that a name has at most one strong contribution
 (`ForeignFor.oneStrong`'s shape). -/

@@ -280,6 +280,46 @@ run = true
 stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
 
 [[program]]
+name = "nauty-canon16"
+title = "nauty 2.9.3 dense canonical labelling: the 4 x 4 rook's graph against the Shrikhande graph"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# nauty's units of nauty-dreadnaut-dense-w64's build that densenauty
+# reaches or links (WORDSIZE 64, no MAXN), but naurng.c (its licence is
+# unverified: tests/MANIFEST), whose functions our lvccrng.c provides, then
+# our driver canon16.c, which compares the two graphs' canonical forms: the
+# subject of nauty's sample theorems (TrackerTheorems/NautyCanon/Spec.lean).
+srcs = ["nauty.c", "nautil.c", "naugraph.c", "schreier.c"]
+repo_srcs = ["scripts/tracker/packages/nauty/lvccrng.c", "scripts/tracker/packages/nauty/canon16.c"]
+repo_incs = ["scripts/tracker/packages/nauty"]
+inputs = ["scripts/tracker/packages/nauty/canon16.h"]
+incs = ["."]
+defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+link = true
+run = true
+driver_calls = "densenauty twice, on the rook's graph and on the Shrikhande graph (16 vertices, one setword a row)"
+
+[[program]]
+name = "nauty-canonio"
+title = "nauty 2.9.3 dense canonical labelling of a graph read from stdin"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# nauty-canon16's nauty units and lvccrng.c, then our driver canonio.c, which reads one
+# graph from stdin and writes its canonical labelling and canonical graph:
+# the subject of nauty's general theorem
+# (TrackerTheorems/NautyCanonIO/Canon.lean). The run reads the rook's graph.
+srcs = ["nauty.c", "nautil.c", "naugraph.c", "schreier.c"]
+repo_srcs = ["scripts/tracker/packages/nauty/lvccrng.c", "scripts/tracker/packages/nauty/canonio.c"]
+incs = ["."]
+defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+link = true
+run = true
+stdin = "scripts/tracker/packages/nauty/canonio-rook.in"
+driver_calls = "densenauty once, on the graph it reads (the run's: the 4 x 4 rook's graph, 16 vertices)"
+
+[[program]]
 name = "quake"
 title = "Quake (WinQuake, null drivers; linked, not run)"
 kind = "software"
