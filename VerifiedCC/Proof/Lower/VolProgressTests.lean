@@ -255,7 +255,7 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
   case atomicUBSome => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicUBSome _ _ _›
   case atomicVol => rcases plugRet_vload ‹C.PlugRet vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicVolStep _ _ _ _ _ _ _›
   case atomicVolUB =>
-    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicVolRedex, C.AtomicRedex, vload] at *
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicVolRedex, C.AtomicRedex, C.AtomicNodeIn, vload] at *
   case call =>
     rename_i hc
     cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)

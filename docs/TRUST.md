@@ -2362,7 +2362,13 @@ assumes of the other code in the process:
   (`Abi.liftAccesses`). `AccsMatch` matches them to the source's
   volatile events in order, of the same kind, address and bytes; a
   memory `xchg` (the event's `xchg` tag) may instead match its read and
-  write together to one source volatile write (`AccsMatch.xchg`). Any
+  write together to one source volatile write (`AccsMatch.xchg`), and
+  any instruction's read and then write of one span may match together
+  one source volatile read-modify-write, `C.Event.volRMW old new`, of the
+  bytes read and written (`AccsMatch.rmw`: a volatile atomic exchange,
+  read-modify-write or compare-exchange, a failed compare-exchange's
+  with the value read as both, as a locked `cmpxchg` writes it back;
+  a separate load and store, two events, match none). Any
   other access matches nothing if it touches no range of
   `Ctx.volRanges`; one that touches a range unmatched matches only
   `forbidden`, which ends the block (no C step on a trace from startup

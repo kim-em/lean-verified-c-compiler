@@ -256,6 +256,7 @@ theorem chop_split {α ε : Type} {R : α → List ε → Prop} {a b : List α} 
 /-- A source event of a memory access: a volatile access, or `forbidden`. -/
 def AccEv : Event → Prop
   | .vol .. => True
+  | .volRMW .. => True
   | .forbidden => True
   | _ => False
 
@@ -266,6 +267,7 @@ theorem accsMatch_accEv {X : Abi.Ctx} {x : Bool} {accs : List Abi.Access} {cs : 
   | skip _ _ ih => exact ih
   | vol _ _ _ _ ih => intro e he; simp at he; rcases he with rfl | he; trivial; exact ih e he
   | xchg _ _ _ _ _ ih => intro e he; simp at he; rcases he with rfl | he; trivial; exact ih e he
+  | rmw => rename_i ih; intro e he; simp at he; rcases he with rfl | he; trivial; exact ih e he
   | forbidden => intro e he; simp at he; subst he; trivial
 
 /-- The chop of memory events is made of access events. -/

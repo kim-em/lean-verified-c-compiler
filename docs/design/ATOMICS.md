@@ -56,7 +56,8 @@ which the lowering's proof meets there: `ARmwOp.apply` wraps at the
 object's width, as the locked instructions do. An atomic access is
 undefined on a volatile byte (`NoVolHit`), as an ordinary access governed by
 that predicate is (every ordinary access but an entry read, `LoadKind.entry`,
-which asks `LoadOk`'s slot condition instead); 1.4's
+which asks `LoadOk`'s slot condition instead), until A5-1c-ii gives
+it C's volatile event (`AtomicAcc.VolHit`, section 5); 1.4's
 N1 keeps volatile atomics out of the intake.
 
 Not in these forms, and refused at intake until a later PR of the
@@ -87,12 +88,19 @@ instruction only for a dead result and refuses the rest.
 | A3-ii | `Mx` atomic operations through emission: `mov`'s sequence for `aload`, `X86Asm.Atomic`'s directives, emitted literally, for the others; removes A3-i's interim refusals (section 4) | no | the emission simulation, by Proof/Emit's own stepping lemmas (Proof/Emit/SeqAtomic.lean; `simAt_atomMem` and the forms' cases in Proof/Emit/SimMem.lean); encodability |
 | A4 | selection by 7.1's table, but for a used bitwise result (above); `scaleOkB` no longer refuses them | no | the selection simulation |
 | A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered atomic instruction (`aload`, `astore`, `armw`, `afence`) is C's `AtomicStep`, or C's step is undefined (`AtomNoStep`, the memory part of `Step.atomicUB`'s premises); the pure `set`s around an `armw` are the operand's conversion and, for a new-value result, its recomputation (`armwNew_sets`); the typing consumers dismiss the atomic cases (section 5) |
+| A5-1c-i | C: an atomic access through a non-volatile lvalue whose bytes hit a volatile bit (`AtomicAcc.VolHit`, the raw `Block.VolBits`) is a volatile atomic access with one event (`AtomicVolStep`'s `hit` rules: a load `vol false`, a store `vol true`, an exchange, read-modify-write and successful compare-exchange `volRMW old new`, a failed one `volRMW old old`); `Step.atomic` excludes a hit; the target matches `volRMW` to one instruction's read and write of one span (`Abi.AccsMatch.rmw`); a more-defined row (docs/C-SEMANTICS.md, *Atomics*, *Hits*) | `Step.lean`, `Atomic.lean`, `Abi.lean`, C-SEMANTICS, TARGET-SEMANTICS, TRUST | the cases of the existing proofs; `SemTestsAtomicHit`, `AbiTests`' `rmw` cases |
+| A5-1c-ii | `Lc` and `Cfg`: `aload`, `astore` and `armw` on a volatile bit (`¬ NoVolHit`) make the event (a separate `AtomVolInstrStep`, `Reveal` and `VolVal` as `vload`/`vstore`), no longer undefined | no | the existing atomic lemmas' cases |
+| A5-1c-iii | `Flat` and `Mx`: each frame records its slots' volatile ranges, and an atomic `Mx` form touching `FlatLayout.volB` or them makes the event (as `vexec`); emission matches `mov`, `xchg`, `lock xadd`, `lock op` through `AccsMatch.vol`, `xchg` and `rmw` | no | the bridge's atomic cases, both directions (a hit is the `Mx` check, `NoVolHit` its negation); the emission simulation |
 | A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |
 | A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic` and `Step.atomicUB` (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
 | A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 5's pins made real; the lowered-code checks (`IOkAt`) once A4 lands; possibly two PRs | no | `Lower.correct` at `atom := true`, with section 5's obligations |
 | A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8) | `Slice.lean`, `Typed.check` at `atom := true` (`Typed.lean`), the driver | the intake tests |
 | A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`) |
 | A8 | GCC's buffer forms: their source rules, lowering and admission | `Atomic.lean`, `Expr.lean` (`kidsOf`: a buffer node's operands), `Slice.lean` | the new rules' tests, then the lowering |
+
+A5-1c-i and A5-1c-ii land before A5-4, whose simulation then takes a hit
+on both sides instead of the obligation that an `_Atomic` lvalue never
+designates a volatile byte; A5-1c-iii lands before A6.
 
 Status: A1 landed in #1010. A2 gives the flat machine the four forms
 (`Cfg.FAct.instr`: an atomic load and store as a load and a store, a
@@ -214,14 +222,14 @@ and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
 
 The obligations beyond them:
 
-- **An `_Atomic` lvalue never designates a volatile byte** (A5-4). The
-  lowered `aload`, `astore` and `armw` are undefined on a volatile byte
-  (`NoVolHit`), but C's `AtomicStep` does not judge an object defined
-  `volatile` through an `_Atomic` lvalue that is not (`AtomicUBSome`,
-  its object operand). So the simulation needs the invariant, from
-  1.4's refusals (no volatile atomic, no conversion between `T *` and
-  `_Atomic T *`) and the designation invariant. If it needs a trusted
-  refusal or premise, that is a coordinator decision before A5-4.
+- **An atomic access that hits a volatile bit** (A5-1c, ruled option
+  a3). C makes it a volatile atomic access with one event
+  (`AtomicAcc.VolHit`, A5-1c-i), and the lowered `aload`, `astore` and
+  `armw` make the same event there (A5-1c-ii), so A5-4's simulation
+  splits on the hit, the raw `Block.VolBits` of the accessed bytes on
+  both sides, and needs no designation invariant. Order: A5-1c-i and
+  A5-1c-ii before A5-4, A5-1c-iii (`Flat` and `Mx`, with each frame's
+  volatile slot ranges) before A6.
 - **Enumerated atomic objects** (A5-4's prerequisite): `Typed.atomTyOf`
   refuses an `_Atomic` enumerated object, and the read-modify-write arm
   an enumerated computation type, at `atom := true` (A5-2,

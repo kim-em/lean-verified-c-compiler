@@ -559,6 +559,13 @@ theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r
   cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT, hA.at_.enums]) <;>
     first | assumption | exact atomicStep_agree hA hN ‹_›
 
+/-- `Step.atomicVolUB`'s volatile premise: a volatile-lvalue redex, or an
+atomic access that hits a volatile bit, under either link. -/
+theorem atomicVolHit_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m} (hN : NB B m)
+    (h : AtomicVolRedex r ∨ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m acc r'' m' ∧ acc.VolHit m) :
+    AtomicVolRedex r ∨ ∃ acc r'' m', AtomicStep ⟨L', a⟩ r m acc r'' m' ∧ acc.VolHit m :=
+  h.imp id fun ⟨acc, r'', m', hs, hv⟩ => ⟨acc, r'', m', atomicStep_agree hA hN hs, hv⟩
+
 theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by
   simp only [PathSized, hA.target, hA.comps, hA.enums]
 

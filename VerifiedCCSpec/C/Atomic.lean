@@ -28,7 +28,11 @@ did to memory (`AtomicAcc`: the order, the object's bytes, the values
 read and written), so that the concurrency milestone (PLAN.md, milestone
 10) can refine `Step.atomic` into an interaction with the memory model
 without rewriting the rules; the sequential semantics drops the label
-(`Step.atomic` is silent).
+(`Step.atomic` is silent). An atomic access of bytes of an object
+defined `volatile` (`AtomicAcc.VolHit`) is a volatile access too, with
+one event (`Step.atomicVol`): through a non-volatile `_Atomic` lvalue it
+is more defined than C17 (6.7.3p7 (N1570's p6) makes it undefined;
+docs/C-SEMANTICS.md, *Atomics*, *Volatile*).
 
 Sequencing: the operands of an atomic operation are unsequenced with
 each other (`NoConflict`, as a call's arguments, 6.5.2.2p10), and the
@@ -86,6 +90,24 @@ inductive AtomicAcc where
   | signalFence (order : MemOrder)
   deriving Repr
 
+/-- The `n` bytes at `off` of the block `b` of `m` include a bit of an
+object defined `volatile`, as the block's marks record it
+(`Block.VolBits`, at every bit of each byte, as for an ordinary access
+of whole bytes): a byte of `union { volatile int v; _Atomic int a; }`
+is no volatile bit, since the non-volatile `a` covers it too, and an
+access that reaches one volatile bit among others hits. -/
+def Mem.VolHitAt (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
+  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 255)
+
+/-- The atomic access of a label hits a volatile bit (`Mem.VolHitAt` of
+the bytes of its object it reads or writes; not of `*expected`, whose
+access is ordinary): it is then a volatile atomic access too
+(`Step.atomicVol`, `AtomicVolStep.hitLoad` and the other `hit`
+rules). A fence accesses nothing. -/
+def AtomicAcc.VolHit (m : Mem) : AtomicAcc → Prop
+  | .access _ b off sz _ _ | .casOk _ b off sz _ _ _ _ _ | .casFail _ b off sz _ _ _ _ => m.VolHitAt b off sz
+  | .fence _ | .signalFence _ => False
+
 /-- The access of an atomic operation's object, through an lvalue of type
 `t` (atomic or not, lean-c-frontend `docs/AST.md`, *Atomic operations*):
 the chunk and alignment of its scalar access (`accessOf`, which gives an
@@ -93,10 +115,12 @@ atomic integer or pointer type its base's chunk and its own alignment),
 if the object is lock-free on the target (`Target.isLockFreeObj`: 1, 2,
 4 or 8 bytes, aligned to its size; docs/PROFILE.md, *Atomics and TLS*).
 The frontend gives an atomic node only for a lock-free object; the others
-are calls of `libatomic`. Whether the object is volatile is decided by
-the rules: a volatile load, store or exchange also makes a volatile
-event (`Step.atomicVol`), and the other operations on a volatile object
-are outside the semantics. -/
+are calls of `libatomic`. Whether the access is volatile is decided by
+the rules: a load, store or exchange through a volatile lvalue, and
+every operation whose access hits bytes of an object defined `volatile`
+(`AtomicAcc.VolHit`), also makes a volatile event (`Step.atomicVol`); a
+read-modify-write or a compare-exchange through a volatile lvalue is
+outside the semantics. -/
 def atomicAccessOf (T : Target) (es : Array EnumInfo) (t : QualType) : Option (Chunk × Nat) :=
   match accessOf T es t with
   | some (c, al) => if T.isLockFreeObj c.size al then some (c, al) else none
@@ -459,13 +483,13 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   `volatile` (`VolTouch`, at the bytes `Mem.Load` would resolve), as
   `RedUB.volObj` has an ordinary access (C17 6.7.3p7 (N1570's p6)): the generic
   function's `expected` is a `C *`, not a pointer to volatile
-  (7.17.7.4p1). The object operand is not judged so: the generic
-  functions take it as a `volatile A *` (7.17.7), so an object defined
-  `volatile` is accessed through a volatile lvalue there, and the nodes
-  do not tell a load or read-modify-write of theirs from the operators'
-  on an `_Atomic` lvalue; a store's type does (the assignment's is the
-  value's, `__c11_atomic_store`'s `void`), and stores are left unjudged
-  alike, by choice (docs/C-SEMANTICS.md, *Atomics*, *Volatile*). -/
+  (7.17.7.4p1). The object operand is not judged so: an atomic access
+  that hits bytes of an object defined `volatile` is a volatile access,
+  with its event (`AtomicAcc.VolHit`, `AtomicVolStep.hitCasOk`,
+  `AtomicVolStep.hitCasFail`), as the generic functions, which take it
+  as a `volatile A *` (7.17.7), access it through a volatile lvalue, and
+  so is every operator form's, more defined than C17 (docs/C-SEMANTICS.md,
+  *Atomics*, *Volatile*). -/
   | volExpected {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m c al al' be oe blk} :
       atomicAccessNV X.L.target (X.L.enums X.act.unit) obj.ty = some (c, al) → ex.ty.quals.volatile = false →
       accessOf X.L.target (X.L.enums X.act.unit) ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
@@ -485,8 +509,12 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   functions' signed arithmetic is two's complement with no undefined
   result (7.17.7.5p3), which the pinned frontend elaborates, with the GNU
   fetch builtins, as arithmetic in the unsigned type, so no pick makes
-  their arithmetic undefined. A volatile load or exchange is not judged
-  so, though its object read is `Mem.LoadV` too. -/
+  their arithmetic undefined. A load or exchange through a volatile
+  lvalue is not judged so, though its object read is `Mem.LoadV` too;
+  an operation through a non-volatile lvalue whose access hits a
+  volatile bit (`AtomicAcc.VolHit`) is judged so, since its step is an
+  `AtomicStep` with an event: a pick with no step is a value the machine
+  may read that the semantics could not record. -/
   | pickedRMW {op obj val old o ty p y f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
       AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicRMW op obj val old o) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m₁ acc r' m') →

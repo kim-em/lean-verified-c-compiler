@@ -1490,9 +1490,11 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 A volatile event of the C semantics is `C.Event.vol write addr v`
 (docs/C-SEMANTICS.md, *Volatile accesses*) or `C.Event.volRMW addr old
-new`, the one event of a volatile scalar atomic exchange of the
-non-buffer form (`C.AtomicVolStep.exchange`, whose premises give the
-rest; docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
+new`, the one event of a volatile scalar atomic exchange,
+read-modify-write or compare-exchange of the non-buffer form
+(`C.AtomicVolStep.exchange`, `hitExchange`, `hitRMW`, `hitCasOk`,
+`hitCasFail`, whose premises give the rest; docs/C-SEMANTICS.md,
+*Atomics*). Which accesses make events is
 the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)), as the step rules define it: in the initialisation of an
 automatic volatile structure or union object, a write into the object
@@ -1501,9 +1503,10 @@ implicit zero (`C.Step.initVol`, `C.Step.initZeroVol`; the other
 initialisation rules include `C.Step.initS`, `initAgg`, `initStore` and
 `initAggV`), and a static object's bytes are in the startup memory
 (`C.InitMem`), before the trace starts.
-*Matching* below has no case for `volRMW`, so no machine event matches
-it; the intake refuses every atomic operation (`slice.atomic`, and on
-the source path the driver's `profile.atomics` first). An ordinary and a volatile access
+*Matching* below matches `volRMW` to one instruction's read and then
+write of one span (`rmw`); the intake refuses every atomic operation
+(`slice.atomic`, and on the source path the driver's `profile.atomics`
+first). An ordinary and a volatile access
 can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target
 does not try: every data access of ours is in a machine event (*Labels*
 above), and the trusted relation decides which accesses are the source's
@@ -1609,6 +1612,19 @@ accs` event is matched to a block of the source's events, in order:
   relaxed or release order it emits a plain `mov`; a 16-byte type, a
   `long double` say, goes to `__atomic_store_16`, and a wider one to the
   generic `__atomic_store`);
+- an instruction's read and then write of one span match one source
+  `volRMW addr old new` when the bytes read are `old`'s and the bytes
+  written `new`'s, all determined (`rmw`): the one event of a volatile
+  atomic exchange, read-modify-write or compare-exchange, which x86-64
+  makes in one locked instruction (`xchg`, `lock xadd`, a `lock`ed
+  arithmetic or bitwise instruction, `lock cmpxchg`). A failed
+  compare-exchange's event has the value read as both, as `lock
+  cmpxchg` writes the bytes it read back into its destination when the
+  comparison fails (Intel SDM, `CMPXCHG`: "the destination operand is
+  written back if the comparison fails"; C17 6.7.3p8, N1570's p7, makes
+  what constitutes a volatile access implementation-defined). A separate
+  load and store are two instructions, each with one access, and match
+  no such event;
 - an access that performs no event matches when it touches no range of
   `Ctx.volRanges` (`skip`);
 - an access that performs no event and touches a range ends the block
@@ -1650,11 +1666,12 @@ volatile lvalues (an `asm` register output through a non-volatile lvalue
 of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an `asm`
 block itself does to memory while it has control, through a memory
 operand or a `"memory"` clobber, is the environment's, not a C access).
-Atomic accesses are the exception: by a model choice, an atomic access
-through a non-volatile `_Atomic` lvalue of a volatile object
-(`*(_Atomic int *)(void *)&v`) steps without a volatile event
-(docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
-types and operations, so no accepted program makes one.
+An atomic access through a non-volatile `_Atomic` lvalue of them
+(`*(_Atomic int *)(void *)&v`) is not undefined but a volatile access
+with its event (`C.AtomicAcc.VolHit`; docs/C-SEMANTICS.md, *Atomics*,
+*Hits*), more defined than C17, and is matched as the volatile accesses
+are; the intake refuses atomic types and operations, so no accepted
+program makes one.
 
 Since volatile part (c)'s c-2c, the lowering lowers a global object
 with a volatile part of the shape `Compile.volScopeB` accepts (an

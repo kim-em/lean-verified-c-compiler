@@ -38,7 +38,9 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
 * `envStep`, `exit` and `abort` carry the same operations and status;
 * one instruction's data accesses are the volatile accesses `vol` it
   performs, in order, each of the same kind, address and bytes (an
-  `xchg`'s read and write of one span may be one volatile write); an
+  `xchg`'s read and write of one span may be one volatile write, and an
+  instruction's read and write of one span one volatile read-modify-write,
+  `C.Event.volRMW`); an
   access that performs none touches no range of `Ctx.volRanges` (the
   ranges `Open.volRangesOf` selects: each global the units define, or
   declare and use, whose type is volatile
@@ -53,7 +55,8 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   `volRanges` performs a source volatile access, at the access's
   starting address, in
   order (an `xchg`'s read and write of one span together performing one
-  volatile write), and none is missing; an unmatched access to one ends
+  volatile write, or an instruction's read and write of one span one
+  volatile read-modify-write), and none is missing; an unmatched access to one ends
   the matched part (`forbidden`). The ranges are addresses; since #29
   the initial states pin the block of each static object whose label
   the link places to that address (`Main.pins`), revealed or not, so the source cannot place an unshared
@@ -336,8 +339,18 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   only at run time, and to a plain `mov` with a constant relaxed or
   release order; a 16-byte one is a library call (C17 7.17.7.1 fixes no
   instruction, and 7.17.5 lets lock-free support vary). No other
-  instruction may collapse two accesses into one event, and a plain
+  instruction may collapse two accesses into one write event, and a plain
   write matching the event needs no exception;
+* a read and then a write of one span, by the one instruction, match one
+  volatile read-modify-write event `volRMW addr old new` (`rmw`): the
+  bytes read are `old`'s and the bytes written `new`'s. It is the event
+  of a volatile atomic exchange, read-modify-write or compare-exchange
+  (`C.AtomicVolStep`), which x86-64 makes in one locked instruction
+  (`xchg`, `lock xadd`, a `lock`ed arithmetic or bitwise instruction,
+  `lock cmpxchg`, which writes back the bytes read when the comparison
+  fails, so a failed compare-exchange's event has the value read as both).
+  A separate load and store are two instructions, each with one access,
+  and match no such event;
 * an access that performs no event and touches a volatile range ends
   the block with `C.Event.forbidden` (`forbidden`), which no C step on
   a trace from startup makes (`openLTS_abiEvents`): the instruction
@@ -357,6 +370,9 @@ inductive AccsMatch (X : Ctx) (xchg : Bool) : List Access → List C.Event → P
   | xchg {addr w r bs as cs v} : xchg = true → AccsMatch X xchg as cs → v.isUnread = false → w * 8 = valWidth v →
       bs = valBytes v →
       AccsMatch X xchg (.read addr w r :: .write addr w (some bs) :: as) (.vol true addr v :: cs)
+  | rmw {addr w r₁ r₂ as cs v₁ v₂} : AccsMatch X xchg as cs → v₁.isUnread = false → v₂.isUnread = false →
+      w * 8 = valWidth v₁ → w * 8 = valWidth v₂ → r₁ = some (valBytes v₁) → r₂ = some (valBytes v₂) →
+      AccsMatch X xchg (.read addr w r₁ :: .write addr w r₂ :: as) (.volRMW addr v₁ v₂ :: cs)
   | forbidden {a as} : Touches X.volRanges a → AccsMatch X xchg (a :: as) [.forbidden]
 
 /-- **A machine event against a block of C events** (the relation of

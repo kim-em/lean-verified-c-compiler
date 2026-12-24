@@ -1977,6 +1977,84 @@ theorem not_accsMatch_xchg_write_read :
     cases h with
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
+/-! ### Volatile read-modify-write events (`AccsMatch.rmw`, A5-1c)
+
+A volatile atomic exchange, read-modify-write or compare-exchange is one
+source event, `volRMW addr old new` (`C.AtomicVolStep`): one
+instruction's read and then write of one span match it, of the bytes of
+the old value and of the new, with or without the `xchg` tag (`lock
+xadd`, a `lock`ed instruction, `lock cmpxchg`). -/
+
+/-- A locked read-modify-write (`lock xadd`: no `xchg` tag) reading 7 and
+writing 8 is one `volRMW 7 8` ... -/
+theorem accsMatch_rmw :
+    AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [8, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] :=
+  .rmw .nil rfl rfl (by decide) (by decide) (by decide) (by decide)
+
+/-- ... and so is an `xchg`'s (the tag allows the joint write match, it
+does not stop this one) ... -/
+theorem accsMatch_rmw_xchg :
+    AccsMatch X true [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 1)] :=
+  .rmw .nil rfl rfl (by decide) (by decide) (by decide) (by decide)
+
+/-- ... and a failed `lock cmpxchg`, which writes back the bytes it read,
+is the failed compare-exchange's `volRMW` with the value read as both. -/
+theorem accsMatch_rmw_casFail :
+    AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [7, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 7)] :=
+  .rmw .nil rfl rfl (by decide) (by decide) (by decide) (by decide)
+
+/-- A separate load is one instruction with one access: it matches no
+`volRMW`, so a load and a store, two instructions, do not make one ... -/
+theorem not_accsMatch_rmw_load :
+    ¬ AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0])] [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor does the store alone ... -/
+theorem not_accsMatch_rmw_store :
+    ¬ AccsMatch X false [.write 0x3000 4 (some [8, 0, 0, 0])] [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... and the read's bytes must be the old value's ... -/
+theorem not_accsMatch_rmw_old :
+    ¬ AccsMatch X false [.read 0x3000 4 (some [6, 0, 0, 0]), .write 0x3000 4 (some [8, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | rmw _ _ _ _ _ h₁ _ => exact absurd h₁ (by decide)
+
+/-- ... and the write's the new value's ... -/
+theorem not_accsMatch_rmw_new :
+    ¬ AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [9, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | rmw _ _ _ _ _ _ h₂ => exact absurd h₂ (by decide)
+
+/-- ... with the bytes determined. -/
+theorem not_accsMatch_rmw_none :
+    ¬ AccsMatch X false [.read 0x3000 4 none, .write 0x3000 4 (some [8, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | rmw _ _ _ _ _ h₁ _ => cases h₁
+
+/-- Two plain events (`v += 1` of a non-atomic volatile object) are not
+one `volRMW`, and the tagless pair matches them, not it. -/
+theorem accsMatch_rmw_two_events :
+    AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [8, 0, 0, 0])]
+      [.vol false 0x3000 (.mk 32 7), .vol true 0x3000 (.mk 32 8)] :=
+  .vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide)
+
 /-- The machine event's tag decides it: the same accesses are one
 volatile write for an `xchg` ... -/
 theorem evMatch_xchg :

@@ -26044,6 +26044,49 @@ MUTATIONS += [
          test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
 ]
 
+# A5-1c (docs/design/ATOMICS.md): an atomic access that hits a volatile
+# bit is a volatile atomic access, with one event; `AccsMatch.rmw`.
+C_TESTS_ATOM_HIT = "VerifiedCC/C/SemTestsAtomicHit.lean"
+
+MUTATIONS += [
+    dict(id="a51c-atomic-hit-silent",
+         what="Step.atomic: an atomic access that hits a volatile bit may be silent",
+         file=C_STEP,
+         hunks=[("      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → ¬ acc.VolHit m →",
+                 "      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → True →")],
+         test=(C_TESTS_ATOM_HIT, "hit_load_not_silent")),
+    dict(id="a51c-volhit-mask",
+         what="Mem.VolHitAt: no bit of an access is looked at, so nothing hits",
+         file=C_ATOMIC,
+         hunks=[("  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 255)",
+                 "  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 0)")],
+         test=(C_TESTS_ATOM_HIT, "hit_load")),
+    dict(id="a51c-volhit-first",
+         what="Mem.VolHitAt: only an access's first byte is looked at, so a straddling access does not hit",
+         file=C_ATOMIC,
+         hunks=[("  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 255)",
+                 "  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off (min n 1) (fun _ => 255)")],
+         test=(C_TESTS_ATOM_HIT, "straddle_load")),
+    dict(id="a51c-hit-rmw-two",
+         what="AtomicVolStep.hitRMW: the event writes back the old value, not the new",
+         file=C_STEP,
+         hunks=[("      AtomicVolStep a (.op (.atomicRMW op obj val old o) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄",
+                 "      AtomicVolStep a (.op (.atomicRMW op obj val old o) ty kids) m (.volRMW (base + off) av₁ av₁) r' m₄")],
+         test=(C_TESTS_ATOM_HIT, "hit_fetch_add_max_steps")),
+    dict(id="a51c-accs-rmw-drop",
+         what="AccsMatch: no case for a volatile read-modify-write (`rmw` unusable)",
+         file=ABI,
+         hunks=[("  | rmw {addr w r₁ r₂ as cs v₁ v₂} : AccsMatch X xchg as cs → v₁.isUnread = false → v₂.isUnread = false →",
+                 "  | rmw {addr w r₁ r₂ as cs v₁ v₂} : False → AccsMatch X xchg as cs → v₁.isUnread = false → v₂.isUnread = false →")],
+         test=(ABI_TESTS, "accsMatch_rmw")),
+    dict(id="a51c-accs-rmw-old",
+         what="AccsMatch.rmw: the bytes read need not be the old value's",
+         file=ABI,
+         hunks=[("      w * 8 = valWidth v₁ → w * 8 = valWidth v₂ → r₁ = some (valBytes v₁) → r₂ = some (valBytes v₂) →",
+                 "      w * 8 = valWidth v₁ → w * 8 = valWidth v₂ → True → r₂ = some (valBytes v₂) →")],
+         test=(ABI_TESTS, "not_accsMatch_rmw_old")),
+]
+
 if __name__ == "__main__":
     install_stop_handlers()
     sys.exit(exit_status(main, sys.argv[1:]))

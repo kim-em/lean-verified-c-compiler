@@ -443,6 +443,12 @@ theorem GR.not_atomicVolStep {a' : Act} {r r' : RExpr} {m m' : Mem} {ev : Event}
   | load _ ha => exact h.not_atomicStep ha
   | store _ ha => exact h.not_atomicStep ha
   | exchange _ ha => exact h.not_atomicStep ha
+  | hitLoad _ ha => exact h.not_atomicStep ha
+  | hitStore _ ha => exact h.not_atomicStep ha
+  | hitExchange _ ha => exact h.not_atomicStep ha
+  | hitRMW ha => exact h.not_atomicStep ha
+  | hitCasOk ha => exact h.not_atomicStep ha
+  | hitCasFail ha => exact h.not_atomicStep ha
 
 theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target (L.enums a.unit) r) : False := by
   unfold AtomicRedex at hv
