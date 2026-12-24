@@ -536,8 +536,10 @@ import VerifiedCC.Proof.CStep.ResDestSteps
 import VerifiedCC.Proof.CStep.RetDispatch
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
+import VerifiedCC.C.SemTestsRetMemFixtures
 import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.C.SemTestsRetMemEntry
+import VerifiedCC.C.SemTestsCallOutMemPlace
 import VerifiedCC.C.SemTestsCallOutMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump

@@ -24931,9 +24931,16 @@ MUTATIONS += [
 
 # A call out whose result is returned in memory (Quake Q5 PR C1a-ii):
 # the temporary (`CallStep.externalMem`, `Act.outDest`), the response's
-# shape (`RetShape`), the read and free (`ExtRetVal`) and the reset
-# (`Step.extRet`), tested in VerifiedCC/C/SemTestsCallOutMem.lean.
+# shape (`RetShape`), its read (`ExtRetVal`; `Step.tmpsEnd` frees it at
+# the end of the full expression) and the reset (`Step.extRet`), tested
+# in VerifiedCC/C/SemTestsCallOutMem.lean. The refusal of an unplaceable
+# temporary and the reset are tested in SemTestsCallOutMemPlace.lean,
+# which imports only the semantics and SemTestsRetMemFixtures: their
+# mutants also break an imported module's proof
+# (SemTestsVarargs.vaCallOut_no_ub's `cases hcs`, Progress/Pres.lean's
+# rewrite of the reset), which, built first, would hide the named test.
 C_TESTS_CALLOUT = "VerifiedCC/C/SemTestsCallOutMem.lean"
+C_TESTS_CALLOUT_PLACE = "VerifiedCC/C/SemTestsCallOutMemPlace.lean"
 MUTATIONS += [
     dict(id="q5-ext-retinmem",
          what="CallStep.external: a call whose result is returned in memory may pass no temporary",
@@ -24946,12 +24953,12 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .refused\n",
                  "      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .wrong\n")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-placemem-noplace",
          what="CallStep.placeMemRefused: the call is refused where the temporary can be placed, not where it cannot",
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →", "      (∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-extmem-dest",
          what="CallStep.externalMem: the pending frame does not keep the temporary",
          file=C_STEP,
@@ -24998,7 +25005,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("        (.expr e' c k { a with outDest := none } stk m₂.popView)\n",
                  "        (.expr e' c k a stk m₂.popView)\n")],
-         test=(C_TESTS_CALLOUT, "extRet_outDest")),
+         test=(C_TESTS_CALLOUT_PLACE, "extRet_outDest")),
     dict(id="q5-noreturn-extretval",
          what="Step.extRetNoreturnUB: a _Noreturn function's result is read as OfAbiRet reads it, not as ExtRetVal does",
          file=C_STEP,

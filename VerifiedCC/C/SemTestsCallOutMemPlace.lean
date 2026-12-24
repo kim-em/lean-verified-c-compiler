@@ -1,0 +1,89 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTestsRetMemFixtures
+
+/-!
+# Tests: a call out whose result is returned in memory, on the fixture alone
+
+`SemTestsCallOutMem`'s tests of `CallStep.placeMemRefused` and of
+`Step.extRet`'s reset of `Act.outDest`, in a module that imports only
+the semantics and `SemTestsRetMemFixtures`. A mutant of those rules
+(scripts/mutation_check.py, `q5-placemem-refused`, `q5-placemem-noplace`,
+`q5-extret-reset`) then reaches these tests: from `SemTestsCallOutMem`,
+an imported module's proof that the mutant also breaks
+(`SemTestsVarargs.vaCallOut_no_ub`, `Progress/Pres.lean`) fails first.
+-/
+
+namespace VerifiedCC.C.SemTestsCallOutMem
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTestsRetMem
+
+variable (log : List Event)
+
+/-! ### The resumed activation -/
+
+/-- **A return from the environment into an expression resumes with
+`Act.outDest` cleared** (`Step.extRet`); the temporary itself is still
+among the full expression's temporaries (`ret_then_end`). -/
+theorem extRet_outDest {E : EnvSpec} {f : String} {args : List AbiVal} {hist : List Event} {rt : QualType} {e : RExpr}
+    {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {e' : RExpr} {c' : ExprCont}
+    {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
+    (hs : Step LS E log (.wait (.pending f args hist rt e c k a :: stk) m) l (.expr e' c' k' a' stk' m')) :
+    a'.outDest = none := by
+  cases hs with
+  | extRet => rfl
+
+/-! ### A temporary that cannot be placed -/
+
+/-- `wall`: live, neither exposed nor shared, at address 16, filling the
+rest of the address space; `[1, 16)` is left for the function blocks
+(the callee's among them). -/
+def wallBlk : Block :=
+  { size := Mem.addrBound - 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 16,
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .unit,
+    ty := .unknown }
+
+/-- **No address fits a temporary beside `wall`**: a fresh block of at
+least 16 bytes at any positive address whose end is at or below
+`Mem.addrBound` overlaps it, and `Mem.ValidAddr` allows no other, so its
+block cannot be placed (`Mem.Reveal`). -/
+theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
+    {n : Nat} (hn : 16 ≤ n) (al : Nat) (t : DeclTy) :
+    ¬ ∃ m₄ a₀, (m.alloc n al t (.object true) .unit false).1.Reveal (m.alloc n al t (.object true) .unit false).2 m₄ a₀ := by
+  rintro ⟨m₄, a₀, hr⟩
+  cases hr with
+  | known hb' _ ha => simp [Mem.alloc, Mem.update] at hb'; subst hb'; simp at ha
+  | fresh hb' _ _ hv =>
+    simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+    subst hb'
+    obtain ⟨-, hpos, hle, hdis, -⟩ := hv
+    have hw' : (m.alloc n al t (.object true) .unit false).1.blocks w = some wallBlk := by
+      simp [Mem.alloc, Mem.update, hne, hw]
+    have hab : Mem.addrBound = 140737488355328 := rfl
+    rcases hdis w wallBlk 16 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
+
+/-- **A call out whose temporary cannot be placed is refused**
+(`CallStep.placeMemRefused`): a call from unit 0 with a `struct t`
+result, its arguments shared and resolved to a memory with `wall`. -/
+theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂} {m₃ : Mem} {w : BlockId}
+    (ha : a.unit = 0) (hrt : fty.ret.ty = .composite 0)
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
+    (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0 s) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
+    (hx : ExtCallOK LS E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
+    (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
+    (hpre : (E.contract sym).pre (LS.profile a.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt LS.target (LS.comps a.unit) (LS.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
+    (hta : ToAbiList LS.target (LS.comps a.unit) (LS.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
+    (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
+    (hw : m₃.blocks w = some wallBlk) (hne : w ≠ m₃.next) :
+    CallStep LS E log e c k a stk m none .refused :=
+  .placeMemRefused (n := 24) (al := 8) hp hv hnc hn hb hal hk hx (by rw [hrt]; rfl) hva hpre hta hl hcl hrs
+    (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) rfl
+    (temp_unplaceable hw hne (by decide) _ _)
+
+end VerifiedCC.C.SemTestsCallOutMem
