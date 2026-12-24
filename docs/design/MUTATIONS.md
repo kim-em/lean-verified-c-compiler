@@ -253,6 +253,9 @@ checked restriction, `eval_errors` (on the merge path) refuses every line
 of a root-package `.lean` file that holds one of the raw substrings
 `run_cmd`, `run_elab`, `run_meta` or `#eval`, comments and strings
 included, except the lines `EVAL_EXEMPT` lists, each with its reason.
+An entry names its file and the line's exact text, not its number, and
+must match exactly one line of that file: one that matches none, or
+two or more (none of which is then exempt), is an error.
 Today it lists five `#eval`s and one `run_meta` (#351's table check),
 all of which only check and throw. A new one fails the merge path until
 it is listed or moved. `run_tac`, which also

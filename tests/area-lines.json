@@ -2671,7 +2671,28 @@
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
    "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "# (Driver/Main.lean). With a shared library's function's address it is",
-   "# by the check (docs/COMPLETENESS.md)."
+   "# by the check (docs/COMPLETENESS.md).",
+   "\"${fcc[@]}\" \"$root/tests/freestanding/putchar.c\" -o \"$out/putchar.o\" && as \"$root/tests/link-image/start.s\" -o \"$out/start.o\" \\\n|| fail \"compile the freestanding foreign components\"",
+   "# (docs/C-SEMANTICS.md, Variadic functions, *The compiler*). From the",
+   "# (one a frontend pin got wrong: alignof-assign-effect.c's d4fe3bf7's,",
+   "# (varargs-defs PR 2), and va-copy.c, whose copies of a list read it",
+   "# A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,",
+   "# a cast naming its other struct S (docs/C-SEMANTICS.md, the home of an",
+   "# alignof-assign.c's and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,",
+   "# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct",
+   "# call of f with its struct S and ext-bind-twin-b.c's later call through",
+   "# ext-bind-unproto-arg.c declares only `int ext_klen();` and calls it",
+   "# memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),",
+   "# refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,",
+   "# twin-packed-get.c's untagged structure against twin-packed-call.c's",
+   "# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is",
+   "# whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,",
+   "cat > \"$vs/memcpy.c\" <<'VAEOF'",
+   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
+   "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
+   "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
+   "if [ -f \"$e\" ] && [ \"$(grep -c -- ': error: ' \"$e\")\" = 1 ] \\\n&& has -F -- \"memcpy-volatile-dst.c:12:\" < \"$e\" \\\n&& grep -F -- \"memcpy-volatile-dst.c:12:\" \"$e\" | grep -F -- \"a __builtin_memcpy operand\" | has -E -- '\\[slice\\.volatile\\]$'; then",
+   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2800,7 +2821,8 @@
    "cc=\"$root/.lake/build/bin/lean-cc\"",
    "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then",
    "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
-   "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then"
+   "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
+   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",
