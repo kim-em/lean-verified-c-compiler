@@ -985,7 +985,10 @@ files also needs a results file whose `bench/fetch.sh` check passed
 before and after the builds (`inputs_checked`) against the
 `tests/MANIFEST` of the checkout generating the page
 (`inputs.manifest_sha256`), which pins the record's headers as well as
-its units. A row with a standard input attaches to no result (its bytes
+its units; the module records the pin it was written against (its
+`Record: PIN  NAME` line, `theoremrows.record_pin`: the record's
+manifest lines that fix its files), and must have that checkout's pin
+of the record, or no result attaches to it. A row with a standard input attaches to no result (its bytes
 are not compared). A result that differs in any of these, or does not
 record one (an older results file, without `input_sha256`), shows none;
 the one-unit rule above never matches such a row. The digests are those
@@ -1331,7 +1334,10 @@ cache entry for it that is not a real directory, is a FAIL, not a
 missing record's SKIP. The module records each unit's
 command, source digest and document digest, lists the system headers
 of every unit's record once, and has an `Input: SHA  repo/PATH` line for
-each of the row's `inputs`, in order; its check fails, before any SKIP, if it is
+each of the row's `inputs`, in order, and, for a fetched record's row, a
+`Record: PIN  NAME` line, the record's pin in `tests/MANIFEST`; every
+unit's source and every input are hashed before and after each unit's
+compile, a change refused; its check fails, before any SKIP, if it is
 not the row's module (its units in order, their commands, sources and
 inputs, its namespace) or a unit or input of this repository is not the
 file it records; a record not in the bench cache is a SKIP (under `--gate`, a

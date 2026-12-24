@@ -1742,8 +1742,9 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
-            # The inputs once more, after every run (a run reads its data
-            # files): one that differs now has no digest.
+            # The inputs once more, once after all of the row's builds and
+            # runs (a run reads its data files; there is no sample between
+            # runs): one that differs now has no digest.
             entry["input_sha256"] = [h if h is not None and file_sha256(os.path.join(REPO, x)) == h else None
                                      for x, h in zip(prog.inputs, entry["input_sha256"])]
             entry["build"]["verified"] = sorted(before & clean_at(commit, repo_paths(entry["build"]) + row_paths))

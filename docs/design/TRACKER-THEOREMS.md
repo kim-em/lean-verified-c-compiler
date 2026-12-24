@@ -126,10 +126,13 @@ done.
     recipe; both require one unit. A row of several units attaches by
     its module's Unit blocks and Input lines (#1534; nauty-canon16, the
     first such row, is registered by #1555): the result's sources,
-    digests, include directories, defines, driver and inputs
-    (`input_sha256`) must be the module's, with no `FLAGS_STR`,
-    libraries, generation step or standard input, and its run the row's
-    (docs/TRACKER.md, *Theorems*). Nothing attaches a generated row.
+    digests, include directories, defines and inputs (`input_sha256`)
+    must be the module's, which must itself be the row's and of the
+    record's current pin; its driver and run are compared with the
+    programs.toml row; it has no `FLAGS_STR`, libraries, generation step
+    or standard input; and a fetched row's collection verified its record
+    against the same manifest (docs/TRACKER.md, *Theorems*). Nothing
+    attaches a generated row.
 - **The shared top level** (`TrackerTheorems/Top/`, #910). `Top.Facts`,
   `Top.c_run`, `Top.machine_run`, `outcome_of_reach` and the startup
   lemmas are program-independent; fib, hanoi, rgb and ptrdiff supply only their

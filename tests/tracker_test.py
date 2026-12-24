@@ -3235,12 +3235,17 @@ try:
     tu_rr_ = theoremrows.units_recipe("fx-units", tu_row_)
     tu_shas_, tu_ins_ = ["a" * 64, "b" * 64, "c" * 64], ["e" * 64]
 
-    def tu_text_(rr_=tu_rr_, ins_=tu_ins_):
+    # The checkout's tests/MANIFEST (its text, and its digest a results
+    # file records), and the record's pin in it, which the module records.
+    tu_mtext_ = "[fx]\nkind: tool\nupstream: u\nfile: " + "1" * 64 + " src/lib.h\n"
+    tu_man_ = hashlib.sha256(tu_mtext_.encode()).hexdigest()
+    tu_pin_ = theoremrows.record_pin(tu_mtext_, "fx")
+
+    def tu_text_(rr_=tu_rr_, ins_=tu_ins_, pin_=tu_pin_):
         return tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
-                                      ["d0", "d1", "d2"], [("f" * 64, "/usr/include/stdio.h")], tu_shas_, ins_)
+                                      ["d0", "d1", "d2"], [("f" * 64, "/usr/include/stdio.h")], tu_shas_, ins_, pin_)
     tu_txt_ = tu_text_()
-    tu_man_ = "9" * 64
-    tu_u_ = gen.units_header(tu_txt_, "x", tu_row_, "fx-units", tu_man_)
+    tu_u_ = gen.units_header(tu_txt_, "x", tu_row_, "fx-units", tu_mtext_)
     # The results file: its fetched inputs verified against this manifest.
     tu_res_ = dict(inputs_checked=True, inputs=dict(manifest_sha256=tu_man_))
     tu_t_ = {"fx-units": dict(bench=None, src=None, src_sha=None, defs=None, units=tu_u_)}
@@ -3266,18 +3271,26 @@ try:
     tu_noin_rr_ = dict(tu_rr_, inputs=[])
     tu_noin_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_text_(tu_noin_rr_, []), "x",
                                                                              dict(tu_row_, inputs=[]), "fx-units",
-                                                                             tu_man_))}
+                                                                             tu_mtext_))}
     tu_noin_b_ = collect.Program(dict(tu_row_, inputs=[]), br, "/c/bench").describe()
     # A module of an older row (without the input the row now has, or with
     # another define) is stale: no result attaches, an input-free one
     # (from an older programs file) included.
-    tu_stale_ = [gen.units_header(tu_text_(tu_noin_rr_, []), "x", tu_row_, "fx-units", tu_man_),
-                 gen.units_header(tu_text_(dict(tu_rr_, defs=["-DSCALE=4"])), "x", tu_row_, "fx-units", tu_man_),
+    tu_stale_ = [gen.units_header(tu_text_(tu_noin_rr_, []), "x", tu_row_, "fx-units", tu_mtext_),
+                 gen.units_header(tu_text_(dict(tu_rr_, defs=["-DSCALE=4"])), "x", tu_row_, "fx-units", tu_mtext_),
                  gen.units_header(tu_text_(dict(tu_rr_, units=[tu_rr_["units"][1], tu_rr_["units"][0],
                                                                tu_rr_["units"][2]])), "x", tu_row_, "fx-units",
-                                  tu_man_),
+                                  tu_mtext_),
                  gen.units_header(tu_txt_, "x", dict(tu_row_, inputs=["tests/tracker-units/include/other.h"]),
-                                  "fx-units", tu_man_)]
+                                  "fx-units", tu_mtext_),
+                 # Of another pin of the record (its header's checksum
+                 # changed in tests/MANIFEST), or with no Record line.
+                 gen.units_header(tu_txt_, "x", tu_row_, "fx-units", tu_mtext_.replace("1" * 64, "2" * 64)),
+                 gen.units_header(re.sub(r"\nRecord: .*", "", tu_txt_), "x", tu_row_, "fx-units", tu_mtext_),
+                 gen.units_header(tu_txt_, "x", tu_row_, "fx-units", None),
+                 # A module of one unit (the row's before it had several).
+                 gen.units_header("Source: " + "a" * 64 + "  f.c\nDocument: " + "b" * 64 + "\n", "x", tu_row_,
+                                  "fx-units", tu_mtext_)]
     # A row of a record whose units are all this repository's (no cache
     # path in its module) attaches by the row's record.
     tu_ro_row_ = dict(name="fx-units", title="t", kind="software", record="fx", root="fx",
@@ -3286,9 +3299,10 @@ try:
                       link=True, run=True, driver_calls="lib_scale once")
     tu_ro_rr_ = theoremrows.units_recipe("fx-units", tu_ro_row_)
     tu_ro_txt_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits",
-                                             recipe=tu_ro_rr_), ["d0", "d1"], [], tu_shas_[:2], tu_ins_)
+                                             recipe=tu_ro_rr_), ["d0", "d1"], [], tu_shas_[:2], tu_ins_,
+                                        tu_pin_)
     tu_ro_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_ro_txt_, "x", tu_ro_row_, "fx-units",
-                                                                           tu_man_))}
+                                                                           tu_mtext_))}
     tu_ro_prog_ = collect.Program(tu_ro_row_, br, "/c/bench")
     tu_ro_p_ = dict(tu_p_, units=[collect.display_path(x_, tu_ro_prog_.roots) for x_ in tu_ro_prog_.srcs],
                     unit_sha256=tu_shas_[:2], defs=[], build=tu_ro_prog_.describe())
@@ -3296,13 +3310,13 @@ try:
     # field must be recorded all the same.
     tu_nd_row_ = dict(tu_row_, run=False, driver_calls=None)
     tu_nd_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_txt_, "x", tu_nd_row_, "fx-units",
-                                                                           tu_man_))}
+                                                                           tu_mtext_))}
     tu_nd_b_ = collect.Program(tu_nd_row_, br, "/c/bench").describe()
     # A row with a standard input attaches to no result (its bytes are not
     # compared).
     tu_si_row_ = dict(tu_row_, stdin="tests/tracker-units/include/cfg.h")
     tu_si_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_txt_, "x", tu_si_row_, "fx-units",
-                                                                           tu_man_))}
+                                                                           tu_mtext_))}
     tu_si_b_ = collect.Program(tu_si_row_, br, "/c/bench").describe()
     tu_neg_ = {
         "order": tu_of_(build=dict(sources=[tu_srcs_[1], tu_srcs_[0], tu_srcs_[2]]),
@@ -3355,6 +3369,13 @@ try:
                                                                           if k_ != "driver_calls"}), tu_res_)
         is not None,
         "stdin-row": gen.theorem_of(tu_si_t_, dict(tu_p_, build=tu_si_b_), tu_res_) is not None,
+        # (A result collected without the row's standard input: the row's
+        # own guard.)
+        "stdin-row-unrecorded": gen.theorem_of(tu_si_t_, tu_p_, tu_res_) is not None,
+        "roster-null": tu_of_(build=dict(sources=[dict(tu_srcs_[0], unit=None)] + tu_srcs_[1:]),
+                              units=[None] + tu_p_["units"][1:]),
+        "roster-no-unit": tu_of_(build=dict(sources=[{k_: v_ for k_, v_ in tu_srcs_[0].items() if k_ != "unit"}]
+                                            + tu_srcs_[1:]), units=[None] + tu_p_["units"][1:]),
         "stdin-other": tu_of_(build=dict(stdin={"other": "data.txt"})),
         "gen_root": tu_of_(build=dict(gen_root={"repo": "x"})),
         "no-link": tu_of_(build=dict(link=False)),
@@ -3385,10 +3406,53 @@ try:
           # A row with no inputs: the result records none (an empty list).
           and gen.theorem_of(tu_noin_t_, dict(tu_p_, input_sha256=[], build=tu_noin_b_), tu_res_) is not None
           and gen.theorem_of(tu_noin_t_, dict(tu_p_, build=tu_noin_b_), tu_res_) is None
-          and tu_stale_ == [None] * 4
+          and tu_stale_ == [None] * 8 and "\nRecord: " + tu_pin_ + "  fx\n" in tu_txt_
+          # The pin is of the lines that fix the record's files only.
+          and theoremrows.record_pin(tu_mtext_.replace("upstream: u", "upstream: v"), "fx") == tu_pin_
+          and theoremrows.record_pin(tu_mtext_ + "note: n\n", "fx") == tu_pin_
+          and theoremrows.record_pin(tu_mtext_.replace("kind: tool", "kind: bench"), "fx") != tu_pin_
+          and theoremrows.record_pin(tu_mtext_, "fy") is None
           and gen.theorem_of(tu_ro_t_, tu_ro_p_, tu_res_) is not None
           and gen.theorem_of(tu_ro_t_, dict(tu_ro_p_, record="repo"), tu_res_) is None
           and gen.theorem_of(tu_nd_t_, dict(tu_p_, build=tu_nd_b_), tu_res_) is not None)
+    # Through load_theorems (the page's loader), from a scratch checkout: a
+    # row of several units exposes no one-unit metadata (src, src_sha and
+    # defs None, so the one-unit rule cannot match it), and its theorem
+    # attaches to the result through both of the page's entry points'
+    # rule (theorem_of with the results file).
+    tu_lt_ = os.path.join(work, "lt-units")
+    os.makedirs(os.path.join(tu_lt_, "TrackerTheorems", "FxUnits"))
+    os.makedirs(os.path.join(tu_lt_, "tests"))
+    with open(os.path.join(tu_lt_, "tests", "MANIFEST"), "w", encoding="utf-8") as f:
+        f.write(tu_mtext_)
+    with open(os.path.join(tu_lt_, "TrackerTheorems", "FxUnits", "Program.lean"), "w", encoding="utf-8") as f:
+        f.write(tu_txt_)
+    with open(os.path.join(tu_lt_, "TrackerTheorems", "FxUnits", "Spec.lean"), "w", encoding="utf-8") as f:
+        f.write("namespace TrackerTheorems.FxUnits\n\ndef CSpec : Prop :=\n  True\n\ndef MachineSpec : Prop :=\n"
+                "  True\n\nend TrackerTheorems.FxUnits\n")
+    with open(os.path.join(tu_lt_, "programs.toml"), "w", encoding="utf-8") as f:
+        f.write('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
+                'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/tracker-units/driver.c"]\nincs = ["."]\n'
+                'repo_incs = ["tests/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                'inputs = ["tests/tracker-units/include/cfg.h"]\nlink = true\nrun = true\n'
+                'driver_calls = "lib_scale once"\n')
+    with open(os.path.join(tu_lt_, "theorems.toml"), "w", encoding="utf-8") as f:
+        f.write('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
+                'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
+                'statements = ["CSpec", "MachineSpec"]\nsummary = "A scratch row"\n')
+    tu_here_ = gen.HERE
+    gen.HERE = tu_lt_
+    try:
+        tu_lt_thms_ = gen.load_theorems(os.path.join(tu_lt_, "theorems.toml"), tu_lt_)
+    finally:
+        gen.HERE = tu_here_
+    tu_lt_r_ = tu_lt_thms_.get("fx-units", {})
+    check("theorem_of (#1534): through load_theorems, a row of several units exposes no one-unit metadata and its"
+          " theorem attaches to the matching result with its results file, and to none without it",
+          tu_lt_r_.get("src") is None and tu_lt_r_.get("src_sha") is None and tu_lt_r_.get("defs") is None
+          and tu_lt_r_.get("units") == tu_u_
+          and gen.theorem_of(tu_lt_thms_, tu_p_, tu_res_) is tu_lt_r_
+          and gen.theorem_of(tu_lt_thms_, tu_p_) is None)
     # collect.py refuses a '..' component in an include directory, the
     # standard input or an input, as in a source: the path shown (and
     # matched) could name another file than the one used.
@@ -5296,9 +5360,11 @@ try:
           and not theoremrows.several_units(dict(mu_row_, bench=["fib"])))
     mu_in_ok_ = theoremrows.units_recipe("x", dict(mu_row_, inputs=["scripts/tracker/packages/nauty/./canon16.h"]))
     mu_in_bad_ = [mu_err_(inputs=["../x.h"]), mu_err_(inputs=["/etc/x.h"]), mu_err_(inputs="x.h"),
-                  mu_err_(inputs=["a.h", "./a.h"]), mu_err_(inputs=["a\0.h"])]
+                  mu_err_(inputs=["a.h", "./a.h"]), mu_err_(inputs=["a\0.h"]), mu_err_(inputs=["inc/cfg.h/."]),
+                  mu_err_(inputs=["inc/"]), mu_err_(inputs=["."])]
     check("theorem rows (#1534): a row of several units' inputs are files of this repository, normalized, each once;"
-          " a '..' component, an absolute path, a NUL, a non-list or a file twice is refused",
+          " a '..' component, an absolute path, a NUL, a non-list, a file twice or a spelling ending in '/' or '/.'"
+          " is refused",
           mu_in_ok_["inputs"] == [("repo", "scripts/tracker/packages/nauty/canon16.h")] and mu_ok_["inputs"] == []
           and all(v_ is not None for v_ in mu_in_bad_))
     # theorem-proofs.py: a row of several units checks the statement's units
@@ -5516,7 +5582,21 @@ try:
                 f.write(t_)
             mu_in_[k_] = mu_run_(["--check"])
         with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(re.sub(r"\nRecord: .*", "", mu_text_))
+        mu_in_["no-record-line"] = mu_run_(["--check"])
+        with open(mu_mod_, "w", encoding="utf-8") as f:
             f.write(mu_text_)
+        # The record's pin changed in tests/MANIFEST (another checksum of
+        # its files): the module is of another pin, a FAIL before any
+        # compile; a change of the record's prose alone is not.
+        with open(mu_man_, "w") as f:
+            f.write("[fx]\nkind: tool\nfile: " + "3" * 64 + " src/lib.h\n")
+        mu_in_["pin"] = mu_run_(["--check"])
+        with open(mu_man_, "w") as f:
+            f.write("[fx]\nkind: tool\nnote: prose only\n")
+        mu_pin_prose_ = mu_run_(["--check"])
+        with open(mu_man_, "w") as f:
+            f.write("[fx]\nkind: tool\n")
         mu_noin_prog_ = mu_prog_.replace('inputs = ["tests/tracker-units/include/cfg.h"]\n', "")
         mu_noin_ = mu_run_([], mu_noin_prog_)
         mu_noin_kept_ = open(mu_mod_, encoding="utf-8").read() == mu_text_
@@ -5529,8 +5609,11 @@ try:
               + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_in_.items()
                         if not (rc_ == 1 and "is not the module of this row's units" in o_))
               + ("" if mu_noin_[0] == 1 else f" [undeclared: {mu_noin_[0]} {mu_noin_[1].strip()[:300]}]")
+              + ("" if mu_pin_prose_[0] == 0 else f" [prose: {mu_pin_prose_[0]} {mu_pin_prose_[1].strip()[:300]}]")
               + ("" if mu_one_[0] == 1 else f" [one unit: {mu_one_[0]} {mu_one_[1].strip()[:300]}]"),
               mu_in_line_ + "\n" in mu_text_ and mu_text_.count("\nInput: ") == 1
+              and "\nRecord: " + theoremrows.record_pin("[fx]\nkind: tool\n", "fx") + "  fx\n" in mu_text_
+              and mu_pin_prose_[0] == 0 and "PASS fx-units" in mu_pin_prose_[1]
               and all(rc_ == 1 and "FAIL fx-units: TrackerTheorems/FxUnits/Program.lean is not the module of this row's"
                       " units" in o_ for rc_, o_ in mu_in_.values())
               and mu_noin_[0] == 1 and "only the row's units and inputs" in mu_noin_[1]
@@ -5617,7 +5700,8 @@ try:
             text_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
                                            [""] * 3, tam_.listed_headers(mu_text_) or [],
                                            re.findall(r"^Source: ([0-9a-f]{64})  ", mu_text_, re.M)
-                                           or ["0" * 64] * 3, tam_.input_shas(rr_))
+                                           or ["0" * 64] * 3, tam_.input_shas(rr_),
+                                           theoremrows.record_pin(open(mu_man_, encoding="utf-8").read(), "fx"))
             with open(mu_mod_, "w", encoding="utf-8") as f:
                 f.write(text_)
             try:

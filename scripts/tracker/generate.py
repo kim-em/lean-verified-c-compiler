@@ -2443,9 +2443,10 @@ def load_theorems(path=THEOREMS, root=REPO):
     # record against the same manifest; theorem_of_units).
     try:
         with open(os.path.join(root, "tests", "MANIFEST"), "rb") as f:
-            manifest_sha = hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        manifest_sha = None
+            manifest_bytes = f.read()
+        manifest_text = manifest_bytes.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        manifest_text = None
     out = {}
     for r in rows:
         if r["kind"] == theoremrows.GENERAL:
@@ -2487,7 +2488,7 @@ def load_theorems(path=THEOREMS, root=REPO):
         # first case), which a module of several units never is.
         units = None
         if theoremrows.several_units(programs_rows.get(prog)):
-            units = (units_header(ast_text, ast, programs_rows[prog], prog, manifest_sha)
+            units = (units_header(ast_text, ast, programs_rows[prog], prog, manifest_text)
                      if ast_text is not None else None)
             src = src_sha = defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
@@ -2501,6 +2502,7 @@ def load_theorems(path=THEOREMS, root=REPO):
 UNIT_BLOCK = re.compile(r"^Unit: ([A-Za-z_][A-Za-z0-9_]*)\n    (lean-cc .*)\nSource: ([0-9a-f]{64})  (.+)\n"
                         r"Document: [0-9a-f]{64}$", re.M)
 INPUT_LINE = re.compile(r"^Input: ([0-9a-f]{64})  (.+)$", re.M)
+RECORD_LINE = re.compile(r"^Record: ([0-9a-f]{64})  (.+)$", re.M)
 
 
 def header_file(path):
@@ -2535,7 +2537,7 @@ def built_file(x):
     return None
 
 
-def units_header(text, where, row, name="", manifest_sha256=None):
+def units_header(text, where, row, name="", manifest_text=None):
     """The metadata a module of several units records (theorem-ast.py's
     units_module_text), read back: {"srcs": [file], "shas": [sha256],
     "incs": [file], "defs": [define], "inputs": [file], "input_shas":
@@ -2543,15 +2545,23 @@ def units_header(text, where, row, name="", manifest_sha256=None):
     it, the units in link order, each unit's command `lean-cc -O1
     -std=gnu17 -I... -D/-U... -c -x c SRC` (SRC its Source line's path),
     the include directories and defines the same for every unit;
-    `manifest_sha256` the given digest of the checkout's tests/MANIFEST
-    (the record's files are those it pins) and `row` the programs.toml
-    row `row`'s (program `name`) fields a build is compared with
-    (theorem_of_units). DataError if the module is not of that form; None
-    if it is, but not the row's (theoremrows.units_recipe: its units,
-    their constants, include directories, defines or inputs differ, or
-    the row is refused), a stale module no result attaches to."""
+    `manifest_sha256` the digest of the checkout's tests/MANIFEST, whose
+    text is `manifest_text`, and `row` the programs.toml row `row`'s
+    (program `name`) fields a build is compared with (theorem_of_units).
+    DataError if the module is not of that form; None if it is, but not
+    the row's (theoremrows.units_recipe: its units, their constants,
+    include directories, defines or inputs differ, or the row is
+    refused), or, for a fetched record's row, its Record line is not the
+    record's pin in `manifest_text` (theoremrows.record_pin: the module
+    is of another pin of the record), or it is a module of one unit (the
+    row's before it had several): a stale module no result attaches
+    to."""
     def bad(why):
         return DataError(f"{where}: {why}; regenerate it with scripts/tracker/theorem-ast.py")
+    # A module of one unit (no Unit block, its one Source line), the row's
+    # before it had several: stale.
+    if not re.search(r"^Unit:", text, re.M) and len(re.findall(r"^Source: ", text, re.M)) == 1:
+        return None
     blocks = UNIT_BLOCK.findall(text)
     if not blocks or len(blocks) != len(re.findall(r"^Unit: ", text, re.M)) \
             or len(blocks) != len(re.findall(r"^Source: ", text, re.M)):
@@ -2607,6 +2617,16 @@ def units_header(text, where, row, name="", manifest_sha256=None):
             return ("repo", path)
         top, _, rest = path.partition("/")
         return ("record", top, os.path.normpath(rest) if rest else ".")
+    pins = RECORD_LINE.findall(text)
+    if len(pins) != len(re.findall(r"^Record:", text, re.M)) or not all(encoded(n) for _, n in pins):
+        raise bad("its Record line is not a pin and a record's name")
+    want_pin = (None if rec["record"] == "repo" or manifest_text is None
+                else theoremrows.record_pin(manifest_text, rec["record"]))
+    if rec["record"] == "repo":
+        if pins:
+            return None
+    elif not (want_pin is not None and pins == [(want_pin, theoremrows.comment(rec["record"]))]):
+        return None
     if ([c for c, *_ in blocks] != [c for c, _, _ in rec["units"]]
             or srcs != [file_of(b, q) for _, b, q in rec["units"]]
             or incs != [file_of(b, q) for b, q in rec["incs"]] or defs != rec["defs"]
@@ -2614,7 +2634,9 @@ def units_header(text, where, row, name="", manifest_sha256=None):
             or any(x[0] == "record" and x[1] != rec["record"] for x in srcs + incs)):
         return None
     return {"srcs": srcs, "shas": shas, "incs": incs, "defs": defs, "inputs": inputs,
-            "input_shas": [h for h, _ in ins], "manifest_sha256": manifest_sha256,
+            "input_shas": [h for h, _ in ins],
+            "manifest_sha256": (hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
+                                if manifest_text is not None else None),
             "row": {"kind": row.get("kind"), "record": rec["record"],
                     "driver": ([("repo", os.path.normpath(x)) for x in row.get("repo_srcs", [])]
                                if row.get("driver_calls") else []),
@@ -2699,7 +2721,8 @@ def theorem_of_units(t, p, results):
     fetched record's files attaches only if the results file says
     bench/fetch.sh verified the cached inputs before and after the builds
     (`inputs_checked`) against the manifest this checkout has
-    (`inputs.manifest_sha256`), which pins the record's headers too. Its
+    (`inputs.manifest_sha256`), which pins the record's headers too (the
+    module records that pin: units_header). Its
     unit list (`units`) is its sources' (the page shows it). A result that
     does not record one of these (an older one, without `input_sha256`)
     has none."""
@@ -2721,7 +2744,8 @@ def theorem_of_units(t, p, results):
         return False
     return (p.get("bench") == [] and p.get("record") == row["record"] and p.get("kind") == row["kind"]
             and [built_file(x) for x in srcs] == u["srcs"]
-            and p.get("units") == [x.get("unit") for x in srcs]
+            and all(isinstance(x.get("unit"), str) and x["unit"] for x in srcs)
+            and p.get("units") == [x["unit"] for x in srcs]
             and p.get("unit_sha256") == u["shas"]
             and [built_file(x) for x in incs] == u["incs"]
             and b.get("defs") == u["defs"] and p.get("defs") == u["defs"] and p.get("defs_redacted") is False
