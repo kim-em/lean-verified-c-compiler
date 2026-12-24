@@ -467,4 +467,45 @@ def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Pro
   | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops
   | ev => T log V₀ V ev
 
+/-- No operation of `ops` stores to memory: neither a write of the
+environment (`EnvOp.write`) nor one of the dynamic loader
+(`EnvOp.loaderWrite`). -/
+def NoWrites (ops : List EnvOp) : Prop :=
+  ∀ op ∈ ops, (∀ a v, op ≠ .write a v) ∧ ∀ sym off v, op ≠ .loaderWrite sym off v
+
+/-- **A top-level caller whose call in stores nothing**: the caller `T`
+(`hostedTopAt fm`, `hostedTopS fm so`, or either under `noEntryAlloc`),
+with no write in the operations of a call in (`NoWrites`: no
+`EnvOp.write` and no `EnvOp.loaderWrite`); its other responses (the
+`.exit` after the return) are `T`'s.
+
+*Why.* `hostedTop` lets the call in write any byte the environment may
+write (`Mem.EnvOps.write`: a byte of a shared block, such as an object
+with external linkage), so that every object of the units is, when
+`main` starts, whatever the environment stored. A program whose result
+depends on the initial values of its external objects (nauty's
+dispatch vector `dispatch_graph`, a table of bit masks, a flag that
+aborts the search) has then no fixed result at the entry. This caller
+fixes them: when `main` starts, every object of the program holds its
+initial value (C17 5.1.2p1: all objects with static storage duration are
+initialized before program startup).
+
+*Premise on the environment.* The startup performs no store to any
+object of the program before `main` is called: no byte of memory the
+operations model is written in the call in, by the environment's code or
+by the dynamic loader. This is an assumption about the hosted startup,
+not a fact proved of glibc or of the toolchain's startup code; foreign
+code run before `main` (a constructor, `.init_array`, a preloaded
+library) that writes an object of the units is outside this contract, so
+the guarantee ends there: the contract rejects the response, which is
+then the environment's violation when it also has the shape `main`'s
+definition reads and admissible operations (`CallInShape`,
+`EnvViolation`, as for any caller). It forbids loader writes too, so a
+link whose loader writes one of its objects before the handoff
+(`EnvOp.loaderWrite`, `Linked.loaderObjs`) has no call in under it. -/
+def noEntryWrite (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
+    (V₀ V : SharedView) : Event → Prop
+  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoWrites ops
+  | ev => T log V₀ V ev
+
 end VerifiedCC.C.Libc

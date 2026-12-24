@@ -9071,64 +9071,139 @@ shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
 # lvccrng.c in place of nauty's naurng.c (its licence is unverified,
 # tests/MANIFEST). Their outputs must not depend on which: both drivers,
-# built with gcc from the nauty record with naurng.c and with lvccrng.c,
-# give byte for byte the same output, canon16 on its graphs and canonio on
-# its run's input and on graphs of 1 to 200 vertices (one to four setwords
-# a row), symmetric ones and each relabelled. Only where the bench cache
-# has the nauty record (bench/fetch.sh nauty; the same rule as
-# theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
-rng_root_ = os.path.join(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"), "nauty", "unpacked",
-                         "nauty2_9_3")
-if os.path.isfile(os.path.join(rng_root_, "naurng.c")) and shutil.which("gcc"):
+# built with gcc as the rows build them (-std=gnu17 -O1, the rows' defs)
+# from the nauty record (verified: bench/fetch.sh --verify-only) with
+# naurng.c and with lvccrng.c, each run once per input, succeed and give
+# byte for byte the same output: canon16 "different\n", and canonio on
+# its run's input (canonio-rook.in, checked to be canon16.h's rook's
+# graph) and on 14 graphs of 1 to 320 vertices (one to five setwords a
+# row; at 320 nauty frees its work arrays as it goes), symmetric ones and
+# each also relabelled. canonio's output is decoded and checked: a
+# permutation `lab` of the vertices, then the input relabelled by it (row
+# i is lab[i]'s, column j lab[j]'s), the same canonical graph for a graph
+# and its relabelling. canonio refuses, status 1 and nothing written, an
+# order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
+# Only where the bench cache has the nauty record (bench/fetch.sh nauty;
+# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
+rng_cache_ = os.path.abspath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
+if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
     rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
-    rng_dir_ = tempfile.mkdtemp(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp")
-    rng_built_ = True
-    for drv_ in ("canon16", "canonio"):
-        for rng_ in ("naurng", "lvccrng"):
-            rng_built_ &= subprocess.run(
-                ["gcc", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0", "-I", rng_root_, "-I", rng_pkg_,
-                 "-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
-                + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
-                + [os.path.join(rng_root_ if rng_ == "naurng" else rng_pkg_, rng_ + ".c"),
-                   os.path.join(rng_pkg_, drv_ + ".c")], capture_output=True).returncode == 0
+    rng_bad_ = []
+    with tempfile.TemporaryDirectory(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp") as rng_dir_:
+        rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)
+        if not rng_ver_ok_:
+            rng_bad_.append("bench/fetch.sh --verify-only refuses the nauty record")
+        for drv_ in ("canon16", "canonio") if rng_ver_ok_ else ():
+            for rng_ in ("naurng", "lvccrng"):
+                cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0",
+                         "-I", rng_root_, "-I", rng_pkg_, "-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
+                        + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
+                        + [os.path.join(rng_root_ if rng_ == "naurng" else rng_pkg_, rng_ + ".c"),
+                           os.path.join(rng_pkg_, drv_ + ".c")])
+                try:
+                    r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
+                    if r_.returncode != 0:
+                        rng_bad_.append(f"gcc of {drv_} with {rng_}.c (status {r_.returncode}): "
+                                        + r_.stderr.decode(errors="replace")[-400:])
+                except subprocess.TimeoutExpired:
+                    rng_bad_.append(f"gcc of {drv_} with {rng_}.c timed out")
 
-    def rng_input_(n_, edges_):
-        m_ = (n_ + 63) // 64
-        rows_ = [[0] * m_ for _ in range(n_)]
-        for a_, b_ in edges_:
-            if a_ != b_:
-                rows_[a_][b_ // 64] |= 1 << (63 - b_ % 64)
-                rows_[b_][a_ // 64] |= 1 << (63 - a_ % 64)
-        return n_.to_bytes(4, "little") + b"".join(w_.to_bytes(8, "little") for r_ in rows_ for w_ in r_)
-    rng_rand_ = random.Random(1224)
-    pet_ = [(i_, (i_ + 1) % 5) for i_ in range(5)] + [(5 + i_, 5 + (i_ + 2) % 5) for i_ in range(5)] \
-        + [(i_, 5 + i_) for i_ in range(5)]
-    rng_graphs_ = [
-        (1, []), (70, []), (65, [(i_, j_) for i_ in range(65) for j_ in range(i_ + 1, 65)]),
-        (100, [(i_, (i_ + 1) % 100) for i_ in range(100)]),
-        (73, [(i_, 33 + j_) for i_ in range(33) for j_ in range(40)]),
-        (128, [(i_, i_ ^ (1 << k_)) for i_ in range(128) for k_ in range(7)]),
-        (130, [(a_ + 10 * k_, b_ + 10 * k_) for k_ in range(13) for a_, b_ in pet_]),
-        (101, [(i_, j_) for i_ in range(101) for j_ in range(i_ + 1, 101) if pow((j_ - i_) % 101, 50, 101) == 1])] + [
-        (n_, [(i_, j_) for i_ in range(n_) for j_ in range(i_ + 1, n_) if rng_rand_.random() < 0.3])
-        for n_ in (30, 64, 65, 129, 200)]
-    rng_inputs_ = [open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()]
-    for n_, e_ in rng_graphs_:
-        p_ = list(range(n_))
-        rng_rand_.shuffle(p_)
-        rng_inputs_ += [rng_input_(n_, e_), rng_input_(n_, [(p_[a_], p_[b_]) for a_, b_ in e_])]
+        def rng_input_(n_, edges_):
+            m_ = (n_ + 63) // 64
+            rows_ = [[0] * m_ for _ in range(n_)]
+            for a_, b_ in edges_:
+                if a_ != b_:
+                    rows_[a_][b_ // 64] |= 1 << (63 - b_ % 64)
+                    rows_[b_][a_ // 64] |= 1 << (63 - a_ % 64)
+            return n_.to_bytes(4, "little") + b"".join(w_.to_bytes(8, "little") for r_ in rows_ for w_ in r_)
 
-    def rng_out_(exe_, stdin_):
-        r_ = subprocess.run([os.path.join(rng_dir_, exe_)], input=stdin_, capture_output=True, timeout=120)
-        return r_.returncode, r_.stdout
-    rng_same_ = rng_built_ and rng_out_("canon16-naurng", b"") == rng_out_("canon16-lvccrng", b"") \
-        and rng_out_("canon16-naurng", b"")[0] == 0
-    rng_canonio_ = [rng_out_("canonio-naurng", i_) == rng_out_("canonio-lvccrng", i_) and rng_out_("canonio-lvccrng", i_)[0] == 0
-                    for i_ in rng_inputs_] if rng_built_ else []
-    check(f"packages: nauty's theorem drivers give the same output with lvccrng.c as with naurng.c (canon16, and canonio"
-          f" on {len(rng_inputs_)} graphs of 1 to 200 vertices, each also relabelled)",
-          rng_same_ and len(rng_canonio_) == len(rng_inputs_) and all(rng_canonio_))
-    shutil.rmtree(rng_dir_)
+        def rng_adj_(n_, body_):
+            """The adjacency sets of the packed graph BODY of N_ vertices."""
+            m_ = (n_ + 63) // 64
+            words_ = [int.from_bytes(body_[8 * k_:8 * k_ + 8], "little") for k_ in range(n_ * m_)]
+            return [{j_ for j_ in range(n_) if words_[i_ * m_ + j_ // 64] >> (63 - j_ % 64) & 1} for i_ in range(n_)]
+
+        def rng_decode_(inp_, out_):
+            """canonio's output for the input INP_ checked: (lab, canonical
+            graph bytes), or None if it is not a permutation and the input
+            relabelled by it."""
+            n_ = int.from_bytes(inp_[:4], "little")
+            m_ = (n_ + 63) // 64
+            if len(out_) != 4 * n_ + 8 * n_ * m_:
+                return None
+            lab_ = [int.from_bytes(out_[4 * i_:4 * i_ + 4], "little") for i_ in range(n_)]
+            if sorted(lab_) != list(range(n_)):
+                return None
+            g_, c_ = rng_adj_(n_, inp_[4:]), out_[4 * n_:]
+            inv_ = {v_: i_ for i_, v_ in enumerate(lab_)}
+            if rng_adj_(n_, c_) != [{inv_[w_] for w_ in g_[lab_[i_]]} for i_ in range(n_)]:
+                return None
+            return lab_, c_
+        rng_rand_ = random.Random(1224)
+        pet_ = [(i_, (i_ + 1) % 5) for i_ in range(5)] + [(5 + i_, 5 + (i_ + 2) % 5) for i_ in range(5)] \
+            + [(i_, 5 + i_) for i_ in range(5)]
+        rng_graphs_ = [
+            (1, []), (70, []), (65, [(i_, j_) for i_ in range(65) for j_ in range(i_ + 1, 65)]),
+            (100, [(i_, (i_ + 1) % 100) for i_ in range(100)]),
+            (73, [(i_, 33 + j_) for i_ in range(33) for j_ in range(40)]),
+            (128, [(i_, i_ ^ (1 << k_)) for i_ in range(128) for k_ in range(7)]),
+            (130, [(a_ + 10 * k_, b_ + 10 * k_) for k_ in range(13) for a_, b_ in pet_]),
+            (101, [(i_, j_) for i_ in range(101) for j_ in range(i_ + 1, 101) if pow((j_ - i_) % 101, 50, 101) == 1]),
+            (320, [(i_, (i_ + 1) % 320) for i_ in range(320)] + [(i_, (i_ + 7) % 320) for i_ in range(0, 320, 5)])] + [
+            (n_, [(i_, j_) for i_ in range(n_) for j_ in range(i_ + 1, n_) if rng_rand_.random() < 0.3])
+            for n_ in (30, 64, 65, 129, 200)]
+        rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()
+        rng_rook_h_ = re.search(r"static graph rook\[16\] = \{([^}]*)\}",
+                                open(os.path.join(rng_pkg_, "canon16.h")).read())
+        rng_rook_ok_ = rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
+            int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1)))
+        rng_pairs_ = []
+        for n_, e_ in rng_graphs_:
+            p_ = list(range(n_))
+            rng_rand_.shuffle(p_)
+            rng_pairs_.append((f"n={n_}", rng_input_(n_, e_), rng_input_(n_, [(p_[a_], p_[b_]) for a_, b_ in e_])))
+        rook_p_ = list(range(16))
+        rng_rand_.shuffle(rook_p_)
+        rook_e_ = [(i_, j_) for i_, row_ in enumerate(rng_adj_(16, rng_rook_in_[4:])) for j_ in row_ if i_ < j_]
+        rng_pairs_.append(("rook", rng_rook_in_, rng_input_(16, [(rook_p_[a_], rook_p_[b_]) for a_, b_ in rook_e_])))
+
+        def rng_out_(exe_, stdin_):
+            try:
+                r_ = procgroup.run_group([os.path.join(rng_dir_, exe_)], 120, input=stdin_, tmpdir=rng_dir_)
+                return r_.returncode, r_.stdout
+            except subprocess.TimeoutExpired:
+                return "timeout", b""
+        if not rng_bad_:
+            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-lvccrng", b"")
+            if not (a_ == b_ == (0, b"different\n")):
+                rng_bad_.append(f"canon16: naurng {a_!r}, lvccrng {b_!r}")
+            for d_, i1_, i2_ in rng_pairs_:
+                canons_ = []
+                for i_ in (i1_, i2_):
+                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-lvccrng", i_)
+                    dec_ = rng_decode_(i_, b_[1]) if a_ == b_ and a_[0] == 0 else None
+                    if dec_ is None:
+                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, lvccrng status {b_[0]}"
+                                        + (", outputs differ" if a_[1] != b_[1] else ", not the input relabelled"))
+                        break
+                    canons_.append(dec_[1])
+                else:
+                    if canons_[0] != canons_[1]:
+                        rng_bad_.append(f"canonio on {d_}: the relabelled graph's canonical graph differs")
+            for d_, i_ in (("n = 0", (0).to_bytes(4, "little")),
+                           ("n = 2^23 + 1", (2 ** 23 + 1).to_bytes(4, "little") + bytes(64)),
+                           ("a 3-byte header", (16).to_bytes(4, "little")[:3]),
+                           ("an input one byte short", rng_rook_in_[:-1])):
+                for exe_ in ("canonio-naurng", "canonio-lvccrng"):
+                    r_ = rng_out_(exe_, i_)
+                    if r_ != (1, b""):
+                        rng_bad_.append(f"{exe_} on {d_}: {r_[0]}, {len(r_[1])} bytes written, not 1 and none")
+    check(f"packages: nauty's theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output"
+          f" (canon16 different; canonio on {len(rng_pairs_)} graphs, the rook's fixture among them, each also"
+          f" relabelled, with the same canonical graph) and refuse 4 bad inputs"
+          + (f": {'; '.join(rng_bad_[:3])}" if rng_bad_ else ""), not rng_bad_)
+    check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its rows)", rng_rook_ok_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",

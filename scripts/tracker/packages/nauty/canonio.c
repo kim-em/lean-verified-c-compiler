@@ -7,7 +7,8 @@
    nautil.c, naugraph.c and schreier.c and our lvccrng.c (in place of
    naurng.c), all built with
    -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN (MAXN 0:
-   nauty's arrays are allocated with malloc, for any number of vertices).
+   nauty's arrays are allocated with malloc, sized at run time, within
+   nauty's own limits).
 
    main reads a graph from stdin with getchar: its number of vertices n, 4
    bytes little-endian, then its packed adjacency matrix (nauty's dense
@@ -18,13 +19,20 @@
    writes with putchar the labelling (n ints, 4 bytes little-endian each)
    and then the canonical graph (in the input's format, without n). It
    returns 0; 1, writing nothing, when the input ends early, n is not in
-   1 .. NMAX or an allocation fails. NMAX is the largest n whose densenauty work size 2*500*m
-   (an int) does not overflow. */
+   1 .. NMAX, an allocation fails or nauty reports an error (stats.errstatus
+   nonzero); 1 too when a putchar returns EOF, writing nothing more. NMAX,
+   2^23, is the bound whose peak storage fits under x86-64's 2^47-byte
+   address space (TrackerTheorems/NautyCanonIO/Canon.lean, The bound). */
 #include <stdio.h>
 #include <stdlib.h>
 #include "nauty.h"
 
-#define NMAX (64L * 2147483L)
+#define NMAX (1L << 23)
+
+static int putbyte(unsigned long b)
+{
+    return putchar((int)(b & 0xff)) != EOF;
+}
 
 static int getbyte(unsigned long *b)
 {
@@ -68,10 +76,13 @@ int main(void)
     }
     options.getcanon = TRUE;
     densenauty(g, lab, ptn, orbits, &options, &stats, (int)m, (int)n, h);
+    if (stats.errstatus != 0) return 1;
     for (i = 0; i < (size_t)n; ++i)
-        for (k = 0; k < 4; ++k) putchar((int)(((unsigned)lab[i] >> (8 * k)) & 0xff));
+        for (k = 0; k < 4; ++k)
+            if (!putbyte((unsigned long)((unsigned)lab[i] >> (8 * k)))) return 1;
     for (i = 0; i < (size_t)n * m; ++i)
-        for (k = 0; k < 8; ++k) putchar((int)((h[i] >> (8 * k)) & 0xff));
+        for (k = 0; k < 8; ++k)
+            if (!putbyte(h[i] >> (8 * k))) return 1;
     free(orbits);
     free(ptn);
     free(lab);

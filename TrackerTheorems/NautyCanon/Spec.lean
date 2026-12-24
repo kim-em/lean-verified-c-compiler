@@ -18,8 +18,8 @@ target, x86-64 Linux. Its units, in link order (`theoremrows.units_recipe`):
 - our driver `scripts/tracker/packages/nauty/canon16.c` (`canon16`).
 
 All are built with `-DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0` and no
-`MAXN` (so `MAXN` is 0): nauty allocates its arrays with `malloc` for any number
-of vertices, a `setword` is an `unsigned long`, a row is `⌈n/64⌉` of them, and bit
+`MAXN` (so `MAXN` is 0): nauty allocates its arrays with `malloc`, sized at run
+time, a `setword` is an `unsigned long`, a row is `⌈n/64⌉` of them, and bit
 counts use nauty's tables. `TrackerTheorems/NautyCanon/Program.lean` records them.
 
 The driver computes nauty's dense canonical labelling (`densenauty`, with getcanon
@@ -29,7 +29,8 @@ parameters (16, 6, 2, 2):
 - the Shrikhande graph.
 
 It compares the two canonical graphs word by word. It prints, with `putchar`,
-`identical` or `different` and a newline, and returns 0.
+`identical` or `different` and a newline, and returns 0 (1, printing nothing, if
+nauty reports an error: `stats.errstatus` nonzero).
 
 Its sample theorems state one fact about the bytes it writes to `stdout`
 (`Common.written`): **line 0 is `different`**. The two graphs are not isomorphic:
@@ -38,7 +39,8 @@ canonical graph nauty returns is its input relabelled by the labelling it return
 so non-isomorphic graphs get different canonical graphs.
 
 The world is `world` (`TrackerTheorems/NautyCanon/World.lean`): `putchar` and
-`malloc`, no `stdin`, started at `main`.
+`malloc`, no `stdin`, `stdout` modelled, started at `main` with no store to the
+program's objects before it.
 
 * **The C theorem** (`CSpec`): for every option record of the units under the C17
   profile (`Common.UnitOpts`), the link is well formed, the world fits it, and the

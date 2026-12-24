@@ -54,7 +54,15 @@ import VerifiedCC.C.SemTests
   (`send_exposes`); a unit that defines `putstr` and calls it is not
   selected (`putstr_defined_not_exposes`), nor one whose external
   `putstr` another unit defines with external linkage
-  (`putstr_other_unit_not_exposes`).
+  (`putstr_other_unit_not_exposes`);
+* **`stdoutModelled` and `entryWrites`**: a world with `stdout` modelled
+  and `getchar` (`wModel`) has `stdout` among its names, `putcharS`, and
+  `hostedTopS`, under `noEntryWrite` for `entryWrites := false`
+  (`fibLike_model_caller`, `arena_model_caller` with `noEntryAlloc`); its
+  caller refuses a write and a loader write at the entry, which `{}`'s
+  admits (`model_write_refused`, `model_loaderWrite_refused`), and admits
+  an entry with no operation (`model_ok`); `StdinFits` admits `getchar`
+  beside it, not beside `fputs`.
 -/
 
 namespace TrackerTheorems.ExposesTests
@@ -249,6 +257,58 @@ theorem arena_alloc_refused (A : Nat → Prop) (V : SharedView) :
       (envOf {} (link fibLikeUnit) (fun _ => 64) A).topLevel [] V V (.callIn 64 [] [.alloc 4096 16] 0 0) := by
   rw [arena_caller, fibLike_caller]
   simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-! ### `stdoutModelled` and `entryWrites` -/
+
+/-- A world whose units read `stdout` without `fputs`, with `getchar`, and
+no store at the entry (nauty's). -/
+def wModel : World := { libc := [.putchar, .getchar], stdin := some [], stdoutModelled := true, entryWrites := false }
+
+/-- `stdout` modelled selects `hostedTopS` (and `stdout` is a name);
+`entryWrites := false` wraps it in `noEntryWrite`. -/
+theorem fibLike_model_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf wModel (link fibLikeUnit) syms A).topLevel =
+      Libc.noEntryWrite (Libc.hostedTopS (syms "main") (syms "stdout")) := by
+  simp [envOf, wModel, fibLike_not_exposes]
+
+theorem wModel_names : wModel.names = ["main", "stdout"] := by decide
+
+/-- `putchar`'s contract in that world is `putcharS`. -/
+theorem wModel_putchar (S : Linked) (syms : String → Nat) :
+    LibFn.putchar.contract? wModel S syms = some (Libc.putcharS (syms "stdout")) := by
+  simp [LibFn.contract?, wModel]
+
+/-- The restrictions compose with `noEntryAlloc` on an exposing unit. -/
+theorem arena_model_caller (syms : String → Nat) (A : Nat → Prop) :
+    (envOf wModel (link arenaUnit) syms A).topLevel =
+      Libc.noEntryWrite (Libc.noEntryAlloc (Libc.hostedTopS (syms "main") (syms "stdout"))) := by
+  simp [envOf, wModel, arena_exposes]
+
+/-- The world's caller refuses a write at the entry, of any byte, which
+the default world's (`{}`) admits, … -/
+theorem model_write_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf wModel (link fibLikeUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.write 300 0] 0 0) ∧
+    (envOf {} (link fibLikeUnit) (fun _ => 64) A).topLevel [] V V (.callIn 64 [] [.write 300 0] 0 0) := by
+  rw [fibLike_model_caller, fibLike_caller]
+  simp [Libc.noEntryWrite, Libc.NoWrites, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- … and a loader write, … -/
+theorem model_loaderWrite_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf wModel (link fibLikeUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.loaderWrite "x" 0 1] 0 0) := by
+  rw [fibLike_model_caller]; simp [Libc.noEntryWrite, Libc.NoWrites]
+
+/-- … and admits an entry with no operation. -/
+theorem model_ok (A : Nat → Prop) (V : SharedView) :
+    (envOf wModel (link fibLikeUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [] 0 0) := by
+  rw [fibLike_model_caller]
+  simp [Libc.noEntryWrite, Libc.NoWrites, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- `getchar` may stand beside a modelled `stdout`, not beside `fputs`. -/
+example : StdinFits (link fibLikeUnit) wModel = true := by decide
+example : StdinFits (link fibLikeUnit) { wModel with libc := [.putchar, .getchar, .fputs] } = false := by decide
 
 /-! ### The published rows -/
 
