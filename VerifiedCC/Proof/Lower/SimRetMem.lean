@@ -392,7 +392,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   rcases hrun with hrun | hb
   rotate_left
   · exact .inl hb
-  have hinv₄ := InvAt.star hU hS.objs hS.novol hrun.star hinv
+  have hinv₄ := InvAt.star hU hS.objs hS.noVolObjs hrun.star hinv
   have hne := cNotInternal_of_res hinv₄ hp
   -- The destination check.
   by_cases hw : ¬ ∃ b off blk, C.Mem.Resolve m (m.norm p) blkx.size al b off ∧ m.blocks b = some blk ∧

@@ -51,6 +51,32 @@ theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u
     ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
   fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
+/-- **The objects of the units' definitions are free of volatile bits or
+automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
+fact of the intake, `VolFree.objsVolOK_objs_of_lower` and
+`VolFree.autoVolOK_of_lower`): the declared type of every parameter and
+automatic object of every definition has no volatile bit (`TyNoVol`) or
+is an automatic volatile object (`AutoVolTy`), so that allocating it adds
+volatile bits only of that shape; their bodies have `PathTyped`'s facts
+(`paths`); the units' definitions have `AutoVolOK` (`auto`); and a
+definition's objects have distinct names (`names`, from the typing,
+`Progress.func_facts`), so an activation's object by a name is the one
+`C.Act.localVar` finds. -/
+structure ObjsVolOK (ps : List Program) [Profiles ps] : Prop where
+  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+    ∀ v ∈ bodyVars body, C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type
+  paths : BodiesPT (srcL ps)
+  auto : ∀ P ∈ (srcL ps).units, AutoVolOK (srcL ps).target P
+  names : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) → ((bodyVars body).map (·.name)).Nodup
+
+/-- The objects of a typed unit's definitions have distinct names. -/
+theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt fl vo L) {u sym d body}
+    (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
+  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem hP hd
+  exact (Progress.func_facts (Progress.defFacts (hU.typed P hPm) (hU.scope P hPm) hmem hb).func).1
+
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {vo : Bool}
 
 /-- A call in's arguments keep the memory invariant. -/
@@ -620,5 +646,187 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
          split at hb <;>
          simp only [Known, stLocals, stActs, contInits, ecInits, C.Cont.scopes, List.mem_append, List.mem_cons] at hb ⊢ <;>
          grind)
+
+
+/-! ### The activations' blocks' declared types along every step (`StateLocalTys`) -/
+
+set_option linter.unusedSimpArgs false in
+theorem stateLocalTys_iff {L : C.Linked} : ∀ {s : C.State},
+    StateLocalTys L s ↔ ∀ m, memOf s = some m → ∀ a ∈ stActs s, LocalTys L m a
+  | .stmt .. | .ret .. | .expr .. | .wait .. => by
+    simp only [StateLocalTys, memOf, stActs, Option.some.injEq, forall_eq', List.mem_cons, List.mem_map,
+      forall_eq_or_imp, forall_exists_index, and_imp]
+    constructor
+    · first
+        | (rintro ⟨h₁, h₂⟩; exact ⟨h₁, fun a f hf ha => ha ▸ h₂ f hf⟩)
+        | (intro h a f hf ha; exact ha ▸ h f hf)
+    · first
+        | (rintro ⟨h₁, h₂⟩; exact ⟨h₁, fun f hf => h₂ _ f hf rfl⟩)
+        | (intro h f hf; exact h _ f hf rfl)
+  | .emit _ s => by simpa [StateLocalTys, memOf, stActs] using stateLocalTys_iff (s := s)
+  | .wrong | .envWrong | .halted | .trapped | .refused => by simp [StateLocalTys, memOf]
+
+/-- An activation that binds no more than `a` did, or binds fresh
+writable blocks of its objects' declared types (`allocLocals_tys`,
+`bindParams_tys`, `enter_tys`), keeps `LocalTys`. -/
+theorem LocalTys.of_new {L : C.Linked} {m : C.Mem} {a a' : C.Act} (h : LocalTys L m a) (hb : a'.body = a.body)
+    (hu : a'.unit = a.unit) (hl : ∀ x b, a'.locals x = some b → a.locals x = some b ∨ ∃ blk, m.blocks b = some blk ∧
+      blk.isWritable = true ∧ ∃ v ∈ bodyVars a.body, v.name = x ∧ blk.ty = L.declTy a.unit v.type) :
+    LocalTys L m a' := by
+  intro x b hx
+  rw [hb, hu]
+  rcases hl x b hx with h' | h'
+  · exact h x b h'
+  · exact h'
+
+/-- The starting activation of a definition names no block. -/
+theorem localTys_start {L : C.Linked} {m : C.Mem} {u d body} : LocalTys L m (C.Act.start u d body) := by
+  intro x b hx; simp [C.Act.start] at hx
+
+theorem localTys_startIn {L : C.Linked} {m : C.Mem} {u d body p} : LocalTys L m (C.Act.startIn u d body p) := by
+  intro x b hx; simp [C.Act.startIn, C.Act.start] at hx
+
+theorem params_bodyVars (body : FunctionBody) : ∀ p ∈ body.params.toList, p.var ∈ bodyVars body :=
+  fun _ hp => List.mem_append_left _ (List.mem_map_of_mem hp)
+
+/-- **The activations' blocks keep their declared types along every C
+step**: the memory keeps each block's declared type, size and kind
+(`memGrow_step`, `TyGrow`), and every block a step binds is a fresh one
+of the declared type of the object it binds (`allocLocals_tys`,
+`bindParams_tys`, `enter_tys`). -/
+theorem localTys_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    StateLocalTys (srcL ps) s' := by
+  set_option linter.unusedSimpArgs false in
+  refine stateLocalTys_iff.2 fun m' hm' => ?_
+  obtain ⟨m, hm, hg, -⟩ := memGrow_step hV h hinv _ hm'
+  have hw : C.MInv m := minv_of_sinv hinv.sinv hm
+  have key : ∀ a ∈ stActs s, LocalTys (srcL ps) m a := stateLocalTys_iff.1 hinv.localTys m hm
+  have keyG : ∀ a ∈ stActs s, LocalTys (srcL ps) m' a := fun a ha => (key a ha).grow hg
+  suffices hb : ∀ a' ∈ stActs s', a' ∈ stActs s ∨ LocalTys (srcL ps) m' a' from
+    fun a' ha' => (hb a' ha').elim (keyG a') id
+  cases h with
+  | block hal | stmtExprS _ _ hal =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := allocLocals_tys hal hw
+    intro a' ha'
+    simp only [stActs, List.mem_cons] at ha' ⊢
+    rcases ha' with rfl | ha'
+    · exact .inr ((keyG _ (List.mem_cons_self ..)).of_new hb₁ hu₁ hl₁)
+    · exact .inl (.inr ha')
+  | @gotoS l k a stk m fs t k₁ rest a' m' k' _ hkp _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, hb₁, hu₁, hl₁⟩ := enter_tys hen hw
+    intro a₀ ha₀
+    simp only [stActs, List.mem_cons] at ha₀ ⊢
+    rcases ha₀ with rfl | ha₀
+    · exact .inr ((keyG _ (List.mem_cons_self ..)).of_new hb₁ hu₁ hl₁)
+    · exact .inl (.inr ha₀)
+  | @gotoInS l k a stk m fs t f k₁ rest a' m' k' hf hkp _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, hb₁, hu₁, hl₁⟩ := enter_tys hen hw
+    intro a₀ ha₀
+    simp only [stActs, List.mem_cons] at ha₀ ⊢
+    rcases ha₀ with rfl | ha₀
+    · exact .inr ((keyG _ (List.mem_cons_self ..)).of_new hb₁ hu₁ hl₁)
+    · exact .inl (.inr ha₀)
+  | @switchV n fp body k a stk m fs t a' m' k' _ hen =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, hb₁, hu₁, hl₁⟩ := enter_tys hen hw
+    intro a₀ ha₀
+    simp only [stActs, List.mem_cons] at ha₀ ⊢
+    rcases ha₀ with rfl | ha₀
+    · exact .inr ((keyG _ (List.mem_cons_self ..)).of_new hb₁ hu₁ hl₁)
+    · exact .inl (.inr ha₀)
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw
+      intro a₀ ha₀
+      simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
+      rcases ha₀ with rfl | rfl | ha₀
+      · exact .inr (localTys_start.of_new hb₁ hu₁ hl₁)
+      · exact .inl (.inl rfl)
+      · exact .inl (.inr ha₀)
+    | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      obtain ⟨hw', -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw
+      intro a₀ ha₀
+      simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
+      rcases ha₀ with rfl | rfl | ha₀
+      · exact .inr ((localTys_start.of_new hb₁ hu₁ hl₁).grow (vaEntry_grow hw' hc).1)
+      · exact .inl (.inl rfl)
+      · exact .inl (.inr ha₀)
+    | external =>
+      simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+      intro a₀ ha₀
+      left
+      simp only [stActs, List.map_cons, frameAct, List.mem_cons] at ha₀ ⊢
+      grind
+    | placeRefused => simp [memOf] at hm'
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
+      · exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
+      · exact absurd rfl (sePre_pos hp hpl).not_call
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
+    obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) (inArgs_pres hv ((envOps_pres hops) hw).1).1
+    intro a₀ ha₀
+    simp only [stActs, recordEv_acts, List.mem_cons] at ha₀ ⊢
+    rcases ha₀ with rfl | ha₀
+    · exact .inr (localTys_startIn.of_new hb₁ hu₁ hl₁)
+    · exact .inl ha₀
+  | @extRet f args hist rt e c k a stk =>
+    intro a₀ ha₀
+    simp only [stActs, List.mem_cons] at ha₀
+    rcases ha₀ with rfl | ha₀
+    · exact .inr ((keyG a (by simp [stActs, frameAct])).of_new rfl rfl fun x b hx => .inl hx)
+    · left; simp only [stActs, List.map_cons, frameAct, List.mem_cons]; exact .inr ha₀
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
+  | _ =>
+    first
+      | (simp [memOf] at hm'; done)
+      | (intro a ha; left
+         simp only [stActs, recordEv_acts, recordEvs_acts, List.mem_cons, List.map_cons, frameAct] at ha ⊢
+         grind)
+      | (intro a ha; left
+         split at ha <;> simp only [stActs, List.mem_cons] at ha ⊢ <;> grind)
+
+
+/-! ### The volatile initialisation of an automatic object -/
+
+open VerifiedCC.C in
+/-- **The object a volatile initialiser initialises is writable at the
+stored bytes** (`Block.WritableBytes`, at any width: no bit of it is
+`const`), for the `vstore` the lowering
+emits there (`Mem.Store`'s premise; C's `Step.initVol` initialises by
+`Mem.Initialise`, which asks none): the object is a subobject of an
+automatic object of the activation (`GoodCAt`'s `.init` link) with a
+volatile part, so of case (b) of `AutoVolOK` (`AutoVolTy`, never
+`const`), and its block is writable storage of its declared type
+(`InvAt.localTys`), none of whose bits is `const`. -/
+theorem InvAt.initWritable {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+    {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
+    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
+    ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by
+  obtain ⟨_, hact, P, _, hP, _, _, _, hgc, _⟩ := h.sinv
+  obtain ⟨-, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
+  obtain ⟨sym, hdef⟩ := hact.defn
+  obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
+  have hlvm : lv ∈ bodyVars a.body := List.mem_of_find?_eq_some hlv
+  rcases (hV.auto P (List.mem_of_getElem? hP) _ hd _ hbd).1 lv hlvm with ha | hA
+  · rw [ha path off ty hsub] at hvol; cases hvol
+  · intro blk hblk
+    obtain ⟨blk', hb', hwr, v, hv, hn, hty⟩ := h.localTys.1 x b hxb
+    rw [hblk] at hb'; cases hb'
+    have hfv := CStep.find_name (hV.names _ _ _ _ hdef) hv
+    have hvl : v = lv := by
+      have : a.localVar x = some v := by rw [← hn]; exact hfv
+      rw [hlv] at this; exact (Option.some.inj this).symm
+    subst hvl
+    exact Block.writableBytes_of_autoVol hwr hty hA _
 
 end VerifiedCC.Proof.Lower

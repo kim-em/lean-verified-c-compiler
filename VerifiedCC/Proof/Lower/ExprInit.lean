@@ -217,7 +217,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   -- vol := false: generalised by c-2a-iii-2d
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.autoNoVol P (List.mem_of_getElem? hP)) hact hP
   simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
   rw [← hA.enums] at hal
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)

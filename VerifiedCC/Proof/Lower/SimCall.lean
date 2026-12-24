@@ -394,7 +394,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.noVolObjs hS) hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   -- The definition C enters is the one the call is checked against
   -- (`callTarget`): through the block of the callee's symbol.
@@ -520,10 +520,10 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       rw [← hm₁.eq_withExt] at hbC
       rw [← hvar, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hvar hcomp hargs hpass (Progress.def_noVolParam hS.novol.auto hdef) hbC) hrmw
+        hvar hcomp hargs hpass (Progress.def_noVolParam hS.autoNoVol hdef) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       -- vol := false: generalised by c-2a-iii-2d
-      replace hS' := hS'.noVol (Progress.def_noVolParam hS.novol.auto hdef)
+      replace hS' := hS'.noVol (Progress.def_noVolParam hS.autoNoVol hdef)
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
@@ -563,10 +563,10 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       have hstC := C.Step.call hnc (C.CallStep.internalVa (L := srcL ps) (E := E) (log := log) (c := c) (k := k)
         (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hS.units hdef (.inr hvar)) hcomp hargs₀
         hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
-      rw [Progress.def_noVolParam hS.novol.auto hdef] at hstC
+      rw [Progress.def_noVolParam hS.autoNoVol hdef] at hstC
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       -- vol := false: generalised by c-2a-iii-2d
-      replace hS' := hS'.noVol (Progress.def_noVolParam hS.novol.auto hdef)
+      replace hS' := hS'.noVol (Progress.def_noVolParam hS.autoNoVol hdef)
       have hsg' := hsg.ret
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt
         (X := funcCtx Target.x86_64_linux P body) (a := { a'' with va := _ })

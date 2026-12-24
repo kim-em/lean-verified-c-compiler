@@ -178,7 +178,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   -- body is entered by itself, not by `C.volEntry` (`LowEntryAt.noVol`).
   -- vol := false: generalised by c-2a-iii-2d
   obtain ⟨_, hdef⟩ := hact.defn
-  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn (Progress.def_noVolParam hS.novol.auto hdef)
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn (Progress.def_noVolParam hS.autoNoVol hdef)
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl

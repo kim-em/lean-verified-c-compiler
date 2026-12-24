@@ -247,6 +247,11 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `Acts.lean`; kept by `IntRes.step`): a returning activation with a
   result object returns to the environment. -/
   intRes : IntRes s
+  /-- Every block an activation names is writable storage of the
+  declared type of the activation's object by that name (`StateLocalTys`,
+  `DesigMem.lean`; kept by `localTys_step`), for the volatile
+  initialisation of an automatic object (`InvAt.initWritable`). -/
+  localTys : StateLocalTys (srcL ps) s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false

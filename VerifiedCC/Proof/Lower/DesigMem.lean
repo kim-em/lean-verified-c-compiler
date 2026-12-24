@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.Lower.AutoVol
 
 /-!
 # The designation invariant's blocks along the memory operations
@@ -28,9 +29,10 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-/-- A block's declared type and size, which its volatile bits
-(`Block.VolatileAt`) depend on. -/
-def tySize (blk : C.Block) : C.DeclTy × Nat := (blk.ty, blk.size)
+/-- A block's declared type, size and kind: its volatile bits
+(`Block.VolatileAt`) depend on the first two, and whether it is writable
+storage (`Block.isWritable`, for `LocalTys`) on the kind. -/
+def tySize (blk : C.Block) : C.DeclTy × Nat × C.BlockKind := (blk.ty, blk.size, blk.kind)
 
 /-- The blocks of `m'` are those of `m`, with the same declared types and sizes. -/
 def TyKeep (m m' : C.Mem) : Prop := ∀ b, (m'.blocks b).map tySize = (m.blocks b).map tySize
@@ -54,7 +56,7 @@ theorem blk {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk' : C.Block} (h
   | some blk =>
     rw [hm] at this
     simp only [Option.map_some, Option.some.injEq, tySize, Prod.mk.injEq] at this
-    exact ⟨blk, rfl, this⟩
+    exact ⟨blk, rfl, this.1, this.2.1⟩
 
 /-- A block of `m` is one of `m'`, of its declared type and size. -/
 theorem fwd {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) :
@@ -66,15 +68,34 @@ theorem fwd {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk : C.Block} (hb
   | some blk' =>
     rw [hm] at this
     simp only [Option.map_some, Option.some.injEq, tySize, Prod.mk.injEq] at this
-    exact ⟨blk', rfl, this⟩
+    exact ⟨blk', rfl, this.1, this.2.1⟩
+
+/-- A block of `m'` is one of `m`, of its declared type, size and kind. -/
+theorem blk_tySize {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk' : C.Block} (hb : m'.blocks b = some blk') :
+    ∃ blk, m.blocks b = some blk ∧ tySize blk' = tySize blk := by
+  have := h b
+  rw [hb] at this
+  cases hm : m.blocks b with
+  | none => rw [hm] at this; cases this
+  | some blk => rw [hm] at this; exact ⟨blk, rfl, Option.some.inj this⟩
+
+/-- A block of `m` is one of `m'`, of its declared type, size and kind. -/
+theorem fwd_tySize {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) :
+    ∃ blk', m'.blocks b = some blk' ∧ tySize blk' = tySize blk := by
+  have := h b
+  rw [hb] at this
+  cases hm : m'.blocks b with
+  | none => rw [hm] at this; cases this
+  | some blk' => rw [hm] at this; exact ⟨blk', rfl, Option.some.inj this⟩
 
 /-- Replacing a block by one of its declared type and size. -/
 theorem update {m : C.Mem} {b : C.BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
-    (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size) : TyKeep m (m.update b blk') := by
+    (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size) (hk : blk'.kind = blk.kind := by rfl) :
+    TyKeep m (m.update b blk') := by
   intro b'
   rw [update_blocks]
   split
-  · next he => subst he; rw [hb]; simp [tySize, ht, hs]
+  · next he => subst he; rw [hb]; simp [tySize, ht, hs, hk]
   · rfl
 
 theorem setBytes {m : C.Mem} {b : C.BlockId} {blk : C.Block} (hb : m.blocks b = some blk) (o : Nat)
@@ -435,7 +456,7 @@ theorem volatileAt_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (j 
     blk'.VolatileAt j k ↔ blk.VolatileAt j k := by
   simp only [tySize, Prod.mk.injEq] at h
   unfold C.Block.VolatileAt
-  rw [h.1, h.2]
+  rw [h.1, h.2.1]
 
 /-- Every block of `m` is one of `m'`, of its declared type and size. -/
 def TyGrow (m m' : C.Mem) : Prop :=
@@ -464,12 +485,12 @@ theorem NVBack.trans {m₁ m₂ m₃ : C.Mem} (h₁ : NVBack m₁ m₂) (h₂ : 
     · exact .inr ⟨blk₁, hb₁, he₂.trans he₁⟩
 
 theorem TyKeep.grow {m m' : C.Mem} (h : TyKeep m m') : TyGrow m m' := fun _ _ hb => by
-  obtain ⟨blk', hb', ht, hs⟩ := h.fwd hb
-  exact ⟨blk', hb', by simp [tySize, ht, hs]⟩
+  obtain ⟨blk', hb', hk⟩ := h.fwd_tySize hb
+  exact ⟨blk', hb', hk⟩
 
 theorem TyKeep.nvBack {m m' : C.Mem} (h : TyKeep m m') : NVBack m m' := fun _ _ hb => by
-  obtain ⟨blk, hb₀, ht, hs⟩ := h.blk hb
-  exact .inr ⟨blk, hb₀, by simp [tySize, ht, hs]⟩
+  obtain ⟨blk, hb₀, hk⟩ := h.blk_tySize hb
+  exact .inr ⟨blk, hb₀, hk⟩
 
 /-- D1 carries back. -/
 theorem VolDeclOK.back {m m' : C.Mem} (h : VolDeclOK m) (hk : NVBack m m') : VolDeclOK m' := by
@@ -889,5 +910,133 @@ theorem enter_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List Pat
       · exact .inl h
       · exact .inr (h₂ b (by simp [C.Cont.scopes, h]))
     · exact .inr h
+
+/-! ### The activations' blocks' declared types (`LocalTys`, c-2a-iii-2d-2b)
+
+Every block an activation names is writable storage of the declared type
+of one of its definition's objects by that name (`C.AllocLocals`,
+`C.BindParams` allocate it so), kept along every step (`TyGrow`, which
+keeps each block's kind too). The volatile initialisation of an
+automatic object reads it (`InvAt.initWritable`). -/
+
+/-- The objects of a definition: its parameters, then its locals. -/
+def bodyVars (body : FunctionBody) : List LocalVar := body.params.toList.map (·.var) ++ body.locals.toList
+
+/-- **Every block the activation `a` names is writable storage of the
+declared type of the activation's object by that name.** -/
+def LocalTys (L : C.Linked) (m : C.Mem) (a : C.Act) : Prop :=
+  ∀ x b, a.locals x = some b → ∃ blk, m.blocks b = some blk ∧ blk.isWritable = true ∧
+    ∃ v ∈ bodyVars a.body, v.name = x ∧ blk.ty = L.declTy a.unit v.type
+
+/-- `LocalTys` of the activations of a state: the current one's and the
+suspended frames'. -/
+def StateLocalTys (L : C.Linked) : C.State → Prop
+  | .stmt _ _ a stk m | .expr _ _ _ a stk m | .ret _ _ a stk m => LocalTys L m a ∧ ∀ f ∈ stk, LocalTys L m (frameAct f)
+  | .wait stk m => ∀ f ∈ stk, LocalTys L m (frameAct f)
+  | .emit _ s => StateLocalTys L s
+  | _ => True
+
+theorem LocalTys.grow {L : C.Linked} {m m' : C.Mem} {a : C.Act} (h : LocalTys L m a) (hk : TyGrow m m') :
+    LocalTys L m' a := by
+  intro x b hx
+  obtain ⟨blk, hb, hw, v, hv, hn, ht⟩ := h x b hx
+  obtain ⟨blk', hb', he⟩ := hk b blk hb
+  simp only [tySize, Prod.mk.injEq] at he
+  exact ⟨blk', hb', by simpa [C.Block.isWritable, he.2.2] using hw, v, hv, hn, he.1.trans ht⟩
+
+/-- A fresh block of the allocation, of its declared type and kind. -/
+theorem localTyNew_alloc {L : C.Linked} {m m' : C.Mem} {n al : Nat} {u : Nat} {v : LocalVar} {rl : Bool}
+    (hk : TyGrow (m.alloc n al (L.declTy u v.type) (.object true) .unit rl).1 m') :
+    ∃ blk, m'.blocks (m.alloc n al (L.declTy u v.type) (.object true) .unit rl).2 = some blk ∧
+      blk.isWritable = true ∧ blk.ty = L.declTy u v.type := by
+  obtain ⟨blk, hb, he⟩ := hk _ _ (alloc_new m n al (.object true) .unit)
+  simp only [tySize, Prod.mk.injEq, newBlock] at he
+  exact ⟨blk, hb, by simp [C.Block.isWritable, he.2.2], he.1⟩
+
+/-- **Allocating the locals `xs`** binds each to a fresh writable block
+of its declared type, and grows the memory. -/
+theorem allocLocals_tys {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : C.AllocLocals L a m xs a' m' bs)
+    (hw : MInv m) : MInv m' ∧ TyGrow m m' ∧ a'.body = a.body ∧ a'.unit = a.unit ∧ ∀ x b, a'.locals x = some b →
+      a.locals x = some b ∨ ∃ blk, m'.blocks b = some blk ∧ blk.isWritable = true ∧
+        ∃ v ∈ bodyVars a.body, v.name = x ∧ blk.ty = L.declTy a.unit v.type := by
+  induction h with
+  | nil => exact ⟨hw, .refl _, rfl, rfl, fun _ _ h => .inl h⟩
+  | @cons a m x xs lv n a' m' bs hlv _ hc _ ih =>
+    have hw₁ := (alloc_pres hc hw).1
+    obtain ⟨hw', hk, hbody, hunit, hl⟩ := ih hw₁
+    refine ⟨hw', (tyGrow_alloc hw _ _ _ _ _ _).trans hk, hbody, hunit, fun y b hy => ?_⟩
+    rcases hl y b hy with h | h
+    · simp only [C.Act.bind] at h
+      split at h
+      · next he =>
+        cases h; subst he
+        obtain ⟨blk, hb, hwr, hty⟩ := localTyNew_alloc (u := a.unit) (v := lv) hk
+        have hm := List.mem_of_find?_eq_some hlv
+        have hn := List.find?_some hlv
+        exact .inr ⟨blk, hb, hwr, lv, hm, by simpa using hn, hty⟩
+      · exact .inl h
+    · exact .inr h
+
+/-- **Binding the parameters `ps`** of the activation's definition binds
+each to a fresh writable block of its declared type, and grows the
+memory. -/
+theorem bindParams_tys {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
+    (h : C.BindParams L a m ps vs a' m' bs) (hps : ∀ p ∈ ps, p.var ∈ bodyVars a.body) (hw : MInv m) :
+    MInv m' ∧ TyGrow m m' ∧ a'.body = a.body ∧ a'.unit = a.unit ∧ ∀ x b, a'.locals x = some b →
+      a.locals x = some b ∨ ∃ blk, m'.blocks b = some blk ∧ blk.isWritable = true ∧
+        ∃ v ∈ bodyVars a.body, v.name = x ∧ blk.ty = L.declTy a.unit v.type := by
+  induction h with
+  | nil => exact ⟨hw, .refl _, rfl, rfl, fun _ _ h => .inl h⟩
+  | @cons a m p ps v vs n c al m₂ a' m' bs _ _ hc hin _ ih
+  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ hc _ _ _ _ _ _ hin _ ih =>
+    have hw₁ := (alloc_pres hc hw).1
+    obtain ⟨hw', hk, hbody, hunit, hl⟩ := ih (fun q hq => hps q (List.mem_cons_of_mem _ hq)) (initialise_pres hin hw₁).1
+    have hk' := (TyKeep.initialise hin).grow.trans hk
+    refine ⟨hw', (tyGrow_alloc hw _ _ _ _ _ _).trans hk', hbody, hunit, fun y b hy => ?_⟩
+    rcases hl y b hy with h | h
+    · simp only [C.Act.bind] at h
+      split at h
+      · next he =>
+        cases h; subst he
+        obtain ⟨blk, hb, hwr, hty⟩ := localTyNew_alloc (u := a.unit) (v := p.var) hk'
+        exact .inr ⟨blk, hb, hwr, p.var, hps p (List.mem_cons_self ..), rfl, hty⟩
+      · exact .inl h
+    · exact .inr h
+  | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ _ _ hc _ hin _ ih =>
+    have hw₁ := (alloc_pres hc hw).1
+    obtain ⟨hw', hk, hbody, hunit, hl⟩ := ih (fun q hq => hps q (List.mem_cons_of_mem _ hq)) (initAgg_pres hin hw₁).1
+    have hk' := (TyKeep.initAgg hin).grow.trans hk
+    refine ⟨hw', (tyGrow_alloc hw _ _ _ _ _ _).trans hk', hbody, hunit, fun y b hy => ?_⟩
+    rcases hl y b hy with h | h
+    · simp only [C.Act.bind] at h
+      split at h
+      · next he =>
+        cases h; subst he
+        obtain ⟨blk, hb, hwr, hty⟩ := localTyNew_alloc (u := a.unit) (v := p.var) hk'
+        exact .inr ⟨blk, hb, hwr, p.var, hps p (List.mem_cons_self ..), rfl, hty⟩
+      · exact .inl h
+    · exact .inr h
+
+/-- **Entering blocks by a jump** binds the locals of each block it
+enters to fresh writable blocks of their declared types, and grows the
+memory. -/
+theorem enter_tys {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathFrame} {k k' : C.Cont}
+    (h : C.Enter L a m fs k a' m' k') (hw : MInv m) : TyGrow m m' ∧ a'.body = a.body ∧ a'.unit = a.unit ∧
+      ∀ x b, a'.locals x = some b → a.locals x = some b ∨ ∃ blk, m'.blocks b = some blk ∧ blk.isWritable = true ∧
+        ∃ v ∈ bodyVars a.body, v.name = x ∧ blk.ty = L.declTy a.unit v.type := by
+  induction h with
+  | nil => exact ⟨.refl _, rfl, rfl, fun _ _ h => .inl h⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih hw
+  | @block a m xs _ _ a₁ m₁ bs _ _ _ hal _ ih =>
+    obtain ⟨hw₁, g₁, hb₁, hu₁, hl₁⟩ := allocLocals_tys hal hw
+    obtain ⟨g₂, hb₂, hu₂, hl₂⟩ := ih hw₁
+    refine ⟨g₁.trans g₂, hb₂.trans hb₁, hu₂.trans hu₁, fun x b hx => ?_⟩
+    rcases hl₂ x b hx with h | ⟨blk, hb, hwr, v, hv, hn, ht⟩
+    · rcases hl₁ x b h with h | ⟨blk, hb, hwr, v, hv, hn, ht⟩
+      · exact .inl h
+      · obtain ⟨blk', hb', he⟩ := g₂ b blk hb
+        simp only [tySize, Prod.mk.injEq] at he
+        exact .inr ⟨blk', hb', by simpa [C.Block.isWritable, he.2.2] using hwr, v, hv, hn, he.1.trans ht⟩
+    · exact .inr ⟨blk, hb, hwr, v, by rw [← hb₁]; exact hv, hn, by rw [← hu₁]; exact ht⟩
 
 end VerifiedCC.Proof.Lower

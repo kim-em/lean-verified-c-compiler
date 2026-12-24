@@ -47,7 +47,7 @@ theorem VolSyms.back {L : C.Linked} {m m' : C.Mem} (h : VolSyms L m) (hk : NVBac
   · exact absurd hv (h₁ j k)
   · obtain ⟨hs, O, hO, n, hn, hle⟩ := h b blk hb₀ ⟨j, k, (volatileAt_congr he j k).1 hv⟩
     simp only [tySize, Prod.mk.injEq] at he
-    exact ⟨hs, O, he.1.trans hO, n, hn, he.2 ▸ hle⟩
+    exact ⟨hs, O, he.1.trans hO, n, hn, he.2.1 ▸ hle⟩
 
 /-- **Compatible types sized both ways have one size**: `t`, of unit `u`,
 sized by `typedSize`, and `t'`, of unit `u'`, by `objSize`

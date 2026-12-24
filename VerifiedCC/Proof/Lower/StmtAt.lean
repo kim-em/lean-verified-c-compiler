@@ -88,21 +88,21 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.noVolObjs hS) hs₂ hinv) hlr h)
     · rcases exprMatch_call (E := E) (log := log) hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact call_reach hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.novol hS) hs₂ hinv) hlr h)
+        exact Reach.prepend hs₂ (stmtAt_reach hS hms₂ (InvAt.star hS.units hS.objs (SettingAt.noVolObjs hS) hs₂ hinv) hlr h)
   | ret hA hk hrv hstk hd hm hrn =>
-    exact Matched.reach (ret_step (i := i) hS.units hS.novol hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
+    exact Matched.reach (ret_step (i := i) hS.units hS.noVolObjs hS.rets (exprMatch_resumesInt us) (.ret hA hk hrv hstk hd hm hrn)
       hinv hlr h)
   | retMem hp hA hn hal hps hst hstk hd hw =>
-    exact retMemWin_reach hS.units hS.novol hinv hp hA hn hal hps hst hstk hd hw h
+    exact retMemWin_reach hS.units hS.noVolObjs hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
-    exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
+    exact Matched.reach (wait_step (i := i) hS.units hS.noVolObjs hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
   | halted => cases h
   | trapped => cases h
@@ -128,7 +128,7 @@ def bsimAt (fl : Bool) {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo p
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact RelAt.reach hS.objs hS.novol hS.units h (fun hlr => lcRes_step hlr hst) fun s₁ hms hinv hlr => msAt_reach hS hms hinv hlr hst
+    exact RelAt.reach hS.objs hS.noVolObjs hS.units h (fun hlr => lcRes_step hlr hst) fun s₁ hms hinv hlr => msAt_reach hS hms hinv hlr hst
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
@@ -157,7 +157,7 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
     fun m h => by cases h; exact (CStep.expAddr_init hm.1 : CStep.ExpAddr { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact fun _ h => nomatch h), trivial⟩
+    (fun m h => by cases h; exact fun _ h => nomatch h), trivial, fun _ h => nomatch h⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
 lower at `fl`, each retaining its retained list
@@ -167,12 +167,14 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt fl vo ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
+  have hU : Progress.UnitsAt fl vo (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
     fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb,
     fun P hP => SF.memResAt hl hP,
-    fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩, hD, hR, hO, hwf,
-    ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP),
-      autoNoVol_of_lower hl⟩⟩
+    fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩
+  have hpt : BodiesPT (srcL ps) := bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)
+  exact ⟨hl, hU, hD, hR, hO, hwf,
+    ⟨objsVolOK_objs_of_lower hl, hpt, autoVolOK_of_lower hl, fun _ _ _ _ hd => bodyVars_nodup hU hd⟩,
+    ⟨objsNoVol_of_lower hl, hpt, autoNoVol_of_lower hl⟩, autoNoVol_of_lower hl⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` (`LowersAt`), whose retained declarations
