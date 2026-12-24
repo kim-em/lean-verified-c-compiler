@@ -32,7 +32,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
 | `farith` | `C.FltArith` (`Red.farith`) |
 | `fconv` | `C.FltConv` (`Conv.fltToFlt`) |
-| `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
+| `vload` | `load`'s read (`LoadAt`, every kind but `entry`, which has no step), then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
@@ -116,7 +116,9 @@ theorem LoadAt.fnPtr_cases {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : Block
 /-- No bit of the `n` bytes at offset `off` of block `b` of `m` is
 volatile (`Block.VolBits`, of all eight bits of each byte: its declared
 type's, `Block.VolatileAt`). The ordinary memory instructions
-(`load`, `store`, `init`, `copy`, `vaStart`) are undefined on a volatile bit; the
+(`load` of every kind but `entry`, `store`, `init`, `copy`, `vaStart`)
+are undefined on a volatile bit (an `entry` load asks `LoadOk`'s slot
+condition instead, below); the
 volatile accesses (`VolInstrStep`) are not (nor are calls' parameter
 bindings and the environment's operations, `EnvOps.write`, which these
 rules do not cover). This is an IR restriction, stricter than C: C17

@@ -85,9 +85,13 @@ theorem Avoids.keeps {ta' : TA} {m' : Mem} {R : Nat → Bool} {sel : Block → B
 The flat machine's ordinary accesses refuse the layout's volatile bytes
 (`Cfg.ordReserved`, `FlatLayout.vols`; volatile part (c), c-1c-ii-b).
 Such a byte meets no live object except as a byte of that object with
-a volatile bit (`VolAt`), so an access the source makes, which hits no
-volatile bit of its object (`IR.NoVolHit`), touches none (`VolAt`,
-`Bridge/Init.lean`). -/
+a volatile bit (`VolAt`), so an ordinary access the source makes that
+hits no volatile bit of its object (`IR.NoVolHit`) touches none
+(`VolAt`, `Bridge/Init.lean`). An ordinary `entry` load (`IR.LoadOk`)
+may read volatile bits of its block, a slot; it touches none of the flat
+volatile bytes for a separate reason, the slot's place in the stack
+(`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`; the premise `hVs` of
+`instr_sim`). -/
 
 /-- With no bytes, `VolAt` is trivial. -/
 theorem VolAt.of_false {V : Nat → Bool} (h : ∀ x, V x = false) : VolAt ta m V :=
@@ -515,7 +519,8 @@ theorem MemInv.loadAt₀ (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Na
       rw [← hw8]; exact ival_ofInt hfit
 
 /-- **A flagged load** (`LoadAt`), of any kind: `MemInv.loadAt₀`, an
-`entry` read being a character read (`Mem.LoadV`). -/
+`entry` read using the same `Mem.LoadV` rule as a `char` read, at the
+load's own chunk (four bytes for an `int`). -/
 theorem MemInv.loadAt (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} {p : Ptr} {tt : Nat} {b : BlockId}
     {off : Nat} {m₀ : Mem} {v₀ : Val} (hp : PtrTgt ta m p tt) (hL : LoadAt ch m (Cfg.chunkOf t) al p b off m₀ v₀) :
     ∃ ws, readBytes f tt (Cfg.chunkOf t).size = some ws ∧
@@ -1026,8 +1031,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
         exact hI.load_loc htt hL₁
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
-    -- An `entry` read is of a slot, in the stack, which has no volatile
-    -- byte (`hVs`); any other read hits no volatile bit (`NoVolHit`).
+    -- An `entry` read is of a slot, whose block may have volatile bits;
+    -- its flat addresses miss the layout's volatile bytes `V` (`hVs`,
+    -- from the slot's place in the stack). Any other read hits no
+    -- volatile bit (`NoVolHit`), so misses `V` by `VolAt`.
     have hvt : Flat.touches V (a₀ + off) (Cfg.chunkOf t).size = false := by
       by_cases hc : ch = .entry
       · subst hc

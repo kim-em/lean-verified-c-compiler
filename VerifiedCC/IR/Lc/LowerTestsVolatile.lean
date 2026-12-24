@@ -1091,6 +1091,15 @@ def arrVol (src : String) : List (Bool × Bool) := match parse src with
 #guard typedV "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }" = [false, true]
 #guard typedV "int f(volatile int x) { goto l; l: return x; }" = [false, true]
 #guard typedV "int f(volatile int x) { switch (x) { case 1: return 2; } return x; }" = [false, true]
+-- So are the fixtures below: the bare two-parameter prologue, the mixed
+-- parameter list, the variadic definition, the `goto` into a nested
+-- scope, and the two multiline position fixtures.
+#guard typedV "int f(volatile int x, volatile char c) { return x + c; }" = [false, true]
+#guard typedV "int f(volatile int x, int a, volatile int y) { return x + a + y; }" = [false, true]
+#guard typedV "int f(volatile int x, ...) { return x; }" = [false, true]
+#guard typedV "int f(volatile int x) { goto in; { int y; in: y = x; return y; } }" = [false, true]
+#guard typedV "int f(\n  volatile int x,\n  volatile int y)\n{\n  return x + y;\n}" = [false, true]
+#guard typedV "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}" = [false, true]
 -- The parameter's qualifier alone needs `vol := true`: an empty body.
 #guard typedV "void f(volatile int x) {}" = [false, true]
 #guard typedV "void f(int x) {}" = [true, true]
@@ -1129,7 +1138,10 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
   [some (true, 1), some (true, 1)]
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
--- The scan rejects a `vload` marked `entry`, whatever its operand.
+-- The scan rejects an ordinary `entry` load whose operand is not a
+-- literal slot address (here a temporary) ...
+#guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
+-- ... and a `vload` marked `entry`, whatever its operand.
 #guard entryReads (.instr (.vload (t := .int .b32 true) ⟨0⟩ (.slot 0) 4 .entry)) = (false, 1)
 #guard entryReads (.instr (.vload (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
 #guard entryReads (.seq (.instr (.load (t := .int .b32 true) ⟨0⟩ (.slot 0) 4 .entry))
@@ -1166,7 +1178,8 @@ def gotos : Lc.Stmt → List (Nat × List (List SlotId))
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => gotos b
   | _ => []
 
--- A `goto` into the scope of a non-VLA object (C17 6.8.6.1p1) inside the
+-- A `goto` into the scope of `y`, whose type is not variably modified
+-- (C17 6.8.6.1p1 forbids only that case), inside the
 -- entry block: the target's path is the entry block's scope, the body's,
 -- then `y`'s (slot 1).
 #guard accBoth "int f(volatile int x) { goto in; { int y; in: y = x; return y; } }" =
@@ -1191,8 +1204,8 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
 -- entry pair has its parameter's line (2, 3), the body its own (5); the
 -- definition is at line 1.
 #guard (fnOf "int f(\n  volatile int x,\n  volatile int y)\n{\n  return x + y;\n}").map
-    (fun f => (f.declPos.map (·.line), instrLines f)) =
-  some (some 1,
+    (fun f => (f.pos.length == f.body.size, f.declPos.map (·.line), instrLines f)) =
+  some (true, some 1,
     [("t0 := load i32 @&slot0 al4 entry", 2), ("vstore i32 @&slot0 t0 al4", 2), ("t1 := load i32 @&slot1 al4 entry", 3),
       ("vstore i32 @&slot1 t1 al4", 3), ("t2 := vload i32 @&slot0 al4 char", 5),
       ("t3 := vload i32 @&slot1 al4 char", 5), ("t4 := (t2 + t3)", 5), ("ret t4", 5)])
@@ -1200,8 +1213,8 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
 -- definition's line (2), the entry pairs their parameters' (3, 4), the
 -- body's code its own (6, 7).
 #guard (fnOf "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}").map
-    (fun f => (f.declPos.map (·.line), instrLines f)) =
-  some (some 2,
+    (fun f => (f.pos.length == f.body.size, f.declPos.map (·.line), instrLines f)) =
+  some (true, some 2,
     [("t0 := load ptr @&slot3 al8", 2), ("t1 := load i32 @&slot0 al4 entry", 3), ("vstore i32 @&slot0 t1 al4", 3),
       ("t2 := load i8 @&slot1 al1 entry", 4), ("vstore i8 @&slot1 t2 al1", 4), ("t3 := 0:i64", 6), ("exit 0", 6),
       ("t4 := ptrAdd &slot2 t3 x1 whole none", 6), ("init u8 @t4 0:u8 al1", 6), ("t3 := (t3 + 1:i64)", 6),
@@ -1210,16 +1223,25 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
       ("init i64 @t9 t8 al8", 6), ("t10 := i64(3:i32)", 6), ("t11 := ptrAdd &slot2 16:i64 x1 whole none", 6),
       ("init i64 @t11 t10 al8", 6), ("instr", 7), ("instr", 7), ("ret t0", 7)])
 
-/-! ### The lowered prologue runs (`Lc`)
+/-! ### The prologue of a lowered function, run (`Lc`)
 
-The entry code of `int f(volatile int x, volatile char c)`, as the
-lowering emits it (checked below by `acc`): each parameter's `entry`
-read of its slot (no event) and its `vstore` back (a volatile write).
-Run in an activation whose slots 0 and 1 are blocks 0 and 1, bound to
-`3` (an `int`, placed at 16) and `5` (a `char`, placed at 32), the four
-instructions make exactly two events, in order: a 32-bit write of 3 at
-16, then an 8-bit write of 5 at 32; the reads make none (`Lc.Step.instr`,
-whose label is `none`). -/
+The entry code of `int f(volatile int x, volatile char c)`: each
+parameter's `entry` read of its slot (no event) and its `vstore` back
+(a volatile write). What is checked:
+
+* the lowering's printed prologue, at each flag separately, is that of
+  `prologue`, a statement built by hand; and the lowered function's
+  parameter list, slots and declarations are `x` at slot 0 (an `int`,
+  4 bytes) and `c` at slot 1 (a `char`, 1 byte), both volatile, with no
+  temp entry parameter, so binding the arguments in order allocates
+  slot 0's block, then slot 1's (`G`'s slot map, for a memory with no
+  block before them);
+* `lc_vol_param_prologue`: `prologue` has a ten-step `Lc` trace, in the
+  memory `m₀` bound by hand to `3` (block 0, placed at 16) and `5`
+  (block 1, placed at 32), whose two event-labelled steps are, in order,
+  a 32-bit write of 3 at 16 and an 8-bit write of 5 at 32;
+* `ldX_silent`, `ldC_silent`: each entry read has no event-labelled step
+  at all, from any state at it. -/
 
 namespace Prologue
 
@@ -1235,7 +1257,17 @@ def prologue : Lc.Stmt := .seq (.seq (.instr ldX) (.instr stX)) (.seq (.instr ld
 
 #guard acc prologue = ["t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4",
   "t1 := load i8 @&slot1 al1 entry", "vstore i8 @&slot1 t1 al1"]
-#guard (accBoth "int f(volatile int x, volatile char c) { return x + c; }").take 5 = "scope []" :: acc prologue
+#guard [false, true].map (fun fl => (accOf "int f(volatile int x, volatile char c) { return x + c; }" fl).take 5) =
+  [("scope []" :: acc prologue), ("scope []" :: acc prologue)]
+/-- The parameter list (slot, IR type), whether there is no temp entry
+parameter, and the slots (id, size, alignment, volatile) of `f`. -/
+def paramShape (f : Lc.Func) : List (Nat × String) × Bool × List (Nat × Nat × Nat × Bool) :=
+  (f.params.map (fun p => (p.1, styS p.2)), f.resParam.isNone,
+    f.slots.map fun d => (d.id, d.size, d.align, d.type.quals.volatile))
+
+#guard [false, true].map (fun fl => (fnOf "int f(volatile int x, volatile char c) { return x + c; }" fl).map paramShape) ==
+  [some ([(0, "i32"), (1, "i8")], true, [(0, 4, 4, true), (1, 1, 1, true)]),
+   some ([(0, "i32"), (1, "i8")], true, [(0, 4, 4, true), (1, 1, 1, true)])]
 
 def bX : Block := C.SemTestsVolatile.blk 4 (fun i => if i = 0 then .int 3 else .int 0)
 def bC : Block := { C.SemTestsVolatile.blk 1 (fun _ => .int 5) with align := 1, addr := some 32 }
@@ -1276,11 +1308,12 @@ theorem stC_step (X : Cfg.Ctx) (hX : X.slot = G.slot) (ρ : Cfg.Temps) (m : Mem)
     (.mk (.blk hb rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) hb (by writable_bytes) rfl)
     (.known (blk := Mem.setBytes bC 0 ((C.bytesOfInt Bits.b8.bytes 5).map .int)) (by simp [Mem.update, Mem.commit]) rfl rfl) .int⟩
 
-/-- **The lowered prologue runs**, from an activation whose slots are
-`G`'s, in ten steps: the reads (steps 3 and 8) and the statement steps
-have no event; the two `vstore`s (steps 5 and 10) make, in order, the
-32-bit write of 3 at 16 and the 8-bit write of 5 at 32, recorded in that
-order. -/
+/-- **`prologue` has a ten-step trace**, from an activation whose slots
+are `G`'s, in the hand-bound memory `m₀`: the reads (steps 3 and 8) and
+the statement steps are labelled `none`; the two `vstore`s (steps 5 and
+10) make, in order, the 32-bit write of 3 at 16 and the 8-bit write of 5
+at 32, recorded in that order. (That the reads have no event-labelled
+step at all is `ldX_silent` and `ldC_silent`.) -/
 theorem lc_vol_param_prologue {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont) (stk : List Lc.Frame)
     (hc : (a.ctx []).slot = G.slot) :
     ∃ (s₁ s₂ s₃ s₄ s₅ s₆ s₇ s₈ s₉ : Lc.State) (a' : Lc.Act) (m' : Mem),
@@ -1297,6 +1330,24 @@ theorem lc_vol_param_prologue {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k
     hc (a.temps.set ⟨.int .b32 true, ⟨0⟩⟩ (.int 3)) m₁ hb₁
   exact ⟨_, _, _, _, _, _, _, _, _, _, _, .seq, .seq, .instr (ldX_step _ hc _), .skipSeq, .vol hsX, .skipSeq, .seq,
     .instr (ldC_step _ hc _ _ hb₁), .skipSeq, .vol hsC⟩
+
+/-- **The first entry read is silent**: from any state at it, `ldX` has
+no event-labelled step (it is an ordinary `load`: not a volatile
+access, not a call). -/
+theorem ldX_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont) (stk : List Lc.Frame) (m : Mem) :
+    ¬ ∃ ev s', Lc.Step [] E log (.stmt (.instr ldX) k a stk m) (some ev) s' := by
+  rintro ⟨ev, s', h⟩
+  cases h with
+  | vol hv => cases hv
+  | call hc => cases hc
+
+/-- **The second entry read is silent**, as `ldX_silent`. -/
+theorem ldC_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont) (stk : List Lc.Frame) (m : Mem) :
+    ¬ ∃ ev s', Lc.Step [] E log (.stmt (.instr ldC) k a stk m) (some ev) s' := by
+  rintro ⟨ev, s', h⟩
+  cases h with
+  | vol hv => cases hv
+  | call hc => cases hc
 
 end Prologue
 

@@ -1519,12 +1519,14 @@ theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef 
   .indet (by simp [VolDef])
 
 /-- The volatile load of `lc_vol_arr_vload` marked `entry` has no step,
-in a context with no slot: the `entry` marker is for an ordinary `load`
+in any context: with no slot, and also in `ctxArr`, whose slot 0 is the
+block read, where the same `vload` marked `plain` steps
+(`lc_vol_arr_vload`). The `entry` marker is for an ordinary `load`
 (`InstrStep.load`, `IR.LoadOk`), and `VolInstrStep.load` rejects it, so
-it neither reads outside the activation's slots nor makes an event. The
-rule is shared by Lc and block Cfg. -/
-theorem lc_vload_entry_none :
-    ¬ ∃ ev ρ' m', VolInstrStep { ctxArr with slot := fun _ => none } ρ₁
+it neither reads by the slot rule nor makes an event. The rule is
+shared by Lc and block Cfg. -/
+theorem lc_vload_entry_none (X : Cfg.Ctx) :
+    ¬ ∃ ev ρ' m', VolInstrStep X ρ₁
       (.vload (t := .cint) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 .entry) memVDs ev ρ' m' := by
   rintro ⟨_, _, _, h⟩
   cases h with
@@ -1890,9 +1892,11 @@ theorem lc_load_char_volatile_stuck :
 
 /-! ### An entry read asks only that it be of a slot (`LoadOk`) -/
 
-/-- **An entry read** (`LoadKind.entry`, the read of a volatile
-parameter's slot on entry, C's `EntryRead`) of byte 5 of `memV5c`, which
-is volatile, steps, reading `0`, in an activation whose slot 0 is block 0
+/-- **An entry read** (`LoadKind.entry`) of byte 5 of `memV5c`, a block-IR
+test of the resolved-slot condition (`IR.LoadOk`), which is broader
+than C's `EntryRead`: the read is of an interior byte, through a
+temporary, not the generated read of a named parameter. Byte 5 is
+volatile; the read steps, reading `0`, in an activation whose slot 0 is block 0
 (`IR.LoadOk`): the character load there has none
 (`lc_load_char_volatile_stuck`). In a context where no slot is block 0
 it has none: an entry read is valid only at a slot. -/
@@ -1911,20 +1915,25 @@ theorem lc_load_entry_slot :
     obtain ⟨_, hs⟩ := hok
     cases hs
 
-/-- The other corners of the slot condition: an entry read of byte 4 of
-`memV5c`, beside the volatile byte 5 and not volatile itself, steps at
-the slot, reading `7` (slot membership suffices whatever the volatile
-bits); in an activation whose only slot is another block (block 1), the
-entry read of block 0 has no step (a populated slot map does not). -/
+/-- `memV5c` with a second live block, `arr`, at block 1. -/
+def memV5c2 : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5c else if b = 1 then some arr else none }
+
+/-- The other corners of the slot condition, in `memV5c2`: an entry read
+of byte 4, beside the volatile byte 5 and not volatile itself, steps in
+an activation whose slot 3 is block 0, reading `7` (slot membership
+suffices, whatever the volatile bits, and the slot's number need not be
+its block's); in an activation whose only slot is the other live block
+(slot 0 is block 1), the entry read of block 0 has no step (a populated
+slot map, even of a live block, does not suffice). -/
 theorem lc_load_entry_slot_corners :
-    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 7)) memV5c ∧
-    ¬ ∃ ρ' m', InstrStep { ctxArr with slot := fun s => if s = 0 then some 1 else none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ρ' m' := by
-  have hb : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
-  have hal : ∀ o, Mem.Aligned memV5c (.blk 0 o .whole) 1 := by
+    InstrStep { ctxArr with slot := fun s => if s = 3 then some 0 else none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c2 ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 7)) memV5c2 ∧
+    ¬ ∃ ρ' m', InstrStep { ctxArr with slot := fun s => if s = 0 then some 1 else none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c2 ρ' m' := by
+  have hb : memV5c2.blocks 0 = some arrV5c := by simp [memV5c2]
+  have hal : ∀ o, Mem.Aligned memV5c2 (.blk 0 o .whole) 1 := by
     intro o pl ⟨hc, _⟩
     simp only [Mem.locOf]
     omega
-  refine ⟨.load (q := .blk 0 4 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ⟨0, rfl⟩, ?_⟩
+  refine ⟨.load (q := .blk 0 4 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ⟨3, rfl⟩, ?_⟩
   rintro ⟨_, _, h⟩
   cases h with
   | load he hl hok =>
@@ -1936,6 +1945,28 @@ theorem lc_load_entry_slot_corners :
     by_cases h0 : s = 0
     · subst h0; cases hs
     · simp [h0] at hs
+
+/-- Slot membership is not all an entry read asks: its read must still
+be valid (`Mem.LoadV`). In `ctxArr`, whose slot 0 is block 0, the entry
+read one byte past the end of the 16-byte block has no step. -/
+theorem lc_load_entry_past_end :
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load he hl _ =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))) = some (.ptr (.blk 0 16 .whole)) := by decide
+    rw [hq] at he; cases he
+    obtain ⟨_, _, hL⟩ := Mem.LoadV.toLoad hl
+    cases hL with
+    | mk hr hb _ =>
+      have : memV5c.norm (.blk 0 16 .whole) = .blk 0 16 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' _ _ hsz _ =>
+        have h0 : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
+        rw [h0] at hb'; cases hb'
+        simp [arrV5c, Mem.setBytes, arr, Cfg.chunkOf] at hsz
+        exact absurd hsz (by decide)
 
 /-! ### An ordinary access other than an entry read on a volatile byte, continued -/
 

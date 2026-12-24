@@ -293,10 +293,14 @@ def alignOfQ (T : Target) (es : Array EnumInfo) (q : QualType) : LM Nat :=
 /-- Whether a volatile access of IR type `t`, read as `k`, is one the
 lowering makes: an integer or a pointer to an object. A floating one is
 refused (#1004 is undecided), and so is one of a pointer to a function
-(its chunk, `C.Chunk.fnPtr`, is not the IR type's). -/
+(its chunk, `C.Chunk.fnPtr`, is not the IR type's). The kind `entry` is
+refused too: it marks an ordinary `load` only (`IR.LoadOk`), and a
+`vload` of kind `entry` has no step (`IR.VolInstrStep.load`), so
+`loadI` never emits one. -/
 def volOk : Sty → LoadKind → Bool
   | .flt _, _ => false
   | _, .fnPtr => false
+  | _, .entry => false
   | _, _ => true
 
 /-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
@@ -1523,13 +1527,15 @@ def markEntry : Lc.Stmt → Lc.Stmt
   | s => s
 
 /-- The first `k` left children along the right spine of `.seq`s
-marked (`markEntry`), the rest kept; if the spine ends before `k`
-children, its last node is marked whole. On `seqList`'s right-nested
-`.seq`s this marks the first `k` statements exactly when the list has
-more than `k` statements, so that the `k`-th spine node is a `.seq`
-whose left child is the `k`-th statement. The entry caller
-(`entryStmt`) guarantees that: after the `k` lowered initialisations
-comes the lowered body statement, which stays unmarked. -/
+marked (`markEntry`), the rest kept. If the spine ends before `k`
+children are visited, `markEntry` is applied to the terminal node it
+reaches, whole: so on `seqList`'s right-nested `.seq`s of `n`
+statements, `markSeq k` marks the first `k` of them when `n > k`, and
+all `n` when `n ≤ k` (with `n = k`, the last statement is that terminal
+node). The entry caller (`entryStmt`) leaves the body untouched for a
+separate reason: its lowered block is the `k` initialisations followed
+by the body statement, `k + 1` statements, so the body is the
+remainder after `k` spine steps, never marked. -/
 def markSeq : Nat → Lc.Stmt → Lc.Stmt
   | 0, s => s
   | k + 1, .seq a b => .seq (markEntry a) (markSeq k b)

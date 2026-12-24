@@ -124,7 +124,9 @@ inductive Instr where
   -- so that the correspondence of each volatile event to the instruction
   -- that performs it is by construction (docs/design/COMPILER-ARCH.md).
   /-- `x := *p` through a volatile lvalue (C17 5.1.2.3p6, 6.7.3p7;
-  `C.VolStep.load`): `load`'s read, which is also an event. -/
+  `C.VolStep.load`): `load`'s read (`LoadAt`) at any kind but `entry`,
+  which is also an event; a `vload` of kind `entry` has no step
+  (`IR.VolInstrStep.load`). -/
   | vload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (kind : LoadKind)
   /-- `*p := v` through a volatile lvalue (`C.VolStep.store`): `store`'s
   write, which is also an event. -/

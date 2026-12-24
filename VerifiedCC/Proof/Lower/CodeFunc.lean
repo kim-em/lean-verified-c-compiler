@@ -14,9 +14,11 @@ import VerifiedCC.Proof.Lower.Syms
 statement the definition is entered at (`LowEntryAt`, from temporary 0)
 in the function's context `funcCtx`: its body (`LowS`), or, with a
 volatile parameter, `C.volEntry`'s, with its parameter reads marked
-`entry` reads. Its signature is that of the function type, and its
-slots and parameters those of the definition's parameters and locals,
-in order.
+`entry` reads. Its signature is that of the function type. Its slots
+are the definition's objects, parameters then locals, in that order
+(`funcVars`: one slot per object, so a function with one parameter and
+one local has two); its parameter list is the parameters' slots alone,
+in parameter order, one entry per parameter.
 
 Owner: lane A (`Lower.correct`).
 -/
