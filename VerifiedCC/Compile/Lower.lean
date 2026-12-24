@@ -1041,7 +1041,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         let x ← fresh t
         emitI (.aload x a al o fn)
         pure (some ⟨t, .temp x⟩)
-      else fail "an atomic load with a store order"
+      else fail s!"an atomic load with memory_order_{o.name}, which a load does not allow"
     | none => fail "an atomic access outside the lowering's scalar types"
   | .atomicStore obj val o false, fl => do
     -- `C.AtomicStep.store`: the value at the object's type, `astore`; the
@@ -1053,7 +1053,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         let v ← asTy t (← needVal (← rvalue X val fl))
         emitI (.astore a v al o)
         pure (storeRes ty ⟨t, v⟩)
-      else fail "an atomic store with a load order"
+      else fail s!"an atomic store with memory_order_{o.name}, which a store does not allow"
     | none => fail "an atomic access outside the lowering's scalar types"
   | .atomicExchange obj val o false, fl => do
     -- `C.AtomicStep.exchange`: `armw xchg`, whose result is the old value.
@@ -1382,7 +1382,10 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
       | fail "an initialiser of a subobject outside the lowering's scope"
     -- An `_Atomic` subobject is initialised at its non-atomic type's IR
     -- type (C17 7.17.2.1p2: initialisation is not an atomic operation;
-    -- `C.Step.initV` writes at `C.accessOf`, its base's chunk).
+    -- `C.Step.initV` writes at `C.accessOf`, its base's chunk). A
+    -- volatile `_Atomic` subobject is refused (docs/design/ATOMICS.md
+    -- 1.4: the lowering has no volatile atomic).
+    if sty.ty.isAtomic && sty.quals.volatile then fail "an initialiser of a volatile atomic object" else
     let t ← styOf X.E.T ⟨sty.ty.nonAtomic, sty.quals, sty.written⟩ fl
     let al ← alignOfQ X.E.T X.E.P.enums sty
     let (st, _) ← sub do

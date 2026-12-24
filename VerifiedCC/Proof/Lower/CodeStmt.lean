@@ -91,6 +91,7 @@ inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep 
       styOf? X.E.T sty.ty.nonAtomic fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
       LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       (sty.quals.volatile = true → volOk t (readKind X.E.T X.E.P.enums sty) = true) →
+      (sty.ty.isAtomic && sty.quals.volatile) = false →
       LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)])) n₂
   | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
       ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
@@ -402,6 +403,9 @@ theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i fl).r
     split at h
     case h_2 => exact (run_fail h).elim
     · rename_i hsub
+      split at h
+      · exact (run_fail h).elim
+      rename_i hva
       obtain ⟨t, s₁, h₁, k₁⟩ := run_bind h
       obtain ⟨ht, rfl⟩ := run_styOf h₁
       obtain ⟨al, s₂, h₂, k₂⟩ := run_bind k₁
@@ -418,7 +422,7 @@ theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i fl).r
       obtain ⟨hn₈, ho₈, hvk⟩ := run_initI k₇
       refine ⟨?_, ho₃⟩
       rw [em_nil ((hem.trans hemo).trans (Em.push ho₈)), hn₃, hn₈]
-      exact .store hsub ht hal hl hoff hvk
+      exact .store hsub ht hal hl hoff hvk (by simpa using hva)
   | zero path =>
     rw [initStep] at h
     split at h
@@ -561,7 +565,7 @@ theorem LowStepAt.noLb {X : SCtx} {e n st n'} : LowStepAt fl X e n st n' → Low
   | .none => .none
 
 theorem LowIAt.noLb {X : SCtx} {sl ty i n st n'} : LowIAt fl X sl ty i n st n' → LowIAt fl X.noLb sl ty i n st n'
-  | .store h₁ h₂ h₃ h₄ h₅ h₆ => .store h₁ h₂ h₃ h₄ h₅ h₆
+  | .store h₁ h₂ h₃ h₄ h₅ h₆ h₇ => .store h₁ h₂ h₃ h₄ h₅ h₆ h₇
   | .zero h₁ h₂ h₃ h₄ => .zero h₁ h₂ h₃ h₄
   | .string h₁ h₂ h₃ h₄ => .string h₁ h₂ h₃ h₄
 
