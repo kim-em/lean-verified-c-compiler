@@ -6488,3 +6488,62 @@ theorem pun_read_premise : True := by
       let got := ids? src
       unless got == want do throwError m!"{src}: got {repr got}, want {repr want}"
   trivial
+
+/-! Codex round 2 on E3-i, P3: the implicit pointer conversion at depth,
+and enumerated types in function-pointer conversions and variadic
+arguments. Each verdict is the intake's ids with `Typed.check`. -/
+
+/-- The intake's ids and `Typed.check`'s verdict. -/
+private def slTy? (src : String) : Option (List String × Bool) :=
+  (elab? src).map fun p => ((check p).toList.map (·.id), VerifiedCC.Frontend.Typed.check p)
+
+/-- `Slice.enumPtrCompat` below the first pointer (P3.1): `enum E **`
+against `unsigned **`, `enum E (*)[3]` against `unsigned (*)[3]`, and
+`unsigned *` initialising a `const enum E *` are refused implicitly
+(`slice.conv`) by the intake and by `Typed`; a cast of a pointer to an
+aligned object is in. Under a dereference, `*(k ? p : q)` with `p` and
+`q` pointing to the same aligned `enum E` object (the conditional read in
+place, `checkExpr`'s `rd` path) is refused the same way, and with the arm
+cast it is in. -/
+theorem ei_enum_ptr_compat_deep : True := by
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E *x = 0; enum E **p = &x; unsigned *y = 0; unsigned **q = &y; return p == q; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E *x = 0; enum E **p = &x; unsigned *y = 0; unsigned **q = &y; return p == (enum E **)q; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E a[3]; enum E (*p)[3] = &a; unsigned b[3]; unsigned (*q)[3] = &b; return p == q; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E a[3]; enum E (*p)[3] = &a; unsigned b[3]; unsigned (*q)[3] = &b; return p == (enum E (*)[3])q; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { unsigned u = 0; unsigned *q = &u; const enum E *c = q; return c != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { unsigned u = 0; unsigned *q = &u; const enum E *c = (const enum E *)q; return c != 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int k) { enum E x = A; enum E *p = &x; unsigned *q = (unsigned *)&x; return *(k ? p : q); }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int k) { enum E x = A; enum E *p = &x; unsigned *q = (unsigned *)&x; return *(k ? (unsigned *)p : q); }") (some ([], true))
+  trivial
+
+/-- Function pointers (P3.2): a cast of a function taking an `enum E` to
+`void (*)(unsigned)`, then a call through it; one returning `enum E` to
+`unsigned (*)(void)`; and an enumerated signature inside an outer
+function signature, on either side of the cast. Each is refused: the
+conversion between the function pointer types as `slice.conv` (one side's
+signature holds an enumerated type, `sigPart?`), and the decay of the
+function with that signature as `slice.type`; the `unsigned` controls
+are in. -/
+theorem ei_fnptr_enum_conv_refused : True := by
+  run_tac expectEqI (slTy? "enum E { A }; void h(enum E e); int f(void) { void (*fp)(unsigned) = (void (*)(unsigned))h; fp(1); return 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "void h(unsigned e); int f(void) { void (*fp)(unsigned) = h; fp(1); return 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; enum E h(void); int f(void) { unsigned (*fp)(void) = (unsigned (*)(void))h; return fp(); }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "unsigned h(void); int f(void) { unsigned (*fp)(void) = h; return fp(); }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; void h(void (*cb)(enum E)); int f(void) { void (*fp)(void (*)(unsigned)) = (void (*)(void (*)(unsigned)))h; fp(0); return 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(unsigned)) = h; fp(0); return 0; }") (some ([], true))
+  run_tac expectEqI ((slTy? "enum E { A }; void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(enum E)) = (void (*)(void (*)(enum E)))h; fp(0); return 0; }").map
+    fun r => (r.1.contains "slice.type", r.2)) (some (true, false))
+  trivial
+
+/-- A variadic argument holding an enumerated type without a promotion
+(P3.3): `&x` of an `enum E` object passed after `g`'s fixed parameter,
+directly and through a pointer to `int (int, ...)`, is refused
+(`checkVaArgs`: a pointer is not promoted, C17 6.5.2.2p7, so the
+enumerated type reaches the variadic class); `&x` of an `unsigned` is
+in. -/
+theorem ei_enum_vararg_ptr_refused : True := by
+  run_tac expectEqI (slTy? "enum E { A }; int g(int n, ...); int f(void) { enum E x = A; return g(1, &x); }") (some (["slice.type"], false))
+  run_tac expectEqI (slTy? "int g(int n, ...); int f(void) { unsigned x = 0; return g(1, &x); }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int (*gp)(int, ...)) { enum E x = A; return gp(1, &x); }") (some (["slice.type"], false))
+  run_tac expectEqI (slTy? "int f(int (*gp)(int, ...)) { unsigned x = 0; return gp(1, &x); }") (some ([], true))
+  trivial

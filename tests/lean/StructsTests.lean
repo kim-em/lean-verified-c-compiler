@@ -724,6 +724,28 @@ open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
+/-- `chain`'s shape from source (Codex round 2 on docs/design/ENUMS.md
+E3-i, P2.1): `union U0 { unsigned x; }` and each `union Ui { union U(i-1)
+a, b; }` to `U39`, all four bytes, `2 ^ 39` paths to `U0`; then a static
+structure holding `U39` and an array of `enum E` (compatible with
+`unsigned int`, so with `char32_t`, and the wide string valid, C17
+6.7.9p15) initialised from `U"ab"`. -/
+def chainEnumWstrSrc : String :=
+  "union U0 { unsigned x; }; " ++
+    String.join ((List.range 39).map fun i => s!"union U{i + 1} {"{"} union U{i} a, b; {"}"}; ") ++
+    "enum E { A }; struct S { union U39 pad; enum E text[3]; }; struct S s = { .text = U\"ab\" };"
+
+/-- The static wide-string refusal (`Slice.checkGlobalEnumStr`) finds the
+enumerated array through `chainEnumWstrSrc`'s shared unions in time
+linear in the table (`Slice.enumArrIn?` descends only into the first
+member holding one, by the visited-entry walk `enumArrHeld`), and its
+message names the array type, as `comp_shared_linear`'s walks do. -/
+theorem comp_shared_linear_enum_wstr : True := by
+  run_tac expectEq (ids? chainEnumWstrSrc) (some ["slice.init"])
+  run_tac expectEq ((elab? chainEnumWstrSrc).map fun p =>
+    (Slice.check p).toList.any fun r => (r.message.splitOn "('array of enum E')").length > 1) (some true)
+  trivial
+
 /-- A structure with a packed, misaligned member `i` (`slice.member` on
 access) and a function of `p` and `k` with the body `body`; with
 `packed := false`, the member is aligned and the access in the slice. -/
