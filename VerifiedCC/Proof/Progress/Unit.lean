@@ -109,7 +109,7 @@ def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var
 give. -/
 structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
   func : Typed.func Target.x86_64_linux P d body fl false vo = true
-  scope : scS (pnames body) body.body = true
+  scope : scS P.enums (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
 /-- `DefFactsAt` without the floats slice, at `vol := false`. -/
@@ -144,8 +144,9 @@ theorem func_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Funct
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hnames⟩, hsz⟩, -⟩, -⟩, -⟩, -⟩, hbnd⟩, hst⟩, -⟩, -⟩, -⟩ := h
     exact ⟨hnames, fun v hv => (hsz v hv).1.1, by simpa [pnames] using hbnd, hst⟩
 
-/-- `Typed.func`: every `break` and `continue` of the body is inside a
-loop of it, and every `break` inside a loop or `switch` of it. -/
+/-- `Typed.func`: every `continue` of the body is inside a loop of it,
+and every `break` inside a loop or a `switch` of it (so a `break` of a
+`switch` outside any loop is admitted). -/
 theorem func_jumps {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func Target.x86_64_linux P d body fl false vo = true) : Typed.jumps false false body.body = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.2

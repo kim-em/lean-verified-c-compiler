@@ -84,13 +84,6 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
-  noVolObj := by
-    intro P hP d hd b hb v hv
-    simp only [List.mem_singleton] at hP; subst hP
-    have hd' : d = dblFn := by simpa [dblUnit] using hd
-    subst hd'
-    simp only [dblFn, Option.some.injEq] at hb; subst hb
-    simp [jumpBody] at hv
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -118,7 +111,8 @@ example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.
 
 /-- **Entering a function of `dblUnit` at `vol := true`**: the start of
 its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
-c-2a-iii-2b-1, through `UnitsAt true true`). -/
+c-2a-iii-2b-1, through `UnitsAt true true`, at the entry statement
+`entryS`, which is the body itself: `f` has no volatile parameter). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
@@ -129,7 +123,15 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := dblUnit_retInMem P (List.mem_of_getElem? hP) _ hd _ hbd
   rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
-  exact Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  have hnv : C.hasVolParam body = false := by
+    have hPm := List.mem_of_getElem? hP
+    simp only [List.mem_singleton] at hPm; subst hPm
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hbd; subst hbd
+    rfl
+  have := Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  rwa [Progress.entryS_of_noVol hnv] at this
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
 `vol := true` (`body_good`, which a `goto` needs). -/
@@ -159,30 +161,30 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 
 /-- A `double` crosses the ABI boundary at `true`, to its floating IR
 type, and not at `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    AbiTyRAt es true Target.x86_64_linux (.float .double) (.flt f) :=
   ⟨by simp [Compile.Lower.styOf?, hf], rfl⟩
 
-example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyR es Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
 
 /-- On a target where `long double` has the format of a `double`, the
 lowering gives it the floating IR type of its storage (`styOf?`), but it
 does not cross the ABI boundary (`C.abiFmt`, `C.noAbiTy`): no IR type
 relates to it. -/
-example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) true =
+example  {es : Array EnumInfo}: Compile.Lower.styOf? es Target.x86_64_linux_ldbl64 (.float .longDouble) true =
     (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
 
-example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyRAt es true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
   fun h => absurd h.2 (by decide)
 
 /-- A `double` result relates to its floating IR type at `true`, not at
 `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    RetTyRAt es true Target.x86_64_linux dblTy (some (.flt f)) :=
   .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩
 
-example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
+example  {es : Array EnumInfo}{rt' : Option IR.Sty} : ¬ RetTyR es Target.x86_64_linux dblTy rt' := by
   rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
   · cases h
   · simp [Compile.Lower.styOf?, dblTy, QualType.ty] at h

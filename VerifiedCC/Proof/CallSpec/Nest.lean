@@ -128,6 +128,7 @@ theorem nest_step {log : List Event} {s s' : State} {l : Option Event} {d : Nat}
   case volRMW hv _ _ =>
     simp only [Nest, adj] at hn ⊢; rw [hand_recordEvs]; exact ⟨neutral_volRMW hv, hn⟩
   case asmVolRMWConflictUB hv _ => exact ⟨neutral_take (neutral_volRMW hv) 1, trivial⟩
+  case asmVolRMWConflictTmpsUB hv _ => exact ⟨neutral_take (neutral_volRMW hv) 1, trivial⟩
   case volRMWReadConflictUB hv _ => exact ⟨neutral_take (neutral_volRMW hv) 1, trivial⟩
   case volRMWUB hv _ => exact ⟨neutral_volRMWReadEvs hv, trivial⟩
   case emitCons => simp only [Nest] at hn ⊢; rw [adj_neutral (hn.1 _ List.mem_cons_self)]; exact ⟨fun e he => hn.1 e (List.mem_cons_of_mem _ he), hn.2⟩

@@ -263,10 +263,10 @@ inductive PadAt (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CTyp
 
 /-- Where the padding bytes of an object of type `t` are is known: every
 member of a structure or union (at any depth, bit-fields aside, whose
-storage units are their own) has a storage size `layoutSize` gives. Not
-so for a member of enumerated type, whose size is the enum table's: the
-rules that store a structure or union value (`PadStore`) leave such
-types out (outside the domain; the intake refuses enumerated members). A
+storage units are their own) has a storage size `layoutSize` gives (a
+member of enumerated type has its compatible type's, read in the enum
+table `es`; one with no compatible type, an incomplete enumeration, has
+none, so a structure holding one is not laid out). A
 flexible array member needs no size: the structure is copied without it
 (C11 6.7.2.1p18), and the bytes from its offset to the structure's size
 are padding (`PadAt.fam`). -/

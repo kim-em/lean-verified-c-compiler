@@ -178,7 +178,7 @@ theorem pu_callsInternal (hL : PLink L E u bp bc) (hb : PBlocks u bp bc m) :
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_ulong", puDecl, puBody, hk₀, hL.defn, rfl, rfl⟩
+  exact ⟨u, "print_ulong", puDecl, puBody, hk₀, hL.defn, rfl, rfl, rfl⟩
 
 /-- **The call of `print_ulong`** enters its body. -/
 theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (hb : PBlocks u bp bc m)
@@ -192,7 +192,7 @@ theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (
     (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl
-    (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
+    (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl rfl
     (bindParams_pu hL.target h0 h1 hok₁.minv.consistent)
   rw [hu]
   simp only [List.map, he]
@@ -301,7 +301,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     refine ih (v / 10) (by omega) (by omega) _ log _ hok₁ hext₁ hblk₁
       (fun p hp => hP p (hdg ▸ hp.append _)) fun evs₁ m₂ hw hk₂ hok₂ hext₂ => ?_
     have hPa : P (log ++ evs₁) := hP _ (hdg ▸ (WritesPre.done hw).append _)
-    refine reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) hPa ?_
+    refine reach_of_rule (fun h => exec_retVoid rfl (puDecl_noreturn L) h) hPa ?_
     refine reach_of_rule exec_nullSeq hPa ?_
     refine tail _ hdg m₂ evs₁ hw hk₂ hok₂ hext₂ (hblk₁.keeps hk₂ hok₁.fresh) ?_
     rw [hk₂.cellVal (by rw [pu_entry_next]; bomega)]; exact hc₁

@@ -198,7 +198,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
         have hw₂ := hw₀.append hw
         have hPc : P (log ++ evs₀ ++ evs₁) := by
           rw [List.append_assoc]; exact hP _ (by rw [htext, hdg, ← List.append_assoc]; exact (WritesPre.done hw₂).append _)
-        refine reach_of_rule (fun h => exec_retVoid (by rw [ha']; exact plDecl_noreturn L) h) hPc ?_
+        refine reach_of_rule (fun h => exec_retVoid (by rw [ha']; rfl) (by rw [ha']; exact plDecl_noreturn L) h) hPc ?_
         refine reach_of_rule exec_nullSeq hPc ?_
         rw [List.append_assoc]
         exact fin _ hdg m₂ (evs₀ ++ evs₁) hw₂ hk₂ hok₂ hext₂
