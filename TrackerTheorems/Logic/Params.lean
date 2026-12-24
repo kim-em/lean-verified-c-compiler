@@ -34,7 +34,7 @@ non-volatile cell: a fresh block holding the argument converted to the
 parameter's type, then the rest. -/
 theorem bindParams_cons_int (h : BindParams L a m (p :: ps) (.int v :: vs) a' m' bs)
     (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz) (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al) :
     ∃ bs', bs = m.next :: bs' ∧
       BindParams L (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x) ps vs a' m' bs' := by
@@ -52,7 +52,7 @@ the first block, a writable, non-volatile cell, and a binding of the
 rest. -/
 theorem bindParams_cons_int_exists (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
     (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl)
     (hrest : BindParams L (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x) ps vs a' m' bs) :
@@ -66,7 +66,7 @@ writable, non-volatile slot: a fresh block holding the argument, then
 the rest. -/
 theorem bindParams_cons_ptr {q : Ptr} (h : BindParams L a m (p :: ps) (.ptr q :: vs) a' m' bs)
     (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz) (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.ptr, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
     (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al) :
     ∃ bs', bs = m.next :: bs' ∧
       BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs' := by
@@ -84,7 +84,7 @@ the first block, a writable, non-volatile slot, and a binding of the
 rest. -/
 theorem bindParams_cons_ptr_exists {q : Ptr} (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
     (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.ptr, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.ptr q) = .ptr q)
     (hcell : SlotAt (paramAlloc L a m p sz).1 m.next 0 8 al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl)
     (hrest : BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs) :

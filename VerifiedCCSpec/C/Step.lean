@@ -649,12 +649,24 @@ assignment is converted to the type of the left operand after lvalue
 conversion, which drops `_Atomic`): `int f(b) _Atomic _Bool b;` called
 with 2 also holds 1, whether the incoming type is `int` or, as the
 frontend records it since lean-c-frontend#143, `_Atomic int` (the base
-promoted, the qualifier kept). -/
-def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
+promoted, the qualifier kept). A parameter of a complete enumerated type
+of the callee's unit's enum table `es` converts to its compatible integer
+type (C17 6.7.2.2p4, `enumKind`), from the promoted integer type a K&R
+definition receives (`void f(e) enum H e;`, `enum H` a packed
+enumeration compatible with `unsigned short`, called with 65537 holds 1)
+or from the enumerated
+type itself (a prototyped definition, whose argument is already of that
+type, unchanged). An atomic enumerated parameter has no access
+(`chunkOf`), so no rule binds it (`EnumParams`), and needs no case here. -/
+def entryVal (T : Target) (es : Array EnumInfo) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
   | .int _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
   | .atomic (.int _) _ _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
+  | .int _, .enum e, .int x | .enum _, .enum e, .int x =>
+    match enumKind es e with
+    | some k => .int (convInt T k x)
+    | none => .int x
   | _, _, v => v
 
 /-- Allocate the parameters of a function and store the arguments in
@@ -665,7 +677,11 @@ assigned too; a `volatile` one's bits are volatile by its type
 (`Block.VolatileAt`); a
 parameter is never `register`-like, `regLikeIn`: its argument
 initialises it on entry, even where the argument's representation
-carries indeterminate bytes). -/
+carries indeterminate bytes). A parameter of enumerated type is stored
+with its compatible integer type's chunk (`chunkOf`, `accessOf`), read in
+the enum table of the callee's unit (`L.enums a.unit`, never the
+caller's: enum indices are per unit); one with no chunk (one byte wide,
+bit-precise, incomplete, or atomic) is bound by no rule (`EnumParams`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target (L.enums a.unit) p.var.type.ty = some n →
@@ -673,7 +689,7 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 pl) →
       (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1.Initialise c al
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole)
-        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
+        (entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2) m₂ ps vs a' m' bs →
       BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
@@ -1170,19 +1186,25 @@ def IntAtomicCplx (m : Mem) (kids : List RExpr) : Prop :=
 -- Enumerated types at the boundary (enum-abi): parameters no rule binds.
 /-- A function some parameter of which is declared with an enumerated
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
-`CType.nonAtomic` enumerated): no rule binds it, as enumerated objects are outside the semantics
-(`accessOf` has none, so `BindParams` cannot store the argument). A call
-into one, by the units (`IntEnumCall`) or by the environment (which
+`CType.nonAtomic` enumerated), that has no chunk in the enum table `es`
+of the definition's unit (`chunkOf`): an atomic one, or one whose
+compatible type is one byte wide (a GCC `packed` enumeration compatible
+with a character type, a C23 `enum E : bool`), bit-precise, or unknown
+(an incomplete enumeration). No rule binds it (`accessOf` has none, so
+`BindParams` cannot store the argument; docs/design/ENUMS.md, ruling
+5). A complete enumerated parameter wider than a byte whose compatible
+type is not bit-precise has that type's chunk, and `BindParams` binds
+it. A call into a definition with a parameter no rule binds, by the
+units that could be valid (`IntEnumCall`) or by the environment (which
 `DefCovered` refuses: `Event.callInUncovered`), is outside the domain,
-not undefined: a value of
-enumerated type can be passed (`ToAbi.enum`, `OfAbi.enum`), and
-C17 6.9.1p10 assigns it to the parameter. -/
-def EnumParams (body : FunctionBody) : Prop :=
-  ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e
+not undefined: a value of enumerated type can be passed (`ToAbi.enum`,
+`OfAbi.enum`), and C17 6.9.1p10 assigns it to the parameter. -/
+def EnumParams (T : Target) (es : Array EnumInfo) (body : FunctionBody) : Prop :=
+  ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e ∧ chunkOf T es q.var.type.ty = none
 
 /-- A call from unit `u₀` with operands `kids` into a definition of the
-units with a parameter of enumerated type (`EnumParams`), which no rule
-binds, that could be valid: what `CallReady` asks of a call into the
+units, of unit `u`, with a parameter of enumerated type that no rule
+binds (`EnumParams`, in `u`'s enum table), that could be valid: what `CallReady` asks of a call into the
 units (the callee a live function, the operands not conflicting, every
 argument passable and not the missing value of a call, 6.9.1p12, the
 call's type compatible with the definition's, 6.5.2.2p9, and the
@@ -1200,7 +1222,7 @@ parameters, are still checked. -/
 def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b s blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 s ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
-    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
+    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams L.target (L.enums u) body ∧
     L.CompatTy u u₀ (.function d.type) (.function fty) ∧
     ArgsOK L.target
       (fun a t => L.CompatTy u₀ u a t.nonAtomic ∨ ((!fty.prototyped && body.knr) = true ∧ t.isAtomic = true))
@@ -1214,13 +1236,17 @@ or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
 (`IntVolAgg`) or with an atomic complex parameter (`IntAtomicCplx`),
 which are outside the domain; and none that could be
-valid into a definition with a parameter of enumerated type
-(`IntEnumCall`), ready or not: a call through a function type whose
+valid into a definition with a parameter of enumerated type that no
+rule binds (`IntEnumCall`: an atomic, one-byte, bit-precise or
+incomplete one, `EnumParams`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
 with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
-not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, the
-wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
-to pass) stays undefined. -/
+not be valid (an incompatible type, `((void (*)(double))cbc)(1.0)` for
+`void cbc(enum c x)`, `enum c` packed; the wrong number of arguments,
+`((void (*)())cbkx)()` for the old-style `cbkx`; or an argument undefined
+to pass) stays undefined. A call into a definition whose enumerated
+parameters all have a chunk is none of these: it steps, or is undefined,
+as any call. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (L.enums u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
@@ -2595,7 +2621,7 @@ inductive Step : State → Option Event → State → Prop
   /-- A callback whose parameters cannot be placed (explicit restriction).
   The definition is covered (`DefCovered`), so no parameter is one that no
   rule binds: a structure or union (`AggsLaidOut`, `VolAggParams`) or an
-  enumerated type (`EnumParams`); a call in to such a definition is
+  enumerated type without a chunk (`EnumParams`); a call in to such a definition is
   `callInUncovered`. The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
