@@ -541,6 +541,7 @@ import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
+import VerifiedCC.Proof.Progress.VolEntry
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.VaEntry

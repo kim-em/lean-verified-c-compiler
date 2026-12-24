@@ -389,25 +389,6 @@ theorem stmtRefs_used {f : FunctionDecl} {b : FunctionBody} (hf : f ∈ p.functi
   unfold C.usedSyms
   exact List.mem_append.2 (.inl (List.mem_flatMap.2 ⟨f, hf, by rw [hb]; exact hx⟩))
 
-/-- `C.volEntry`'s initialisations read locals only: its references are
-the body's. -/
-theorem stmtRefs_volEntry (b : FunctionBody) : ∀ x ∈ C.stmtRefs (C.volEntry b), x ∈ C.stmtRefs b.body := by
-  have key : ∀ xs : List Ast.Stmt, (∀ y ∈ xs, C.stmtRefs y = []) →
-      C.stmtListRefs (xs ++ [b.body]) = C.stmtRefs b.body := by
-    intro xs hxs
-    induction xs with
-    | nil => simp [C.stmtListRefs]
-    | cons y ys ih => simp [C.stmtListRefs, hxs y (by simp), ih (fun z hz => hxs z (by simp [hz]))]
-  rw [volEntry_stmts]
-  simp only [C.stmtRefs, C.stmtArrRefs]
-  rw [key]
-  · exact fun _ h => h
-  · intro y hy
-    simp only [entryInits, List.mem_filterMap] at hy
-    obtain ⟨p, -, hp⟩ := hy
-    split at hp <;> cases hp
-    rfl
-
 /-- **The body of a lowered `Typed` function** names only the unit's
 symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
@@ -433,8 +414,8 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
           (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
         exact lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
           (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
-          rfl rfl hl rfl rfl (volEntry_typed (typed_func' ht hf hb))
-          (fun x hx => stmtRefs_used hf hb x (stmtRefs_volEntry b x hx))
+          rfl rfl hl rfl rfl (Progress.volEntry_typed (typed_func' ht hf hb))
+          (fun x hx => stmtRefs_used hf hb x (Progress.stmtRefs_volEntry b x hx))
     cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       exact hbody _ _ _ hl

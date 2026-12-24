@@ -1297,7 +1297,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
         exact ⟨1, n, hl⟩
     rw [slots_length hfn]
     exact lowEntry_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => volEntry_typed (typed_func' ht hf hb))
+      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => Progress.volEntry_typed (typed_func' ht hf hb))
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)
