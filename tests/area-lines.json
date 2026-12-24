@@ -1859,7 +1859,8 @@
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
    "py 'import json,sys; r=json.load(open(sys.argv[1])); r[\"config\"][\"codegen\"][\"debugPrefixMap\"]=[[\"/a\",\"/b\"]]; json.dump(r,open(sys.argv[2],\"w\"))' ol1.o.vcc.json ol1m.json",
    "python3 -I -c 'import json, sys",
-   "fail \"check: the host links of main.c's objects with a.o: $(tail -2 hl.log)\""
+   "fail \"check: the host links of main.c's objects with a.o: $(tail -2 hl.log)\"",
+   "# #358's VLA routes (docs/design/VLA.md, section 3.4; docs/C-SEMANTICS.md,"
   ],
   "target:lean-cc": [
    "case $cc in */*) ;; *) cc=$(command -v \"$cc\") || { echo \"frozen-ast.sh: no command $1\" >&2; exit 2; } ;; esac",
@@ -1948,7 +1949,9 @@
    "if LC_ALL=C objcopy --dump-section .note.vcc.unit=b-note.bin b.o b-dump.o && py 'import sys,struct",
    "cat > lp/src/b.c <<'C'",
    "# The completion trailer tests/run.sh checks (#773): each result line adds",
-   "py 'import sys; s=open(sys.argv[1]).read(); assert \"\\\"version\\\":7,\" in s; open(sys.argv[2],\"w\").write(s.replace(\"\\\"version\\\":7,\", \"\\\"version\\\":6,\", 1))' b.o.vcc.json bv6.json || fail \"setup: bv6.json\""
+   "py 'import sys; s=open(sys.argv[1]).read(); assert \"\\\"version\\\":7,\" in s; open(sys.argv[2],\"w\").write(s.replace(\"\\\"version\\\":7,\", \"\\\"version\\\":6,\", 1))' b.o.vcc.json bv6.json || fail \"setup: bv6.json\"",
+   "# the startup code of tests/link-image/start.s; the frozen inputs come",
+   "as \"$root/tests/link-image/start.s\" -o start.o || fail \"setup: the startup code does not assemble\""
   ],
   "target:lean-cc": [
    "case $cc in */*) ;; *) cc=$(command -v \"$cc\") || { echo \"image-ast.sh: no command $1\" >&2; exit 2; } ;; esac",
@@ -2015,7 +2018,9 @@
    "# LAKE_RESTORE_ARTIFACTS puts them in .lake/build, where `lake env lean`",
    "# loads them (as tests/regalloc-corpus.sh does).",
    "if [ \"$arity\" != flag ] && [ -z \"$v\" ]; then fail \"$tool $name ($arity): no sample operand in tooltables.sh\"; continue; fi",
-   "# The completion trailer tests/run.sh checks (#773): each result line adds"
+   "# The completion trailer tests/run.sh checks (#773): each result line adds",
+   "(cd \"$tmpl\" && as f.s -o fdef.o && as start.s -o start.o && as syms.s -o syms.o && as g.s -o lib.o \\\n&& ar rcs libfx.a lib.o && rm lib.o) || { fail \"cannot build the template\"; exit 1; }",
+   "printf '\\t.text\\n\\t.globl _start\\n_start:\\n\\tcall f\\n\\tret\\n\\t.section .note.GNU-stack,\"\",@progbits\\n' > \"$tmpl/start.s\""
   ]
  },
  "tests/emit/smoke.sh": {
@@ -2319,7 +2324,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "bd88d93590c261a22266d8e36f62f2331252b705fb4a1842e9f6b7c1805eb5fc",
+  "digest": "3744e2ed39df17ba44e353c4b3969472d301cbd67f990be70bfc0ea9d1b85e04",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2599,7 +2604,6 @@
    "lake_bg \"$lk/pkg/.lake/build/bin/lakefx\" > \"$lk/got.txt\"; run_rc=$?",
    "pass \"lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes\"",
    "else fail \"lake: the package (exit $run_rc; stdout $(od -c \"$lk/got.txt\" | head -2 | tr -s ' \\n' ' '); lean-cc got: $(tr '\\0' ' ' < \"$ccl.args\" 2>&1))\"; fi",
-   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
    "if [ \"$r\" -eq 0 ]; then pass \"lake: an unchanged package is up to date (lake --no-build build)\"",
    "else fail \"lake: an unchanged package is not up to date (exit $r): $(tail -2 \"$lk/b2.log\" | tr '\\n' ' ')\"; fi",
    "pass \"lake: the traced compiler file with other bytes (same size and time) recompiles the C file\"",
@@ -2717,7 +2721,6 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
-   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "# (Driver/Main.lean). With a shared library's function's address it is",
    "# by the check (docs/COMPLETENESS.md).",
    "\"${fcc[@]}\" \"$root/tests/freestanding/putchar.c\" -o \"$out/putchar.o\" && as \"$root/tests/link-image/start.s\" -o \"$out/start.o\" \\\n|| fail \"compile the freestanding foreign components\"",
@@ -2736,11 +2739,15 @@
    "# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is",
    "# whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,",
    "cat > \"$vs/memcpy.c\" <<'VAEOF'",
-   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
+   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone, exit 1 (exit $(cat \"$e.st\" 2>/dev/null)); $(head -3 \"$e\" 2>/dev/null)\"; fi",
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
-   "if [ -f \"$e\" ] && [ \"$(grep -c -- ': error: ' \"$e\")\" = 1 ] \\\n&& has -F -- \"memcpy-volatile-dst.c:12:\" < \"$e\" \\\n&& grep -F -- \"memcpy-volatile-dst.c:12:\" \"$e\" | grep -F -- \"a __builtin_memcpy operand\" | has -E -- '\\[slice\\.volatile\\]$'; then",
-   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\""
+   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\"",
+   "#   functions branch on comparisons, so its counts differ from b.c's,",
+   "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
+   "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
+   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2870,7 +2877,9 @@
    "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then",
    "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
    "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
-   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then"
+   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then",
+   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",
@@ -3085,7 +3094,9 @@
    "# (tests/lean/CommonEvidenceTool.lean: the driver's input collection, its",
    "# A dynamic import of x without COPY: a foreign `.quad x` word in a PIE,",
    "# Real links with a common symbol of ours (docs/design/COMMON-EVIDENCE.md,",
-   "# section 9; issue #1068), run by tests/link-image.sh in the link-image"
+   "# section 9; issue #1068), run by tests/link-image.sh in the link-image",
+   "# (start.s) or hosted. Each case runs the test tool vcc-common-evidence",
+   "as \"$src/start.s\" -o start.o || { fail \"assemble start.s\"; trailer; exit 1; }"
   ],
   "target:lean-cc": [
    "LCC=\"$root/.lake/build/bin/lean-cc\""
@@ -3182,6 +3193,336 @@
   ],
   "script:bench/run.py": [
    "import run  # noqa: E402"
+  ]
+ },
+ "scripts/tracker/theorem-ast.py": {
+  "digest": "c0e3894289ed6c7d8ffc45499406a0c124024eb5745ef549b5447890edde1980",
+  "none": [
+   "\"\"\"(the names the kernel passes through opening `path`, a relative one\nfrom the repository's root, and the path it ends at): bench/run.py's\nkernel_names, which visits each component in turn, then each\ncomponent of a symbolic link's target, relative to the directory\nreached, before going on.\"\"\"",
+   "\"\"\"None if the fetched record `record` is one tests/MANIFEST names, is in\nthe bench cache as a real directory, and bench/fetch.sh --verify-only\naccepts it against this checkout's tests/MANIFEST (BENCH_MANIFEST\npinned to it, whatever the caller's says: every file's checksum, and\nthe tree its archives give), whatever its kind (a tool record, as\nnauty, included); else (missing, why). `missing` is true only if\nnothing is at $BENCH_CACHE/RECORD, the one case that may be a SKIP; a\nrecord the manifest does not name, or an entry that is not a real\ndirectory (a file, a link), or one that does not verify, is false.\nfetch.sh runs as childenv.verify_records runs it: in an environment\nbuilt from nothing, and accepted only with its success output.\"\"\"",
+   "\"\"\"None if the module has exactly `n` document lines and `n` Document\ndigests, the k-th line one literal lean_string writes, of the document\nwhose digest the k-th `Document:` line records; else the reason it is\nnot.\"\"\"",
+   "\"\"\"None if the module's document line is one literal lean_string\nwrites, of the document whose digest the `Document:` line records;\nelse the reason it is not.\"\"\"",
+   "\"\"\"The AST record of `lean-cc ARGS -o OBJ -fvcc-ast-record=REC`, run\nfrom `cwd`, OBJ and REC in the directory `d` (`src` the source as ARGS\nnames it, for reading lean-cc's refusals); RuntimeError if lean-cc\nfailed (an exit status other than 0, or a bug line or panic, as\ncollect.py counts them), wrote no object or an empty one, or recorded\na unit document that does not have the record's digest. lean-cc runs\nin an environment built from nothing (childenv.child_env) with only\nwhat it reads: PATH (its host compiler and tools), HOME, LC_ALL=C, an\nabsolute TMPDIR (its scratch files) and XDG_CACHE_HOME, the\nfrontend's header cache: `xdg`, or one of its own in `d`. It is a\ncompiled program, needing no LEAN_PATH or lake environment. A\nrecord that says it read an include-path variable (its\nsource.cpath or source.cIncludePath not empty) is refused: an include\ndirectory the row does not name is no input of the unit's.\"\"\"",
+   "\"\"\"The configured bench cache, resolved ($BENCH_CACHE, an empty value\nmeaning unset, as bench/fetch.sh takes it).\"\"\"",
+   "\"\"\"The lookups of __has_include, __has_include_next and __has_embed the\nrecord's preprocessing made (`source.lookups`, #1482), in the\ncanonical form `--check-ast-record` requires (docs/LVCC-COMPILE.md,\n*The record*, `source`): each a dict of exactly LOOKUP_KEYS, in that\norder, of their types (`dir` and `found` a string or None, `start` a\nnatural number), with one of LOOKUP_OPS; and each entry's compact JSON\ntext (lookup_text) above the one before, so the list is sorted and\nnames each lookup once. A found lookup's `found` is the path it found,\nas lean-cc names a read: a relative one is from the recording\ncompile's working directory (the repository's root for a row of one\nunit; the scratch directory with `repo` and `cache` in it for a row of\nseveral); an absent one's is None, its `name` still recorded.\nRuntimeError if the record has no such list, an entry is not one, or\nthe list is not in that order or repeats an entry.\"\"\"",
+   "\"\"\"The records tests/MANIFEST names: its heading lines, by bench/fetch.sh's\nrule (`^\\\\[[a-z0-9-]+\\\\][[:space:]]*$`).\"\"\"",
+   "\"\"\"The rows of theorems.toml, each with its program's source and\ndefines: from its bench/run.py workload, or, for a program that is no\nworkload, its one source of this repository and no defines\n(repo_source).\"\"\"",
+   "\"\"\"The source of a programs.toml row that is a classic of one source of\nthis repository (kind \"classic\", record \"repo\", one entry of srcs,\nunder root), compiled\nwith no defines, include directories or other units; InputError if\nthe row is not of that form.\"\"\"",
+   "\"\"\"The string a Lean string literal `lit` that lean_string writes\ndenotes, or None if `lit` is not exactly such a literal (one literal,\nin lean_string's own escapes, nothing after it).\"\"\"",
+   "\"\"\"Whether `path` (a relative one from the repository's root) is a\nfetched record's file: among the names the kernel passes through to\nopen it (walk: every component of every symbolic link's target\nincluded, so a link outside the cache to a link inside one is seen),\none inside a bench cache that is a symbolic link (a record directory,\na directory under one, or the file itself, pointing anywhere:\nbench/run.py's compile_input_records refuses such a name too, fetch.sh\nnever creating one); or the path it ends at is in a cache (in_cache,\nthe innermost root winning: a repository spelling that enters a\nrecord through a link still ends in the cache).\"\"\"",
+   "\"\"\"Whether the absolute name `p` is inside a bench cache (cache_roots;\n`strict`: not a cache's own directory), by collect.py's root\nprecedence (Build.source): the innermost of the caches and this\nrepository that contains it wins, so with a cache that contains the\ncheckout ($BENCH_CACHE=/work, the checkout /work/lvcc) the\nrepository's files are not fetched, while the repository's own\n.cache/bench, inside it, is a cache. A cache that is the checkout\nitself is refused (cache_is_checkout; RuntimeError).\"\"\"",
+   "\"\"\"Whether the absolute name `path` is a file of the fetched record\n`record`: the kernel passes through no symbolic link inside a bench\ncache to open it (bench/run.py refuses such a name, fetch.sh never\nmaking one; walk), and it ends in $BENCH_CACHE/RECORD.\"\"\"",
+   "\"\"\"bench/run.py, loaded once.\"\"\"",
+   "\"\"\"lean-cc's arguments for unit `k` of the recipe `rec`, but its\noutput: collect.py's compile_cmd (the include directories, then the\ndefines), at LEVEL and STD, every path named through `repo` or `cache`.\"\"\"",
+   "\"\"\"scripts/tracker/theorem-ast.py: the programs of the tracker's sample\ntheorems, as Lean (docs/TRACKER.md, Theorems; issue #698).\n\nFor each row of scripts/tracker/theorems.toml, a general row\n(`kind = \"general\"`) as a sample row, in the case of a row of one unit\n(rows of several units below), the program is the unit\nlean-cc compiles for the tracker program's source with its build's\ndefines (its bench/run.py workload, as collect.py builds it; or, for a\nclassic of one source of this repository that is no workload, that\nsource with no defines): this script runs\n\nlean-cc -O1 -std=gnu17 DEFS -c -x c SRC -o OBJ -fvcc-ast-record=REC\n\nfrom the repository's root, SRC relative to it, and writes the record's\nunit document (the canonical encoding of the post-intake unit, the\nprogram `Compile.compileObj` is given; lean-cc records it only when it\ndecodes back to the program itself) into the row's `ast` file, a Lean\nmodule whose `program` is `ast_document% \"DOC\"` (TrackerTheorems/Embed.lean).\nThe module also lists the SHA-256 of the system headers the record names\n(its intakeInputs.systemFiles: the system files the unit's declarations\ncome from), since the document depends on them: the host's headers are\nan input that the repository does not pin. That is not every header the\npreprocessor read (a header of macros only, as glibc's features.h, is\nnot among them), so a host can match the list and still give another\nunit: the check then fails, and names this as a possible cause.\n\nA row of one unit whose programs.toml row declares one or more inputs\n(files its run reads, or its source includes, as data) is that row's\nFAIL: its module would record no digest of them.\n\nA row of several units (theoremrows.units_recipe: a programs.toml row\nwith no bench workload whose srcs and repo_srcs name two or more sources;\nno generation step or libraries) has one module holding one constant per\nunit, named after its source without `.c`, in link order (its srcs under\nits root, then its repo_srcs, as collect.py links them). Each unit is\ncompiled as collect.py's compile_cmd orders the arguments (the\ninclude directories, its repo_incs then its incs under its root, then its\ndefs, each a define or undefine joined to its operand), at -O1 and\n-std=gnu17, from a scratch directory in which `repo` links to the\nrepository and `cache` to the bench cache ($BENCH_CACHE), every path named\nthrough one of them, so the documents are the same wherever the checkout\nand the cache are. A fetched record's units are its files there, after\nbench/fetch.sh --verify-only accepts the record (against this\ncheckout's tests/MANIFEST, of any kind), and the record is verified again\nafter the compiles. A unit may read files of this repository, of its\nrow's record (a driver of this repository including a fetched header) and\nthe host's system headers (spelled and resolving under the search list\nof gcc, the host compiler lean-cc's intake runs, or the frontend's own\nbundled headers in its private header cache), each by a spelling the\nsame on every host (units_reads_ok), and nothing else. The compiles, the\nprobe and bench/fetch.sh each run in an environment built from nothing\n(childenv.child_env: PATH, HOME, LC_ALL=C and what that program needs),\nfetch.sh accepted only with its success output, and each unit's record\nmust give the row's include directories and defines as its preprocessor\narguments, and no include-path variable. A file of this repository that a\nunit reads, or finds by a lookup, must be one of the row's units or of\nits inputs (programs.toml's `inputs`). A row of several units the rule refuses is that\nrow's FAIL. The module lists\neach unit's command, source digest and document digest, the system\nheaders of all the units' records, each once, and an `Input: SHA  PATH`\nline for each of the row's inputs, in order (PATH spelled through\n`repo`; each a regular file resolving into this repository and to no\nfetched record's file), whose digests generate.py compares with a\nresult's, and, for a fetched record's row, a `Record: PIN  NAME` line,\nthe record's pin (theoremrows.record_pin). Every unit's source and every\ninput are hashed before and after each compile, a change from the first\nsample refused (an edit present at a sample is seen; one made and undone\nbetween two samples is not). Its check\nfails, before any SKIP, if the module is not the row's (its units in\norder, their commands, sources, inputs and namespace) or a unit or input\nof this repository is not the file it records; a record not in the bench cache is a SKIP (under --gate a FAIL,\nas a missing prerequisite), one that does not verify, or whose sources\nare not those the module records, a FAIL.\n\ntheorem-ast.py [--lean-cc PATH] [--check [--gate]] [PROGRAM...]\n\n--gate, on the merge gate's host, makes a missing prerequisite (this\nhost's system headers are not those a module lists) a FAIL, reported as\nsuch.\n\nWith --check, nothing is written: each module is compared with what\nwould be written, and the result is one line per row, PASS, FAIL (the\nmodule is not what lean-cc gives now: regenerate it, then fix the\nproofs; or lean-cc failed, a panic or bug line counting as a failure\nwhatever its exit status, as collect.py counts it) or SKIP (this host's\nsystem headers are not those the module lists, so its program cannot\nbe reproduced here; the reason is printed). Once the listed headers\nmatch, any other unit fails, whatever the cause: a change of the source\nor of lean-cc, or of the host's other headers or of which headers it\nselects (a FAIL there is conservative). A module whose list of headers is\nmissing, malformed or repeats a header fails, and so does one that is not\nthe row's (its program, command line, namespace and the SHA-256 of its\nsource as the repository has it now), before any SKIP: a change of the\nsource fails on every host.\nWithout --check, a file that exists and is not the row's generated\nmodule is not overwritten (exit status 2).\nExit status 1 if any row fails, 2 on a usage or input error. Without\n--check, the modules are written (exit status 1 if lean-cc fails).\n\"\"\"",
+   "# TRACKER-THEOREMS.md sections 3.6 and 7). Its units are compiled from a",
+   "# The keys a programs.toml row without bench may have, for its program to",
+   "# The word the audit forbids anywhere in Lean source (scripts/audit_source.py:",
+   "# `-x c`, as the tracker's compile (collect.py) has it: the source is C",
+   "# are other builds of the source, which generate.py only shows beside the",
+   "# collect.py compiles.",
+   "# dialect is collect.py's STD.",
+   "# not compiled (collect.py counts it an error): its record is no unit's.",
+   "# the pinned frontend, like its decoder (docs/TRUST.md).",
+   "# the tracker counts it (collect.py).",
+   "# theoremrows.uncomment (generate.py's reader too).",
+   "# what its run is given (args, stdin, unset_env, inputs: collect.py uses",
+   "FRONTEND_HEADERS = {\"complex.h\", \"float.h\", \"limits.h\", \"math.h\", \"stdarg.h\", \"stddef.h\", \"tgmath.h\",\n\"__lean_cfront_features.h\"}",
+   "MANIFEST = os.path.join(REPO, \"tests\", \"MANIFEST\")",
+   "PROGRAMS = os.path.join(REPO, \"scripts\", \"tracker\", \"programs.toml\")",
+   "THEOREMS = os.path.join(REPO, \"scripts\", \"tracker\", \"theorems.toml\")",
+   "a.lean_cc = os.path.abspath(a.lean_cc)",
+   "def elaborate(row, lean_cc):",
+   "def elaborate_units(row, lean_cc):",
+   "def lean_string(s):",
+   "def lean_unstring(lit):",
+   "def record_of(lean_cc, args, src, cwd, d, xdg=None):",
+   "defs = \"\\n\\n\".join(f\"\"\"set_option maxRecDepth {UNIT_REC_DEPTH} in\n/-- The unit lean-cc compiles for `{comment(spelled(base, path))}` (see the\nmodule documentation). -/\ndef {const} : LeanCFrontend.Ast.Program :=\nast_document% {lean_string(docs[k])}\"\"\" for k, (const, base, path) in enumerate(rec[\"units\"]))",
+   "doc = lean_unstring(line[len(\"  ast_document% \"):])",
+   "doc = lean_unstring(lines[0][len(\"  ast_document% \"):])",
+   "fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=\".theorem-ast-\", suffix=\".lean\")",
+   "if os.sep in a.lean_cc:",
+   "import argparse",
+   "import hashlib",
+   "import importlib.util",
+   "import json",
+   "import os",
+   "import re",
+   "import shlex",
+   "import stat",
+   "import subprocess",
+   "import sys",
+   "import tempfile",
+   "malformed = \"(move the malformed module aside, then regenerate it with scripts/tracker/theorem-ast.py)\"",
+   "print(f\"theorem-ast: {n}: no row of theorems.toml\", file=sys.stderr)",
+   "raise InputError(f\"{name}: not a program of programs.toml built from one bench workload\"\n\" or from one source of this repository\")",
+   "regen = \"(regenerate it with scripts/tracker/theorem-ast.py)\"",
+   "return False, (f\"bench/fetch.sh --verify-only refuses the record {record}, or does not say it verified it\"\n\" (its output is on stderr)\")",
+   "return False, f\"tests/MANIFEST cannot be read: {e}\"",
+   "return False, f\"the record {record} is not one tests/MANIFEST names\"",
+   "return True, f\"the record {record} is not in the bench cache ({top}; bench/fetch.sh {record})\"",
+   "return f\"\"\"/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\nimport TrackerTheorems.Embed\n\n/-!\n# {row[\"program\"]}: the programs of its units (generated; do not edit)\n\nWritten by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),\nand checked by the `theorems` area of `tests/run.sh`. The program has\n{len(docs)} units, in link order; each is the constant named below, the\npost-intake unit that its command compiles, run from a directory in\nwhich `repo` is the repository and `cache` the bench cache, from its\nsource:\n\n{meta}\n\neach the unit document of its AST record (`-fvcc-ast-record`), the\nprogram `Compile.compileObj` is given. Until milestone 14's frozen-AST\ncompile is what the tracker uses, it is the program at the pinned\nfrontend revision on a host with these system headers (the records'\nsystem files, those the units' declarations come from), which the\ndocuments depend on, as they do on headers of macros only, which the\nrecords do not name:\n\nSystem headers: {len(headers)}\n{hl}{inl}\n\nThe tracker's own compile reads its runner's headers, and names the\nsources by other paths, so its units need not be these byte for byte.\n-/\n\nnamespace {row[\"namespace\"]}\n\n{defs}\n\nend {row[\"namespace\"]}\n\"\"\"",
+   "return f\"\"\"/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\nimport TrackerTheorems.Embed\n\n/-!\n# {title}: the program (generated; do not edit)\n\nWritten by `scripts/tracker/theorem-ast.py` (docs/TRACKER.md, *Theorems*),\nand checked by the `theorems` area of `tests/run.sh`. `program` is the\npost-intake unit that\n\n{comment(command)}\n\ncompiles, run from the repository's root, from the source\n\nSource: {src_sha}  {comment(row[\"src\"])}\nDocument: {hashlib.sha256(doc.encode(\"utf-8\")).hexdigest()}\n\nthe unit document of its AST\nrecord (`-fvcc-ast-record`), the program `Compile.compileObj` is given.\nUntil milestone 14's frozen-AST compile is what the tracker uses, it is\nthe program at the pinned frontend revision on a host with these system\nheaders (the record's system files, those the unit's declarations come\nfrom), which the document depends on, as it does on headers of macros\nonly, which the record does not name:\n\nSystem headers: {len(headers)}\n{hl}\n\nThe tracker's own compile reads its runner's headers, and names the\nsource by another path, so its unit need not be this one byte for byte.\n-/\n\nnamespace {row[\"namespace\"]}\n\n/-- The unit lean-cc compiles for the program (see the module\ndocumentation). -/\ndef program : LeanCFrontend.Ast.Program :=\nast_document% {lean_string(doc)}\n\nend {row[\"namespace\"]}\n\"\"\"",
+   "return s if lean_string(s) == lit else None",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} has no well-formed list of system headers\"\nf\" (regenerate it with scripts/tracker/theorem-ast.py)\")",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the module of this row's program, command\"\nf\" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)\")",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the module of this row's units (in link order), commands,\"\nf\" inputs and namespace, or a source or input of this repository is not the one it records (move the\"\nf\" stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)\")",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the unit lean-cc compiles now\"\nf\" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host\"\nf\" header outside the list, one of macros only, or another selection of headers, as\"\nf\" of another GCC's, can also cause this)\")",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the units lean-cc compiles now (regenerate it with\"\n\" scripts/tracker/theorem-ast.py, then fix the proofs; a host header outside the list, one of macros\"\n\" only, or another selection of headers, as of another GCC's, can also cause this)\")",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)\")",
+   "with open(MANIFEST, encoding=\"utf-8\") as f:"
+  ],
+  "script:bench/run.py": [
+   "_BENCH_RUN.append(load_module(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\")))",
+   "br = load_module(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\"))"
+  ],
+  "target:lean-cc": [
+   "ap.add_argument(\"--lean-cc\", default=os.path.join(REPO, \".lake\", \"build\", \"bin\", \"lean-cc\"))",
+   "cmd = [lean_cc, *args, \"-o\", obj, \"-fvcc-ast-record=\" + rec]",
+   "doc, headers, command, src_sha = elaborate(r, a.lean_cc)",
+   "docs, headers, got, got_ins = elaborate_units(r, a.lean_cc)",
+   "docs, headers, shas, ins = elaborate_units(r, a.lean_cc)",
+   "r = record_of(lean_cc, [LEVEL, STD, *row[\"defs\"], \"-c\", \"-x\", \"c\", row[\"src\"]], row[\"src\"], REPO, d)",
+   "r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out, xdg=xdg)"
+  ],
+  "script:scripts/tracker/collect.py": [
+   "co = load_module(\"tracker_collect\", os.path.join(REPO, \"scripts\", \"tracker\", \"collect.py\"))"
+  ],
+  "script:scripts/tracker/childenv.py": [
+   "import childenv  # noqa: E402",
+   "ok, out = childenv.verify_records([record], cache=bench_cache(), manifest=MANIFEST, tmpdir=scratch_root())"
+  ],
+  "script:scripts/tracker/theoremrows.py": [
+   "import theoremrows  # noqa: E402"
+  ]
+ },
+ "scripts/tracker/childenv.py": {
+  "digest": "26243bfbc446329e09bb086b561b751b7ab17a964e48410df969707b5a092acf",
+  "none": [
+   "\"\"\"(ok, output) of `bash bench/fetch.sh --verify-only -- RECORDS`, run\nfrom the repository's root in child_env with BENCH_CACHE, BENCH_MANIFEST\nand TMPDIR as given (None: unset, fetch.sh's default; each absolute,\nresolved by the caller in its own working directory). ok only if it\nexits 0 and its standard output is its success output for these\nrecords (verified_output); its standard error (a tool's warning) is\nkept for the diagnostic, after the output. A launch that fails is\n(False, why).\"\"\"",
+   "\"\"\"Whether `out` is exactly bench/fetch.sh --verify-only's output on\nsuccess for `records`, in order.\"\"\"",
+   "\"\"\"scripts/tracker/childenv.py: the environments of the programs the\ntracker's checks launch, and bench/fetch.sh --verify-only as they run it.\n\nEach child gets an environment built from nothing (child_env): PATH and\nHOME from the caller's, LC_ALL=C, and only the variables that child\nneeds, given by its caller. So no other variable of the caller's reaches\nit: a shell's (BASH_ENV, ENV, SHELLOPTS, BASHOPTS), an\narchiver's (TAR_OPTIONS, UNZIP, UNZIPOPT, ZIPINFO, ZIPINFOOPT), GCC's\n(CPATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT,\nGCC_COMPARE_DEBUG, ...) or any other. Which programs PATH selects stays\nthe host's premise (docs/TRUST.md).\n\nverify_records runs bench/fetch.sh --verify-only on named records in\nsuch an environment and accepts only its output on success: for each\nrecord in turn its heading and its `ok:` line, then the final line. An\nexit status 0 without them (a shell that ran nothing) is a failure.\nscripts/tracker/collect.py (its two verifications) and\nscripts/tracker/theorem-ast.py (verify_record) both use it.\n\"\"\"",
+   "# bench/fetch.sh's lines on success: per record \"[NAME]\" and its ok line,",
+   "# then the last line (bench/fetch.sh's process_record, and its end).",
+   "DONE_LINE = \"fetch.sh: all checksums verified\"",
+   "LAUNCH_FAILED = \"bench/fetch.sh --verify-only cannot be run\"",
+   "import os",
+   "import re",
+   "import subprocess"
+  ],
+  "script:bench/fetch.sh": [
+   "FETCH = os.path.join(REPO, \"bench\", \"fetch.sh\")"
+  ]
+ },
+ "scripts/tracker/theoremrows.py": {
+  "digest": "3643e2085caaa206cf9ee3ff3ab3b9c2e415833cb193ea95ff97e9833d58794e",
+  "none": [
+   "\"\"\"(source, defines) of the programs.toml row `p` (of program `name`)\nbuilt from a bench/run.py workload (`ws`: bench/run.py's workloads,\nby name): it names exactly one, a known one, of one source of this\nrepository, with no include directories, no FLAGS_STR, no libraries\n(the plain recipe generate.py's attachment requires) and defines of\nMACRO_OPTION's form only (no -O, no -std: those collect.py and the\nreplay fix). ValueError otherwise. The one rule the replay\n(theorem-ast.py) and the proof checker (theorem-proofs.py) apply.\"\"\"",
+   "\"\"\"The rows of the table at PATH; with TEXT, of the table TEXT, the\nbytes a caller read from PATH once (generate.py compares the same\nbytes with a revision).\"\"\"",
+   "\"\"\"The units of the programs.toml row `p` (of program `name`), a row of\nseveral units (several_units), as collect.py compiles and links them:\n{\"record\", \"units\": [(constant, base, path)], \"incs\": [(base, path)],\n\"defs\", \"inputs\": [(base, path)]}, `base` \"repo\" (a path in this\nrepository) or \"cache\" (a path in the bench cache, under the row's\nrecord); the inputs are its `inputs`, files of this repository, each\nnormalized path once. The units are its srcs, under\nits root, then its repo_srcs, in that order (collect.py's link order);\nthe include directories its repo_incs, then its incs under its root;\nthe defines its defs, each of MACRO_OPTION's form (no level, no\ndialect). Each unit's constant is its source's name without `.c`, a\nplain Lean identifier, and no two units share one. ValueError if the\nrow is not of that form (a generation step, libraries, or a key that\nis none of UNITS_KEYS and not an empty list). The one rule the replay\n(theorem-ast.py), the proof checker (theorem-proofs.py) and the page\n(generate.py) apply. A row run through a driver (repo_srcs) needs\ncollect.py's nonblank driver_calls, and no path it returns (source,\ninclude directory, input) or define holds a NUL; its stdin is not\nchecked here (theorem-proofs.py reads it).\"\"\"",
+   "\"\"\"Whether the programs.toml row `p` is a row of several units: no\nbench workload, and its srcs and repo_srcs name two or more sources\ntogether. Its program module holds one constant per unit (units_recipe);\na row of one unit is a workload's or a one-source classic's, whose\nmodule holds `program`.\"\"\"",
+   "\"\"\"`path` normalized, if it is a relative path with no '..' component\n(the kernel applies one after the symbolic links before it, so a\nspelling with one can name another file than the one collect.py\ncompiles); ValueError otherwise.\"\"\"",
+   "\"\"\"scripts/tracker/theoremrows.py: the rows of scripts/tracker/theorems.toml,\nvalidated once for its three readers (theorem-ast.py, theorem-proofs.py and\ngenerate.py; docs/TRACKER.md, Theorems).\n\n`load(path, programs_path)` returns the rows of the table, or raises\nValueError with the reason: the table holds `[[theorem]]` rows and nothing\nelse; each row has exactly the keys `program` (a program of programs.toml),\n`namespace` (a Lean name), `ast` and `file` (repository-relative `.lean`\npaths), `statements` (two Lean names, the C theorem's,\nthen the machine-code corollary's), `summary` (the page's statement of the\nfact in words: one line of at most SUMMARY_MAX printable characters, not\nstarting or ending with whitespace) and, optionally, `proofs` (two Lean\nnames, in the same order; omitted until they are proved), `world` (the\n`.lean` module defining the row's `world : Common.World`), `libc` (the\nlibrary functions the world installs, distinct names of LIBFNS; without\n`world` only `[\"putchar\"]`, the default), and `math` and `fact` (the\nmodule of the featured fact and its theorem's Lean name, both or neither;\ndocs/design/TRACKER-THEOREMS.md sections 3.6 and 10.1); no two rows share a\nprogram, namespace, ast module, file, world or math module, and no module\nis two of a row's or two rows' ast, file, world and math.\n\nA row with `kind = \"general\"` (the only value `kind` takes; a row without\nit is a sample row) states a theorem not of one run, about the inputs of\nits program that its proposition says: its `ast` module is generated and checked as a sample row's,\nits `statements` are one or two distinct Lean names (the C theorem's,\nthen, optionally, the machine-code corollary's), and it has none of\n`proofs`, `world`, `libc`, `math` and `fact` (its world may depend on the\ninput). This loader checks only the row's own fields: that each statement\nis listed in scripts/main-statements.txt and of its place's form is\ntheorem-proofs.py's check, and its proof, if any, scripts/check-axioms.sh's\n(or, for one in another repository, scripts/tracker/external-check.py's).\nEach returned row also has `kind` (\"sample\" or \"general\") and `libc`\n(resolved; empty for a general row).\n\"\"\"",
+   "\"\"\"{name: row} of programs.toml; ValueError if a row has no name or\ntwo rows share one (collect.py refuses that table too).\"\"\"",
+   "# -O1 and -std=gnu17 (theorem-ast.py).",
+   "# A program module's doc-comment metadata (theorem-ast.py writes it,",
+   "# A row of several units (docs/design/TRACKER-THEOREMS.md sections 3.6",
+   "# and 7): the keys its programs.toml row may have, beyond those of the",
+   "# bench/fetch.sh fetches the record into $BENCH_CACHE/RECORD.",
+   "# collect.py reads a fetched row's sources from $BENCH_CACHE/ROOT, and",
+   "# driver calls, as collect.py requires of the row.",
+   "# generate.py reads it): a backslash before `\\\\`, `/` and `-` (so the text",
+   "# one-source classic (theorem-ast.py's REPO_KEYS), each giving its units,",
+   "LEAN_FILE = re.compile(r\"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\\.lean\")",
+   "import os",
+   "import re",
+   "import sys",
+   "raise ValueError(f\"{name}: a row run through a driver (repo_srcs) needs driver_calls, a nonblank string\"\n\" (collect.py)\")",
+   "raise ValueError(f\"{name}: not a program of programs.toml built from one bench workload\"\n\" or from one source of this repository\")",
+   "raise ValueError(f\"{path}: {prog!r}: not a program of programs.toml\")",
+   "raise ValueError(f\"{path}: {prog}: a general row has no {', '.join(extra)} (none of\"\nf\" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is\"\n\" checked through scripts/main-statements.txt)\")"
+  ],
+  "script:scripts/tracker/tomlsubset.py": [
+   "import tomlsubset  # noqa: E402"
+  ]
+ },
+ "scripts/tracker/tomlsubset.py": {
+  "digest": "52a8ce2b7c7db1233523b0798fcd1921efef59cdddb5d8fd827665620ebaa406",
+  "none": [
+   "\"\"\"scripts/tracker/tomlsubset.py: a reader for the subset of TOML that the\ntracker's tables use (programs.toml, unblockers.toml; docs/TRACKER.md).\n\nThe standard library's tomllib needs Python 3.11, and the tracker runs on\nolder systems (Amazon Linux 2023's Python is 3.9), so this reads what the\ntables need and refuses everything else:\n- comments (# to the end of a line, outside strings) and blank lines;\n- [[name]]: a new table, appended to the array `name`;\n- key = value, where key is [A-Za-z0-9_-]+ and value is a basic string\n(\"...\", with the escapes \\\\\\\\ \\\\\" \\\\n \\\\t \\\\uXXXX), an integer, true or\nfalse, or an array of these, which may span lines and end with a\ntrailing comma.\nA key repeated in one table, a key outside any [[table]], and anything\nelse is a TomlError. tests/tracker_test.py checks that it reads the\ntables as tomllib does, where tomllib exists.\"\"\"",
+   "import re"
+  ]
+ },
+ "scripts/tracker/collect.py": {
+  "digest": "287e649b191f46004747ac0c6976915f6505c9115dc2a3a246b542048ae7176f",
+  "none": [
+   "\"\"\"(the flags that keep Clang at PATH from loading a configuration file\nits command does not name, which could set another -O level or\ndialect, or None; why it cannot be used, or None). Clang 16 and later\nload one under any driver name unless given --no-default-config;\nClang 15 and earlier (which reject that option) only for a\ntarget-prefixed driver name, so there the plain name `clang` or\n`clang-N` is required (generate.py's clang_config_ruled_out).\"\"\"",
+   "\"\"\"A diagnostic for one of the driver's rejection lines (REJECTED),\n\"lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]\", with that code (the\nmessage without it), or DRIVER_CODE for a rejection without one. A line\nnaming the unit SRC as given, then `: `, is file-only whatever its\nmessage holds (the driver's overflow-check refusal embeds another\ndiagnostic, coordinates and all: Driver/Frontend.lean), unless it is\none of the driver's located refusals (DRIVER_LOCATED), whose `#line`\nname may itself begin with SRC and `: `.\"\"\"",
+   "\"\"\"PATH as the program page links it: {\"repo\": P} for this\nrepository's file P, {\"record\": R, \"path\": P} for P under the\ncache directory of the tests/MANIFEST record R, {\"generated\": P}\nfor what the generation step wrote, else {\"other\": basename}.\"\"\"",
+   "\"\"\"TEXT's lines, split on newlines only, as scripts/codegen-baseline.sh\nreads them: a #line name may hold a vertical tab or form feed (`\\\\v`),\nwhich str.splitlines would also split on.\"\"\"",
+   "\"\"\"The collection (_collect), with SIGCHLD at SIG_DFL throughout if it\nwas inherited ignored, then restored. Ignored, the kernel would reap\nevery child at exit, and subprocess would report each compile and\nrun that it could not wait for as exiting 0; and every child,\ngeneration steps too, would inherit it, so a step's own tools would\nlose their statuses the same way.\n\nThe collection owns this process's children while it runs: a caller\nthat runs it in process must have no children of its own then (one\nthat exits stays a zombie until the caller reaps it, and a generation\nstep's subreaper may adopt one's orphans). collect.py's own command\nline has none.\"\"\"",
+   "\"\"\"The median wall-clock seconds of REPS runs of EXE (after the checked\nrun, which serves as the warm-up), with every sample; None as the median,\nand why, if any run's (status, output) is not EXPECT, the checked run's.\nThese are timings on the collection host, not the benchmark protocol\n(docs/BENCHMARKS.md).\"\"\"",
+   "\"\"\"bench/run.py as a module, for its workload table.\"\"\"",
+   "\"\"\"bench/run.py's WORKLOADS as JSON: each workload's smoke-mode and\ntarget-mode build and run, with their build ids and recorded args.\"\"\"",
+   "\"\"\"bench/run.py's input fingerprints (the manifest's sha256 and each\nREPO_INPUTS file's), with None for a file that cannot be read: a\nmissing benchmark input does not stop a collection of other rows.\"\"\"",
+   "\"\"\"scripts/tracker/collect.py: compile the tracker's programs with lean-cc,\ngcc and clang and record what happened (docs/TRACKER.md).\n\nFor each program of scripts/tracker/programs.toml and each optimisation\nlevel, every source is compiled separately with -c by each compiler, and\ntimed. Where every unit compiles and the program links, it is linked; a\nrow with `run = true` (a classic, or a package row such as sqlite3-shell)\nis also run, and its output is compared with gcc -O1's. lean-cc's\ndiagnostics at -O1 (the \"... [CODE]\" error lines, and the driver's\nown refusals under their driver.* codes, a refused option as driver.option)\nare recorded, with\ntheir locations relative to the program's record, to this repository or,\nfor a file under the generation directory, as generated/FILE (system headers keep their path). The fetched\ninputs come from bench/fetch.sh's cache ($BENCH_CACHE, default\n.cache/bench), which is verified (bench/fetch.sh --verify-only) before\nanything is compiled; a row may also use this repository's files, what\nits generation step writes, and (the Lean rows) the toolchain's lean.h\nand runtime archives.\n\nRun with python3 -I. Usage:\ncollect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]\n[--levels=-O0,-O1,-O2,-O3,-Os] [--reps N] [--only a,b]\n\"\"\"",
+   "\"\"\"{record: {key: value}} of tests/MANIFEST (single-valued keys only).\"\"\"",
+   "# (Driver/Args.lean, Driver/Frontend.lean): an alias (`--pedantic-errors`",
+   "# (Driver/Frontend.lean); every other \"lean-cc: ...\" line is a message of",
+   "# (generate.py, reasons).",
+   "# (lean_internal_panic, the promise's), and the messages of its bounds",
+   "# (scripts/codegen-baseline.sh).",
+   "# (scripts/codegen-baseline.sh, which passes no such option, has no such",
+   "# An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.",
+   "# As bench/run.py does: no variable that changes a compiler's options",
+   "# Driver/CUnit.lean: \"lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]\";",
+   "# Driver/FnAddr.lean): a line with one but no",
+   "# Driver/FnAddr.lean, `{pos}`), matched",
+   "# Driver/Frontend.lean; a function's address in a PIC or non-PIE compile,",
+   "# NAME:LINE:COL`, Driver/Frontend.lean). Up to the last line with its",
+   "# The Clang driver names of its GCC-compatible mode (generate.py's",
+   "# The driver's located refusals (Driver/Frontend.lean and",
+   "# The non-PIE guard's refusal of the linked image (Driver/FnAddr.lean,",
+   "# The other form (Driver/Flags.lean, Driver/Args.lean), for an",
+   "# The verified backend's refusal (Driver/Build.lean, verifiedRefusal)",
+   "# What is measured (docs/TRACKER.md, What the runtimes measure): the",
+   "# `: `, or, for C input (Driver/Frontend.lean), ` with C input: `,",
+   "# and lean_array_set_panic; String.get!'s).",
+   "# bench/fetch.sh --verify-only as theorem-ast.py runs it",
+   "# bench/fetch.sh takes it. Any other is resolved once, from this",
+   "# bench/fetch.sh verifies against (run from the repository's root): an",
+   "# can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.",
+   "# checks, matched in full (`Error: index out of bounds`, lean_array_get_panic",
+   "# compiled (theorem-ast.py refuses the same spelling).",
+   "# each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes",
+   "# frontend's form, \"lean-cfront: error: ...\", LeanCFrontend/Diagnostic.lean).",
+   "# on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).",
+   "# programs.toml gives an option in the spelling the driver quotes, joined",
+   "# repository's or a record's (theorem-ast.py refuses it too).",
+   "# scripts/codegen-baseline.sh reads them (its `bug` and `rejected`",
+   "# subset\" (Driver/Frontend.lean,",
+   "# tests/MANIFEST), linked beside its record inputs.",
+   "# tests/tracker_test.py checks are these).",
+   "# the whole format still would be (as in codegen-baseline.sh, looser).",
+   "ap = argparse.ArgumentParser(prog=\"collect.py\", allow_abbrev=False)",
+   "ap.add_argument(\"--no-verify\", action=\"store_true\",\nhelp=\"testing only: do not run bench/fetch.sh --verify-only\")",
+   "ap.add_argument(\"--programs\", default=os.path.join(HERE, \"programs.toml\"))",
+   "d, o = parse_diagnostics(err, lean, lines)",
+   "def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None):",
+   "def parse_diagnostics(text, lean=False, lines=None):",
+   "elif lean and all((u[\"rc\"] == 0 and not u[\"failed\"] and u.get(\"object\", True)) or u[\"refused\"] for u in units):",
+   "if lean and failure_in(recs):",
+   "if lean and failure_in(split(err)[0]):",
+   "if lean and rc == 1 and not failure_in(recs):",
+   "if lean:",
+   "import argparse",
+   "import datetime",
+   "import errno",
+   "import hashlib",
+   "import importlib.util",
+   "import json",
+   "import os",
+   "import platform",
+   "import re",
+   "import shutil",
+   "import signal",
+   "import stat",
+   "import statistics",
+   "import subprocess",
+   "import sys",
+   "import tempfile",
+   "import time",
+   "lean_cc = os.path.abspath(a.lean_cc)",
+   "lines = join_refusals(lines_of(text)) if lean else lines_of(text)",
+   "lines, opt = split(err) if lean else (lines_of(err), None)",
+   "m = None if lean and DRIVER_CODED_LINE.match(line) else DIAG.match(line)",
+   "out = dict(schema=SCHEMA,\ndate=datetime.datetime.now(datetime.timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\"),\ncommit=commit,\nlevels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,\nprograms_file=programs_file,\n# Whether bench/fetch.sh checked the rows' cached inputs\n# against the manifest's checksums before the builds (false\n# with --no-verify, or with no record row to check).\ninputs_checked=verifying,\n# The benchmark protocol's input fingerprints at this\n# revision: a results file with the same ones measured the\n# files this revision has (generate.py links them).\ninputs=fingerprints,\n# Of the paths the pages link for every row, those the\n# checkout had as at `commit` at the start and the end of\n# the collection (clean_at); each row's build has its own.\nverified=[],\n# bench/run.py's workload table at this revision, which\n# the program pages describe the protocol runs by.\nworkloads=workload_table(br), repo_inputs=list(br.REPO_INPUTS),\ncompilers={k: {kk: vv for kk, vv in v.items() if kk != \"path\"} for k, v in compilers.items()},\nhost=dict(machine=platform.machine(), kernel=platform.release(),\nos=os_name(), cpu_model=cpu_model()),\nprograms=[])",
+   "print(\"collect: the cached inputs do not verify; run bench/fetch.sh \" + \" \".join(records),\nfile=sys.stderr)",
+   "print(f\"  missing inputs; run bench/fetch.sh {prog.record}\", flush=True)",
+   "print(f\"collect: {lean_cc} is not executable\", file=sys.stderr)",
+   "recs = join_refusals(lines_of(err)) if lean else lines_of(err)",
+   "refused_unit = lean and rc == 1 and rejected and not failed"
+  ],
+  "target:lean-cc": [
+   "compilers = {\"lean-cc\": dict(path=lean_cc, version=compiler_version(lean_cc),\navailable=os.access(lean_cc, os.X_OK)),\n\"gcc\": dict(path=gcc, version=compiler_version(gcc), available=True),\n\"clang\": dict(path=clang, version=None, available=clang is not None)}",
+   "res, exe, diags, other = build(prog, c[\"path\"], lv, bdir, a.reps, keep,\nlean=cname == \"lean-cc\", cc_flags=c.get(\"flags\", ()),\naround=around)"
+  ],
+  "script:scripts/tracker/childenv.py": [
+   "import childenv  # noqa: E402"
+  ],
+  "script:scripts/tracker/procgroup.py": [
+   "import procgroup  # noqa: E402"
+  ],
+  "script:scripts/tracker/tomlsubset.py": [
+   "import tomlsubset  # noqa: E402"
+  ],
+  "script:bench/run.py": [
+   "spec = importlib.util.spec_from_file_location(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\"))"
+  ],
+  "script:scripts/tracker/collect.py script:bench/run.py": [
+   "config = {\"scripts/tracker/collect.py\", \"bench/run.py\"} | ({programs_file} if programs_file else set())",
+   "out = [\"scripts/tracker/collect.py\", \"bench/run.py\", \"docs/BENCHMARKS.md\", \"bench/expected.tsv\",\n\"bench/embench\", \"bench/lua\", \"bench/libs\", \"scripts/tracker/classics\"] + list(br.REPO_INPUTS)"
+  ],
+  "script:scripts/tracker/collect.py script:bench/run.py script:scripts/tracker/packages/linux/gen-crc32table.sh script:scripts/tracker/packages/lean/emit.sh": [
+   "row_paths = repo_paths(prog.describe()) + [\"scripts/tracker/collect.py\"] \\\n+ ([programs_file] if programs_file else []) + ([\"bench/run.py\"] if prog.spec.get(\"bench\") else [])"
+  ]
+ },
+ "scripts/tracker/procgroup.py": {
+  "digest": "d7304f182f324523e3a33871800285bcb7ce64a5db5a2285c54ed61a1746f14c",
+  "none": [
+   "\"\"\"scripts/tracker/procgroup.py: run a command in a process group of its\nown, bounded, and leave nothing of it behind (docs/TRACKER.md), save a\nmember still not reaped REAP_BOUND (60 s) after the leader.\n\nrun_group is subprocess.run for the tracker: on a timeout, an\ninterrupt or the command's own exit, its whole process group (a\ncompiler driver's cc1, as and ld too) is killed and reaped (the leader,\nthen the rest for up to 60 s) before the result or the exception, which\nis unchanged. collect.py runs a row's\ngeneration step with it (Program.generate), and tests/tracker_test.py\nits compiler and demo checks (run_bounded). Linux only (prctl, waitid,\nsigtimedwait). The caller must be single-threaded while it runs: the\nsignals it blocks stay deliverable to any other thread, and Popen's\npreexec_fn may deadlock in a threaded fork.\n\"\"\"",
+   "\"\"\"subprocess.run(CMD, cwd=CWD, env=ENV, input=INPUT,\ncapture_output=True, text=TEXT, timeout=TIMEOUT,\nstart_new_session=True), save:\n\n- Its whole process group (a compiler driver's cc1, as and ld too) is\nkilled once the leader is done, timed out or interrupted, and the\nleader and every member left are reaped (the leader, then the rest\nwithin the limit below) before the result or the exception, which\nis unchanged. This\nprocess is a child subreaper meanwhile, so the members the leader\nleaves are its children, reaped here, not zombies under a PID 1\nthat never reaps.\n- Input and output are files, not pipes: an INPUT of None gives an\nempty stdin, subprocess.DEVNULL gives /dev/null (only an omitted\nINPUT inherits this process's stdin),\nand the wait is for the leader alone, so a child left holding the\noutput open cannot hold it up. KEEP, if given, keeps only the last\nKEEP bytes of each stream (a verbose log is not read whole); it is\nrefused with TEXT, as a suffix may start inside a character. The\nfiles are made in TMPDIR (tempfile's default if None).\n- TIMEOUT is None, or an int (not a bool) or a float that is a finite,\nnonnegative float; anything else is refused before anything is run.\nThe clock starts just before the launch, and the leader has timed\nout only if it is seen still running at or after the deadline\n(wait_leader), where subprocess.run may also time out a leader\nalready done. TimeoutExpired, with CMD, TIMEOUT and the raw bytes\ncaptured on each stream (None for none), is made after the cleanup.\n- Once the leader is reaped (a wait without a bound), the reap of the\ngroup's other members gives up after REAP_BOUND, 60 s (a member stuck in\nuninterruptible I/O): one left then stays this process's child, a\nzombie once it dies.\n\nThe leader is waited for without being reaped (waitid WNOWAIT), so its\npid, the group's id, cannot be reused before the group is signalled;\nonly then is it reaped. That needs the leader's status to be this\ncall's alone: a caller must not reap children of its own meanwhile (no\nSIGCHLD handler that calls waitpid(-1)). The signals of TAKEN\n(INTERRUPTS by default; collect.py's are SIGTERM, SIGHUP and SIGINT),\nless those the caller has blocked (which stay blocked), are blocked\nfrom the launch on and taken in the wait (wait_leader), the leader\nstill running or waitable: a handler that raises does so there, so\nthe group is still killed. Refused in TAKEN: SIGCHLD (a handler of the\ncaller's, run for any child's exit, could end the wait), SIGKILL and\nSIGSTOP (they cannot be blocked), and SIGTSTP, SIGTTIN and SIGTTOU at\nSIG_DFL (a stop, not an end).\nThey stay blocked while the group is killed and reaped, and one that\narrives then goes to its handler when the caller's mask is restored,\nits exception going on with the one already going on as its context,\nas from any finally. The child gets the caller's mask (preexec_fn, the\ncaught handlers of TAKEN reset first), and an ignored SIGCHLD stays\nignored in it. Only an ignored SIGCHLD is replaced here, by SIG_DFL\nmeanwhile, so the leader stays waitable (a child of the caller's own\nthat exits then is left waitable, not reaped by the kernel), and it is\nrestored after; a SIGCHLD handler of the caller's stays, and must\nreturn.\"\"\"",
+   "import ctypes",
+   "import locale",
+   "import os",
+   "import signal",
+   "import subprocess",
+   "import sys",
+   "import tempfile",
+   "import time"
+  ]
+ },
+ "scripts/tracker/packages/lean/emit.sh": {
+  "digest": "3dfde8df2865af7db024426dc75feecc8f1e324d84213cf6f40fb2c1da074cd8",
+  "none": [
+   "\"${lean[@]}\" --root=\"$src\" -c \"$gen/$name.c\" \"$src/$name.lean\"",
+   "#                      (`lean -c`)",
+   "#                      includes as <lean/lean.h>; GENDIR is on every",
+   "#   GENDIR/NAME.c      tests/compile_bench/NAME.lean of the",
+   "#   GENDIR/lean        the toolchain's include/lean (lean.h), which the C",
+   "# TOOLCHAIN lean`, whatever ELAN_TOOLCHAIN, an override or a `lean` ahead",
+   "# The toolchain's own lean.h, never another installation's that a",
+   "# docs/TRACKER.md). Run from the repository. It runs the toolchain",
+   "# from lean's command-line interface: nothing was copied from Lean's",
+   "# record in tests/MANIFEST, so the C, lean.h and the runtime all come from",
+   "# scripts/tracker/packages/lean/emit.sh ROOT GENDIR NAME: the generation",
+   "# step of the tracker's Lean-emitted C rows (programs.toml `gen`,",
+   "# the revision the row names. LEAN_PATH is unset, so the modules",
+   "# unless its `lean --githash` is the commit of the [lean4-compile-bench]",
+   "case \"$name\" in *[!a-z0-9_]*|\"\") echo \"emit.sh: bad program name '$name'\" >&2; exit 2 ;; esac",
+   "echo \"emit.sh: $toolchain has no $a (looked for $lib/lean/$a)\" >&2",
+   "echo \"emit.sh: $toolchain has no include/lean/lean.h (looked in $prefix)\" >&2",
+   "echo \"emit.sh: $toolchain's lean is commit '$have', not the [lean4-compile-bench] record's '$want'\" >&2",
+   "have=$(\"${lean[@]}\" --githash)",
+   "if [ ! -f \"$lib/lean/$a\" ]; then",
+   "if [ ! -f \"$prefix/include/lean/lean.h\" ]; then",
+   "lean=(elan run \"$toolchain\" lean)",
+   "ln -s \"$prefix/include/lean\" \"$gen/lean\"",
+   "prefix=$(\"${lean[@]}\" --print-prefix)",
+   "rt=\"$lib/lean\"",
+   "unset LEAN_PATH",
+   "want=$(sed -n '/^\\[lean4-compile-bench\\]$/,/^$/s/^revision: git \\([0-9a-f]\\{40\\}\\) .*/\\1/p' tests/MANIFEST)"
+  ]
+ },
+ "scripts/tracker/packages/linux/gen-crc32table.sh": {
+  "digest": "259cbbad645687fbc13e67eaa22c5f244375ab2286bda0e24a010dc8aa1a2585",
+  "none": [
+   "# all of them; only lib/crc32.c itself is compiled by each compiler.",
+   "# docs/TRACKER.md). Builds the kernel's own table generator,",
+   "# generation step of the tracker's linux-lib row (programs.toml `gen`,",
+   "# in programs.toml's defs).",
+   "# lib/crc32.c includes, as the kernel's build does. The generator is built",
+   "# scripts/tracker/packages/linux/gen-crc32table.sh ROOT GENDIR: the"
   ]
  }
 }

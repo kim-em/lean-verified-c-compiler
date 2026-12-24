@@ -212,18 +212,23 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   gave it (`GlobalTys`). -/
   globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
   /-- Every block with a volatile bit is a symbol's, of a declared type
-  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
-  settled item 30), for `VolAccAt`'s aggregate fallback
-  (`Block.VolAggAt`). -/
+  whose size covers the block, or an automatic volatile object's block
+  (`AutoVolBlk`, of an `AutoVolTy` declared type whose size is the
+  block's extent) (`VolSyms`, `DesigSyms.lean`; c-2a-ii settled item 30),
+  for `VolAccAt`'s aggregate fallback (`Block.VolAggAt`). -/
   volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
   /-- D2: the full expression being evaluated and the suspended ones of
   the call stack keep their named operands at their roots' blocks
   (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
   desig : StateDesig (srcL ps) s
   /-- `PathTyped`: every source expression of the state has its member
-  operands typed where the root is volatile, and names only globals its
-  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
-  c-2a-ii settled item 26). -/
+  operands typed where the root is volatile, names only globals its
+  unit uses, has no member operand rooted at a local whose declared type
+  has `C.hasVolatile` (`LocalMembersOK`), and no lvalue conversion that
+  is a volatile parameter's entry read (`LocalNoEntryRead`); the two
+  body clauses are indexed by the active activation's body, and by each
+  suspended activation's for its frame (`StatePT`, `PathTypedState.lean`;
+  kept by `statePT_step`; c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
   /-- The linked source is well formed (`Linked.WF`), a constant of the
   run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for
@@ -253,17 +258,6 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
 abbrev Inv := InvAt false false
 
 /-! ### The objects of the units' definitions -/
-
-/-- **The objects of the units' definitions have no volatile bit**
-(transitional, c-2a-iii-2d-2b-1; a fact of the intake,
-`objsNoVol_of_lower`): the declared types of the parameters and
-automatic objects of every definition (`TyNoVol`). Read only by
-`LocalTys.actNoVol`, for the designation invariant's local case
-(`InvAt.volAcc`); c-2a-iii-2d-2b-2 generalises that case and deletes
-this. -/
-structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
-  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
 
 /-- **The objects of the units' definitions are free of volatile bits or
 automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
@@ -337,23 +331,11 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   rw [hblk] at hb'; cases hb'
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
-/-- Every block an activation names has no volatile bit, where the
-definitions' objects have no volatile part (`ObjsNoVol`; transitional,
-c-2a-iii-2d-2b: read only by the designation invariant's local case,
-`InvAt.volAcc`, which the next part generalises). -/
-theorem LocalTys.actNoVol {ps : List Program} [Profiles ps] (hN : ObjsNoVol ps) {m : C.Mem} {a : C.Act}
-    (hL : LocalTys (srcL ps) m a) (ha : ActIn (srcL ps) a) : ActNoVol m a := by
-  intro x b hb blk' hb' j k
-  obtain ⟨blk, hblk, -, v, hv, -, hty⟩ := hL x b hb
-  obtain ⟨sym, hdef⟩ := ha
-  rw [hblk] at hb'; cases hb'
-  exact IR.NoVolTy.block (by rw [hty]; exact hN.objs _ _ _ _ hdef v hv _ _ _) j k
-
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hN : ObjsNoVol ps) {e c k a stk m}
+theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
     (h : InvAt fl vo ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
   refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
-    (h.localTys.1.actNoVol hN h.acts.1) h.desig.1 h.paths.1 ?_
+    (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩
   · exact .inr (.inl ⟨E, body, hp, hv⟩)
@@ -403,7 +385,7 @@ theorem stWrites_markEntry : ∀ s, stWrites (markEntry s) = stWrites s
   | .seq a b => by simp only [markEntry, stWrites, stWrites_markEntry a, stWrites_markEntry b]
   | .instr i => by cases i <;> rfl
   | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
   | 0, _ => rfl
@@ -411,12 +393,12 @@ theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
   | _ + 1, .instr i | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
   | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
   | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => stWrites_markEntry _
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => stWrites_markEntry _
 
 theorem stWrites_markInits (k : Nat) : ∀ s, stWrites (markInits k s) = stWrites s
   | .scope ss t => by simp only [markInits, stWrites, stWrites_markSeq]
   | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 /-- `lowS_noSetRes`, for the entry statement's lowering. -/
 theorem LowEntryAt.noSetRes {fl : Bool} {X : SCtx} {body S n'} (h : LowEntryAt fl X body 1 S n') :
@@ -445,9 +427,10 @@ theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : 
     {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
-    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    (hcm : ∀ d f sg n al args, S ≠ .callMem d f sg n al args := by intro _ _ _ _ _ _; nofun) :
     ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
-  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1
+  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1 hcm
 
 /-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
 theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
