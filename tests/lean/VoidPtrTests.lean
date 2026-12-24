@@ -305,8 +305,8 @@ theorem voidptr_outside : True := by
   -- type-changing access written inline, read in place, so not
   -- `slice.pun` since the `slice.pun` read lift; a store through it is);
   -- the inner one is.
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(int j) { return *(unsigned char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i); }") ["slice.expr", "slice.union-addr", "slice.union-addr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void f(int j) { *(unsigned char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i) = 1; }") ["slice.pun", "slice.expr", "slice.union-addr", "slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g, *gp = &g; unsigned char f(int j) { return *(unsigned char *)(void *)&*(char *)(j ? (void *)&gp->c : (void *)&gp->i); }") ["slice.expr", "slice.union-addr", "slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g, *gp = &g; void f(int j) { *(unsigned char *)(void *)&*(char *)(j ? (void *)&gp->c : (void *)&gp->i) = 1; }") ["slice.pun", "slice.expr", "slice.union-addr", "slice.union-addr"]
   -- Converted conditionals with mixed arms in both arms of an unconverted
   -- one, and one reached through `&*` (`C.arrRepr` follows it).
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g, *gp = &g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&gp->c : (void *)&gp->i) : (char *)(j ? (void *)&gp->c : (void *)&gp->i)); }") ["slice.expr", "slice.union-addr", "slice.union-addr", "slice.union-addr", "slice.union-addr"]
@@ -342,7 +342,7 @@ theorem voidptr_outside : True := by
   -- (`slice.pun`, decision 72): see `Slice.checkCondArms`. Since
   -- the `slice.pun` read lift a read in place is not `slice.pun`'s (the address of a
   -- union member stays `slice.union-addr`'s); a store is.
-  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g, *gp = &g; unsigned char f(void) { return *(unsigned char *)&gp->i; }") ["slice.union-addr"]
   -- A byte view of a variable of a scalar type is in since #361 P1
   -- (`Slice.varView`): the variable is its own object, which no other
   -- declared object overlaps; a byte view of a member, of a union member
@@ -358,7 +358,7 @@ theorem voidptr_outside : True := by
   -- under `0 + 0`, which designates the byte of `g.c`), and `Slice.tcIn`
   -- finds the conversion through the pointer arithmetic.
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") []
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(void) { return ((unsigned char *)&g.c)[0 + 0]; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g, *gp = &g; unsigned char f(void) { return ((unsigned char *)&gp->c)[0 + 0]; }") ["slice.union-addr"]
   run_tac expectEq (rejections "unsigned char f(int *p, int i) { return ((unsigned char *)p)[i]; }") []
   -- Stored through too: not read in place, so only `Slice.punBase`
   -- (which follows the offset) admits it.
@@ -366,7 +366,7 @@ theorem voidptr_outside : True := by
   -- Pointer arithmetic below the start does not hide the conversion
   -- (`Slice.tcIn` recurses through it): a computed zero offset to a first
   -- member (6.7.2.1p15).
-  run_tac expectEq (rejections "union u { unsigned i; struct { unsigned char c; } s; }; union u g; unsigned char f(void) { return *(unsigned char *)(void *)(&g.s + (0 + 0)); }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; struct { unsigned char c; } s; }; union u g, *gp = &g; unsigned char f(void) { return *(unsigned char *)(void *)(&gp->s + (0 + 0)); }") ["slice.union-addr"]
   -- A conversion that changes only qualifiers, also of a pointer pointee,
   -- changes no type (`identityConv`; in before the void-pointer intake).
   run_tac expectEq (rejections "int *p; int *f(void) { return *(int *const *)&p; }") []
@@ -379,7 +379,7 @@ theorem voidptr_outside : True := by
   -- place, in since the `slice.pun` read lift; the store stays `slice.pun`.
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") []
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; void f(void) { ((union u *)((unsigned char *)&g + 1 - 1))->c = 1; }") ["slice.pun", "slice.pun"]
-  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.union-addr"]
+  run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g, *gp = &g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&gp->i + 1 - 1))->c; }") ["slice.union-addr"]
   run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") []
   -- A member wider than a byte through a conversion of a call's result:
   -- no member path the semantics recognises (`C.ptrRoot`), in only
@@ -465,7 +465,7 @@ theorem voidptr_outside : True := by
   -- and an equality of a structure pointer with a converted address. The
   -- second was also refused by `Slice.checkCompCast` until #755 PR 3 (from
   -- `char *`).
-  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)(char *)(void *)&g.c; }") ["slice.union-addr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g, *gp = &g; unsigned char f(void) { return *(unsigned char *)(char *)(void *)&gp->c; }") ["slice.union-addr"]
   -- (The round trip through `char *` to a member, `((union u *)(char *)(void
   -- *)&g)->c`, is in since #599's C2, `Slice.memberPun`.)
   run_tac expectEq (reasons "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)(char *)(void *)&g)->c; }") []
