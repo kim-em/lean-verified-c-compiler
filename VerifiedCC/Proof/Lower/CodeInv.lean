@@ -1070,6 +1070,135 @@ theorem inv_ptrIncDec {pre inc lv sz ty c l} (ihl : LInvAt X fl lv) :
     simpa only [ldInstr, stInstr, hv, ↓reduceIte, hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc,
       List.cons_append, List.nil_append, Nat.add_assoc, Nat.reduceAdd] using this
 
+/-! ### Milestone 9: the variably modified nodes (PR 2a) -/
+
+theorem inv_vlaSizeof {t sz ty c l} (ih : RInvAt X fl sz) : RInvAt X fl (.mk (.vlaSizeof t sz) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨code, hem, hl⟩ := ih _ _ _ h
+  exact ⟨_, hem, .vlaSizeof hl⟩
+
+theorem inv_vlaBoundExpr {x sz rest ty c l} (ihs : RInvAt X fl sz) (ihr : RInvAt X fl rest) :
+    RInvAt X fl (.mk (.vlaBoundExpr x sz rest) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cs, v, s₁, hems, hls, k₁⟩ := bindRV ihs h
+  obtain ⟨a, s₂, h₂, k₂⟩ := run_bind k₁
+  obtain ⟨rfl, rfl⟩ := run_asInt h₂
+  obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨sl, al, hsl, hal, hn₃, ho₃⟩ := run_boundInit h₃
+  obtain ⟨cr, hemr, hlr⟩ := ihr _ _ _ k₃
+  refine ⟨_, (hems.trans (Em.push ho₃)).trans hemr, ?_⟩
+  rw [hn₃] at hlr
+  exact .vlaBoundExpr hls hsl hal hlr
+
+theorem inv_vmPtrAdd {p i sz sb ty c l} (ihp : RInvAt X fl p) (ihi : RInvAt X fl i) (ihs : RInvAt X fl sz) :
+    RInvAt X fl (.mk (.vmPtrAdd p i sz sb) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cp, vp, s₁, hemp, hlp, k₁⟩ := bindRP ihp h
+  obtain ⟨ci, vi, s₂, hemi, hli, k₂⟩ := bindRV ihi k₁
+  obtain ⟨a, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨rfl, rfl⟩ := run_asInt h₃
+  obtain ⟨cs, es, s₄, hems, hls, k₄⟩ := bindRV ihs k₃
+  obtain ⟨es', s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨rfl, rfl⟩ := run_asTy h₅
+  obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
+  obtain ⟨u, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+  obtain ⟨rfl, rfl⟩ := run_pure k₇
+  refine ⟨_, ((hemp.trans hemi).trans hems).trans (Em.push (by rw [ho₇, ho₆])), ?_⟩
+  rw [hn₇, hn₆]; exact .vmPtrAdd hlp hli hls
+
+theorem inv_vmPtrDiff {a b sz ty c l} (iha : RInvAt X fl a) (ihb : RInvAt X fl b) (ihs : RInvAt X fl sz) :
+    RInvAt X fl (.mk (.vmPtrDiff a b sz) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨ca, pa, s₁, hema, hla, k₁⟩ := bindRP iha h
+  obtain ⟨cb, pb, s₂, hemb, hlb, k₂⟩ := bindRP ihb k₁
+  obtain ⟨cs, es, s₃, hems, hls, k₃⟩ := bindRV ihs k₂
+  obtain ⟨es', s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨rfl, rfl⟩ := run_asTy h₄
+  obtain ⟨x, s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨rfl, hn₅, ho₅⟩ := run_fresh h₅
+  obtain ⟨u, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨hn₆, ho₆⟩ := run_emitI h₆
+  obtain ⟨t, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨ht, rfl⟩ := run_styOf h₇
+  obtain ⟨y, s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨hy, rfl⟩ := run_asTy h₈
+  cases hy
+  obtain ⟨rfl, rfl⟩ := run_pure k₈
+  refine ⟨_, ((hema.trans hemb).trans hems).trans (Em.push (by rw [ho₆, ho₅])), ?_⟩
+  rw [hn₆, hn₅]; exact .vmPtrDiff hla hlb hls ht
+
+theorem inv_vmPtrCompound {lv i sz sb ty c l} (ihl : LInvAt X fl lv) (ihi : RInvAt X fl i) (ihs : RInvAt X fl sz) :
+    RInvAt X fl (.mk (.vmPtrCompoundAssign lv i sz sb) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · exact (run_fail h).elim
+  rename_i hv
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨ci, vi, s₂, hemi, hli, k₂⟩ := bindRV ihi k₁
+  obtain ⟨ai, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨rfl, rfl⟩ := run_asInt h₃
+  obtain ⟨cs, es, s₄, hems, hls, k₄⟩ := bindRV ihs k₃
+  obtain ⟨es', s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨rfl, rfl⟩ := run_asTy h₅
+  obtain ⟨al, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₆
+  obtain ⟨q, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨rfl, hn₇, ho₇⟩ := run_fresh h₇
+  obtain ⟨u, s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
+  obtain ⟨q', s₉, h₉, k₉⟩ := run_bind k₈
+  obtain ⟨rfl, hn₉, ho₉⟩ := run_fresh h₉
+  obtain ⟨u', s₁₀, h₁₀, k₁₀⟩ := run_bind k₉
+  obtain ⟨hn₁₀, ho₁₀⟩ := run_emitI h₁₀
+  obtain ⟨u'', s₁₁, h₁₁, k₁₁⟩ := run_bind k₁₀
+  obtain ⟨hn₁₁, ho₁₁⟩ := run_emitI h₁₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁₁
+  refine ⟨_, (((heml.trans hemi).trans hems).trans (Em.push (by rw [ho₈, ho₇]))).trans
+    ((Em.push (by rw [ho₁₀, ho₉])).trans (Em.push ho₁₁)), ?_⟩
+  have := LowRAt.vmPtrCompound (sub := sb) (ty := ty) (c := c) (l := l) (Bool.not_eq_true _ ▸ hv) hll hli hls hal
+  simpa only [hn₁₁, hn₁₀, hn₉, hn₈, hn₇, List.append_assoc, List.cons_append, List.nil_append, Nat.add_assoc,
+    Nat.reduceAdd] using this
+
+theorem inv_vmPtrIncDec {pre inc lv sz ty c l} (ihl : LInvAt X fl lv) (ihs : RInvAt X fl sz) :
+    RInvAt X fl (.mk (.vmPtrIncDec pre inc lv sz) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · exact (run_fail h).elim
+  rename_i hv
+  obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+  obtain ⟨cs, es, s₄, hems, hls, k₄⟩ := bindRV ihs k₁
+  obtain ⟨es', s₅, h₅, k₅⟩ := run_bind k₄
+  obtain ⟨rfl, rfl⟩ := run_asTy h₅
+  obtain ⟨al, s₆, h₆, k₆⟩ := run_bind k₅
+  obtain ⟨hal, rfl⟩ := run_alignOfQ h₆
+  obtain ⟨q, s₇, h₇, k₇⟩ := run_bind k₆
+  obtain ⟨rfl, hn₇, ho₇⟩ := run_fresh h₇
+  obtain ⟨u, s₈, h₈, k₈⟩ := run_bind k₇
+  obtain ⟨hn₈, ho₈⟩ := run_emitI h₈
+  obtain ⟨q', s₉, h₉, k₉⟩ := run_bind k₈
+  obtain ⟨rfl, hn₉, ho₉⟩ := run_fresh h₉
+  obtain ⟨u', s₁₀, h₁₀, k₁₀⟩ := run_bind k₉
+  obtain ⟨hn₁₀, ho₁₀⟩ := run_emitI h₁₀
+  obtain ⟨u'', s₁₁, h₁₁, k₁₁⟩ := run_bind k₁₀
+  obtain ⟨hn₁₁, ho₁₁⟩ := run_emitI h₁₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁₁
+  refine ⟨_, ((heml.trans hems).trans (Em.push (by rw [ho₈, ho₇]))).trans
+    ((Em.push (by rw [ho₁₀, ho₉])).trans (Em.push ho₁₁)), ?_⟩
+  have e : (if pre then (⟨s₆.next + 1⟩ : Temp .ptr) else ⟨s₆.next⟩) = if pre then ⟨s₈.next⟩ else ⟨s₆.next⟩ := by
+    rw [hn₈, hn₇]
+  have := LowRAt.vmPtrIncDec (pre := pre) (inc := inc) (ty := ty) (c := c) (l := l) (Bool.not_eq_true _ ▸ hv) hll hls hal
+  rw [e] at this
+  simpa only [hn₁₁, hn₁₀, hn₉, hn₈, hn₇, List.append_assoc, List.cons_append, List.nil_append, Nat.add_assoc,
+    Nat.reduceAdd] using this
+
 theorem rvalueArgs_eq (X : ECtx) (args : Array Ast.Expr) {fl : Bool} :
     rvalueArgs X args fl = rvalueList X args.toList fl := by
   cases args; rfl
@@ -1367,12 +1496,12 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .complexConst .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vlaSizeof .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vmPtrAdd .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vmPtrDiff .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vlaBoundExpr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vmPtrCompoundAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .vmPtrIncDec .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vlaSizeof _ sz => inv_vlaSizeof (rvalue_inv sz)
+  | _, _, _, .vmPtrAdd p i sz _ => inv_vmPtrAdd (rvalue_inv p) (rvalue_inv i) (rvalue_inv sz)
+  | _, _, _, .vmPtrDiff a b sz => inv_vmPtrDiff (rvalue_inv a) (rvalue_inv b) (rvalue_inv sz)
+  | _, _, _, .vlaBoundExpr _ sz r => inv_vlaBoundExpr (rvalue_inv sz) (rvalue_inv r)
+  | _, _, _, .vmPtrCompoundAssign lv i sz _ => inv_vmPtrCompound (lvalue_inv lv) (rvalue_inv i) (rvalue_inv sz)
+  | _, _, _, .vmPtrIncDec _ _ lv sz => inv_vmPtrIncDec (lvalue_inv lv) (rvalue_inv sz)
   | _, _, _, .complexPart .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .intPtrAddAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicLoad .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
