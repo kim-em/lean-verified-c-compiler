@@ -349,7 +349,9 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       · simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
         intro τ hτ
         rw [sigOf?_retAt (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
-        exact ⟨_, rfl, rfl⟩/-! ### With the flag
+        exact ⟨_, rfl, rfl⟩
+
+/-! ### With the flag
 
 With `floats`, the floats slice's expressions have the floating types
 (`Slice.QualType.flt?`), which are not slice types, so `ValOk` says

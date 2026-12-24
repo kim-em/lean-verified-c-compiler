@@ -123,7 +123,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo : Bool} :
     · replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
       simp only [Ast.Expr.ty] at hv
       simp only [Typed.node', Bool.and_eq_true] at ht
-      exact (void_ne_slice hv (qIsSizeT_slice ht.2)).elim
+      exact (sliceAt_voidTy_ne (vo := false) hv (qIsSizeT_slice ht.2)).elim
   | _, _, _, _, _, _, .vlaBoundExpr (rest := rest) _ _ _ hr, ht, hv => by
     cases va
     · exact (typed_not_vlaNode ht trivial).elim
@@ -131,9 +131,9 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo : Bool} :
       simp only [Ast.Expr.ty] at hv
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
       rcases ht.2 with ((hv' | hv') | hv') | hv'
-      · exact lowR_void hr ht.1.2 (voidTy_ty hv'.2)
+      · exact lowR_void hr ht.1.2 (isVoidTy_ty hv'.2)
       · simp [vmSlice_void hv] at hv'
-      · simp [flt?_void hv] at hv'
+      · simp [flt?_none_of_void hv] at hv'
       · simp [compObject_void hv] at hv'
   | _, _, _, _, _, _, .vmPtrAdd .., ht, hv | _, _, _, _, _, _, .vmPtrCompound .., ht, hv
   | _, _, _, _, _, _, .vmPtrIncDec .., ht, hv => by

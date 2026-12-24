@@ -12,11 +12,12 @@ Milestone 9, PR 2b-i (docs/design/VLA.md section 10). With its flag
 `vla`, `Typed` types values at their variably modified views
 (`Slice.QualType.vmSlice?`). A view without a run-time length is the
 slice type (`WellTyped.vmSlice_eq`), at either flag `vol`
-(`sliceAt_of_slice`); a view with one, a pointer to a variable length
-array, has no slice type at either flag (`sliceAt_vm_vla`): neither
-`slice?` nor `sliceV?` admits a run-time length. So the lowered value of
-an expression typed at a view has its lowered type wherever `ValOkAt`
-asks one (`sliceAt_vm`, `sliceAt_vm_congr`).
+(`sliceAt_of_slice`); a view with one, a pointer type with a variable
+array dimension somewhere under it (`int (*)[n]`, `int (**)[n]`; C17
+6.7.6p3), has no slice type at either flag (`sliceAt_vm_vla`): neither
+`slice?` nor `sliceV?` admits a run-time length. So `ValOkAt` asks
+nothing of a value of such a view, and of one of another view what it
+asks of the slice type (`sliceAt_vm`, `sliceAt_vm_congr`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -146,7 +147,8 @@ theorem sliceAt_vm {vo : Bool} {q : QualType} {τ : Ty} (h : Slice.QualType.vmSl
     rw [sliceAt_of_slice this]; simp [Option.filter, hv]
   · rw [sliceAt_vm_vla h hv]; simp [Option.filter, hv]
 
-/-- Two types of one view have one slice type at the flag `vol`. -/
+/-- Two types of one view have the same optional slice type at the flag
+`vol` (both `none` for a view with a run-time length). -/
 theorem sliceAt_vm_congr {vo : Bool} {a b : QualType} (h : Slice.QualType.vmSlice? a = Slice.QualType.vmSlice? b)
     (hb : (Slice.QualType.vmSlice? b).isSome = true) :
     Slice.QualType.sliceAt? vo a = Slice.QualType.sliceAt? vo b := by
@@ -183,7 +185,8 @@ theorem valOkAt_vptrOf {vo : Bool} {q : QualType} {p : Ast.Expr} (hp : Typed.isV
   · rename_i σ hσ; exact valOkAt_vmPtr (h.trans hσ) x
   · cases hp
 
-/-- Two types of one view: their values agree at the flag. -/
+/-- Two types of one view: `ValOkAt` of one result at the one is
+`ValOkAt` of it at the other. -/
 theorem valOkAt_vm_congr {vo : Bool} {ty ty' : QualType} {r : Option AExpr}
     (h : Slice.QualType.vmSlice? ty = Slice.QualType.vmSlice? ty') (hs : (Slice.QualType.vmSlice? ty').isSome = true)
     (hr : ValOkAt vo ty' r) : ValOkAt vo ty r :=
@@ -250,20 +253,9 @@ theorem vmSlice_void {q : QualType} (h : q.ty = .void) : Slice.QualType.vmSlice?
   cases h
   simp only [Slice.QualType.vmSlice?, Slice.CType.vmSlice?]; split <;> rfl
 
-theorem flt?_void {q : QualType} (h : q.ty = .void) : Slice.QualType.flt? q = none := by
-  obtain ⟨t, qs, w⟩ := q
-  cases h; rfl
-
 theorem compObject_void {q : QualType} (h : q.ty = .void) : Slice.QualType.compObject? q = none := by
   obtain ⟨t, qs, w⟩ := q
   cases h; rfl
-
-theorem void_ne_slice {q : QualType} {τ : Ty} (h : q.ty = .void) (hs : Slice.QualType.slice? q = some τ) : False := by
-  rw [← WellTyped.vmSlice_eq, vmSlice_void h] at hs; cases hs
-
-theorem voidTy_ty {q : QualType} (h : Slice.isVoidTy q = true) : q.ty = .void := by
-  obtain ⟨t, qs, w⟩ := q
-  cases t <;> simp [Slice.isVoidTy] at h; rfl
 
 /-- A pointer operand of the slice with the views has a view. -/
 theorem vptr_vty {p : Ast.Expr} (h : Typed.isVPtr p = true) : Typed.vtyOf p ≠ none := by
