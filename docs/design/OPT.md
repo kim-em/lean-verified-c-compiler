@@ -1696,6 +1696,16 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   calls and frees reproducing the source's bytes; the temporary related
   to the stored value's round trip; any further startup fact, added to
   `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+  Which slots (M3-b, done: `Compile/Opt/Promote.lean`, `promotable`,
+  with `Proof/Opt/PromoteCheck.lean`'s `promotable_spec`): a static,
+  non-dynamic, non-parameter slot of a writable, non-volatile,
+  non-atomic integer, enumeration or pointer type, every mention of
+  which is the address of a `plain` or `char` load, a store or an
+  initialisation at one scalar type of its full size; every other use of
+  its address refuses it, an atomic one (#1554) and any future `asm`
+  operand included. The temporary's value at entry is the slot's
+  initial, indeterminate contents, read as the memory semantics reads
+  them at each load's kind, not an assumed undefined value.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
