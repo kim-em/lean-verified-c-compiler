@@ -4,8 +4,8 @@
    scripts/tracker/packages/nauty/canon16.c: the driver of the tracker's
    nauty-canon16 row (its programs.toml row comes with its statements),
    written for this repository; no code was copied from nauty. Linked with
-   nauty 2.9.3's nauty.c, nautil.c, naugraph.c, schreier.c and naurng.c, all
-   built with -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN
+   nauty 2.9.3's nauty.c, nautil.c, naugraph.c and schreier.c and with
+   lvccrng.c (in place of naurng.c), all built with -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN
    (MAXN 0: nauty's arrays are allocated with malloc, for any number of
    vertices; a setword is an unsigned long, a row is SETWORDSNEEDED(n) of
    them; bit counts are nauty's table lookups).

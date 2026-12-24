@@ -10,7 +10,9 @@ import TrackerTheorems.Statements
 # nauty's canonical labelling decides isomorphism (TRUSTED; not proved)
 
 **The subject.** The units of the tracker's `nauty-canonio` row, in link order:
-- nauty 2.9.3's `nauty.c`, `nautil.c`, `naugraph.c`, `schreier.c` and `naurng.c`;
+- nauty 2.9.3's `nauty.c`, `nautil.c`, `naugraph.c` and `schreier.c`;
+- our `scripts/tracker/packages/nauty/lvccrng.c` (`lvccrng`), the random numbers
+  `schreier.c` draws, in place of nauty's `naurng.c`;
 - our driver `scripts/tracker/packages/nauty/canonio.c` (`canonio`).
 
 All are built with `-DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0` and no `MAXN`
@@ -89,7 +91,7 @@ def outOf {n : Nat} (σ : Perm n) (C : Graph n) : List Char :=
   (σ.bytes ++ C.bytes).map fun b => Char.ofNat b.toNat
 
 /-- The units, in link order (the general row's `NAMESPACE.General.units`). -/
-def General.units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, naurng, canonio]
+def General.units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, lvccrng, canonio]
 
 /-- **nauty's canonical labelling decides isomorphism** (C theorem, unproved).
 Some `canon` and `labOf` satisfy three things:

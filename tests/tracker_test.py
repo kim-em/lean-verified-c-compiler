@@ -19,6 +19,7 @@ import html
 import io
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -9067,6 +9068,67 @@ for d_, dre_, hdr_, want_ in c16_cases_:
     r_ = c16_run_(dre_, hdr_)
     check(f"packages: canon16.py --check: {d_}", c16_rook_ is not None and c16_shr_ is not None and r_.returncode == want_)
 shutil.rmtree(c16_dir_)
+# The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
+# lvccrng.c in place of nauty's naurng.c (its licence is unverified,
+# tests/MANIFEST). Their outputs must not depend on which: both drivers,
+# built with gcc from the nauty record with naurng.c and with lvccrng.c,
+# give byte for byte the same output, canon16 on its graphs and canonio on
+# its run's input and on graphs of 1 to 200 vertices (one to four setwords
+# a row), symmetric ones and each relabelled. Only where the bench cache
+# has the nauty record (bench/fetch.sh nauty; the same rule as
+# theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
+rng_root_ = os.path.join(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"), "nauty", "unpacked",
+                         "nauty2_9_3")
+if os.path.isfile(os.path.join(rng_root_, "naurng.c")) and shutil.which("gcc"):
+    rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
+    rng_dir_ = tempfile.mkdtemp(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+    rng_built_ = True
+    for drv_ in ("canon16", "canonio"):
+        for rng_ in ("naurng", "lvccrng"):
+            rng_built_ &= subprocess.run(
+                ["gcc", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0", "-I", rng_root_, "-I", rng_pkg_,
+                 "-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
+                + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
+                + [os.path.join(rng_root_ if rng_ == "naurng" else rng_pkg_, rng_ + ".c"),
+                   os.path.join(rng_pkg_, drv_ + ".c")], capture_output=True).returncode == 0
+
+    def rng_input_(n_, edges_):
+        m_ = (n_ + 63) // 64
+        rows_ = [[0] * m_ for _ in range(n_)]
+        for a_, b_ in edges_:
+            if a_ != b_:
+                rows_[a_][b_ // 64] |= 1 << (63 - b_ % 64)
+                rows_[b_][a_ // 64] |= 1 << (63 - a_ % 64)
+        return n_.to_bytes(4, "little") + b"".join(w_.to_bytes(8, "little") for r_ in rows_ for w_ in r_)
+    rng_rand_ = random.Random(1224)
+    pet_ = [(i_, (i_ + 1) % 5) for i_ in range(5)] + [(5 + i_, 5 + (i_ + 2) % 5) for i_ in range(5)] \
+        + [(i_, 5 + i_) for i_ in range(5)]
+    rng_graphs_ = [
+        (1, []), (70, []), (65, [(i_, j_) for i_ in range(65) for j_ in range(i_ + 1, 65)]),
+        (100, [(i_, (i_ + 1) % 100) for i_ in range(100)]),
+        (73, [(i_, 33 + j_) for i_ in range(33) for j_ in range(40)]),
+        (128, [(i_, i_ ^ (1 << k_)) for i_ in range(128) for k_ in range(7)]),
+        (130, [(a_ + 10 * k_, b_ + 10 * k_) for k_ in range(13) for a_, b_ in pet_]),
+        (101, [(i_, j_) for i_ in range(101) for j_ in range(i_ + 1, 101) if pow((j_ - i_) % 101, 50, 101) == 1])] + [
+        (n_, [(i_, j_) for i_ in range(n_) for j_ in range(i_ + 1, n_) if rng_rand_.random() < 0.3])
+        for n_ in (30, 64, 65, 129, 200)]
+    rng_inputs_ = [open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()]
+    for n_, e_ in rng_graphs_:
+        p_ = list(range(n_))
+        rng_rand_.shuffle(p_)
+        rng_inputs_ += [rng_input_(n_, e_), rng_input_(n_, [(p_[a_], p_[b_]) for a_, b_ in e_])]
+
+    def rng_out_(exe_, stdin_):
+        r_ = subprocess.run([os.path.join(rng_dir_, exe_)], input=stdin_, capture_output=True, timeout=120)
+        return r_.returncode, r_.stdout
+    rng_same_ = rng_built_ and rng_out_("canon16-naurng", b"") == rng_out_("canon16-lvccrng", b"") \
+        and rng_out_("canon16-naurng", b"")[0] == 0
+    rng_canonio_ = [rng_out_("canonio-naurng", i_) == rng_out_("canonio-lvccrng", i_) and rng_out_("canonio-lvccrng", i_)[0] == 0
+                    for i_ in rng_inputs_] if rng_built_ else []
+    check(f"packages: nauty's theorem drivers give the same output with lvccrng.c as with naurng.c (canon16, and canonio"
+          f" on {len(rng_inputs_)} graphs of 1 to 200 vertices, each also relabelled)",
+          rng_same_ and len(rng_canonio_) == len(rng_inputs_) and all(rng_canonio_))
+    shutil.rmtree(rng_dir_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
