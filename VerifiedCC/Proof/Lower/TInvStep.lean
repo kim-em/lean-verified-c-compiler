@@ -446,7 +446,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hsi
     simp [Progress.GoodSAt, Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    exact absurd hc.1 (by simp)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial

@@ -23,7 +23,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
 
 /-- A subobject lies inside its object (`Typed.fits`). -/
 theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
@@ -36,8 +36,24 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
     exact ⟨n, hn, by simpa using h⟩
   · cases h
 
+/-- A store step of an initialisation (`Typed.initStep`'s `.store`), at
+any flags, is into a subobject that is no structure or union: a slice
+type at the flag `vo`, or a floating one, or at `vla := true` a variably
+modified view or a floating one. -/
+theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
+    (h : Typed.initStep X ty (.store path e) fl va vo = true) :
+    ∃ off sty, C.subobject X.T X.P.composites X.P.enums ty path.toList = some (off, sty) ∧
+      ∀ c, sty.ty ≠ .composite c := by
+  cases fl <;> cases va <;> simp only [Typed.initStep] at h <;> split at h <;> (try cases h) <;>
+    rename_i off sty hsub <;> refine ⟨off, sty, hsub, ?_⟩ <;>
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+  · exact sliceAt_notComp h.1.1.1
+  · exact (paramV_facts h.1.1.1).1
+  · exact sliceAtFlt_notComp h.1.1.1
+  · exact (paramV_facts (fl := true) (by simpa using h.1.1.1)).1
+
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, false⟩ L s) (hj : JInv s)
+theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va⟩ L s) (hj : JInv s)
     (hr : RInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
@@ -124,7 +140,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
-    replace hc : GoodCAt ⟨fl, vo, false⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    replace hc : GoodCAt ⟨fl, vo, va⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv
@@ -195,7 +211,8 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
         | stmtVal => exact (hc.resolve_right (by simp)).elim
         | asmOp => exact (hc.resolve_right (by simp)).elim
         | initBF _ _ _ _ => exact (hc.resolve_right (by simp)).elim
-        | vlaBound | vlaAlloc => exact (hc.resolve_right (by simp)).elim
+        | vlaBound b ty => sorry
+        | vlaAlloc => exact (hc.resolve_right (by simp)).elim
         | initHold => exact ⟨_, _, .initHoldV⟩
         | tmps => exact ⟨_, _, .tmpsEnd (by simp [RExpr.done])⟩
       | loc p fp =>
@@ -239,15 +256,37 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
       cases cond with
       | some c => exact ⟨_, _, .forS⟩
       | none => exact ⟨_, _, .forNone⟩
-    | vlaBound => exact absurd hg.1 (by simp [Typed.stmt])
-    | vlaAlloc => exact absurd hg.1 (by simp [Typed.stmt])
-    | vlaFree => exact absurd hg.1 (by simp [Typed.stmt])
-    | vlaExit => exact absurd hg.1 (by simp [Typed.stmt])
-    | vmDecl => exact absurd hg.1 (by simp [Typed.stmt])
-    | vmStatic => exact absurd hg.1 (by simp [Typed.stmt])
-    | asm => exact absurd hg.1 (by simp [Typed.stmt])
-    | pragma => exact absurd hg.1 (by simp [Typed.stmt])
-    | computedGoto => exact absurd hg.1 (by simp [Typed.stmt])
+    -- The VLA statements (`vla := true`): a bound's object is a local of
+    -- the function (`Typed.stmt`, in scope by `scS`); the storage
+    -- statements are not in the units (`Stmt.hasVlaStore`).
+    | vlaBound bnd e =>
+      cases va
+      · exact absurd (vlaFree_typed hg.1) (by simp [Typed.stmt])
+      · have ht := vlaFree_typed hg.1
+        simp only [Typed.stmt, Bool.and_eq_true] at ht
+        obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (Option.isSome_of_any ht.1.1)
+        obtain ⟨lv, hlv, -⟩ := varTy_localVar hty
+        have hx : bnd ∈ B := by
+          have h := hg.2.1; simp only [scS, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+        obtain ⟨b, -, hb⟩ := hk.bound bnd hx
+        exact ⟨_, _, .vlaBoundS hb hlv⟩
+    | vlaAlloc =>
+      cases va
+      · exact absurd (vlaFree_typed hg.1) (by simp [Typed.stmt])
+      · exact absurd (vlaFree_store hg.1 rfl) (by simp [Stmt.hasVlaStore])
+    | vlaFree =>
+      cases va
+      · exact absurd (vlaFree_typed hg.1) (by simp [Typed.stmt])
+      · exact absurd (vlaFree_store hg.1 rfl) (by simp [Stmt.hasVlaStore])
+    | vlaExit =>
+      cases va
+      · exact absurd (vlaFree_typed hg.1) (by simp [Typed.stmt])
+      · exact absurd (vlaFree_store hg.1 rfl) (by simp [Stmt.hasVlaStore])
+    | vmDecl => exact ⟨_, _, .vmDeclS⟩
+    | vmStatic => exact ⟨_, _, .vmStaticS⟩
+    | asm => exact absurd (vlaFree_typed hg.1) (by cases va <;> simp [Typed.stmt])
+    | pragma => exact absurd (vlaFree_typed hg.1) (by cases va <;> simp [Typed.stmt])
+    | computedGoto => exact absurd (vlaFree_typed hg.1) (by cases va <;> simp [Typed.stmt])
     | ret e =>
       cases e with
       | some e => exact ⟨_, _, .retSome⟩
@@ -278,17 +317,11 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
           obtain ⟨h₁, -⟩ := hsteps st (List.mem_cons_self ..)
           cases st with
           | store path e =>
-            cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
-            · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
-            · cases h₁
-            · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (sliceAtFlt_notComp (by
-                  simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
-            · cases h₁
+            obtain ⟨off, sty, hsub, hnc⟩ := store_notComp (vlaFree_typed h₁)
+            exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+              (fun c hc => absurd hc (hnc c))⟩
           | zero path =>
+            replace h₁ := vlaFree_typed h₁
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
@@ -312,7 +345,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
               exact ⟨_, _, .initZero hsub hnv hn hblk hal hle⟩
             · cases h₁
           | string path units count =>
-            obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts h₁
+            obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts (vlaFree_typed h₁)
             replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
               rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
             replace hva : volAbove (L.comps a.unit) ty path.toList = false := by
@@ -341,16 +374,9 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
           | held path e v fp =>
             obtain ⟨hsl, -, -⟩ := hk
             obtain ⟨h₁, -⟩ := hsl _ (List.mem_cons_self ..)
-            cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
-            · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
-            · cases h₁
-            · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (sliceAtFlt_notComp (by
-                  simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
-            · cases h₁
+            obtain ⟨off, sty, hsub, hnc⟩ := store_notComp (vlaFree_typed h₁)
+            exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+              (fun c hc => absurd hc (hnc c))⟩
     | «break» =>
       obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩

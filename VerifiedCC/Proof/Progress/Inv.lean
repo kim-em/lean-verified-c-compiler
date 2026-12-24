@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Flags
+import VerifiedCC.Proof.Progress.VlaStore
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
@@ -334,7 +335,7 @@ def stepRefs : InitStep → List String
 the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
 floats slice at `true`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl false F.vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -350,10 +351,22 @@ def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st F.fl false F.vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt {}
+
+/-- The typing part of `GoodSAt` and `GoodStepAt`: the typing at the
+flags, and at `va` no storage statement of a variable length array
+(`Stmt.hasVlaStore`). -/
+theorem vlaFree_typed {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : t = true := by
+  cases va <;> cases x <;> cases t <;> simp_all
+
+theorem vlaFree_store {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : va = true → x = false := by
+  cases va <;> cases x <;> cases t <;> simp_all
+
+theorem vlaFree_mk {va : Bool} {x t : Bool} (hx : va = true → x = false) (ht : t = true) : ((!va || !x) && t) = true := by
+  cases va <;> cases x <;> cases t <;> simp_all
 
 /-- A slot of an initialisation whose values may be evaluated out of
 list order (`C.InitSlot`): a step not yet taken is good, and a held value
@@ -419,8 +432,15 @@ def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
-  -- Variable length arrays are outside the slice: no such context arises.
-  | .vlaBound .. | .vlaAlloc .. => False
+  -- A declarator's bound being stored at the flag `va` (`Step.vlaBoundV`,
+  -- `Step.vlaBoundUB`): into the block of a bound object of the
+  -- activation, of an integer type (`size_t`, `Typed.stmt`'s `vlaBound`).
+  -- None without the flag.
+  | .vlaBound b ty => F.va = true ∧ (accessOf L.target (L.enums a.unit) ty).isSome ∧ (∃ kb, ty.ty = .int kb) ∧
+      ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
+  -- A variable length array's allocation is VLA PR 3's (`Stmt.hasVlaStore`):
+  -- no such context arises.
+  | .vlaAlloc .. => False
   -- A call returned in memory (`CallStep.internalMem`) is outside the
   -- slice (`Slice.checkExpr`): no temporaries arise.
   | .tmps .. => False
@@ -597,7 +617,8 @@ the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag
 the scoping of `Scoped`, for the target of the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, Typed.checkAt F.fl P false F.vo = true
+  typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => !Stmt.hasVlaStore b.body) &&
+    Typed.checkAt F.fl P F.va F.vo) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -620,5 +641,23 @@ structure UnitsAt (F : Flags) (L : Linked) : Prop where
 
 /-- `UnitsAt` without the floats slice, at `vol := false`. -/
 abbrev Units := UnitsAt {}
+
+/-- The typing of a unit of `UnitsAt`, at its flags. -/
+theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
+    Typed.checkAt F.fl P F.va F.vo = true := by
+  have h := hU.typed P hP
+  simp only [Bool.and_eq_true] at h
+  exact h.2
+
+/-- At `F.va`, the bodies of a unit of `UnitsAt` have no VLA storage
+statement (`Stmt.hasVlaStore`). -/
+theorem UnitsAt.noStore {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units)
+    (hva : F.va = true) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {b : FunctionBody} (hb : d.body = some b) :
+    Stmt.hasVlaStore b.body = false := by
+  have h := hU.typed P hP
+  simp only [hva, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at h
+  have := h.1 d hd
+  rw [hb] at this
+  simpa using this
 
 end VerifiedCC.Proof.Progress

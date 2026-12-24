@@ -25,7 +25,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
 
 /-! ### Redexes -/
 
@@ -328,20 +328,31 @@ end
 
 variable {P : Program} {a : Act} {B : List String}
 
+/-- The statements of a statement expression at statement position have
+no storage statement of a variable length array if the expression has
+none. -/
+theorem view_vlaStore {E₀ : Ast.Expr} {body : Array Stmt} (hv : Stmt.voidStmtExpr? (.expr E₀) = some body)
+    (h : Stmt.hasVlaStore (.expr E₀) = false) : Stmt.arrVlaStore body = false := by
+  rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ <;>
+  simp_all [Stmt.hasVlaStore, Expr.hasVlaStore, ExprNode.kidsVlaStore, Expr.optVlaStore]
+
 /-- The statements of a good statement expression at statement position
 are good, in the same scope, and of the forms it may have. -/
-theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt ⟨fl, vo, false⟩ P a B (.expr E₀))
+theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt ⟨fl, vo, va⟩ P a B (.expr E₀))
     (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
-    (∀ s ∈ body.toList, GoodSAt ⟨fl, vo, false⟩ P a B s) ∧ seStmtListOk body.toList = true := by
+    (∀ s ∈ body.toList, GoodSAt ⟨fl, vo, va⟩ P a B s) ∧ seStmtListOk body.toList = true := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := hg
+  have hst := vlaFree_store h₁; replace h₁ := vlaFree_typed h₁
   rw [typed_stmt_expr_some hv, Bool.and_eq_true] at h₁
   rw [scS_expr_some hv] at h₂
   obtain ⟨hok, ht⟩ := h₁
   obtain ⟨ss⟩ := body
   simp only [seStmtsOk] at hok
-  have hb : GoodSAt ⟨fl, vo, false⟩ P a B (.block #[] ⟨ss⟩) := by
+  have hb : GoodSAt ⟨fl, vo, va⟩ P a B (.block #[] ⟨ss⟩) := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-    · simpa [Typed.stmt] using ht
+    · refine vlaFree_mk (fun h => ?_) (by simpa [Typed.stmt] using ht)
+      simpa [Stmt.hasVlaStore] using view_vlaStore hv (hst h)
     · simpa [scS] using h₂
     · simp [Typed.blockVars, Typed.blockVarsArr, seStmtListOk_blockVars hok]
     · simp [Typed.blockVars, Typed.blockVarsArr, seStmtListOk_blockVars hok]
