@@ -22,11 +22,15 @@ its redex undefined. The C semantics judges the touch by the bits
 its lvalue names (`namedObj`), so the bits fallbacks need nothing
 (`volTouch_of_hit`, `volTouchAgg_of_hit`); the named in-range branch
 needs the root's volatility (D2, `GlobalTys`, `VolDeclOK`, the root
-lemma `namedObj_ninv`), and a local root has no volatile bit
-(`ActNoVol`, `hit_local`). `LocalTys.actNoVol` gives `ActNoVol` from
-`InvAt.localTys` and the transitional premise `ObjsNoVol` (every object
-of a definition has `TyNoVol`); `InvAt.localTys` alone does not, since a
-`volatile int` local satisfies it.
+lemma `namedObj_ninv`), and so does a local root's
+(`local_root_vol`). A block an activation names is storage of its
+object's declared type, which has `TyNoVol` or is `AutoVolTy`
+(`LocalBinds`, from `InvAt.localTys` and `ObjsVolOK`, `LocalTys.localVar`).
+A hit in an `AutoVolTy` object is in a volatile-qualified scalar, and
+the lvalue names it whole (a member operand rooted at a volatile local is
+refused, `LocalMembersOK`), so the access is volatile, or is the entry
+read of a volatile parameter (`C.EntryRead`), which `OrdAccess.scalar`
+excludes and the state's sources never hold (`LocalNoEntryRead`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -94,11 +98,23 @@ theorem resolve_norm_blk {m : C.Mem} {b o n al b' off : Nat} {s : PtrSub} (h : m
   simp only [Mem.norm] at h
   cases h; rfl
 
-/-- **A local root's block has no volatile bit**, so an access there
-hits none (`ActNoVol`). -/
-theorem noHit_local {L : C.Linked} {a : C.Act} {m : C.Mem} {x : String} {b : C.BlockId} {off n : Nat}
-    (hA : ActNoVol m a) (hx : varBlock L a (.local x) = some b) : IR.NoVolHit m b off n :=
-  IR.NoVolHit.of_none fun blk hb => hA x b hx blk hb
+/-- **The blocks an activation names** (c-2a-iii-2d-2b-2): the block of
+each name is of the declared type of the activation's object by that
+name (`localVar`), which has no volatile part or is an automatic
+volatile object. `InvAt.volAcc` gives it from `InvAt.localTys`, the
+activation's definition (`ActIn`) and `ObjsVolOK` (`LocalTys.localVar`). -/
+def LocalBinds (L : C.Linked) (m : C.Mem) (a : C.Act) : Prop :=
+  ∀ x b, a.locals x = some b → ∃ blk lv, m.blocks b = some blk ∧ a.localVar x = some lv ∧
+    blk.ty = L.declTy a.unit lv.type ∧ (TyNoVol (L.comps a.unit) lv.type ∨ AutoVolTy lv.type)
+
+/-- `LocalBinds` along a memory that keeps its blocks. -/
+theorem LocalBinds.keep {L : C.Linked} {m m' : C.Mem} {a : C.Act} (h : LocalBinds L m a) (hk : TyKeep m m') :
+    LocalBinds L m' a := by
+  intro x b hb
+  obtain ⟨blk, lv, hblk, hlv, hty, hv⟩ := h x b hb
+  obtain ⟨blk', hb', he⟩ := hk.fwd_tySize hblk
+  simp only [tySize, Prod.mk.injEq] at he
+  exact ⟨blk', lv, hb', hlv, he.1.trans hty, hv⟩
 
 /-- **The shapes of an ordinary access** (`accessed` with a designator):
 its first operand is the location and its source is the first source
@@ -266,30 +282,71 @@ theorem global_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {s : String} {b�
   · cases hb
 
 
+/-! ### A local root -/
+
+/-- **A local root whose block has a volatile bit is of a type with a
+volatile part, sized in its unit** (c-2a-iii-2d-2b-2): the block is of
+its object's declared type (`LocalBinds`), which has a volatile bit, so
+it is not `TyNoVol` and is an automatic volatile object (`AutoVolTy`),
+with a volatile part; its size is the block's declared type's
+(`VolSyms`), which is its `objSize` (`AutoVolTy.typedSize_eq`). The
+member operands rooted there have a root of no volatile part
+(`LocalMembersOK`), so the root lemma's member typing holds vacuously. -/
+theorem local_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {x : String} {b : C.BlockId}
+    {blk : C.Block} {j k : Nat} {cs : List Ast.Expr} (hA : LocalBinds L m a) (hS : VolSyms L m)
+    (hb : a.locals x = some b) (hblk : m.blocks b = some blk) (hv : blk.VolatileAt j k)
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) cs) (hro : rootL e = some (.local x))
+    {o} (hn : namedObj ⟨L, a⟩ e = some o) :
+    ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
+  obtain ⟨blk', lv, hblk', hlv, hty, hnv⟩ := hA x b hb
+  rw [hblk] at hblk'; cases hblk'
+  have hAV : AutoVolTy lv.type := hnv.resolve_left fun h => IR.NoVolTy.block (by rw [hty]; exact h _ _ _) j k hv
+  have hmem : lv ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList ∧ lv.name = x := by
+    have h := hlv
+    simp only [C.Act.localVar] at h
+    exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
+  have hmc : MemsC ⟨L, a⟩ (.local x) e := by
+    intro e' he' hr T hT hvT _ _
+    simp only [rootTy, hlv, Option.map_some, Option.some.injEq] at hT
+    subst hT
+    have := (hpt.1 e' he').2 x hr lv hmem.1 hmem.2
+    rw [hvT] at this; cases this
+  obtain ⟨T, hT, hi⟩ := namedObj_ninv e hmc hro hn
+  simp only [rootTy, hlv, Option.map_some, Option.some.injEq] at hT
+  subst hT
+  refine ⟨lv.type, hi, hAV.hasVolatile, ?_⟩
+  obtain ⟨-, O, hO, N, hN, -⟩ := hS b blk hblk ⟨j, k, hv⟩
+  rw [hty] at hO
+  simp only [Linked.declTy, DeclTy.declared.injEq] at hO
+  subst hO
+  simp only [C.ObjType.size, hAV.typedSize_eq] at hN
+  exact Option.isSome_iff_exists.2 ⟨N, VolWhole.typeSize_of_objSize hN⟩
+
 /-! ### The named in-range branch -/
 
 /-- **A named access in a block with a volatile bit is rooted at a
-global with a volatile part, sized in its unit**: D2 places it in its
-root's block (`hR`); a local root's block has no volatile bit
-(`ActNoVol`), a global's is of a type with one (`global_root_vol`), whose
+variable with a volatile part, sized in its unit**: D2 places it in its
+root's block (`hR`); a local root's is of a type with one
+(`local_root_vol`), and so is a global's (`global_root_vol`), whose
 designation keeps it (`namedObj_ninv`, with `PathTyped`'s member
 typing). -/
 theorem namedVol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
-    {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hA : ActNoVol m a)
-    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255)) (hpt : ExprPT L a.unit e)
+    {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
+    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b)
     {o} (hn : namedObj ⟨L, a⟩ e = some o) :
     ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
   obtain ⟨r, hro, hb⟩ := hR o hn
   obtain ⟨j, k, -, -, -, hvj⟩ := hv
   cases r with
-  | «local» x => exact absurd hvj (hA x b hb blk hblk j k)
+  | «local» x => exact local_root_vol hA hS hb hblk hvj hpt hro hn
   | «global» s so =>
     cases so with
     | some _ => cases hb
     | none =>
-      obtain ⟨P, hP, hu⟩ := hpt.2 s (refs_of_rootL e hro)
-      obtain ⟨T, hT, hi⟩ := namedObj_ninv e (memsC_of_pt hpt.1 hP hu) hro hn
+      obtain ⟨P, hP, hu⟩ := hpt.2.1 s (refs_of_rootL e hro)
+      obtain ⟨T, hT, hi⟩ := namedObj_ninv e (memsC_of_pt (fun e' he' => (hpt.1 e' he').1) hP hu) hro hn
       obtain ⟨hvT, hsz⟩ := global_root_vol hwf hG hD hb hblk hvj hT hP hu
       exact ⟨T, hi, hvT, hsz⟩
 
@@ -300,8 +357,9 @@ one is an array of volatile elements filling its instance
 (`volRangesWith_typeSize`), so its one range covers the access, whose
 bits are the hit. -/
 theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
-    {off n : Nat} (hn0 : 0 < n) (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hA : ActNoVol m a)
-    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255)) (hpt : ExprPT L a.unit e)
+    {off n : Nat} (hn0 : 0 < n) (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
+    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b) :
     ∀ t v p loc lo hi, (some e).bind (namedObj ⟨L, a⟩) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout ⟨L, a⟩ t = true →
@@ -309,7 +367,7 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
         ∃ r ∈ volRanges L.target (L.comps a.unit) (L.enums a.unit) (hi.getD blk.size - lo) t,
           blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) (fun _ => 255) := by
   intro t v p loc lo hi hn hl hlo hhi _
-  obtain ⟨T, hi', hvT, hsz⟩ := namedVol hwf hG hD hA hblk hv hpt hR (o := (t, v, p, loc)) (by simpa using hn)
+  obtain ⟨T, hi', hvT, hsz⟩ := namedVol hwf hG hD hS hA hblk hv hpt hR (o := (t, v, p, loc)) (by simpa using hn)
   cases hvv : v
   · obtain ⟨h, rfl, -, hN⟩ := hi'.2.2 hvT hsz hvv off lo hi hl
     have ht : hasVolatile t = true := by
@@ -328,13 +386,14 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
 /-- **`VolTouchAgg`'s named in-range premise at a hit**
 (`volTouchAgg_of`). -/
 theorem hN_agg {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
-    {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hA : ActNoVol m a)
-    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255)) (hpt : ExprPT L a.unit e)
+    {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
+    (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b) :
     ∀ t v p loc lo hi, (some e).bind (namedObj ⟨L, a⟩) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout ⟨L, a⟩ t = true → v = true ∨ (arrayQuals t).volatile = true := by
   intro t v p loc lo hi hn _ _ _ _
-  obtain ⟨T, hi', hvT, -⟩ := namedVol hwf hG hD hA hblk hv hpt hR (o := (t, v, p, loc)) (by simpa using hn)
+  obtain ⟨T, hi', hvT, -⟩ := namedVol hwf hG hD hS hA hblk hv hpt hR (o := (t, v, p, loc)) (by simpa using hn)
   exact hi'.2.1 hvT
 
 /-- An access a pointer resolves for lies in its block. -/
@@ -569,13 +628,13 @@ is rooted where the operand is (`addrObj_root`), so in the operand's
 value's block (D2). -/
 theorem ptr_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {q e : Ast.Expr}
     {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y fl vo q)
-    (hpq : isPtrTy q.ty = true) (hptq : ExprPT L a.unit q) (hq' : addrObj q = some e)
+    (hpq : isPtrTy q.ty = true) (hptq : ExprPT L a.unit a.body q) (hq' : addrObj q = some e)
     (hres : m.Resolve (m.norm p) n al b off) :
-    ExprPT L a.unit e ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
+    SrcPT L a.unit a.body (exprMems e) (exprRefs e) [] ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   have hcq := chainP_of_srcT q hsq
   have hroot := addrObj_root hcq (ptrAt_of_srcT q hsq) hpq hq'
   obtain ⟨hce, hm, hrf⟩ := addrObjP_sub q hcq hq'
-  refine ⟨⟨fun x hx => hptq.1 x (hm hx), fun x hx => hptq.2 x (hrf hx)⟩, fun o hn => ?_⟩
+  refine ⟨⟨fun x hx => hptq.1 x (hm hx), fun x hx => hptq.2.1 x (hrf hx), by simp⟩, fun o hn => ?_⟩
   obtain ⟨r₀, hr₀⟩ := Option.isSome_iff_exists.1 (namedObj_root e hce hn)
   obtain ⟨b₀, o₀, _, rfl, hb₀⟩ := named_root_block_ptr hK (hroot ▸ hr₀)
   exact ⟨r₀, hr₀, by rw [resolve_norm_blk hres]; exact hb₀⟩
@@ -585,9 +644,9 @@ theorem ptr_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.
 is the accessed one. -/
 theorem accessed_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {m : C.Mem} {r : C.RExpr}
     {p : C.Ptr} {t : QualType} {e : Ast.Expr} {n al b off}
-    (hd : DesigOK L a r) (hpt : RPT L a.unit r) (ht : TRAt Y fl vo r) (hacc : C.accessed r = some (p, t, some e))
+    (hd : DesigOK L a r) (hpt : RPT L a.unit a.body r) (ht : TRAt Y fl vo r) (hacc : C.accessed r = some (p, t, some e))
     (hres : m.Resolve (m.norm p) n al b off) :
-    ExprPT L a.unit e ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
+    SrcPT L a.unit a.body (exprMems e) (exprRefs e) [] ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   rcases accessed_loc hacc with ⟨n', ty, fp, ks, es, rfl, hk⟩ | ⟨o, args, nm, fe, ty, k₁, k₂, fp, q, rfl, hq, hq'⟩
   · cases ht with
     | op hn _ =>
@@ -595,7 +654,8 @@ theorem accessed_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a
     replace hk := hk.resolve_right fun h => (srcT_vmKids hs h).elim
     have hK : KidOK L a e (.loc p fp) := hd.1 (e :: es) (.inl hk) 0 e _ rfl rfl
     have hc : ChainL e := chainL_of_srcT e (srcT_kids hs hk e (List.mem_cons_self ..))
-    refine ⟨(rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_cons_self ..)), fun o hn => ?_⟩
+    refine ⟨((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_cons_self ..))).mono (fun _ h => h) (fun _ h => h)
+      (List.nil_subset _), fun o hn => ?_⟩
     obtain ⟨r₀, b₀, o₀, _, hr₀, rfl, hb₀⟩ := named_root_block hK hc hn
     exact ⟨r₀, hr₀, by rw [resolve_norm_blk hres]; exact hb₀⟩
   · cases ht with
@@ -606,23 +666,6 @@ theorem accessed_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a
     have hsq := srcT_kids hs hk q (List.mem_of_getElem? hq)
     exact ptr_facts hK hsq (srcT_ovf_ptr hs hq) ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_of_getElem? hq)))
       hq' hres
-
-/-- An access with a volatile hit reads no parameter at entry: a
-parameter's block has no volatile bit (`ActNoVol`). -/
-theorem not_entryRead {L : C.Linked} {a : C.Act} {m : C.Mem} {r : C.RExpr} {p : C.Ptr} {t e n al b off}
-    (hd : DesigOK L a r) (hA : ActNoVol m a) (hacc : C.accessed r = some (p, t, e))
-    (hres : m.Resolve (m.norm p) n al b off) (hh : ¬ IR.NoVolHit m b off n) : ¬ EntryRead ⟨L, a⟩ r := by
-  intro hE
-  unfold EntryRead at hE
-  split at hE
-  · rename_i x _ _ _ _ _ _ _ _ _
-    simp only [C.accessed, Option.some.injEq, Prod.mk.injEq] at hacc
-    obtain ⟨rfl, -, -⟩ := hacc
-    have hK := hd.1 _ (.inl rfl) 0 _ _ rfl rfl
-    obtain ⟨-, b₀, o₀, _, hb₀, rfl⟩ := rootAt_blk (hK true (varBlock L a (.local x)) ⟨.local x, rfl, rfl⟩)
-    rw [resolve_norm_blk hres] at hh
-    exact hh (noHit_local hA hb₀)
-  · exact hE
 
 theorem accessed_assign_ty {l q : Ast.Expr} {ty kids p t e} (h : C.accessed (.op (.assign l q) ty kids) = some (p, t, e)) :
     t = l.ty := by
@@ -637,20 +680,21 @@ the designation where it does (`hN_scalar`, `hN_agg`), so its redex is
 undefined (`RedUB.volObj`, `volAgg`, `volCopy`). -/
 theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {r : C.RExpr} {m : C.Mem}
     {P : Program} (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
-    (hA : ActNoVol m a) (hd : DesigOK (srcL ps) a r) (hpt : RPT (srcL ps) a.unit r) (hP : ps[a.unit]? = some P)
+    (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a r) (hpt : RPT (srcL ps) a.unit a.body r)
+    (hP : ps[a.unit]? = some P)
     (ht : TRAt (actY P a) fl vo r) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
     (hu : ¬ C.RedUB ⟨srcL ps, a⟩ r m) : IR.NoVolHit m b off n := by
   refine Classical.byContradiction fun hh => hu ?_
   obtain ⟨blk, hblk, hv⟩ := hit_bits hh
   have hn0 : 0 < n := by obtain ⟨j, _, h1, h2, _⟩ := hv; omega
   cases ho with
-  | @scalar p t eo c al _ _ hacc hvol hacc' hres hsl =>
-    refine .volObj hacc hvol (not_entryRead hd hA hacc hres hh) (volAccessOf_of_accessOf hacc') hres hblk ?_ (.inl hsl)
+  | @scalar p t eo c al _ _ hacc hvol hne hacc' hres hsl =>
+    refine .volObj hacc hvol hne (volAccessOf_of_accessOf hacc') hres hblk ?_ (.inl hsl)
     cases eo with
     | none => exact volTouch_of_hit hv (by intro _ _ _ _ _ _ h; cases h)
     | some e =>
       obtain ⟨hpe, hR⟩ := accessed_facts hd hpt ht hacc hres
-      exact volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+      exact volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hS hA hblk hv hpe hR)
   | @agg p t eo k _ al _ _ hacc hvol hvin hc hsz hal hres =>
     refine .volAgg hacc hvol hvin hc hsz hal hres ?_ hblk
       (volTouchAgg_of (volAggAt_of_hit hS hD hblk hv (resolve_le hres hblk)) ?_)
@@ -666,7 +710,7 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       | none => intro _ _ _ _ _ _ h; cases h
       | some e =>
         obtain ⟨hpe, hR⟩ := accessed_facts hd hpt ht hacc hres
-        exact hN_agg hwf hG hD hA hblk hv hpe hR
+        exact hN_agg hwf hG hD hS hA hblk hv hpe hR
   | @copy args nm fe ty d s fd fs fn q _ _ n' hr hn' hq hres =>
     subst hr
     have hk : C.kidsOf (.builtin .memcpy args nm fe) = some args.toList := rfl
@@ -687,7 +731,7 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
           have hsq := srcT_kids hs hk qa (List.mem_of_getElem? hai)
           obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_memcpy_ptr hs hi hai)
             ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_of_getElem? hai))) hqa hresi
-          simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+          simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hS hA hblk hv hpe hR)
     rcases hq with rfl | rfl
     · exact .volCopy hn' (.inl ⟨rfl, rfl⟩) hres hblk (hT 0 _ _ (by decide) rfl hres)
     · exact .volCopy hn' (.inr ⟨rfl, rfl⟩) hres hblk (hT 1 _ _ (by decide) rfl hres)
@@ -713,7 +757,7 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       have hsq := srcT_kids hs hk qa (List.mem_singleton_self _)
       obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_va_ptr (.inl rfl) hs)
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
-      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hS hA hblk hv hpe hR)
   | @vaArg ap ty q fq _ _ hr hres hin =>
     subst hr
     cases ht with
@@ -728,7 +772,7 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       have hsq := srcT_kids hs hk ap (List.mem_singleton_self _)
       obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_vaArg_ptr hs)
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
-      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+      simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hS hA hblk hv hpe hR)
 
 /-- The full expressions of a statement expression at statement position
 (`SETAt`), along their redex steps. -/
@@ -764,13 +808,13 @@ well-formed link. The facts hold at each redex C reaches
 expression's redexes access nothing (`SEOk`). -/
 theorem volAccAt_of {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}
     (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
-    (hA : ActNoVol m a) (hd : DesigOK (srcL ps) a e) (hpt : RPT (srcL ps) a.unit e)
+    (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a e) (hpt : RPT (srcL ps) a.unit a.body e)
     (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl vo e) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
   intro K r m' hK hs b off n ho hu
   have hk := TyKeep.rstar hs
   rcases ht with ⟨P, hP, ht⟩ | hse
   · exact volAcc_redex hwf (hD.keep hk) (hG.grow hk.grow) (hS.back hk.nvBack)
-      (fun x b' hx => (hA x b' hx).keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP
+      (hA.keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP
       ((RStar.tr hs ht).of_plug (hK r r)) ho hu
   · have hok := (hse.rstar hs).ok.plug (hK r r)
     exfalso

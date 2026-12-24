@@ -163,7 +163,7 @@ theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.u
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -197,7 +197,7 @@ theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.uni
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -255,7 +255,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     | ptrCompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
 
 theorem enter_ptrIncDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -285,7 +285,7 @@ theorem enter_ptrIncDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     | ptrIncDec _ hacc' hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
 
 theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ tl f fo cy cz mL}
     {er : Expr (.flt f)} (hT : L.target = Target.x86_64_linux)
@@ -321,7 +321,7 @@ theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
 
 theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -352,7 +352,7 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
 
 /-! ### At the head -/
 
@@ -567,7 +567,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
-    (((hinv.volAcc hS.noVolObjs).star hrs).ctx hK)
+    (((hinv.volAcc hS.novol).star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega

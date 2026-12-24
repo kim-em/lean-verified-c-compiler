@@ -181,7 +181,7 @@ example {tgt : List St × Lc.Cont} {mC : C.Mem} {F : Nat} (L' : List St) (B : Lc
 
 /-- `*(int *)&v[1]` is an ordinary access of block 0's bytes `[4, 8)`. -/
 theorem nload_ord (a : Act) : OrdAccess ⟨L, a⟩ nload (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) rfl rfl (by simp [C.EntryRead, nload, lv]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 /-- It hits a volatile byte. -/
 theorem nload_hits : ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
@@ -222,7 +222,7 @@ example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : RedUB ⟨L, a�
 `RedUB` arm. -/
 example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : Wrongs L a nload (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
-    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck hva
+    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
 
 /-- `*(int *)p`, `p` evaluated to `&v[1]`: a designator operand still to
 step to its location (`Red.deref`). -/
@@ -237,7 +237,7 @@ example (a : Act)
     Wrongs L a (.op (.conv .lvalue (lv intTy) false false [.usualArith]) intTy [derefK]) (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
-    lc_nload_stuck hva
+    lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
 
 /-- `*(int *)p = 1`, `p` evaluated to `&v[1]`: the store through a
 non-volatile lvalue, its designator still to step (`derefK`). -/
@@ -295,7 +295,7 @@ def ovfR : RExpr :=
     [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4 .whole)) []]
 
 theorem ovfR_ord (a : Act) : OrdAccess ⟨L, a⟩ ovfR (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl (by simp [C.EntryRead, ovfR]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 theorem red_ovfR (a : Act) : ∃ r m', Red ⟨L, a⟩ ovfR (mem 8 seven vI2) r m' :=
   ⟨_, _, .overflow rfl rfl rfl noConflict_nil3 (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)⟩
@@ -788,7 +788,7 @@ theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
 
 /-- C's store is the ordinary access of `v[1]`'s bytes ... -/
 theorem ord (a : Act) : OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) rfl rfl (by simp [C.EntryRead, red]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 /-- ... which hits a volatile byte, and the redex is undefined. -/
 theorem ub (a : Act) : RedUB ⟨L, a⟩ red (mem 8 seven vI2) :=
@@ -836,9 +836,9 @@ theorem syms_nil : (srcL ([] : List Program)).syms = [] := by decide
 theorem wf_nil : (srcL ([] : List Program)).WF := by
   constructor <;> first | (simp [syms_nil]; done) | decide
 
-example (a : Act) : VolAccAt (srcL []) a (.val .void []) memN :=
+example (a : Act) (ha : ∀ x, a.locals x = none) : VolAccAt (srcL []) a (.val .void []) memN :=
   volAccAt_of (fl := false) (vo := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
     (fun b s h => by simp [syms_nil] at h) (fun b blk hb ⟨j, k, hv⟩ => absurd hv (memN_noVol b blk hb j k))
-    (fun _ b _ blk hb j k => memN_noVol b blk hb j k) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
+    (fun x b h => by simp [ha] at h) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
 
 end VerifiedCC.Proof.Lower.VolAccessTests

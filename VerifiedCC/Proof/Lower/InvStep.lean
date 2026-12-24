@@ -379,15 +379,17 @@ theorem objPos_step (hO : ObjsPos ps)
 
 /-- **The invariants along every C step.** -/
 theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
-  InvAt.step hU hV h hinv (objPos_step hO h hinv)
+  InvAt.step hU hV hAN h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
   induction h with
   | refl => exact hinv
-  | step hs _ ih => exact ih (InvAt.cstep hU hO hV hs.1 hinv)
+  | step hs _ ih => exact ih (InvAt.cstep hU hO hV hAN hs.1 hinv)
 
 end VerifiedCC.Proof.Lower

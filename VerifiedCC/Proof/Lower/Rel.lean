@@ -254,17 +254,6 @@ abbrev Inv := InvAt false false
 
 /-! ### The objects of the units' definitions -/
 
-/-- **The objects of the units' definitions have no volatile bit**
-(transitional, c-2a-iii-2d-2b-1; a fact of the intake,
-`objsNoVol_of_lower`): the declared types of the parameters and
-automatic objects of every definition (`TyNoVol`). Read only by
-`LocalTys.actNoVol`, for the designation invariant's local case
-(`InvAt.volAcc`); c-2a-iii-2d-2b-2 generalises that case and deletes
-this. -/
-structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
-  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-    ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
-
 /-- **The objects of the units' definitions are free of volatile bits or
 automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
 fact of the intake, `objsVolOK_objs_of_lower` and
@@ -337,23 +326,11 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   rw [hblk] at hb'; cases hb'
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
-/-- Every block an activation names has no volatile bit, where the
-definitions' objects have no volatile part (`ObjsNoVol`; transitional,
-c-2a-iii-2d-2b: read only by the designation invariant's local case,
-`InvAt.volAcc`, which the next part generalises). -/
-theorem LocalTys.actNoVol {ps : List Program} [Profiles ps] (hN : ObjsNoVol ps) {m : C.Mem} {a : C.Act}
-    (hL : LocalTys (srcL ps) m a) (ha : ActIn (srcL ps) a) : ActNoVol m a := by
-  intro x b hb blk' hb' j k
-  obtain ⟨blk, hblk, -, v, hv, -, hty⟩ := hL x b hb
-  obtain ⟨sym, hdef⟩ := ha
-  rw [hblk] at hb'; cases hb'
-  exact IR.NoVolTy.block (by rw [hty]; exact hN.objs _ _ _ _ hdef v hv _ _ _) j k
-
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hN : ObjsNoVol ps) {e c k a stk m}
+theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
     (h : InvAt fl vo ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
   refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
-    (h.localTys.1.actNoVol hN h.acts.1) h.desig.1 h.paths.1 ?_
+    (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩
   · exact .inr (.inl ⟨E, body, hp, hv⟩)
