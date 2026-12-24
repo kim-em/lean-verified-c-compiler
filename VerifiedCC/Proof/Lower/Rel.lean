@@ -254,32 +254,16 @@ abbrev Inv := InvAt false false
 
 /-! ### The objects of the units' definitions -/
 
-/-- **The objects of the units' definitions have no volatile bit** (a
-fact of the intake, `objsNoVol_of_lower`): the declared types of the
-parameters and automatic objects of every definition (`TyNoVol`), so that allocating them adds no volatile bit
-(`allocLocals_grow`, `bindParams_grow`), nor has any subobject of them
-a `volatile` qualifier (`auto`); and their bodies have
-`PathTyped`'s facts (`BodiesPT`, from `Admit.paths`), so that C's steps
-keep `InvAt.paths` (`statePT_step`). -/
+/-- **The objects of the units' definitions have no volatile bit**
+(transitional, c-2a-iii-2d-2b-1; a fact of the intake,
+`objsNoVol_of_lower`): the declared types of the parameters and
+automatic objects of every definition (`TyNoVol`). Read only by
+`LocalTys.actNoVol`, for the designation invariant's local case
+(`InvAt.volAcc`); c-2a-iii-2d-2b-2 generalises that case and deletes
+this. -/
 structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
   objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, C.TyNoVol ((srcL ps).comps u) v.type
-  paths : BodiesPT (srcL ps)
-  /-- No subobject of a parameter or an automatic object is volatile
-  (`Progress.AutoNoVol`, `autoNoVol_of_lower`), for the initialisation
-  of an automatic object (`Progress.GoodCAt.init_notVol`). -/
-  auto : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P
-
-theorem ObjsNoVol.locals {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type := by
-  intro x lv hlv
-  obtain ⟨sym, hd⟩ := ha
-  exact h.objs _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
-
-theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u sym d body}
-    (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type :=
-  fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
 /-- **The objects of the units' definitions are free of volatile bits or
 automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
