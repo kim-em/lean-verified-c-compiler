@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Inv
+import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.StmtExprView
 
 /-!
@@ -241,5 +242,20 @@ theorem seEnd_step {L : Linked} {Env : EnvSpec} {log : List Event} {bs body e c 
     l = none ∧ ∃ e', (e' = .val .void [] ∨ SEPost e') ∧ s' = .expr e' c k a stk (m.freeAll bs) := by
   cases h with
   | stmtExprVoid hp => exact ⟨rfl, _, seHole_plug hh hp, rfl⟩
+
+/-- No slice state calls a function internally whose result is
+returned in memory (`CallStep.internalMem`): a call in a full expression
+of the slice has a result not returned in memory
+(`Progress.internal_retNotComp`), and a statement expression's
+pre-statements make no call (`sePre_pos`). -/
+theorem no_internalMem {fl vo : Bool} {L : Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
+    {d : FunctionDecl}
+    (hs : Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e c k a stk m))
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e')
+    (hc : L.CompatTy u a.unit (.function d.type) (.function fty))
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true) : False := by
+  obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hpre, -⟩, -⟩ := hs
+  · rw [Progress.internal_retNotComp hp he hc] at hr; cases hr
+  · exact absurd rfl (sePre_pos hpre hp).not_call
 
 end VerifiedCC.Proof.Lower

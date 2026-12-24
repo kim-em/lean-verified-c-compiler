@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Common.CompatSig
 
+import VerifiedCC.Proof.Lower.VlaTyped
 /-!
 # The symbols and calls of the lowered code
 
@@ -108,7 +109,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
-  | .copy d s _ _ => ESyms G d ∧ ESyms G s
+  | .copy d s _ _ | .vaCopy d s => ESyms G d ∧ ESyms G s
   | .exposeFrags p _ => ESyms G p
   | .call _ f _ args => (match f with
       | .direct g => G g
@@ -144,15 +145,15 @@ and the variadic mark aside too (`Sig.vaTys`, `Sig.va`). A call's type is `Typed
 `vol` of the typing its expression was lowered at. -/
 def CallGood (P : Ast.Program) (S : List String) (i : IR.Instr) (vol : Bool := false) : Prop :=
   match i with
-  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? P.enums Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
       Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
       Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs ∧
-      Typed.funTypeOk (Slice.callType fty args) true vol = true
+      Typed.funTypeOk P.enums (Slice.callType fty args) true vol = true
   | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+      Slice.CallDefOK d fty args ∧ sigOf? P.enums Target.x86_64_linux (Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
       dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true ∧
-      Typed.funTypeOk (Slice.callType fty args) true vol = true
+      Typed.funTypeOk P.enums (Slice.callType fty args) true vol = true
   | _ => True
 
 /-- What the lowered code's instructions satisfy. -/
@@ -207,7 +208,7 @@ theorem argList_expr {Y : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {
   | [], [], _ => fun _ h => nomatch h
   | e :: es, q :: qs, h => by
     have h' : Typed.expr Y e fl false vo = true ∧ Typed.argList Y es qs fl false vo = true := by
-      cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.2⟩
+      cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1.2, h.2⟩
     intro e' he'
     rcases List.mem_cons.1 he' with rfl | he'
     · exact h'.1
@@ -215,13 +216,13 @@ theorem argList_expr {Y : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {
   | [], _ :: _, h => by cases fl <;> simp [Typed.argList] at h
   | _ :: _, [], h => by cases fl <;> simp [Typed.argList] at h
 
-theorem funTypeOk_prototyped {f : FunType} {fl : Bool} (h : Typed.funTypeOk f fl = true) :
+theorem funTypeOk_prototyped {es : Array EnumInfo} {f : FunType} {fl : Bool} (h : Typed.funTypeOk es f fl = true) :
     f.prototyped = true := by
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
 
 /-- A function type `Typed` takes at either flag it takes with the floats slice. -/
-theorem funTypeOk_atTrue {f : FunType} {fl vo : Bool} (h : Typed.funTypeOk f fl vo = true) :
-    Typed.funTypeOk f true vo = true := by
+theorem funTypeOk_atTrue {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (h : Typed.funTypeOk es f fl vo = true) :
+    Typed.funTypeOk es f true vo = true := by
   cases fl
   · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h ⊢
     exact ⟨⟨h.1.1, fun q hq => .inl (h.1.2 q hq)⟩, h.2.elim (fun h => .inl (.inl h)) .inr⟩
@@ -384,10 +385,11 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     Typed.expr Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) → CodeGood Y.P S code vo ∧ RGood Y.P S r := by
   have hYl : ∀ s, X.P.linkage s = C.declLinkage Y.P s := fun s => by rw [← hY]; rfl
   have hYs : X.P.strings = Y.P.strings := by rw [← hY]; rfl
+  have hYe : X.P.enums = Y.P.enums := by rw [← hY]; rfl
   apply LowRAt.rec
     (motive_1 := fun fl e _ code r _ _ => Typed.expr Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood Y.P S code vo ∧ RGood Y.P S r)
-    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE fn vo) = true →
+    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true →
       (∀ s ∈ C.exprRefs fn, s ∈ S) → CodeGood Y.P S code vo ∧ match c with
         | .direct g => ∃ s ln, g = refOf s ln ∧ directOf fn = some s ∧ X.P.linkage s = some ln ∧ s ∈ S
         | .indirect p => ESyms (SymGood Y.P S) p ∧ directOf fn = none)
@@ -398,6 +400,9 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
+  case vlaSizeof | vlaBoundExpr | vmPtrAdd | vmPtrDiff | vmPtrCompound | vmPtrIncDec =>
+    -- At `vla := false` only until VLA PRs 6a/7b: `CallGood`'s `funTypeOk` refuses variably modified parameters.
+    intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo = true› (by simp [VlaNode])).elim
   case vload =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
     have := ih (by typed_op ht) hr
@@ -523,6 +528,18 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     have g₁ := h2.2 ⟨_, pd⟩ (by simp)
     have g₂ := h2.2 ⟨_, ps⟩ (by simp)
     exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
+  case vaCopy =>
+    intro fl d s ty c l n ca pd ps n₁ _ _ hA iha ht hr
+    have hn : Typed.expr Y d fl false vo = true ∧ Typed.expr Y s fl false vo = true := by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'
+        exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+      · simp [Typed.nodeF] at h'
+    have h2 := iha (by simp [hn.1, hn.2])
+      (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs] using hs))
+    have g₁ := h2.2 ⟨_, pd⟩ (by simp)
+    have g₂ := h2.2 ⟨_, ps⟩ (by simp)
+    exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.none⟩
   case vaStart | vaEnd =>
     intro fl e ty c l n code p n₁ _ _ hR ih ht hr
     have := ih (by typed_op ht)
@@ -685,7 +702,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
       first
         | exact ⟨.inl ⟨s, ln, rfl, hYl s ▸ hl, hs⟩, h2.2⟩
         | exact ⟨s, ln, d, fty, args, rfl, hYl s ▸ hl, hs, hfd, hcomp, hdef,
-            hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
+            hYe ▸ hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
       obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
@@ -693,7 +710,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
       have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+        | exact ⟨fty, args, hYe ▸ hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
             funTypeOk_atTrue hn.1.1.1.1.2⟩
   case callVal =>
     intro fl fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
@@ -711,7 +728,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
       first
         | exact ⟨.inl ⟨s, ln, rfl, hYl s ▸ hl, hs⟩, h2.2⟩
         | exact ⟨s, ln, d, fty, args, rfl, hYl s ▸ hl, hs, hfd, hcomp, hdef,
-            hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
+            hYe ▸ hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
       obtain ⟨hn', hns⟩ := calleeCompat_indirect hcm.1 hd
@@ -719,7 +736,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
       have hb := indirect_callType_bounds hn' hns hpro hn.1.1.2
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
+        | exact ⟨fty, args, hYe ▸ hT ▸ sigOf?_atTrue (sigOf?_call hsig _ _), hb.1, hb.2,
             funTypeOk_atTrue hn.1.1.1.1.2⟩
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
@@ -1032,6 +1049,9 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
     exact ih hE hv ht hr
   case goto =>
     intros; trivial
+  case vlaBound | vmDecl | vmStatic =>
+    -- At `vla := false` only until VLA PRs 6a/7b, with `lowR_good` (`CallGood`'s `funTypeOk`).
+    intros; exact (typed_not_vlaStmt ‹Typed.stmt Y _ _ _ false vo = true› (by simp [VlaStmt])).elim
   case some =>
     intro X e n code r n₁ hR hE ht hr
     subst hE

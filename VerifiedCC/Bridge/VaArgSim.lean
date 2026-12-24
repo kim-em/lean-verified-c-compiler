@@ -885,7 +885,7 @@ open C IR Flat
 variable {ta : TA} {f : FMem}
 
 /-- **Instructions, with `va_arg`**: `instr_sim` for every instruction
-but the atomic ones, `va_arg` by `vaArg_sim`. -/
+but `va_arg`, which is `vaArg_sim`'s. -/
 theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
     (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
@@ -894,7 +894,7 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
       ∀ i, i < blk.size → W (x + i) = false)
     (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f i ∨
       (i.isVaArg = true ∧ ∃ M, C.Mem.RevealMore m M ∧ ¬ ∃ ρ' m', InstrStep X ρ i M ρ' m') := by
@@ -905,6 +905,6 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     · exact .inl h
     · exact .inr ⟨rfl, h⟩
   | false =>
-    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hat hva' hs)
+    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hva' hs)
 
 end VerifiedCC.Bridge

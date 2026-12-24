@@ -278,7 +278,7 @@ theorem reach_puReady (hL : DLink L E u bB bL bP bc bn bp) (hW : ∀ c, PutW c �
     ⟨_, pu_callStep hL rfl hi.ok hi.db he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hL hi.db h0 h1 hs]
   refine pu_spec hL hW v hv M log _ hi.ok hi.ext hi.db hi.gc hP fun evs M₂ hw hF hok₂ hext₂ => ?_
-  exact reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
+  exact reach_of_rule (fun h => exec_retVoid rfl (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs M₂ hw (hi.gf hF hok₂ hext₂))
 
 /-- **A ready call of `putchar`** (module documentation). -/

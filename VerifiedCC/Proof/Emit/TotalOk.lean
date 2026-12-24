@@ -11,8 +11,9 @@ import VerifiedCC.Proof.Emit.FrameFacts
 `Emit.total` (COMPILER-ARCH.md, section 3.5): emission succeeds on every
 `Mx.Ok` unit whose names and sizes are within the asm library's rules.
 By `emit_ok_iff` that is the asm library's checker accepting
-`(emitUnit o m al).asm`, with emission's checks (`unitChecks`) and no
-section label of a common symbol (`commLabelFree`). `Program.check` is
+`(emitUnit o m al).asm`, with emission's checks (`unitChecks`), no
+section label of a common symbol (`commLabelFree`) and no dynamic-stack
+instruction (`Emit.NoDynForms`, the interim condition). `Program.check` is
 written imperatively (hash maps, loops); its specification on emission's
 fragment is `CheckSpec`, proved in Proof/Asm/CheckSpec.lean
 (`checkSpec`). This file
@@ -32,8 +33,8 @@ fragment is `CheckSpec`, proved in Proof/Asm/CheckSpec.lean
   procedure closed, with its remembered states restored);
 * states the name and size conditions on the source unit, `NamesOk`;
 * proves `Emit.total_of_spec`: given the checker's specification on the
-  fragment (`CheckSpec`), `CheckOk` of the emitted program, `unitChecks`
-  and `commLabelFree` give a successful `emit` (`Emit.total'` derives
+  fragment (`CheckSpec`), `CheckOk` of the emitted program, `unitChecks`,
+  `commLabelFree` and `Emit.NoDynForms` give a successful `emit` (`Emit.total'` derives
   `commLabelFree` from `NamesOk`);
 * proves five of the checker's seven passes against its code, on
   `CheckOk` programs (`sectionErrors_nil`, `itemErrors_nil`,
@@ -45,7 +46,8 @@ fragment is `CheckSpec`, proved in Proof/Asm/CheckSpec.lean
   (`emitUnit_items`, `funcItems_cfi`, `emitUnit_cfiNested`,
   `emitUnit_filesOk`, `textItems_loc`, `emitUnit_locs`), leaving the code's
   items and the label and symbol tables as `EmitResidual`;
-* states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
+* states `Emit.total` from `CheckSpec`, `NamesOk`, `EmitResidual` and
+  `Emit.NoDynForms`.
 -/
 
 namespace VerifiedCC.Proof.Emit
@@ -258,6 +260,7 @@ def instrSyms : Mx.Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => addrSyms a
   | .vstore _ a src => addrSyms a ++ opndSyms src
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addrSyms a
   | _ => []
 
 def termSyms : Mx.Term → List SymRef
@@ -337,12 +340,13 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 
 /-- **`Emit.total`, from the checker's specification**: if `CheckOk`
 programs pass the checker, emission succeeds whenever its program is
-`CheckOk` and the unit passes `unitChecks` and `commLabelFree`. -/
+`CheckOk` and the unit passes `unitChecks` and `commLabelFree` and has
+no dynamic-stack instruction (`Emit.NoDynForms`, the interim condition). -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
     (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true)
-    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) (hd : Emit.NoDynForms m) :
     ∃ obj, emit o m al = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, hl, emitUnit_defNames o m al h.symbolsNodup⟩
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, hl, emitUnit_defNames o m al h.symbolsNodup, hd⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
@@ -1356,11 +1360,12 @@ the return widths from the pipeline's `progExtra`, the internal calls from
 the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with
 the callee's declaration in its unit by `Typed.calleeCompat`, and the
-encoder's success on every emitted instruction). -/
+encoder's success on every emitted instruction), and with no
+dynamic-stack instruction (`Emit.NoDynForms`, the interim condition). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hok : Mx.Unit.Ok m)
     (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true)
-    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) (hd : Emit.NoDynForms m) :
     ∃ obj, emit o m al = .ok obj :=
-  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hl
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hl hd
 
 end VerifiedCC.Proof.Emit

@@ -62,8 +62,8 @@ def NotInt (stk : List Mx.Frame) : Prop := ∀ c ret is t stk', stk ≠ .interna
 ones below it. -/
 def Nested : Nat → List Mx.Frame → Prop
   | _, [] => True
-  | B, .internal c .. :: stk => B ≤ c.sp ∧ Nested c.base stk
-  | B, .pending c .. :: stk => B ≤ frameBase c.sp ∧ Nested c.base stk
+  | B, .internal c .. :: stk => B ≤ c.sp ∧ c.sp ≤ c.base ∧ Nested c.base stk
+  | B, .pending c .. :: stk => B ≤ frameBase c.sp ∧ c.sp ≤ c.base ∧ Nested c.base stk
 
 theorem Nested.mono {B B' : Nat} (h : B' ≤ B) : ∀ {stk : List Mx.Frame}, Nested B stk → Nested B' stk
   | [], _ => trivial
@@ -72,25 +72,23 @@ theorem Nested.mono {B B' : Nat} (h : B' ≤ B) : ∀ {stk : List Mx.Frame}, Nes
 
 theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
 
-theorem Act.sp_le (a : Act) : a.sp ≤ a.base := Nat.sub_le _ _
-
 theorem Act.reserved_ge {a : Act} {x : Nat} (h : a.reserved x = true) : a.sp ≤ x := by
-  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
+  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1.1
 
 /-- The reserved bytes of a nested stack lie at or above `B`. -/
 theorem Nested.reserved : ∀ {B : Nat} {stk : List Mx.Frame}, Nested B stk → ∀ x, stkReserved stk x = true → B ≤ x
   | _, [], _, _, h => by simp [stkReserved] at h
-  | B, .internal c .. :: stk, ⟨h1, h2⟩, x, h => by
+  | B, .internal c .. :: stk, ⟨h1, hc, h2⟩, x, h => by
       simp only [stkReserved, Bool.or_eq_true] at h
       rcases h with h | h
       · exact Nat.le_trans h1 (Act.reserved_ge h)
-      · exact Nat.le_trans h1 (Nat.le_trans (Act.sp_le c) (h2.reserved x h))
-  | B, .pending c .. :: stk, ⟨h1, h2⟩, x, h => by
+      · exact Nat.le_trans h1 (Nat.le_trans hc (h2.reserved x h))
+  | B, .pending c .. :: stk, ⟨h1, hc, h2⟩, x, h => by
       simp only [stkReserved, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
       rcases h with (h | h) | h
       · exact Nat.le_trans h1 (Nat.le_trans (frameBase_le _) (Act.reserved_ge h))
       · exact Nat.le_trans h1 h.1
-      · exact Nat.le_trans h1 (Nat.le_trans (frameBase_le _) (Nat.le_trans (Act.sp_le c) (h2.reserved x h)))
+      · exact Nat.le_trans h1 (Nat.le_trans (frameBase_le _) (Nat.le_trans hc (h2.reserved x h)))
 
 section
 
@@ -122,6 +120,10 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   /-- The overflow area of the variadic call the activation is
   suspended at (`Cfg.FAct.vaOut`). -/
   vaOut : a.vaOut = fa.vaOut
+  /-- `Mx`'s activation has no live dynamic entry, and its stack pointer
+  is its static frame's floor (`Mx.Act.SpStatic`; selection emits no
+  dynamic-stack instruction). -/
+  mspStatic : a.SpStatic
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
@@ -191,10 +193,10 @@ theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {
     funext x; simp only [Act.inVa, Cfg.FAct.inVa, hva, h.on.base, h.on.frame]
     cases fa.fl.vaOff <;> rfl
   have hio : a.inOut = fa.inOut := by
-    funext x; simp only [Act.inOut, Cfg.FAct.inOut, Act.sp, h.on.base, h.on.frame, hsp, h.vaOut]
+    funext x; simp only [Act.inOut, Cfg.FAct.inOut, h.mspStatic.1, h.on.base, h.on.frame, hsp, h.vaOut]
   funext x
-  simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, h.spFloor.2, List.any_nil, Bool.not_false,
-    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame, hiv, hio]
+  simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, Act.inDyn, h.spFloor.2, h.mspStatic.2, List.any_nil,
+    Bool.not_false, Bool.and_true, h.mspStatic.1, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame, hiv, hio]
   by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2, Bool.and_assoc]
 
 theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
@@ -210,7 +212,7 @@ theorem ARel.sp_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL 
 
 theorem ARel.sp {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt cb FL fa a) :
     a.sp = fa.sp := by
-  simp only [Act.sp, h.on.base, h.on.frame]; exact h.spFloor.1.symm
+  rw [h.mspStatic.1, h.on.base, h.on.frame]; exact h.spFloor.1.symm
 
 theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
     ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →

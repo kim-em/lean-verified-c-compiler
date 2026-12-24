@@ -29,7 +29,7 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
 - `void f(volatile int p) { }` is typed at `vol := true` and not at
   `vol := false`, and its entry (`C.volEntry`, the parameter's
   initialisation from its binding) is typed at `vol := true`
-  (`volEntry_typed`, `tinv_volEntry`), and every step from the waiting
+  (`Progress.volEntry_typed`, `tinv_volEntry`), and every step from the waiting
   state of its unit, the call in among them, keeps `TInvAt` at
   `vol := true` (`TInvAt.cstep`);
 - the initialisation context of a `volatile int` object is `GoodCAt` at
@@ -47,7 +47,7 @@ open VerifiedCC.IR.Lc.LowerTests
 scoped instance (ps : List Program) : Profiles ps := { profile := fun _ => C.Profile.base }
 
 /-- A floating condition is a controlling expression only with the flag. -/
-example : condTy true oneD = true ∧ condTy false oneD = false := by decide
+example : condTy #[] true oneD = true ∧ condTy #[] false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
 example {vo : Bool} : TypedKAt ctxPv voidTy true vo (.loopWhile oneD .null .stop) := by
@@ -149,9 +149,9 @@ theorem dblUnit_retInMem : ∀ P ∈ [dblUnit], ∀ d ∈ P.functions.toList, �
 
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
-(`TInvAt.cstep`), for a source state with `SInvAt true`. -/
+(`TInvAt.cstep`), for a source state with `SInvAt ⟨true, vo, false⟩`. -/
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInvAt true vo (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    (hsi : Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     TInvAt [dblUnit] true vo s' :=
   TInvAt.cstep dblUnit_checkAt h hsi fun _ h => nomatch h
 
@@ -186,11 +186,11 @@ theorem volUnit_checkAt : (Typed.checkAt false volUnit false true, Typed.checkAt
   decide +kernel
 
 /-- Its entry (`C.volEntry`: the parameter's initialisation from its
-binding, then the body) is typed at `vol := true` (`volEntry_typed`). -/
+binding, then the body) is typed at `vol := true` (`Progress.volEntry_typed`). -/
 example : Typed.stmt { T := Target.x86_64_linux, P := volUnit, vars := [volParam.var] } volFn.type.ret
     (C.volEntry volBody) false false true = true := by
   have h : Typed.func Target.x86_64_linux volUnit volFn volBody false false true = true := by decide +kernel
-  simpa [volBody] using volEntry_typed h
+  simpa [volBody] using Progress.volEntry_typed h
 
 /-- Entering `f` (`tinv_volEntry`), from the unit's typing at
 `vol := true`, gives an activation of `f` its entry's typing. -/
@@ -211,7 +211,7 @@ theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = 
 at `vol := true` (`TInvAt.cstep`), for a source state with `SInvAt` at
 `vol := true`. -/
 example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hsi : Progress.SInvAt false true (srcL [volUnit]) (.wait [] m)) (h : C.Step (srcL [volUnit]) E log (.wait [] m) l s') :
+    (hsi : Progress.SInvAt ⟨false, true, false⟩ (srcL [volUnit]) (.wait [] m)) (h : C.Step (srcL [volUnit]) E log (.wait [] m) l s') :
     TInvAt [volUnit] false true s' :=
   TInvAt.cstep volUnit_typed h hsi fun _ h => nomatch h
 
@@ -221,8 +221,8 @@ example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
 example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
     {b : C.BlockId} {x : String} {lv : LocalVar} (hx : x ∈ B) (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hty : lv.type = volParam.var.type) :
-    Progress.GoodCAt false true L P a B (.init b 0 volParam.var.type) ∧
-      ¬ Progress.GoodCAt false false L P a B (.init b 0 volParam.var.type) := by
+    Progress.GoodCAt ⟨false, true, false⟩ L P a B (.init b 0 volParam.var.type) ∧
+      ¬ Progress.GoodCAt ⟨false, false, false⟩ L P a B (.init b 0 volParam.var.type) := by
   refine ⟨⟨by rw [hT]; rfl, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h,
     x, lv, [], hx, hb, hlv, by rw [hty]; rfl⟩, fun h => ?_⟩
   have h2 : volParam.var.type.quals.volatile = false := h.2.1
@@ -236,7 +236,7 @@ not good at `vol := true`, though the type has an access: the guard
 `¬ IsCplx` refuses it (no `Step.initVol` event for a complex value). -/
 example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
     {b : C.BlockId} {off : Nat} :
-    (C.accessOf L.target (L.enums a.unit) vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
+    (C.accessOf L.target (L.enums a.unit) vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt ⟨false, true, false⟩ L P a B (.init b off vcplxTy) := by
   refine ⟨by rw [hT]; rfl, fun h => ?_⟩
   exact h.2.1 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
 

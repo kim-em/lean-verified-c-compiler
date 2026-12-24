@@ -228,6 +228,29 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
   | callInd => simp [exec] at h
   | vload => simp [exec] at h
   | vstore => simp [exec] at h
+  | aload w d x =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, -, rfl, -⟩ := h
+    exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
+  | astore =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, rfl, -⟩ := h
+    rfl
+  | alock =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
+    rfl
+  | axchg w d x s | axadd _ w d x s =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
+    exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
+  | afence =>
+    simp only [exec, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
+  | dynAlloc => simp [exec] at h
+  | alloca => simp [exec] at h
+  | release => simp [exec] at h
 
 /-- A run writes only its instructions' definitions. -/
 theorem execs_frame : ∀ {a : Act} {m : FMem} {is : List Mx.Instr} {ρ : Regs} {m' : FMem},
@@ -437,6 +460,14 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
       | some ⟨_, x⟩ => fa.temps.set x (temps.get x)
       | none => fa.temps := by
   cases i
+  case afence =>
+    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨rfl, -⟩ := hi; rfl
+  case armw =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨_, -, _, -, _, -, _, -, rfl, -⟩ := hi
+    simp only [instrDst, FTemps.get_set_same]
   case vaEnd =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, -⟩ := hi; rfl
@@ -444,6 +475,10 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨_, -, _, -, _, -, -, _, -, rfl, -⟩ := hi; rfl
+  case vaCopy =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨_, -, _, -, -, _, -, _, -, rfl, -⟩ := hi; rfl
   case exposeFrags =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, -⟩ := hi; rfl
@@ -741,6 +776,118 @@ theorem set_tmp_same (ρ : Regs) (i : Nat) (v : BitVec 64) : ρ.set (tmpReg i) v
 theorem set_tmp_other (ρ : Regs) {i j : Nat} (v : BitVec 64) (h : i ≠ j) :
     ρ.set (tmpReg i) v (tmpReg j) = ρ (tmpReg j) :=
   Regs.set_other _ _ fun e => h (tmpReg_inj e).symm
+
+/-- An eightbyte's bytes, loaded into a register and stored back. -/
+theorem bytesOf_ofBytes_b64 {B : List (BitVec 8)} (h : B.length = 8) : Mx.bytesOf .b64 (Mx.ofBytes B) = B := by
+  rw [bytesOf_b64]; exact Bridge.bytesOf_ofBytes (n := 8) h
+
+/-- **`va_copy`'s code**, where the flat `va_copy` runs: the two
+addresses' code, then the source's three eightbytes loaded (parts of the
+flat 24-byte read; neither object wraps, so each eightbyte's address
+modulo `2 ^ 64` is its address), then stored in order, which is the flat
+store of the 24 bytes read. -/
+theorem vaCopy_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (d s : Expr .ptr)
+    {temps : FTemps} {m' : FMem}
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.vaCopy d s) = some (temps, m')) (k : Nat) :
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.vaCopy d s) k).1 = .ok (ρ', m') ∧
+      RegsHold (ofFTemps temps) ρ' := by
+  simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
+  obtain ⟨vd, hvd, vs, hvs, ⟨hwd, hws⟩, bs, hbs, m₁, hst, rfl, rfl⟩ := hi
+  rw [selInstr_vaCopy]
+  obtain ⟨ρ₁, he₁, hf₁, hk₁, hh₁⟩ := tileHole_ok (P := P) (R := R) (ET opt) (.addr d) (tilerOK opt _)
+    (m := m) h ⟨vd, hvd⟩ k
+  rw [tileHole_addr] at he₁ hf₁ hk₁ hh₁
+  dsimp only at he₁ hf₁ hk₁ hh₁
+  generalize hsa : selAddr (ET opt) d k = sa at he₁ hf₁ hk₁ hh₁ ⊢
+  obtain ⟨cd, ad, k₁⟩ := sa
+  dsimp only at he₁ hf₁ hk₁ hh₁ ⊢
+  have h₁ : ActRel fa { a with regs := ρ₁ } := h.withRegs (hf₁.regsHold h.regs)
+  obtain ⟨ρ₂, he₂, hf₂, hk₂, hh₂⟩ := tileHole_ok (P := P) (R := R) (ET opt) (.addr s) (tilerOK opt _)
+    (m := m) h₁ ⟨vs, hvs⟩ k₁
+  rw [tileHole_addr] at he₂ hf₂ hk₂ hh₂
+  dsimp only at he₂ hf₂ hk₂ hh₂
+  generalize hsb : selAddr (ET opt) s k₁ = sb at he₂ hf₂ hk₂ hh₂ ⊢
+  obtain ⟨cs, as, k₂⟩ := sb
+  dsimp only at he₂ hf₂ hk₂ hh₂ ⊢
+  have hAd : ∀ ρ'', Frame k₂ (k₂ + 3) ρ₂ ρ'' → addrOf FL { a with regs := ρ'' } ad = some vd.toNat :=
+    fun ρ'' hf => hh₁ (k₂ + 3) ρ'' (by omega) (hf₂.trans hf hk₂ (by omega)) vd hvd
+  have hAs : ∀ ρ'', Frame k₂ (k₂ + 3) ρ₂ ρ'' → addrOf FL { a with regs := ρ'' } as = some vs.toNat :=
+    fun ρ'' hf => hh₂ (k₂ + 3) ρ'' (by omega) hf vs hvs
+  -- The three eightbytes read, and written.
+  have hl := loadBytes_length hbs
+  have hB0 : Cfg.loadBytes R m vs.toNat 8 = some (bs.take 8) := by
+    simpa using loadBytes_part hbs (i := 0) (j := 8) (by omega)
+  have hB1 := loadBytes_part hbs (i := 8) (j := 8) (by omega)
+  have hB2 := loadBytes_part hbs (i := 16) (j := 8) (by omega)
+  have hsplit : bs = bs.take 8 ++ ((bs.drop 8).take 8 ++ (bs.drop 16).take 8) := by
+    apply List.ext_getElem (by simp; omega)
+    intro i h1 h2
+    simp only [List.getElem_append, List.getElem_take, List.getElem_drop, List.length_take, List.length_drop]
+    split
+    · rfl
+    · split
+      · congr 1; omega
+      · congr 1; simp at h2 ⊢; omega
+  generalize bs.take 8 = B0 at hB0 hsplit
+  generalize (bs.drop 8).take 8 = B1 at hB1 hsplit
+  generalize (bs.drop 16).take 8 = B2 at hB2 hsplit
+  have l0 := loadBytes_length hB0
+  have l1 := loadBytes_length hB1
+  have l2 := loadBytes_length hB2
+  rw [hsplit] at hst
+  obtain ⟨n₁, hs₁, hst⟩ := storeBytes_append hst
+  obtain ⟨n₂, hs₂, hs₃⟩ := storeBytes_append hst
+  simp only [l0, l1, Nat.add_assoc, Nat.reduceAdd] at hs₂ hs₃
+  -- The registers after each load.
+  let ρ₃ := ρ₂.set (tmpReg k₂) (Mx.ofBytes B0)
+  let ρ₄ := ρ₃.set (tmpReg (k₂ + 1)) (Mx.ofBytes B1)
+  let ρ₅ := ρ₄.set (tmpReg (k₂ + 2)) (Mx.ofBytes B2)
+  have F₂ : Frame k₂ (k₂ + 3) ρ₂ ρ₂ := .refl _ _ _
+  have F₃ : Frame k₂ (k₂ + 3) ρ₂ ρ₃ := F₂.set_in (by omega) (by omega) _
+  have F₄ : Frame k₂ (k₂ + 3) ρ₂ ρ₄ := F₃.set_in (by omega) (by omega) _
+  have F₅ : Frame k₂ (k₂ + 3) ρ₂ ρ₅ := F₄.set_in (by omega) (by omega) _
+  have b64 : Bits.b64.bytes = 8 := rfl
+  have e1 : exec P FL R { a with regs := ρ₂ } m (.mov .b64 (tmpReg k₂) (.mem as)) = .ok (ρ₃, m) := by
+    simp only [exec, readOp, Res.ok_bind, hAs ρ₂ F₂, Res.ofOption_some, b64, loadBytes_ok hB0, Res.pure_eq,
+      low_b64, setW_b64]
+    rfl
+  have e2 : exec P FL R { a with regs := ρ₃ } m
+      (.mov .b64 (tmpReg (k₂ + 1)) (.mem { as with disp := as.disp + 8 })) = .ok (ρ₄, m) := by
+    simp only [exec, readOp, Res.ok_bind, addrOf_disp_add FL _ as 8 (by decide) (hAs ρ₃ F₃)
+      (by simp only [Int.reduceToNat]; omega), Int.reduceToNat, Res.ofOption_some, b64, loadBytes_ok hB1,
+      Res.pure_eq, low_b64, setW_b64]
+    rfl
+  have e3 : exec P FL R { a with regs := ρ₄ } m
+      (.mov .b64 (tmpReg (k₂ + 2)) (.mem { as with disp := as.disp + 16 })) = .ok (ρ₅, m) := by
+    simp only [exec, readOp, Res.ok_bind, addrOf_disp_add FL _ as 16 (by decide) (hAs ρ₄ F₄)
+      (by simp only [Int.reduceToNat]; omega), Int.reduceToNat, Res.ofOption_some, b64, loadBytes_ok hB2,
+      Res.pure_eq, low_b64, setW_b64]
+    rfl
+  have r0 : ρ₅ (tmpReg k₂) = Mx.ofBytes B0 := by
+    simp (disch := omega) only [ρ₅, ρ₄, ρ₃, set_tmp_same, set_tmp_other]
+  have r1 : ρ₅ (tmpReg (k₂ + 1)) = Mx.ofBytes B1 := by
+    simp (disch := omega) only [ρ₅, ρ₄, set_tmp_same, set_tmp_other]
+  have r2 : ρ₅ (tmpReg (k₂ + 2)) = Mx.ofBytes B2 := by
+    simp (disch := omega) only [ρ₅, set_tmp_same]
+  have e4 : exec P FL R { a with regs := ρ₅ } m (.store .b64 ad (.reg (tmpReg k₂))) = .ok (ρ₅, n₁) := by
+    simp only [exec, readOp, Res.ok_bind, hAd ρ₅ F₅, Res.ofOption_some, r0, bytesOf_ofBytes_b64 l0,
+      storeBytes_ok hs₁, Res.pure_eq]
+  have e5 : exec P FL R { a with regs := ρ₅ } n₁
+      (.store .b64 { ad with disp := ad.disp + 8 } (.reg (tmpReg (k₂ + 1)))) = .ok (ρ₅, n₂) := by
+    simp only [exec, readOp, Res.ok_bind, addrOf_disp_add FL _ ad 8 (by decide) (hAd ρ₅ F₅)
+      (by simp only [Int.reduceToNat]; omega), Int.reduceToNat, Res.ofOption_some, r1, bytesOf_ofBytes_b64 l1,
+      storeBytes_ok hs₂, Res.pure_eq]
+  have e6 : exec P FL R { a with regs := ρ₅ } n₂
+      (.store .b64 { ad with disp := ad.disp + 16 } (.reg (tmpReg (k₂ + 2)))) = .ok (ρ₅, m₁) := by
+    simp only [exec, readOp, Res.ok_bind, addrOf_disp_add FL _ ad 16 (by decide) (hAd ρ₅ F₅)
+      (by simp only [Int.reduceToNat]; omega), Int.reduceToNat, Res.ofOption_some, r2, bytesOf_ofBytes_b64 l2,
+      storeBytes_ok hs₃, Res.pure_eq]
+  refine ⟨ρ₅, ?_, (hf₁.trans (hf₂.trans F₅ hk₂ (by omega)) hk₁ (by omega)).regsHold h.regs⟩
+  rw [List.append_assoc, execs_append he₁, execs_append he₂]
+  simp only [vaCopyCode]
+  rw [execs_cons_ok e1, execs_cons_ok e2, execs_cons_ok e3, execs_cons_ok e4, execs_cons_ok e5, execs_cons_ok e6]
+  rfl
 
 /-- **`va_arg`'s code**, where the flat `va_arg` runs: the address's
 code, then `vaArgCode`. Its three loads are parts of the flat 24-byte
@@ -1046,6 +1193,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, rfl⟩ := hi
     exact ⟨a.regs, rfl, h.regs⟩
+  | vaCopy d s => exact vaCopy_flat opt h d s hi k
   | _ => rw [selInstr_tile opt _ (fun _ _ _ _ h => by cases h) rfl rfl]; exact tileInstr_flat opt h _ hs rfl hi k
 
 /-- A straight-line instruction's tile is never empty (but for milestone
@@ -1098,6 +1246,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
     rw [selInstr_vaStart, hv]
     exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaEnd p => exact absurd rfl (hve p)
+  | vaCopy => rw [selInstr_vaCopy]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | exposeFrags => exact absurd rfl (hx _ _)
   | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl]
          exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl hx k

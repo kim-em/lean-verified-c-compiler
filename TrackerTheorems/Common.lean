@@ -22,7 +22,8 @@ program `S`: each function of `W.libc` gets its contract
 (`LibFn.contract?`), every other external function is unconstrained
 (`Contract.any`), the top-level caller is the world's (for `.main`,
 `Libc.hostedTopAt` with `main`'s address, `syms "main"`, under
-`Libc.noEntryAlloc` when `Exposes S`), and the image
+`Libc.noEntryAlloc` when `Exposes S`, and under `Libc.noEntryWrite`
+when the world has `entryWrites = false`), and the image
 area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.
@@ -40,7 +41,8 @@ world with
 `fputs` the units read the object `stdout`, so `"stdout"` is one of the
 world's names, the other output functions admit reads of it, and the
 top-level caller writes none of its bytes (`Libc.hostedTopS`; section
-4.2). The library functions are all named (`LibFn`) so that rows and
+4.2); a world with `stdoutModelled` treats `stdout` so too, for units
+that read it without calling `fputs`. The library functions are all named (`LibFn`) so that rows and
 the checker can name them; the other contracts, and the starts that call
 `main(argc, argv)` or one exported function, come with their own
 revisions (the design note's section 12).
@@ -121,25 +123,44 @@ structure World where
   stdin : Option (List (BitVec 8)) := none
   /-- How the program is started. -/
   start : Start := .main
+  /-- **The units read glibc's object `stdout` without calling `fputs`**
+  (a library that stores `stdout` as a fallback stream, nauty.c:393): as
+  in a world with `fputs`, `stdout` is one of the world's names
+  (`World.names`), `putchar` gets the contract that admits reads of it
+  (`Libc.putcharS`), `printf` and `puts` admit them too (`World.so?`),
+  the top-level caller writes none of its bytes (`Libc.hostedTopS`), every
+  step of the program keeps them (`StepClause`), and `stdout` must be
+  glibc's (`LibFits`). Unlike `fputs`, it may stand beside `getchar`
+  (`StdinFits`): `getchar`'s contract has `stdin` fully buffered, whose
+  refill reads neither `stdout` nor its stream (`Libc.getcharFrom`). -/
+  stdoutModelled : Bool := false
+  /-- **The startup may store to the program's objects** (`true`, the
+  default: `Libc.hostedTop`'s call in may write any byte the environment
+  may write). `false` selects `Libc.noEntryWrite`: the call in of `main`
+  performs no store at all (no `EnvOp.write` or `EnvOp.loaderWrite`), a
+  premise on the environment that its docstring states. -/
+  entryWrites : Bool := true
 
 /-- The symbol names the world's contracts need addresses of: `"main"`
-for the hosted start, and `"stdout"` in a world with `fputs`. -/
+for the hosted start, and `"stdout"` in a world with `fputs` or with
+`stdout` modelled (`World.stdoutModelled`). -/
 def World.names (W : World) : List String :=
   (match W.start with
-  | .main => ["main"]) ++ if LibFn.fputs ∈ W.libc then ["stdout"] else []
+  | .main => ["main"]) ++ if LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true then ["stdout"] else []
 
 /-- The address of `stdout` when the world's units read it (a world
-with `fputs`), for the contracts that then admit reads of it. -/
+with `fputs`, or with `stdout` modelled), for the contracts that then
+admit reads of it. -/
 def World.so? (W : World) (syms : String → Nat) : Option Nat :=
-  if LibFn.fputs ∈ W.libc then some (syms "stdout") else none
+  if LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true then some (syms "stdout") else none
 
 /-- **The contract of the library function `fn` in the world `W`**, for
 the linked program `S` and the symbol addresses `syms`, if `W` gives it
 one, when `W.libc` lists it (section 3.1):
 * `putchar`: `Libc.putcharS` at `stdout`'s address in a world with
-  `fputs`, `Libc.putchar` otherwise;
+  `fputs` or with `stdout` modelled, `Libc.putchar` otherwise;
 * `printf` and `puts`: `Libc.printf` and `Libc.puts`, admitting reads of
-  `stdout` in a world with `fputs` (`World.so?`);
+  `stdout` in a world with `fputs` or with `stdout` modelled (`World.so?`);
 * `fputs`: `Libc.fputs` at `stdout`'s address, with its type rebased
   into its home unit's tables (`Glibc.fputsEntry`, `Library.rebase`),
   or none if no unit hosts the type (`WorldFits` refuses that world);
@@ -158,7 +179,8 @@ a parameter. -/
 def LibFn.contract? (fn : LibFn) (W : World) (S : C.Linked) (syms : String → Nat) : Option Contract :=
   if fn ∈ W.libc then
     match fn with
-    | .putchar => some (if LibFn.fputs ∈ W.libc then Libc.putcharS (syms "stdout") else Libc.putchar)
+    | .putchar => some (if LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true then Libc.putcharS (syms "stdout")
+        else Libc.putchar)
     | .printf => some (Libc.printf (W.so? syms))
     | .puts => some (Libc.puts (W.so? syms))
     | .fputs => (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).map fun ht =>
@@ -174,17 +196,20 @@ with `syms` the addresses of `W.names` and the image area `A`: each
 function of `W.libc` has its contract, every other external function
 `Contract.any`, and the top-level caller is the world's start: for
 `.main`, `Libc.hostedTopAt` at `main`'s address, or in a world with
-`fputs` `Libc.hostedTopS`, which also writes no byte of `stdout`; for a
-program that may expose a block (`Exposes`), that caller with no
-allocation in its call in (`Libc.noEntryAlloc`; section 3.5). -/
+`fputs` or with `stdout` modelled `Libc.hostedTopS`, which also writes no
+byte of `stdout`; for a program that may expose a block (`Exposes`), that
+caller with no allocation in its call in (`Libc.noEntryAlloc`; section
+3.5); and in a world with `entryWrites = false`, that caller with no
+store in its call in (`Libc.noEntryWrite`). -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
     match W.start with
     | .main =>
-      let T := if LibFn.fputs ∈ W.libc then Libc.hostedTopS (syms "main") (syms "stdout")
+      let T := if LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true then Libc.hostedTopS (syms "main") (syms "stdout")
         else Libc.hostedTopAt (syms "main")
-      if Exposes S then Libc.noEntryAlloc T else T
+      let T := if Exposes S then Libc.noEntryAlloc T else T
+      if W.entryWrites then T else Libc.noEntryWrite T
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly
@@ -218,10 +243,19 @@ external linkage, and its first declaration a complete type
 (`typedSize`) whose size is positive and the size of every declaration
 that has one, with an alignment every declaration's divides (the
 environment's block takes that size and alignment, and holds zero
-bytes); no initialiser of an object with external linkage
-holds a pointer (so the environment reaches no block through one at
-startup); every static object, string literals included, is at most
-`startStride` bytes with an alignment dividing it; and there are fewer
+bytes); every pointer fragment in the initial bytes (`initBytes`) of an
+object with external linkage is of a pointer with no subobject
+(`PtrSub.whole`), at offset 0, to the block of a symbol with external
+linkage that no unit declares as an object: a function, the units' or the
+environment's, as the address constant a function designator converts to
+gives (C17 6.3.2.1p4, 6.6p9). With no loader data object listed
+(`Linked.loaderObjs = []`, as the startup witness asks), the environment
+reaches that block at startup anyway (`ExportReach.sym`), so it reaches
+no other block through one; a fragment of the address of an object, a
+string literal or a function with internal linkage, or at another offset,
+is refused (a null pointer or an integer converted to a pointer is integer
+bytes, C17 6.3.2.3p3, p5, and is not constrained); every static object, string
+literals included, is at most `startStride` bytes with an alignment dividing it; and there are fewer
 than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
@@ -232,7 +266,8 @@ def StartupClass (S : C.Linked) : Prop :=
         d'.2.align ∣ d.2.align) ∧
   (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
     objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
-      ∀ x ∈ bs, ∀ p i, x ≠ .frag p i) ∧
+      ∀ x ∈ bs, ∀ p i, x = .frag p i → ∃ b s', p = .blk b 0 .whole ∧ S.syms[b]? = some s' ∧
+        s'.unit = none ∧ S.objDecls s' = []) ∧
   (∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, ∀ n, objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n →
     n ≤ startStride ∧ startStride % d.2.align = 0) ∧
   (∀ x ∈ S.strs, x.2.units.size * unitSize S.target x.2.elem ≤ startStride ∧
@@ -240,7 +275,10 @@ def StartupClass (S : C.Linked) : Prop :=
   S.syms.length + S.strs.length < 2 ^ 26
 
 /-- **The world's `fputs` and `stdout` are glibc's for the program**
-(section 3.1): in a world with `fputs`, `fputs`'s type has a home
+(section 3.1): in a world with `fputs`, or with `stdout` modelled
+(`World.stdoutModelled`, whose units read `stdout`, so that the same
+checks of `stdout` and of the declarations of `fputs` any unit makes
+apply), `fputs`'s type has a home
 (`Library.rebase`), and every unit's declaration of `fputs`, and of the
 object `stdout`, is compatible with glibc's type across the library's
 and the unit's tables (`Library.declsAgree`; for `stdout`, `FILE *`): a
@@ -265,7 +303,7 @@ every unit's declaration of the function to be compatible with the
 installed type; a declaration of a function no call reaches is not
 checked. -/
 def LibFits (S : C.Linked) (W : World) : Prop :=
-  LibFn.fputs ∈ W.libc →
+  LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true →
     (Libc.Glibc.lib.rebase S Libc.Glibc.fputsEntry).isSome ∧
     Libc.Glibc.lib.declsAgree S Libc.Glibc.fputsEntry = true ∧
     (⟨none, "stdout"⟩ : Sym) ∈ S.syms ∧ S.objDecls ⟨none, "stdout"⟩ ≠ [] ∧ S.funDecls ⟨none, "stdout"⟩ = [] ∧ S.objDefs ⟨none, "stdout"⟩ = [] ∧
@@ -296,7 +334,10 @@ world has a `stdin` exactly when it lists `getchar`, which reads it
 (`Libc.getcharFrom`; `some []` is an empty file); it does not list
 `getchar` beside `fputs` (in a world with `fputs` the units read
 `stdout`, whose reads the other stdio contracts admit and `getchar`'s,
-one input operation or none at the end of the file, does not); and in a
+one input operation or none at the end of the file, does not: a
+restriction this revision keeps, though `getchar`'s refill, `stdin`
+being fully buffered, reads `stdout` in neither world; a world with
+`stdout` modelled, `World.stdoutModelled`, may list `getchar`); and in a
 world with `getchar` no symbol of the link `S` (`Linked.syms`: one a
 unit defines, or declares and uses) has the name `stdin` or
 `_IO_2_1_stdin_`, of external or of internal linkage. This is a check

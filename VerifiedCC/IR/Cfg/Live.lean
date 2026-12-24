@@ -50,7 +50,7 @@ def instrUses : Instr → List ATemp
   | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e | .exposeFrags e _ => exprVars e
   | .store p v _ | .init p v _ => exprVars p ++ exprVars v
   | .ptrAdd _ p k _ _ => exprVars p ++ exprVars k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ | .farith _ _ p q => exprVars p ++ exprVars q
+  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ _ | .vaCopy p q | .farith _ _ p q => exprVars p ++ exprVars q
   | .call _ f _ args => calleeVars f ++ args.flatMap fun a => exprVars a.2
   | .vload _ p _ _ => exprVars p
   | .vstore p v _ => exprVars p ++ exprVars v
@@ -74,7 +74,7 @@ def instrDef : Instr → Option ATemp
   | .farith (f := f) x .. => some ⟨.flt f, x⟩
   | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
   | .call dst .. => dst
-  | .store .. | .init .. | .copy .. | .exposeFrags .. => none
+  | .store .. | .init .. | .copy .. | .vaCopy .. | .exposeFrags .. => none
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .vstore .. => none
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩

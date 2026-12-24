@@ -107,10 +107,12 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   emitted sequence may clobber flags.
 * **D5. Only `lower` rejects.** It decides the source predicates first
   and returns `CompileError.rejected` with every reason. `linearise` and
-  `select` are total functions with no error type. `emit` has three
+  `select` are total functions with no error type. `emit` has five
   internal-error branches (see `emit`, `Backend/X64/Emit.lean`): the asm
-  library's checker rejects the program, the unit fails `unitChecks`, or
-  a symbol is defined twice. None is reached on the totality domain,
+  library's checker rejects the program, the unit fails `unitChecks`, a
+  section labels a common symbol (`commLabelFree`), a symbol is defined
+  twice, or a function has a dynamic-stack instruction (the interim
+  `Emit.NoDynForms`, docs/design/VLA.md section 10, rows 4a and 5). None is reached on the totality domain,
   with `Opts.TagOk` of the unit's options (`Emit.total'`, with its
   premises discharged in `Main.total_intake`).
 * **D6. Backward simulations throughout** (`Sem.BSim`, then
@@ -733,7 +735,8 @@ the target of its simulation).
   the `DataItem`s. Then the asm library's `Program` (sections, symbols,
   `.size`, alignment) and the model (`ObjSection`s of sized Kraken
   directives with the encoder's sizes), and the asm library's
-  `Program.check`, then `unitChecks` and distinct definitions, each
+  `Program.check`, then `unitChecks`, `commLabelFree`, distinct
+  definitions and the interim `Emit.NoDynForms`, each
   failure an internal error (see `emit` and decision D5;
   `checkCodeModel .nonPic` is not run: see *Open points*). The frame and call sequences move to the asm
   library's proved frames and calls when they are on its `main`
@@ -814,7 +817,7 @@ the target of its simulation).
 * **Totality.** `Emit.total'` (Proof/Emit/TotalText.lean): from the
   checker's specification on emission's fragment (`CheckSpec`),
   `Mx.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections =
-  true → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
+  true → Emit.NoDynForms m → ∃ o', emit o m al = .ok o'`, for every assignment `al` (the
   pipeline uses `place` on the allocated unit). `Mx.Ok` alone is not
   enough: `unitChecks` refuses, whatever the assignment, a unit that
   emission's call sequences cannot carry: a function or declaration
@@ -1684,8 +1687,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     it; first owed
     upstream, kim-em/lean-verified-asm#14, now proved here against the
     pinned checker, `Proof.Emit.checkSpec` in `Proof/Asm/CheckSpec.lean`, and passed to `Emit.total'`
-    by `Main.total_intake`), and `Mx.Unit.Ok`, `NamesOk'` and
-    `unitChecks` of the unit it emits (see its statement;
+    by `Main.total_intake`), and `Mx.Unit.Ok`, `NamesOk'`,
+    `unitChecks` and the interim `Emit.NoDynForms` of the unit it emits (see its statement;
     `Main.total_intake` gets them for the prepared selected unit). For
     `NamesOk'` see its definition, and `Opts.TagOk`, a premise of
     `TotalStatement` (the driver must choose tags such as `u1`). No frame size and no

@@ -15,7 +15,7 @@ c-2a-iii-2b). The state evaluates the volatile read `v` of
 holds 7 (`mem 8 seven vI2`):
 
 - the state has the progress invariant at the floats flag and at
-  `vol := true` (`SInvAt true true`) and the jump facts (`JInv`), both
+  `vol := true` (`SInvAt ⟨true, true, false⟩`) and the jump facts (`JInv`), both
   proved: the read is a volatile scalar load (`VolOK`) whose operand is
   a designator (`VolKids`);
 - so progress (`SInvAt.progress`) holds of it: it is not stuck;
@@ -67,7 +67,7 @@ theorem act_ok : Progress.ActOK LD dblAct (mem 8 seven vI2) where
 
 /-- **The state has the progress invariant at `vol := true`** (and at
 the floats flag), proved. -/
-theorem vState_sInv {vo : Bool} : Progress.SInvAt true vo LD vState :=
+theorem vState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false⟩ LD vState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
     act_ok, dblUnit, [], rfl, .inl vload_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩
@@ -80,7 +80,7 @@ theorem vState_jInv : Progress.JInv vState :=
 invariant proved, `SInvAt.progress` applies, and the state is not final,
 undefined, a bad environment or a trap, so it steps. -/
 theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD E log vState l s' := by
-  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv with
+  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv trivial with
     h | h | h | h | h
   · cases h
   · cases h
@@ -361,13 +361,13 @@ example (r' : C.RExpr) (m' : C.Mem) : ¬ C.Red ⟨LD, dblAct⟩ vload (mem 8 sev
 
 /-- The invariant at `vol := false` too: `GR`'s volatile cases do not
 depend on the flag. -/
-example : Progress.SInvAt true false LD vState := vState_sInv
+example : Progress.SInvAt ⟨true, false, false⟩ LD vState := vState_sInv
 
 /-- **Preservation over the read, at `vol := true`**: the execution of
 the read keeps both invariants (`SInvAt.star`, `SJInvAt.star`, generic in
 `vol` since c-2a-iii-2b-1), so the state it reaches has them. -/
 theorem vNext_inv (E : C.EnvSpec) (log : List C.Event) :
-    Progress.SInvAt true true LD vNext ∧ Progress.JInv vNext := by
+    Progress.SInvAt ⟨true, true, false⟩ LD vNext ∧ Progress.JInv vNext := by
   obtain ⟨l, s', h, rfl, rfl⟩ := vState_progress_read E log
   have hst : VerifiedCC.Sem.Star (C.openLTS LD E) (vState, log) ((some (.vol false 20 (.mk 32 7))).toList ++ [])
       (vNext, log ++ (some (.vol false 20 (.mk 32 7))).toList) :=

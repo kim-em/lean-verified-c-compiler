@@ -85,7 +85,7 @@ objects (`StateObjs`, `ScopeObjs.lean`), the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`), the result objects having no volatile bit where they resolve
 (`InvAt.resDests`, `ResDest.lean`), and the activations above internal
-frames having no result object (`InvAt.intRes`, `Acts.lean`).
+frames having no result object (`InvAt.intRes`, `Progress/ResInv.lean`).
 
 `RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
@@ -197,7 +197,7 @@ def memOf : C.State → Option C.Mem
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt fl vo (srcL ps) s
+  sinv : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl vo s
@@ -243,10 +243,10 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `copy` (`InvAt.resNoVolHit`). -/
   resDests : ∀ m, memOf s = some m → ResDests (srcL ps) m s
   /-- The activations directly above internal frames have no result
-  object, and a waiting stack has no internal frame on top (`IntRes`,
-  `Acts.lean`; kept by `IntRes.step`): a returning activation with a
-  result object returns to the environment. -/
-  intRes : IntRes s
+  object, and a waiting stack has no internal frame on top
+  (`Progress.RInv`, `Progress/ResInv.lean`; kept by `Progress.RInv.step`):
+  a returning activation with a result object returns to the environment. -/
+  intRes : Progress.RInv s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false

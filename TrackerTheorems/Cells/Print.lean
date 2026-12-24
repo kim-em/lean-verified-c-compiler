@@ -156,7 +156,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
       exact hp.append _
     · intro evs₁ m₂ a' hw ha' hk₂ hok₂ hext₂
       have hPc : P (log ++ evs₁) := hP _ (by rw [hdg]; exact (WritesPre.done hw).append _)
-      refine reach_of_rule (fun h => exec_retVoid (by rw [ha']; exact plDecl_noreturn L) h) hPc ?_
+      refine reach_of_rule (fun h => exec_retVoid (by rw [ha']; rfl) (by rw [ha']; exact plDecl_noreturn L) h) hPc ?_
       refine reach_of_rule exec_nullSeq hPc ?_
       exact fin _ hdg m₂ evs₁ hw hk₂ hok₂ hext₂
   · refine reach_of_rule (fun h => exec_ite (pureVal_condGe hT hi.cv l₂)

@@ -330,24 +330,46 @@ theorem framePT_foldl {stk : List C.Frame} (h : ∀ f ∈ stk, FramePT L f) (evs
 
 /-! ### Calls -/
 
+/-- A temporary added to an expression context keeps its `CPT`. -/
+theorem cpt_addTmp {u : Nat} {b : C.BlockId} {c : C.ExprCont} (h : CPT L u c) : CPT L u (c.addTmp b) := by
+  cases c <;> simpa [C.ExprCont.addTmp, CPT] using h
+
+/-- A block added to a continuation's base keeps its `KPT`. -/
+theorem kpt_addBase {u : Nat} {b : C.BlockId} {k : C.Cont} (h : KPT L u k) : KPT L u (k.addBase b) := by
+  induction k with
+  | endBlock bs k ih => cases k <;> simp_all [C.Cont.addBase, KPT]
+  | _ => simp_all [C.Cont.addBase, KPT]
+
 /-- A call suspends its caller with a hole at the call's position, and
 enters a body that has `StmtPT` (`BodiesPT`). -/
 theorem pt_call {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
     (hB : BodiesPT L) (he : RPT L a.unit e) (hc : CPT L a.unit c) (hk : KPT L a.unit k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
-  | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
+  | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     refine ⟨?_, trivial, ?_⟩
     · rw [hu]; exact hB _ _ _ _ hdef
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
-  | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
+  | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     refine ⟨?_, trivial, ?_⟩
     · rw [hu]; exact stmtPT_volEntry (hB _ _ _ _ hdef)
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
+  | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hbp =>
+    have hu := bindParams_unit hbp
+    refine ⟨?_, trivial, ?_⟩
+    · rw [hu]; exact hB _ _ _ _ hdef
+    · simp only [List.mem_cons, forall_eq_or_imp]
+      exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
+  | internalMemVol hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hbp =>
+    have hu := bindParams_unit hbp
+    refine ⟨?_, trivial, ?_⟩
+    · rw [hu]; exact stmtPT_volEntry (hB _ _ _ _ hdef)
+    · simp only [List.mem_cons, forall_eq_or_imp]
+      exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
   | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     refine ⟨?_, trivial, ?_⟩
@@ -367,7 +389,7 @@ theorem pt_call {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c 
 
 /-- **`StatePT` along every C step.** -/
 theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
-    (hi : Progress.SInvAt fl vo L s) (hs : StatePT L s) : StatePT L s' := by
+    (hi : Progress.SInvAt ⟨fl, vo, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
   cases h
   -- Statements.
   case nullSeq => exact ⟨hs.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs' => hs.2.1.1 s (List.mem_cons_of_mem _ hs'),
@@ -533,7 +555,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
       | exact ⟨pt_plug hp (fun _ => rpt_loc) hs.2.2.1.2.2.1, hs.2.2.1.2.2.2.1, hs.2.2.1.2.2.2.2, hs.2.2.2⟩
       | exact ⟨pt_plug hp (fun _ => rpt_val) hs.2.1.2.2.1, hs.2.1.2.2.2.1, hs.2.1.2.2.2.2, hs.2.2⟩
   -- Returns.
-  case retInternal =>
+  case retInternal | retInternalMem | retInternalMemMissing =>
     have hp := ‹PlugRet _ _ _ _›
     simp only [StatePT, FramePT, List.mem_cons, forall_eq_or_imp] at hs ⊢
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.2.1.1, hs.2.1.2.1, hs.2.1.2.2, hs.2.2⟩
@@ -572,6 +594,10 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨trivial, framePT_recordEv hs.2.2 _⟩
   case asmRet | asmStep =>
     exact (hi.2.2 _ (List.mem_cons_self ..)).elim
+  -- No slice state has temporaries (`GoodCAt`).
+  case tmpsEnd =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hi
+    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
   all_goals first
     | trivial
     | exact hs

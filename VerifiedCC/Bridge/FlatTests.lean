@@ -2374,21 +2374,83 @@ theorem dyn_operand_fails :
 theorem ptrAddDyn_sub_int_min :
     addDyn (w := .b32) true 0x1000 0x80000000 true 1 = some 0x80001000 := by decide
 
-/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+/-! ### Atomic operations (docs/design/ATOMICS.md, PR A2)
 
-Until PR A2, an atomic operation has a flat step, to `.wrong`
-(`FAct.instr` gives it none), and `Bridge.ProgOk.static` excludes it
-(`StaticInst`; `Proof.Select.OkTests.atomic_not_progOk`). -/
+Under the sequential semantics an atomic access is an ordinary one, in
+one step (`FAct.instr`): run on `mC`, where each byte of
+`[0x9030, 0x9060)` is its address's low byte, with `t1 = &v` (0x9030). -/
 
-theorem atomic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr) (v : Expr .cint)
-    (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) :
-    FStep gs FL (.run a (.op (.aload (t := .cint) ⟨0⟩ p 4 .seqCst false) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.astore p v 4 .release) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.armw .add ⟨0⟩ p v 4 .relaxed false) :: b) t stk m) none .wrong ∧
-      FStep gs FL (.run a (.op (.afence .seqCst) :: b) t stk m) none .wrong :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl,
-    .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl⟩
+/-- One atomic instruction on `wAct 0x9030`, with reserved bytes `R`:
+the temporary `t2` (at type `t`) and the four bytes at `v`. -/
+def atomRun {t : Sty} (R : Nat → Bool) (i : Instr) : Option (BitVec t.width × List (Option (BitVec 8))) :=
+  (Cfg.FAct.instr FLV0 (wAct 0x9030 []) R (fun _ => false) mC i).map
+    fun r => (r.1.get (⟨2⟩ : Temp t), (List.range 4).map fun j => r.2 (0x9030 + j))
 
+def bytes4 (x : Nat) : List (Option (BitVec 8)) := (List.range 4).map fun j => some (BitVec.ofNat 8 (x >>> (8 * j)))
+
+/- An atomic load reads as a load: `0x33323130` (the bytes 0x30 to
+0x33, little-endian), the memory unchanged. -/
+#guard atomRun (t := .int .b32 false) (fun _ => false) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false) =
+  some (0x33323130, bytes4 0x33323130)
+/- An atomic store writes as a store (a `seq_cst` one too). -/
+#guard atomRun (t := .int .b32 false) (fun _ => false) (.astore (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 7) 4 .seqCst) =
+  some (0, bytes4 7)
+/- `atomic_fetch_add`: the old word in `t2`, the sum stored. -/
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323131)
+/- `sub` wraps at the object's width. -/
+#guard atomRun (t := .int .b8 false)
+    (fun _ => false) (.armw (t := .int .b8 false) .sub ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b8) (s := false) 0x31) 1 .relaxed false) =
+  some (0x30, [some 0xff, some 0x31, some 0x32, some 0x33])
+/- `and`, `or`, `xor` and `xchg`. -/
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .and ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xff) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x30)
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .or ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323131)
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .xor ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323121)
+/- An add carries across bytes, and wraps at the width. -/
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xd0) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323200)
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xcccdced0) 4 .relaxed false) =
+  some (0x33323130, bytes4 0)
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .xchg ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 9) 4 .seqCst false) =
+  some (0x33323130, bytes4 9)
+/- A fence changes nothing. -/
+#guard atomRun (t := .int .b32 false) (fun _ => false) (.afence .seqCst) = some (0, bytes4 0x33323130)
+/- An integer operation on the bytes the flat machine holds, whatever
+the source holds there. On a pointer object (`t = ptr`), where the block
+rule has no step for `add` (`IR.Lc.SemTests.lc_armw_ptr_add`), and on
+bytes the source holds as indeterminate (`lc_armw_undef`), where it has
+none either, the flat machine still adds the words (`ARmwOp.bits`):
+more defined than the source, where the source is undefined. Over a
+pointer's fragments read as an integer the source is defined
+(`lc_armw_frag`): it reads the address's bytes, as the flat machine
+does. -/
+#guard atomRun (t := .ptr) (fun _ => false) (.armw (t := .ptr) .add ⟨2⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) =
+  some (0x3736353433323130, bytes4 (0x33323130 + 0x9030))
+/- A read-modify-write touching a reserved byte (here the last of the
+four) is undefined: `FAct.instr` gives none, so, with the running
+state's reserved bytes, `FStep.instrWrong` steps silently to `.wrong`,
+as for a load. -/
+#guard atomRun (t := .int .b32 false) (fun a => a == 0x9033)
+    (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed false) = none
+#guard atomRun (t := .int .b32 false) (fun a => a == 0x9033) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) = none
+
+/- A read-modify-write's store is checked as a store: to a byte not
+known writable it is undefined, though its read alone (an atomic load)
+is defined. -/
+#guard (Cfg.FAct.instr FLV0 (wAct 0x9030 []) (fun _ => false) (fun a => a == 0x9030) mC
+    (.armw .add (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) (.const 1) 4 .relaxed false)).isNone
+#guard (Cfg.FAct.instr FLV0 (wAct 0x9030 []) (fun _ => false) (fun a => a == 0x9030) mC
+    (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false)).isSome
 
 /-! ### The frame's header and outgoing area (`FrameLayout.WF`) -/
 
