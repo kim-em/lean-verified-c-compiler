@@ -243,4 +243,32 @@ theorem compObject_flt? {q : QualType} (h : (Slice.QualType.compObject? q).isSom
   | float k => simp [Slice.QualType.compObject?] at h
   | _ => simp [Slice.QualType.flt?]
 
+/-! ### `void` has no view -/
+
+theorem vmSlice_void {q : QualType} (h : q.ty = .void) : Slice.QualType.vmSlice? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  cases h
+  simp only [Slice.QualType.vmSlice?, Slice.CType.vmSlice?]; split <;> rfl
+
+theorem flt?_void {q : QualType} (h : q.ty = .void) : Slice.QualType.flt? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  cases h; rfl
+
+theorem compObject_void {q : QualType} (h : q.ty = .void) : Slice.QualType.compObject? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  cases h; rfl
+
+theorem void_ne_slice {q : QualType} {τ : Ty} (h : q.ty = .void) (hs : Slice.QualType.slice? q = some τ) : False := by
+  rw [← WellTyped.vmSlice_eq, vmSlice_void h] at hs; cases hs
+
+theorem voidTy_ty {q : QualType} (h : Slice.isVoidTy q = true) : q.ty = .void := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> simp [Slice.isVoidTy] at h; rfl
+
+/-- A pointer operand of the slice with the views has a view. -/
+theorem vptr_vty {p : Ast.Expr} (h : Typed.isVPtr p = true) : Typed.vtyOf p ≠ none := by
+  unfold Typed.isVPtr at h; split at h
+  · rename_i σ hσ; rw [hσ]; simp
+  · cases h
+
 end VerifiedCC.Proof.Lower
