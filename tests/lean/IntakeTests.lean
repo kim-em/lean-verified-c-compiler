@@ -6208,11 +6208,15 @@ theorem ei_ptr_diff_enum_refused :
 
 /-- A call without a prototype through a pointer to a function passes
 pointers only, and none to an enumerated type until E3-ii
-(`unprotoPtrArg`), refused by its own message; a pointer to `int` meets
-it, and is refused only by `checkIndirectRigid` (#1404). -/
+(`unprotoPtrArg`): refused as `slice.call` by `checkUnprotoCall`'s
+enum-specific message, which names the argument's type (the tracker's
+enums-abi); a pointer to `int` satisfies `unprotoPtrArg`, and the call
+is in the slice. -/
 theorem ei_unproto_enum_ptr_arg_refused : True := by
-  run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }" "which holds an enumerated type") (some true)
-  run_tac expectEqI (anyMsg? "int f(int (*g)()) { int x = 0; return g(&x); }" "which holds an enumerated type") (some false)
+  run_tac expectEqI (ids? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }") (some ["slice.call"])
+  run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }"
+    "with an argument of type 'pointer to enum e', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii") (some true)
+  run_tac expectEqI (ids? "int f(int (*g)()) { int x = 0; return g(&x); }") (some [])
   trivial
 
 /-- An enumerated member two bytes wide (a packed enumeration with an
@@ -6234,3 +6238,104 @@ theorem ei_memcpy_enum_len_direct :
       VerifiedCC.Frontend.Slice.memcpyLen? (esK .uint) (ex (.intConst 16) eQ)) =
       (some 0, some 4096, none, none) := by
   decide +kernel
+
+/-! Implicit conversions between pointers to types compatible only
+through an enumerated type (Codex round 1 on E3-i, P1): `enum E` is
+compatible with `unsigned int` (C17 6.7.2.2p4), so C17 converts no value
+between `enum E *` and `unsigned int *` at a comparison, a conditional's
+arms, an assignment, an initialisation, an argument or a return; the
+semantics takes the frontend's implicit `pointerToPointer` as a
+conversion between different pointer types, whose alignment premises
+make it undefined for a misaligned pointer (here `(enum E *)1UL`, never
+dereferenced). The slice refuses each until E3-ii
+(`Slice.enumPtrCompat`, `slice.conv`); with a cast (`cst`, C17
+6.3.2.3p7) each is in, and so are `enum E *` to and from `void *` and to
+`const enum E *`. -/
+
+private def epc (body : String) : String :=
+  "enum E { A }; enum E *gp; int g(unsigned int *q) { return q != 0; } " ++ body
+
+theorem ei_enum_ptr_compat_refused : True := by
+  -- A comparison.
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == q; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == (enum E *)q; }")) (some [])
+  -- Either arm of a conditional.
+  run_tac expectEqI (ids? (epc "int f(int k) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return (k ? p : q) != 0; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(int k) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return (k ? q : p) != 0; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(int k) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return (k ? (unsigned int *)p : q) != 0; }")) (some [])
+  -- An assignment.
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q; q = p; return q != 0; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q; q = (unsigned int *)p; return q != 0; }")) (some [])
+  -- An automatic initialisation.
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = p; return q != 0; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)p; return q != 0; }")) (some [])
+  -- An argument.
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; return g(p); }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; return g((unsigned int *)p); }")) (some [])
+  -- A returned value.
+  run_tac expectEqI (ids? (epc "unsigned int *h(void) { return gp; }")) (some ["slice.conv"])
+  run_tac expectEqI (ids? (epc "unsigned int *h(void) { return (unsigned int *)gp; }")) (some [])
+  -- The message names both pointer types.
+  run_tac expectEqI (anyMsg? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = p; return q != 0; }")
+    "an implicit conversion from 'pointer to enum E' to 'pointer to unsigned int', pointers to compatible types that differ through an enumerated type") (some true)
+  trivial
+
+theorem ei_enum_ptr_compat_admitted : True := by
+  run_tac expectEqI (ids? (epc "int f(void) { enum E *p = (enum E *)1UL; void *v = p; enum E *r = v; const enum E *c = p; return r == c; }")) (some [])
+  trivial
+
+/-- `Typed` refuses the same implicit conversion, in both of its
+`pointerToPointer` arms (a cast, or not `Slice.enumPtrCompat`): the
+ordinary one (`Typed.check`, and without the floats or volatile views)
+and the variably modified one (`vla := true`); with a cast, it types it. -/
+private def typedAt? (floats vla vol : Bool) (src : String) : Option Bool :=
+  (elab? src).map fun p => VerifiedCC.Frontend.Typed.checkAt floats p vla vol
+theorem ei_typed_enum_ptr_compat_refused : True := by
+  run_tac expectEqI ((elab? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == q; }")).map
+    VerifiedCC.Frontend.Typed.check) (some false)
+  run_tac expectEqI ((elab? (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == (enum E *)q; }")).map
+    VerifiedCC.Frontend.Typed.check) (some true)
+  run_tac expectEqI (typedAt? false false false (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == q; }"),
+    typedAt? false false false (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == (enum E *)q; }")) (some false, some true)
+  run_tac expectEqI (typedAt? true true true (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == q; }"),
+    typedAt? true true true (epc "int f(void) { enum E *p = (enum E *)1UL; unsigned int *q = (unsigned int *)1UL; return p == (enum E *)q; }")) (some false, some true)
+  trivial
+
+/-- `Typed`'s variably modified path (`vla := true`, dormant in the
+shipped intake) holds out what the ordinary one does: a signature holding
+an enumerated type, of a definition (its parameter objects and
+`funTypeOkV`), of its result, and of a call (`funTypeOkV` of the call's
+type); the `int` controls are typed. -/
+theorem ei_typed_vla_enum_refused : True := by
+  run_tac expectEqI (typedAt? true true true "enum E { A }; int f(enum E *p) { return 0; }", typedAt? true true true "int f(int *p) { return 0; }") (some false, some true)
+  run_tac expectEqI (typedAt? true true true "enum E { A }; enum E *f(void) { return 0; }", typedAt? true true true "int *f(void) { return 0; }") (some false, some true)
+  run_tac expectEqI (typedAt? true true true "enum E { A }; enum E *g(void); int f(void) { return g() != 0; }",
+    typedAt? true true true "int *g(void); int f(void) { return g() != 0; }") (some false, some true)
+  run_tac expectEqI (typedAt? true true true "enum E { A }; int g(enum E *p); int f(void) { return g(0); }",
+    typedAt? true true true "int g(int *p); int f(void) { return g(0); }") (some false, some true)
+  trivial
+
+/-- The variably modified path needs the integer types themselves, not
+an enumerated one compatible with them, for a hidden bound or stride
+(`qIsSizeT`: here a `vmPtrAdd`'s stride of an enumerated type compatible
+with `unsigned long`) and for a `vmPtrDiff`'s result (one compatible
+with `long`), as `C.Red.vlaBoundL` and `C.Red.vmPtrDiff` match `.int`;
+the integer controls are typed. -/
+private def withPK (k : IntKind) (ss : Array Stmt) : Program := { withP ss with enums := esK k }
+theorem ei_typed_vla_raw_int :
+    (VerifiedCC.Frontend.Typed.checkAt true (withPK .ulong #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) false) ipQ)]) true true,
+      VerifiedCC.Frontend.Typed.checkAt true (withPK .ulong #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) eQ) false) ipQ)]) true true,
+      VerifiedCC.Frontend.Typed.checkAt true (withPK .long #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]) true true,
+      VerifiedCC.Frontend.Typed.checkAt true (withPK .long #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) eQ)]) true true) =
+      (true, false, true, false) := by
+  decide +kernel
+
+/-- A static structure's member array of an enumerated type initialised
+from a wide string is refused with a message naming the array type it
+holds (`enumArrIn?`), so the tracker credits it to enums-abi as it does
+the standalone array's. -/
+theorem ei_static_enum_wstr_member_message : True := by
+  run_tac expectEqI (anyMsg? "enum E { A = 0 }; struct S { enum E m[3]; int x; }; struct S s = { U\"ab\", 1 };"
+    "which holds an array of an enumerated type ('array of enum E')") (some true)
+  run_tac expectEqI (anyMsg? "enum E { A = 0 }; enum E a[] = U\"ab\";" "of type 'array of enum E', which holds an array of an enumerated type") (some true)
+  trivial

@@ -2259,6 +2259,23 @@ theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
   trivial
 
+/-- **Enumerated objects get the erased-initialiser scan of integer
+ones** (Codex round 1 on docs/design/ENUMS.md E3-i, P2-3): the frontend
+folds `1 ? A : !&missing` to its constant, dropping the reference to
+`missing`, a function with no definition that C17 6.9p5 still requires;
+`BoolInit.cHasInt` takes an enumerated type (since E3-i an object type of
+the slice) as it does an integer one, so a file-scope enumerated scalar,
+an array of them and a block-static one are refused as the `int`
+controls are. -/
+theorem bool_init_enum_objects : True := by
+  run_tac expectEq (boolInitCols "int missing(void);\nint g = 1 ? 0 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nenum E g = 1 ? A : !&missing;") (some [(3, 22)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint a[2] = { 1 ? 0 : !&missing };") (some [(2, 24)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nenum E a[2] = { 1 ? A : !&missing };") (some [(3, 27)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint f(void) { static int s = 1 ? 0 : !&missing; return s; }") (some [(2, 40)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nint f(void) { static enum E s = 1 ? A : !&missing; return s; }") (some [(3, 43)])
+  trivial
+
 /-- Milestone 12, RC-1 (the milestone 12 plan, PR #777; issue #54): in an
 integer object's initialiser, an identifier passes only if it is an
 enumeration constant or a typedef name of an integer type other than
