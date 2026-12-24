@@ -132,7 +132,7 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
       | none => exact (hwr w fp ht).pre (hs.ctx (isCtx_one nd ty))
-      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
+      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- **`!e` at its operand's truth value.** -/
 theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
@@ -377,6 +377,7 @@ theorem VaHeadAt.toMR {fl : Bool} {k n c r n'} (h : VaHeadAt X G ρ m fl k n c r
   cases h with
   | start h => simpa using MRAt.vaStart h
   | end_ h => simpa using MRAt.vaEnd h
+  | arg hs hok h => simpa using MRAt.vaArg hs hok h
 
 /-- **A head matches its own code.** -/
 theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by

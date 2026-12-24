@@ -245,17 +245,17 @@ itself. -/
 theorem incoming_sliceAt {vo fl : Bool} {T : Target} {q : QualType} {a : CType} {τ : Ty}
     (h : Slice.QualType.sliceAt? vo q = some τ) (he : a.erase = q.ty.erase) :
     styOf? Target.x86_64_linux a fl = some (sty τ) ∧ isFnPtr a = τ.isFnPtr ∧
-      C.entryVal T a q.ty = C.entryVal T a a := by
+      ∀ es, C.entryVal T es a q.ty = C.entryVal T es a a := by
   have hs := styOf?_sliceAtFl (fl := fl) h
   have hf := isFnPtr_sliceAt h
   obtain ⟨t, qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h
   · simp only [QualType.ty, CType.erase] at he hs hf
     cases a <;> simp [CType.erase] at he
     subst he
-    exact ⟨hs, hf, rfl⟩
+    exact ⟨hs, hf, fun _ => rfl⟩
   · simp only [QualType.ty, CType.erase] at he hs hf
     cases a <;> simp [CType.erase] at he
-    refine ⟨by cases fl <;> exact hs, ?_, by funext v; cases v <;> rfl⟩
+    refine ⟨by cases fl <;> exact hs, ?_, fun _ => by funext v; cases v <;> rfl⟩
     rw [← WellTyped.isFnPtr_erase, CType.erase, he, ← CType.erase, WellTyped.isFnPtr_erase, ← hf]
 
 /-! ### The facts of a definition -/
@@ -630,7 +630,7 @@ theorem defOK {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefS
       have hsz' : C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some dd.size := by
         obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 hsom
         rw [CStep.objSize_of_sizeOf hn] at hsz; rw [hn, hsz]
-      refine ⟨hname, by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
+      refine ⟨hname, fun _ => by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
       · rw [hacc, hdal, hal]; exact ⟨_, rfl, .inl rfl⟩
       · exact hty
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
@@ -716,7 +716,7 @@ theorem defOK_mem {fl vo : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : 
       have hsz' : C.sizeOf Target.x86_64_linux P.enums p.var.type.ty = some dd.size := by
         obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 hsom
         rw [CStep.objSize_of_sizeOf hn] at hsz; rw [hn, hsz]
-      refine ⟨hname, by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
+      refine ⟨hname, fun _ => by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
       · rw [hacc, hdal, hal]; exact ⟨_, rfl, .inl rfl⟩
       · exact hty
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl

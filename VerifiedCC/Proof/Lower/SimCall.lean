@@ -257,7 +257,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
     obtain ⟨hargs', -, -⟩ := argsOK_take hargs
     have hnl : (body.params.toList.map (·.incoming.ty.nonAtomic)).length = body.params.size := by simp
     rw [hnl, hok.incoming_nonAtomic] at hargs'
-    have hids := entryIds_call (pw_take body.params.size habi) (pw_take body.params.size hfits) hok.entry.params hargs'
+    have hids := entryIds_call (es' := (srcL ps).enums u) (pw_take body.params.size habi) (pw_take body.params.size hfits) hok.entry.params hargs'
       (defSlice_params (def_slice hS hdef)) (incoming_erase hS hdef) (def_slice hS hdef).nobool
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
     have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
@@ -330,7 +330,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
         have hb0 := argsOK_nil_params (by simpa using hargs')
         exact call_sig_noArg hf hrm htf hfp hfn rfl hsig hcomp (List.map_eq_nil_iff.1 hb0)
     rw [hvar, hok.incoming_nonAtomic] at hargs
-    have hids := entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef))
+    have hids := entryIds_call (es' := (srcL ps).enums u) habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef))
       (incoming_erase hS hdef) (def_slice hS hdef).nobool
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
     have hes : (srcL ps).enums (C.Act.start u d body).unit = P.enums := by simp [C.Linked.enums, C.Act.start, hP]
@@ -492,6 +492,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
   cases h with
   | instr hi => cases hi
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
+  | vaArgPlacedUB hv => cases hv
   | vol hv => cases hv
   | volUB hv => cases hv
   | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hvb hft hal hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno
@@ -518,15 +519,17 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       rw [hpl] at hva
       cases hva
       rw [hvar, hok.incoming_nonAtomic] at hargs
-      have hids := entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef)) (incoming_erase hS hdef)
-        (def_slice hS hdef).nobool
-      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm hids (hb.ext m₁.extCalls)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm
+        (entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef)) (incoming_erase hS hdef)
+          (def_slice hS hdef).nobool) (hb.ext m₁.extCalls)
       rw [← hm₁.eq_withExt] at hbC
       rw [← hvar, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
         hvar hcomp hargs hpass (Progress.def_noVolParam hS.units hdef) (C.retInMem_of_notComp (Progress.compat_ret_notComp hcomp
           (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2))) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
+      -- vol := false: generalised by c-2a-iii-2d
+      replace hS' := hS'.noVol (Progress.def_noVolParam hS.units hdef)
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
@@ -556,9 +559,9 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       obtain ⟨hargs', -, -⟩ := argsOK_take hargs
       have hnl : (body.params.toList.map (·.incoming.ty.nonAtomic)).length = body.params.size := by simp
       rw [hnl, hok.incoming_nonAtomic] at hargs'
-      have hids := entryIds_call (pw_take body.params.size habi) (pw_take body.params.size hfits) hok.entry.params
-        hargs' (defSlice_params (def_slice hS hdef)) (incoming_erase hS hdef) (def_slice hS hdef).nobool
-      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm hids (hb.ext m₁.extCalls)
+      obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hrm
+        (entryIds_call (pw_take body.params.size habi) (pw_take body.params.size hfits) hok.entry.params
+          hargs' (defSlice_params (def_slice hS hdef)) (incoming_erase hS hdef) (def_slice hS hdef).nobool) (hb.ext m₁.extCalls)
       rw [← hm₁.eq_withExt] at hbC
       have hty : sig.vaTys = (cargs.toList.map (C.snapLens a m₁ ·.ty.ty)).drop body.params.size := by
         rw [hvt]; exact vaTys_eq hdp hvar htf hcomp (argList_snap a m₁ hal)
@@ -568,6 +571,8 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
         hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
       rw [Progress.def_noVolParam hS.units hdef] at hstC
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
+      -- vol := false: generalised by c-2a-iii-2d
+      replace hS' := hS'.noVol (Progress.def_noVolParam hS.units hdef)
       have hsg' := hsg.ret
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt
         (X := funcCtx Target.x86_64_linux P body) (a := { a'' with va := _ })

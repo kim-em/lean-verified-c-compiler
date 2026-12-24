@@ -1010,7 +1010,7 @@ aligned to 4), its argument is assigned unchanged (`entryVal`), and the
 value stored is its bit pattern, a negative zero's sign included. -/
 theorem bind_float_param (x : BitVec 32) :
     sizeOf T #[] (.float .float) = some 4 ∧ accessOf T #[] fltQT = some (.flt .f32, 4) ∧
-      entryVal T (.float .float) (.float .float) (.f32 x) = .f32 x ∧
+      entryVal T #[] (.float .float) (.float .float) (.f32 x) = .f32 x ∧
       Mem.encode (.flt .f32) (.f32 0x80000000) = some ([0, 0, 0, 0x80].map .int) := by
   refine ⟨rfl, rfl, rfl, rfl⟩
 

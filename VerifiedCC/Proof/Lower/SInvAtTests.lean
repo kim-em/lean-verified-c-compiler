@@ -214,7 +214,7 @@ access of a `double`. -/
 example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux #[] dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
     ParamOK Target.x86_64_linux #[] #[] (fun n => if n = "x" then some 0 else none)
       [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
+  refine ⟨rfl, fun _ => rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -436,7 +436,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     refine ⟨?_, ⟨?_, fun a ha => slotsOK_of_func hf ha⟩, ?_, ?_, ?_, ?_, ?_, func_resParam hf (by decide)⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, fun _ => rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl

@@ -251,7 +251,7 @@ theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty
       | [a, b, k] => exact memcpy_rc (ptr_rc loc a) (ptr_rc loc b)
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
     all_goals exact RC.skip (list_rc args)
-  | .vaArg _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vaArg e, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by cases fl <;> exact expr_rc e
   | .labelAddr .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .compoundLit _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .stmtExpr _ _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)

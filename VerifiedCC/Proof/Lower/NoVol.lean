@@ -13,15 +13,16 @@ import VerifiedCC.Proof.Lower.MemExt
 `IR.NoVolMem m`: no bit of any block of `m` is volatile
 (`Block.VolatileAt`, of the block's declared type).
 `Lc`'s ordinary accesses are undefined on a volatile bit (`IR.NoVolHit`,
-volatile part (c), c-1c-ii), so the lowering's proof keeps `NoVolMem` of
-C's memories (`InvAt.novol`) and gives `NoVolHit` at each access it
-builds (`NoVolMem.hit`). The intake refuses volatile qualifiers on the
-objects and accesses it checks (the used declarations, the definitions'
-parameters and locals and their structures and unions), so the
-objects the units allocate have declared types with no volatile bit
-(`ObjsNoVol`, `VolFree.lean`); every other operation keeps each block's
-declared type and size, or allocates a block with no declared type (the
-environment's). The
+volatile part (c), c-1c-ii), except an `entry` load (`IR.LoadOk`), which
+must read one of the activation's slots instead. The lowering's
+invariant no longer carries `NoVolMem` of C's memories (the former
+`InvAt.novol`): since c-2c a program's memory may have volatile bits,
+and the simulation discharges `NoVolHit` as an obligation of each
+access it builds. The lemmas here remain for the memories that do have
+no volatile bit (`NoVolMem.hit` gives `NoVolHit` there): each operation
+keeps each block's declared type and size, or allocates a block with no
+declared type (the environment's), or one of a declared type with no
+volatile bit (`NoVolTy`). The
 register-save and overflow areas a variadic call allocates
 (`CallStep.internalVa`) are such blocks, and installing the layout in
 them keeps every block's list (`noVolMem_vaInstall`, InvStep.lean).
@@ -98,6 +99,12 @@ theorem noVolMem_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' 
   cases h with
   | known => exact hp
   | @fresh blk _ hb => exact noVolMem_update hp (hp _ blk hb)
+
+theorem noVolMem_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np)
+    (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | inBlock => exact hp
+  | past _ _ hr => exact noVolMem_reveal hr hp
 
 theorem noVolMem_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : NoVolMem m) : NoVolMem m' := by
   cases h with
@@ -384,12 +391,12 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
     exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit (noVolMem_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ _ hl =>
-    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
+    exact noVolMem_setAt (noVolMem_vaOvfNext hn (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
-  | vaArgSseOvf _ _ hg _ _ hl =>
-    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn =>
+    exact noVolMem_setAt (noVolMem_vaOvfNext hn (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _))) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc₂ (noVolMem_conv hc₁ (noVolMem_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_loadV hl hp)

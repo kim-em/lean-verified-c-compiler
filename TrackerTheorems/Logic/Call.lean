@@ -327,7 +327,7 @@ theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} 
     {bs : List BlockId} {sz n : Nat} {sg : Bool} {al : Nat}
     (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
     (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al) :
     bs = [m.next] ∧ a' = a.bind p.var.name m.next ∧ m' = storeMem (paramAlloc L a m p sz).1 m.next n x := by
   cases h with
@@ -343,7 +343,7 @@ theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} 
 theorem bindParams_one_exists {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int}
     {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
     (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl) :
     BindParams L a m [p] [.int v] (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x)

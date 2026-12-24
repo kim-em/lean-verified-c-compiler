@@ -3952,6 +3952,9 @@ reject them).
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-next-end` | C/Varargs | VaOvfNext.inBlock: a cursor one past the overflow area's end is not a pointer into it | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-ovf-next-past-ptr` | C/Varargs | VaOvfNext.past: a cursor past the area's end stays a pointer into it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
+| `va-ovf-next-past-addr` | C/Varargs | VaOvfNext.past: the address-only cursor is the offset, not the area's address plus it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
 | `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
@@ -5594,6 +5597,8 @@ a member*).
 | `cm-asm-repr` | C/Asm | asmItems: every output operand is recorded as a possible representation access | C/SemTestsAsm `asm_rw_read_conflict_ub` | not measured |
 | `cm-elemrepr-comma` | C/Expr | elemRepr: a byte member reached through a comma expression may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
 | `cm-arrrepr-comma` | C/Expr | arrRepr: an index added to a comma expression yielding a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `op-asm-rooted` | C/Asm | asmItems: every output operand is recorded as rooted, so its touches are never opaque | C/SemTestsOpaque `asm_items_rooted` | not measured |
+| `op-asm-kind` | C/Asm | asmKindAt: an operand that is not rooted is touched plainly on shared bytes | C/SemTestsOpaque `asm_deref_opaque` | not measured |
 | `cm-asm-repr-false` | C/Asm | asmItems: no output operand is recorded as a possible representation access | C/SemTestsCharMember `asm_rw_byte_repr_conflict_ub` | not measured |
 | `cm-compound-read-flagged` | C/Expr | Red.compound: the implicit read is checked as a possible representation access whatever the lvalue | C/SemTestsCharMember `compound_member_over_wide_step` | not measured |
 | `cm-load-repr` | C/Expr | Red.load: the read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `load_deref_touch` | not measured |
@@ -6097,6 +6102,52 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
 | `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
 
+## Enumerated types: parameters (ENUMS.md E2c)
+
+Mutations of the parameters of an enumerated type (docs/C-SEMANTICS.md,
+*Enumerated types at the boundary*, *Parameters*): `entryVal`'s
+enumerated arm and the enum table `BindParams.cons` passes it, the
+callee's unit `CallStep.internal` binds in, `EnumParams`' narrowing to
+the parameters with no chunk and the table `IntEnumCall` judges them in,
+and `DefCovered`'s enumerated parameters. `entryVal` and `EnumParams`
+now take the enum table, so the earlier mutations whose text names them
+were re-anchored and rerun (`c-r2-knr-entry`, `wr-bindparams-store`,
+`ea-enumparams-atomic`, the `ea-intenumcall-*` ones naming
+`EnumParams`, `m50-sig-enum-in`), and the other mutations of the
+entry conversion and of `IntEnumCall` were rerun (`atom-entry-atomic`,
+`atom-entry-atomic-incoming`, `ea-callub-enumparam`,
+`ea-intenumcall-compat`, `ea-intenumcall-fun-unit`,
+`ea-intenumcall-arg-unit`, `ea-intenumcall-pass`,
+`ea-intenumcall-passable`, `ea-intenumcall-atomic`,
+`ea-intenumcall-knr-atomic`, `ea-intenumcall-argexc`,
+`ea-intenumcall-args`, `ea-intenumcall-argtype`,
+`ea-intenumcall-knr-all`, `m50-defcov-body`, `cs-admits-uncovered`),
+each killed by its named test. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test (`ep-collide` was first rejected elsewhere, by
+`SemTestsVolatile`'s use of `CallStep.internal`, which the test file
+imported through `SemTestsEnumAccess`, and `ep-callin-table` by
+`SemTestsFloat`'s uses of `Step.callIn`, imported through
+`SemTestsEnumConv`; the file now restates `SemTestsEnumConv`'s
+enumerations and imports `VerifiedCCSpec.C.Step` only, and both are
+killed). `ea-intenumcall-argtype`'s
+test `cb_noproto_double_ub` calls `cb`, whose `enum u` now has a chunk, so
+`EnumParams` fails before the argument check matters; it now names
+`cbkx_noproto_double_ub`, an unprototyped call into the old-style
+`cbkx` (a packed `enum c` parameter) with a `double` argument. The
+compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ep-entry-enum` | C/Step | entryVal: an argument to an enumerated parameter is not converted to its compatible type | C/SemTestsEnumParams `entry_vals` | not measured |
+| `ep-entry-table` | C/Step | BindParams.cons: the argument is converted in another unit's enum table (unit 1's, the caller's in the test) | C/SemTestsEnumParams `collide_call_binds` | not measured |
+| `ep-enumparams-narrow` | C/Step | EnumParams: every enumerated parameter is one no rule binds, whether or not it has a chunk | C/SemTestsEnumParams `enumParams_narrowed` | not measured |
+| `ep-intenumcall-narrow` | C/Step | IntEnumCall: a call into a definition with any enumerated parameter is outside the domain | C/SemTestsEnumParams `intEnumCall_u_none` | not measured |
+| `ep-intenumcall-table` | C/Step | IntEnumCall: the callee's parameters are judged in the caller's enum table | C/SemTestsEnumParams `collide_not_enumCall` | not measured |
+| `ep-defcov-enum` | C/AbiDomain | DefCovered: a definition with any enumerated parameter is not covered | C/SemTestsEnumParams `defCovered_enum` | not measured |
+| `ep-collide` | C/Step | CallStep.internal: the callee's parameters are bound in the caller's unit | C/SemTestsEnumParams `collide_call_binds` | not measured |
+| `ep-callin-table` | C/Step | Step.callIn: the callback's coverage is judged in unit 0's enum table, not the callee's unit's | C/SemTestsEnumParams `callIn_collide_binds` | not measured |
+
 ## Enumerated types at the boundary
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
@@ -6356,6 +6407,14 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
+| `m72-union-addr-rooted` | Frontend/Slice | Slice.unionAddr: the address of a member of a declared union (C.rootedLv) is refused too | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-cmp` | Frontend/Slice | Slice.unionCmp: a comparison of a pointer from a union member's address is not refused | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-right` | Frontend/Slice | Slice.unionCmp: only the left operand is checked | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-elem` | Frontend/Slice | Expr.unionPtrVia: a pointer below &* (an element, a converted pointer) is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-moved` | Frontend/Slice | Expr.unionPtrVia: a member address under pointer arithmetic is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-comma` | Frontend/Slice | Expr.unionPtrVia: a comma's right operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-cond` | Frontend/Slice | Expr.unionPtrVia: a conditional's third operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-assign` | Frontend/Slice | Expr.unionPtrVia: an assignment's value is not followed to its right operand | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
@@ -7902,10 +7961,11 @@ with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
 (`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
-premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
+premise: `admits_uncovered` takes a call in to `void cbc(enum c x)` (`enum c` packed, one byte, so uncovered), with
 a decoding of its argument as the predicate quantifies over it (the
 `callInUncovered` event itself decodes none), in a memory with no
-placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
+placement (`uc_decodes_no_bind`: no binding exists, both because `enum
+c` has no chunk and because the memory has no placement). Such a call is
 the environment's violation as `EnvViolation`'s `callInUncovered` arm
 judges it: with an outcome of the whole operation list, the definition
 an uncovered target in that outcome; with a violation, an uncovered
@@ -8914,6 +8974,34 @@ first; these mutate the record routes. Registered and run once on the PR.
 | `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
 | `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
 | `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
+
+## The intake's `va_arg` (varargs-defs PR 2)
+
+The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
+the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
+decision-72 refusals of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
+could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+`Typed`'s `vaArg` arms.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-arg-float-in` | Slice | vaArgTyMsg?: a va_arg of float is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-short-in` | Slice | vaArgTyMsg?: a va_arg of short is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-names-ptr` | Slice | CType.namesComp: a pointer to a structure names none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-names-fn` | Slice | CType.namesComp: a function type's parameters name none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-comp-unchecked` | Slice | vaArgAt: a va_arg type naming a structure or union is not refused | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-volatile` | Slice | vaArgOperandOk: a pointer to a volatile va_list structure is in the slice | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-any` | Slice | vaArgOperandOk: any pointer is a va_list operand | LowerTests `va_arg_at` | not measured |
+| `va-arg-unchecked` | Slice | vaExpr: va_arg's checks are not run | LowerTests `va_arg_at` | not measured |
+| `va-arg-typed-ty` | Typed | node': a va_arg of any integer type of the slice is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-operand-unchecked` | Slice | checkNode: va_arg's operand is not checked as an expression | LowerTests `va_arg_operand_checked` | not measured |
+| `va-arg-scoped` | Scoped | scN: the operand of a va_arg is not scoped | ScopeTests `scN_vaArg` | not measured |
+| `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
+| `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
+| `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

@@ -431,6 +431,7 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
   cases h with
   | op hc hv he => exact .op hc hv (by rw [ctx_pr]; exact he)
   | opUB hc hv hn hf => exact .opUB hc hv (by rw [ctx_pr]; exact hn) (by rw [ctx_pr]; exact hf)
+  | vaArgPlacedUB hva hrm hn => exact .vaArgPlacedUB hva hrm (by rw [ctx_pr]; exact hn)
   | exposeRefused hf => exact .exposeRefused (by rw [ctx_pr]; exact hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
@@ -571,6 +572,7 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         cases h with
         | op hc hv he => rw [ctx_pr] at he; exact ⟨_, .op hc hv he, rfl⟩
         | opUB hc hv hn hf => rw [ctx_pr] at hn hf; exact ⟨_, .opUB hc hv hn hf, rfl⟩
+        | vaArgPlacedUB hva hrm hn => rw [ctx_pr] at hn; exact ⟨_, .vaArgPlacedUB hva hrm hn, rfl⟩
         | exposeRefused hf => rw [ctx_pr] at hf; exact ⟨_, .exposeRefused hf, rfl⟩
         | vol hv he hx =>
           rw [ctx_pr] at hx

@@ -355,7 +355,7 @@ example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := 
 /-- **`EntryId` at a parameter received and declared as `double`**:
 `C.entryVal` is the identity there. -/
 example (p : Param) (hi : p.incoming = dblQ) (hv : p.var.type = dblQ) (x : C.Val) :
-    EntryId Target.x86_64_linux p x := by
+    EntryId Target.x86_64_linux #[] p x := by
   unfold EntryId; rw [hi, hv]; cases x <;> rfl
 
 /-! ### Mixed argument lists, returns and responses at the bit level -/
@@ -594,6 +594,7 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   desig := by simp [StateDesig]
   paths := by simp [StatePT]
   wf := hwf
+  expAddr := by simp [memOf]
   resDests := by simp [memOf]
   intRes := trivial
 

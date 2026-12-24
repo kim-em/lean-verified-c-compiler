@@ -2491,7 +2491,7 @@ theorem init_complex_bytes (L : Linked) (u : Nat) :
 unchanged. -/
 theorem bind_complex_param (v : Val) :
     sizeOf T #[] cdTy.ty = some 16 ∧ accessOf T #[] cdTy = some (.cplx .f64, 8) ∧
-      entryVal T cdTy.ty cdTy.ty v = v := by
+      entryVal T #[] cdTy.ty cdTy.ty v = v := by
   refine ⟨rfl, rfl, ?_⟩
   cases v <;> rfl
 

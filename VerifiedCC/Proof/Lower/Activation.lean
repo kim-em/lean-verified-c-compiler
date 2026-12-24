@@ -198,7 +198,7 @@ asks nothing of the flag of the floats slice: a parameter of a floating
 type lowers to a floating slot at `true`. -/
 def ParamOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
-  slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
+  slotOf p.var.name = some st.1 ∧ (∀ es', C.entryVal T es' p.incoming.ty p.var.type.ty = C.entryVal T es' p.incoming.ty p.incoming.ty) ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T es p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       (∃ c, C.accessOf T es p.var.type = some (c, d.align) ∧ ParamChunk c st.2) ∧
       d.type = p.var.type) ∧
@@ -206,7 +206,8 @@ def ParamOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (slotOf : 
 
 /-- An argument that is its own value at entry (`C.entryVal`): no
 conversion changes it. -/
-def EntryId (T : Target) (p : Param) (v : C.Val) : Prop := C.entryVal T p.incoming.ty p.var.type.ty v = v
+def EntryId (T : Target) (es : Array EnumInfo) (p : Param) (v : C.Val) : Prop :=
+  C.entryVal T es p.incoming.ty p.var.type.ty v = v
 
 theorem store_initialise {m : C.Mem} {c al p v b off m'} (h : m.Store c al p v b off m') :
     m.Initialise c al p v b off m' := by
@@ -223,7 +224,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
     {dt : QualType → C.DeclTy} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
       {m m' : C.Mem} {bs : List C.BlockId}, (∀ t, dt t = L.declTy a.unit t) →
-    Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps → Pw (EntryId L.target) params vs →
+    Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps → Pw (EntryId L.target (L.enums a.unit)) params vs →
     (∀ x y s, slotOf x = some s → slotOf y = some s → x = y) → SlotR slotOf σ a.locals →
     BindParams decls dt σ m lps vs σ' m' bs →
     ∃ a', C.BindParams L a m params vs a' m' bs ∧ SlotR slotOf σ' a'.locals ∧ a'.fn = a.fn ∧
@@ -241,7 +242,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
       obtain ⟨a', ha, hr'', hfn, hb, hu, hva, hrd⟩ := bindParams_lc (a := a.bind p.var.name (m.alloc d.size d.align (L.declTy a.unit p.var.type) (.object true) .unit false).2)
         hdt hps hvs hinj hr' h
       refine ⟨a', ?_, hr'', hfn, hb, hu, hva, hrd⟩
-      have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
+      have hev : C.entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty v = v := hv
       have := C.BindParams.cons (L := L) (a := a) (m := m) (p := p) (ps := params) (v := v) (vs := vs) hsz hacc
         (by rw [← hal]; exact hpl) (by rw [← hal, hev]; exact hst)
         (by rw [← hal]; exact ha)
@@ -258,7 +259,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     (h : C.BindParams L a m params vs a' m' bs) :
     ∀ {lps : List (SlotId × Sty)} {σ : Slots}, (∀ t, dt t = L.declTy a.unit t) →
       Pw (ParamOK L.target (L.comps a.unit) (L.enums a.unit) slotOf decls) params lps →
-      Pw (EntryId L.target) params vs → ∃ σ', BindParams decls dt σ m lps vs σ' m' bs := by
+      Pw (EntryId L.target (L.enums a.unit)) params vs → ∃ σ', BindParams decls dt σ m lps vs σ' m' bs := by
   induction h with
   | nil => intro lps σ _ hp _; cases hp; exact ⟨σ, .nil⟩
   | @cons a m p ps v vs n c al m₂ a' m' bs hsz hacc hpl hin _ ih =>
@@ -271,7 +272,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
         rw [hpc.init_iff] at hin
-        have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
+        have hev : C.entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty v = v := hv
         rw [← hal] at hpl hin ih
         rw [hev] at hin
         rw [← hty] at hpl hin ih
@@ -305,7 +306,7 @@ flag `fl` of the definition's lowering. -/
 theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
-    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux ((srcL ps).enums u)) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId} (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
       ActRAt fl ps us P a' { Lc.Act.start u fn vs with slots := σ' } ∧ a'.body = body := by
@@ -329,14 +330,14 @@ arguments after it, as C binds the parameters (`actR_entry_mem`,
 /-- What `actR_entry_mem` needs of a definition whose result is returned
 in memory and its lowering (`Lower.funcMem`): the parameters bound as
 the lowering binds them, the objects described by the slot declarations,
-and `resTemp` as the temp entry parameter, with a body lowered from
-temporary 1 (`funcMem_body`). -/
+and `resTemp` as the temp entry parameter, with the entry statement
+lowered from temporary 1 (`funcMem_body`). -/
 structure EntryMemOK (fl : Bool) (P : Program) (body : FunctionBody) (fn : Lc.Func) : Prop where
   params : Pw (ParamOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
     body.params.toList fn.params
   slots : ∀ a : C.Act, a.body = body →
     SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a
-  res : fn.resParam = some ⟨.ptr, Lower.resTemp⟩ ∧ ∃ n, LowSAt fl (funcCtx Target.x86_64_linux P body) body.body 1 fn.body n
+  res : fn.resParam = some ⟨.ptr, Lower.resTemp⟩ ∧ ∃ n, LowEntryAt fl (funcCtx Target.x86_64_linux P body) body 1 fn.body n
 
 /-- **Entering a definition whose result is returned in memory**
 (`retInMem … = true`; `funcMem`), from the lowered binding: the lowered
@@ -348,7 +349,7 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P body fn)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true) {p : C.Ptr} {vs : List C.Val}
-    (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
+    (hv : Pw (EntryId Target.x86_64_linux ((srcL ps).enums u)) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List C.BlockId}
     (h : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m body.params.toList vs a' m' bs ∧
@@ -375,7 +376,7 @@ exists (so neither is undefined without the other). -/
 theorem bindParams_mem_c {fl : Bool} {ps : List Program} [Profiles ps] {P : Program} {u : Nat}
     {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (he : EntryMemOK fl P body fn)
-    {p : C.Ptr} {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs)
+    {p : C.Ptr} {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux ((srcL ps).enums u)) body.params.toList vs)
     {m m₃ : C.Mem} {bs : List C.BlockId} {a' : C.Act}
     (hb : C.BindParams (srcL ps) (C.Act.startIn u d body (some p)) m body.params.toList vs a' m₃ bs) :
     ∃ σ', BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m₃ bs := by

@@ -77,6 +77,7 @@ def mapInstr : Instr → Instr
   | .afence o => .afence o
   | .vaStart p => .vaStart (k _ p)
   | .vaEnd p => .vaEnd (k _ p)
+  | .vaArg x p fn => .vaArg x (k _ p) fn
 
 def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
@@ -196,7 +197,7 @@ def instrSize : Instr → Nat
   | .aload _ p _ _ _ => exprSize p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
   | .afence _ => 0
-  | .vaStart p | .vaEnd p => exprSize p
+  | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSize p
 
 def instSize : Inst → Nat
   | .op i => instrSize i

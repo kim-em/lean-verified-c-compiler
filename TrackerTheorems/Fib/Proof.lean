@@ -71,7 +71,7 @@ theorem bindParams_fib (hT : L.target = Target.x86_64_linux) {m : Mem} {v : Int}
     BindParams L (Act.start u fibDecl fibBody) m fibBody.params.toList [.int v] (actOf u m.next) (entryMem L u m v)
       [m.next] := by
   rw [fibBody_params]
-  have hev : entryVal L.target fibParam.incoming.ty fibParam.var.type.ty (.int v) = .int v := by
+  have hev : entryVal L.target (L.enums (Act.start u fibDecl fibBody).unit) fibParam.incoming.ty fibParam.var.type.ty (.int v) = .int v := by
     rw [fibParam_incoming, fibParam_type]
     show Val.int (convInt L.target .int v) = _
     rw [convInt_int hT h0 h1]
@@ -84,7 +84,7 @@ theorem bindParams_fib_inv (hT : L.target = Target.x86_64_linux) {m : Mem} {v : 
     (h : BindParams L (Act.start u fibDecl fibBody) m fibBody.params.toList [.int v] a' m'' bs) :
     bs = [m.next] ∧ a' = actOf u m.next ∧ m'' = entryMem L u m v := by
   rw [fibBody_params] at h
-  have hev : entryVal L.target fibParam.incoming.ty fibParam.var.type.ty (.int v) = .int v := by
+  have hev : entryVal L.target (L.enums (Act.start u fibDecl fibBody).unit) fibParam.incoming.ty fibParam.var.type.ty (.int v) = .int v := by
     rw [fibParam_incoming, fibParam_type]
     show Val.int (convInt L.target .int v) = _
     rw [convInt_int hT h0 h1]
