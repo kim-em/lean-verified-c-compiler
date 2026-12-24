@@ -33,10 +33,12 @@ returns `EOF`.
 
 **The bound.** The statement covers `1 ≤ n ≤ nMax`, with `nMax = 2^23 = 8388608`
 (`words nMax = 2^17`); the driver returns 1, writing nothing, for any other `n`. It
-is the bound whose peak modelled storage fits under `Mem.addrBound = 2^47` (every
-placed block ends at or below it, `Mem.ValidAddr`), so that the run the C theorem
-asks for (`Common.Realizable`) can exist. With `m = words n`, a run allocates, each
-block rounded up to `malloc`'s alignment 16:
+is a bound under which a budget of the storage of one run fits below the model's
+`Mem.addrBound = 2^47` (every placed block ends at or below it, `Mem.ValidAddr`), so
+that the run the C theorem asks for (`Common.Realizable`) can be placed: an upper
+bound for a witness that places the blocks packed, each 16-aligned, not a claim
+about every placement or that a larger `n` has none. With `m = words n`, the budget
+counts, each block rounded up to `malloc`'s alignment 16:
 - the driver: `g` and `h`, `8·n·m` bytes each, and `lab`, `ptn`, `orbits`, `4·n` each;
 - `nauty.c`'s arrays (nauty.c:355-363): `16·m + 8·m + 8·m + 3·4·n + 2·2·(n+2) + 4·(n+2)`;
 - `naugraph.c`'s (`workperm`, `workset`, `bucket`, `dnwork`):
@@ -50,14 +52,17 @@ At `n = 2^23` that is 26,389,973,565,504 bytes, `3.0002·2^43`, in 16,777,242
 blocks. With the static storage at its largest `StartupClass` admits (fewer than
 `2^26` objects, each in a `startStride = 2^20` slot: `2^46`) and 1 KiB of automatic
 storage per search level (`2^10·(n+1)`), the total is 96,767,307,678,784 bytes,
-`0.69·2^47`. At `2^24` the heap alone is `12·2^43` and the total exceeds `2^47`.
+`0.69·2^47`. At `2^24` the heap budget alone is `12·2^43` and the budget exceeds
+`2^47`, which is why the bound is not larger (it does not show that no placement
+exists there). The budget includes the seven `schreier.c` arrays, which no run
+allocates, and bounds static storage by `StartupClass`'s limit, not this link's.
 (nauty's own limits are wider: `n ≤ NAUTY_INFINITY - 2`, and `densenauty`'s `int`
 work size `2*500*m`, which overflows once `m > 2147483`.)
 
 **The world** (`worldOf G`): `putchar`, `getchar` reading `stdinOf G`, and `malloc`
 and `free`, with their contracts (`Common.LibFn.contract?`); the object `stdout` is
-modelled memory (`stdoutModelled`), and the startup writes no object of the program
-(`entryWrites := false`).
+modelled memory (`stdoutModelled`), and the startup's call of `main` performs no
+store (`entryWrites := false`).
 - `malloc`'s contract has memory enough: a request of a positive size returns a
   block 16-aligned, placed where the environment may place one (`Libc.malloc`,
   `Mem.EnvOps.alloc`), so the theorem reads "with memory enough". nauty's
@@ -71,8 +76,9 @@ modelled memory (`stdoutModelled`), and the startup writes no object of the prog
   admits reads of it (`Libc.putcharS`), and the startup writes none of its bytes
   (`Libc.hostedTopS`). `getchar`'s contract (`Libc.getcharFrom`) asks `stdin` to be
   fully buffered, readable and to deliver `stdinOf G`'s bytes unchanged.
-- The startup's call of `main` performs no store to any object of the program
-  (`Libc.noEntryWrite`): nauty's external objects (`dispatch_graph`, the tables
+- The startup's call of `main` performs no store at all, not even of a byte's own
+  value (`Libc.noEntryWrite`; the loader's relocations, which make the startup
+  bytes, are not such stores): nauty's external objects (`dispatch_graph`, the tables
   `bit`, `bytecount` and `leftbit`, `nauty_kill_request`, `labelorg`, `multcount`,
   `filtercount`) hold their initial values when `main` starts.
 
@@ -98,9 +104,10 @@ namespace TrackerTheorems.NautyCanonIO
 
 open TrackerTheorems.Graphs
 
-/-- The largest number of vertices the statement covers, `2^23`: the peak storage
-of a run, at most `0.69·2^47` bytes with the static storage at its largest, fits
-under `Mem.addrBound` (the module docstring's *The bound*). -/
+/-- The largest number of vertices the statement covers, `2^23`: a budget of one
+run's storage, an upper bound for a packed witness placement, at most `0.69·2^47`
+bytes with the static storage at its largest, fits under `Mem.addrBound` (the
+module docstring's *The bound*). -/
 def nMax : Nat := 2 ^ 23
 
 /-- **The input of the run on `G`**: `n` as 4 bytes, low byte first, then `G`

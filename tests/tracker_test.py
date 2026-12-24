@@ -9047,7 +9047,8 @@ def c16_run_(dre, hdr, arg="--check"):
             b_ = f.read()
         with open(os.path.join(c16_dir_, f_), "wb") as f:
             f.write(t_(b_) if t_ else b_)
-    return subprocess.run([sys.executable, "-I", os.path.join(c16_dir_, "canon16.py"), arg], capture_output=True, text=True)
+    return subprocess.run([sys.executable, "-I", os.path.join(c16_dir_, "canon16.py")] + ([arg] if arg else []),
+                          capture_output=True, text=True)
 c16_rook_ = re.search(rb"rook's graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
 c16_shr_ = re.search(rb"Shrikhande graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
 c16_cases_ = [
@@ -9057,9 +9058,10 @@ c16_cases_ = [
     # The two graphs swapped: the rook's graph then has no 4-clique.
     ("the two graphs swapped fail", lambda b: b.replace(c16_rook_.group(1), b"\0").replace(c16_shr_.group(1), c16_rook_.group(1))
      .replace(b"\0", c16_shr_.group(1)), None, 1),
-    # The rook's graph's first adjacency character changed: no longer srg(16, 6, 2, 2).
-    ("a graph that is not srg(16, 6, 2, 2) fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
-     + bytes([c16_rook_.group(1)[1] ^ 1]) + c16_rook_.group(1)[2:]), None, 1),
+    # One edge of the rook's graph toggled (the low bit of its second adjacency
+    # character, still in graph6's alphabet): no longer srg(16, 6, 2, 2).
+    ("a graph that is not srg(16, 6, 2, 2) fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:2]
+     + bytes([c16_rook_.group(1)[2] ^ 1]) + c16_rook_.group(1)[3:]), None, 1),
     # graph6's alphabet and length: a character 64 below its own, and one extra character.
     ("a character outside graph6's alphabet fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
      + bytes([c16_rook_.group(1)[1] - 64]) + c16_rook_.group(1)[2:]), None, 1),
@@ -9067,6 +9069,13 @@ c16_cases_ = [
 for d_, dre_, hdr_, want_ in c16_cases_:
     r_ = c16_run_(dre_, hdr_)
     check(f"packages: canon16.py --check: {d_}", c16_rook_ is not None and c16_shr_ is not None and r_.returncode == want_)
+# The graph checks themselves, run without --check (which also fails on the
+# header being stale): each refusal is the generator's own diagnostic.
+for d_, dre_, why_ in (c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, not 8"), \
+        (c16_cases_[4][0], c16_cases_[4][1], "rook: not srg(16, 6, 2, 2)"):
+    r_ = c16_run_(dre_, None, arg=None)
+    check(f"packages: canon16.py: {d_}, with its diagnostic", c16_rook_ is not None and r_.returncode == 1
+          and r_.stdout == "" and why_ in r_.stderr)
 shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
 # lvccrng.c in place of nauty's naurng.c (its licence is unverified,
@@ -9085,10 +9094,16 @@ shutil.rmtree(c16_dir_)
 # order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
 # Only where the bench cache has the nauty record (bench/fetch.sh nauty;
 # the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
-rng_cache_ = os.path.abspath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+rng_cache_ = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
+# The run's input is canon16.h's rook's graph (no gcc or record needed).
+rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()
+rng_rook_h_ = re.search(r"static graph rook\[16\] = \{([^}]*)\}", open(os.path.join(rng_pkg_, "canon16.h")).read())
+check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its rows)",
+      rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
+          int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1))))
 rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
 if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
-    rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
     rng_bad_ = []
     with tempfile.TemporaryDirectory(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp") as rng_dir_:
         rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)
@@ -9137,7 +9152,8 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                 return None
             g_, c_ = rng_adj_(n_, inp_[4:]), out_[4 * n_:]
             inv_ = {v_: i_ for i_, v_ in enumerate(lab_)}
-            if rng_adj_(n_, c_) != [{inv_[w_] for w_ in g_[lab_[i_]]} for i_ in range(n_)]:
+            # The input relabelled, repacked (padding bits 0), byte for byte.
+            if c_ != rng_input_(n_, [(i_, inv_[w_]) for i_ in range(n_) for w_ in g_[lab_[i_]]])[4:]:
                 return None
             return lab_, c_
         rng_rand_ = random.Random(1224)
@@ -9153,11 +9169,6 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
             (320, [(i_, (i_ + 1) % 320) for i_ in range(320)] + [(i_, (i_ + 7) % 320) for i_ in range(0, 320, 5)])] + [
             (n_, [(i_, j_) for i_ in range(n_) for j_ in range(i_ + 1, n_) if rng_rand_.random() < 0.3])
             for n_ in (30, 64, 65, 129, 200)]
-        rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()
-        rng_rook_h_ = re.search(r"static graph rook\[16\] = \{([^}]*)\}",
-                                open(os.path.join(rng_pkg_, "canon16.h")).read())
-        rng_rook_ok_ = rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
-            int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1)))
         rng_pairs_ = []
         for n_, e_ in rng_graphs_:
             p_ = list(range(n_))
@@ -9199,11 +9210,78 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     r_ = rng_out_(exe_, i_)
                     if r_ != (1, b""):
                         rng_bad_.append(f"{exe_} on {d_}: {r_[0]}, {len(r_[1])} bytes written, not 1 and none")
+            # The drivers' own branches, through stubs (-O0, so that glibc's
+            # extern-inline putchar is not used): canonio.c and canon16.c
+            # built with malloc, densenauty and putchar renamed to wrappers
+            # that reach allocation only as exit status 3 (LVCC_T_NOALLOC),
+            # set stats.errstatus at the Nth densenauty call (LVCC_T_ERR_AT),
+            # or return EOF at the Nth putchar (LVCC_T_EOF_AT), writing nothing.
+            with open(os.path.join(rng_dir_, "stub.c"), "w") as f:
+                f.write("#include <stdio.h>\n#include <stdlib.h>\n#include \"nauty.h\"\n"
+                        "static long dn, pc;\n"
+                        "void *lvcc_t_malloc(size_t n) { if (getenv(\"LVCC_T_NOALLOC\")) exit(3); return malloc(n); }\n"
+                        "void lvcc_t_densenauty(graph *g, int *lab, int *ptn, int *orbits, optionblk *o, statsblk *st,"
+                        " int m, int n, graph *h) {\n  const char *e = getenv(\"LVCC_T_ERR_AT\");\n"
+                        "  densenauty(g, lab, ptn, orbits, o, st, m, n, h);\n"
+                        "  if (e && atol(e) == ++dn) st->errstatus = 1;\n}\n"
+                        "int lvcc_t_putchar(int c) { const char *e = getenv(\"LVCC_T_EOF_AT\");"
+                        " if (e && atol(e) == ++pc) return EOF; return putchar(c); }\n")
+            for drv_ in ("canon16", "canonio"):
+                gcc_ = ["gcc", "-std=gnu17", "-O0", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0",
+                        "-I", rng_root_, "-I", rng_pkg_]
+                # Only the driver is compiled with the renames.
+                for what_, cmd_ in (("compile", gcc_ + ["-Dmalloc=lvcc_t_malloc", "-Ddensenauty=lvcc_t_densenauty",
+                                                       "-Dputchar=lvcc_t_putchar", "-c", "-o",
+                                                       os.path.join(rng_dir_, f"{drv_}-stub.o"),
+                                                       os.path.join(rng_pkg_, drv_ + ".c")]),
+                                    ("link", gcc_ + ["-o", os.path.join(rng_dir_, f"{drv_}-stub")]
+                                     + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c",
+                                                                             "schreier.c")]
+                                     + [os.path.join(rng_pkg_, "lvccrng.c"), os.path.join(rng_dir_, "stub.c"),
+                                        os.path.join(rng_dir_, f"{drv_}-stub.o")])):
+                    try:
+                        r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
+                        if r_.returncode != 0:
+                            rng_bad_.append(f"gcc of the {drv_} stub ({what_}, status {r_.returncode}): "
+                                            + r_.stderr.decode(errors="replace")[-400:])
+                            break
+                    except subprocess.TimeoutExpired:
+                        rng_bad_.append(f"gcc of the {drv_} stub ({what_}) timed out")
+                        break
+
+            def rng_stub_(exe_, stdin_, **env_):
+                try:
+                    r_ = procgroup.run_group([os.path.join(rng_dir_, exe_)], 120, input=stdin_, tmpdir=rng_dir_,
+                                             env=dict(os.environ, **env_))
+                    return r_.returncode, r_.stdout
+                except subprocess.TimeoutExpired:
+                    return "timeout", b""
+            full_ = rng_out_("canonio-lvccrng", rng_rook_in_)[1]
+            for d_, exe_, i_, env_, want_ in (
+                    ("canon16, nauty's error at its first call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "1"}, (1, b"")),
+                    ("canon16, nauty's error at its second call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "2"}, (1, b"")),
+                    ("canon16, no error", "canon16-stub", b"", {}, (0, b"different\n")),
+                    ("canonio, nauty's error", "canonio-stub", rng_rook_in_, {"LVCC_T_ERR_AT": "1"}, (1, b"")),
+                    ("canonio, EOF at a label byte", "canonio-stub", rng_rook_in_, {"LVCC_T_EOF_AT": "2"},
+                     (1, full_[:1])),
+                    ("canonio, EOF at a graph byte", "canonio-stub", rng_rook_in_, {"LVCC_T_EOF_AT": "70"},
+                     (1, full_[:69])),
+                    ("canonio, no error", "canonio-stub", rng_rook_in_, {}, (0, full_)),
+                    ("canonio, n = 2^23 reaches allocation", "canonio-stub", (2 ** 23).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (3, b"")),
+                    ("canonio, n = 2^23 + 1 does not", "canonio-stub", (2 ** 23 + 1).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (1, b"")),
+                    ("canonio, n = 0 does not", "canonio-stub", (0).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (1, b""))):
+                if not rng_bad_ or not rng_bad_[-1].startswith("gcc of the"):
+                    r_ = rng_stub_(exe_, i_, **env_)
+                    if r_ != want_ or len(full_) != 4 * 16 + 8 * 16:
+                        rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
     check(f"packages: nauty's theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output"
           f" (canon16 different; canonio on {len(rng_pairs_)} graphs, the rook's fixture among them, each also"
-          f" relabelled, with the same canonical graph) and refuse 4 bad inputs"
+          f" relabelled, with the same canonical graph) and refuse 4 bad inputs; through stubs, their error,"
+          f" EOF and order-bound branches"
           + (f": {'; '.join(rng_bad_[:3])}" if rng_bad_ else ""), not rng_bad_)
-    check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its rows)", rng_rook_ok_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",

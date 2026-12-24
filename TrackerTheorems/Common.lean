@@ -128,17 +128,17 @@ structure World where
   in a world with `fputs`, `stdout` is one of the world's names
   (`World.names`), `putchar` gets the contract that admits reads of it
   (`Libc.putcharS`), `printf` and `puts` admit them too (`World.so?`),
-  the top-level caller writes none of its bytes (`Libc.hostedTopS`), and
-  `stdout` must be glibc's (`LibFits`). Unlike `fputs`, it may stand
-  beside `getchar` (`StdinFits`): `getchar`'s contract has `stdin` fully
-  buffered, whose refill reads neither `stdout` nor its stream
-  (`Libc.getcharFrom`). -/
+  the top-level caller writes none of its bytes (`Libc.hostedTopS`), every
+  step of the program keeps them (`StepClause`), and `stdout` must be
+  glibc's (`LibFits`). Unlike `fputs`, it may stand beside `getchar`
+  (`StdinFits`): `getchar`'s contract has `stdin` fully buffered, whose
+  refill reads neither `stdout` nor its stream (`Libc.getcharFrom`). -/
   stdoutModelled : Bool := false
   /-- **The startup may store to the program's objects** (`true`, the
   default: `Libc.hostedTop`'s call in may write any byte the environment
   may write). `false` selects `Libc.noEntryWrite`: the call in of `main`
-  performs no store to any object of the program, a premise on the
-  environment that its docstring states. -/
+  performs no store at all (no `EnvOp.write` or `EnvOp.loaderWrite`), a
+  premise on the environment that its docstring states. -/
   entryWrites : Bool := true
 
 /-- The symbol names the world's contracts need addresses of: `"main"`
@@ -324,10 +324,10 @@ world has a `stdin` exactly when it lists `getchar`, which reads it
 (`Libc.getcharFrom`; `some []` is an empty file); it does not list
 `getchar` beside `fputs` (in a world with `fputs` the units read
 `stdout`, whose reads the other stdio contracts admit and `getchar`'s,
-one input operation or none at the end of the file, does not; a world
-with `stdout` modelled, `World.stdoutModelled`, may list `getchar`: its
-units read `stdout` but its `getchar` calls do not, `stdin` being fully
-buffered, `Libc.getcharFrom`); and in a
+one input operation or none at the end of the file, does not: a
+restriction this revision keeps, though `getchar`'s refill, `stdin`
+being fully buffered, reads `stdout` in neither world; a world with
+`stdout` modelled, `World.stdoutModelled`, may list `getchar`); and in a
 world with `getchar` no symbol of the link `S` (`Linked.syms`: one a
 unit defines, or declares and uses) has the name `stdin` or
 `_IO_2_1_stdin_`, of external or of internal linkage. This is a check

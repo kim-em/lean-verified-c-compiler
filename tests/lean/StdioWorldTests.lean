@@ -59,7 +59,11 @@ concrete links (#1260). Fixtures:
 * `StepClause`, at a step's endpoints: memory kept, and `stdout =
   stdout;`'s fragments over integer bytes, accepted in a world with
   `fputs`; a change and its restoring store, each refused there; a step
-  changing `stdout`'s byte accepted in a world without `fputs`;
+  changing `stdout`'s byte accepted in a world without `fputs`; in a
+  world with `stdout` modelled and no `fputs` (`wM`), a kept step
+  accepted and a changing one refused, and `LibFits` asks a glibc
+  `stdout` (accepted for `uFile`; refused for a defined one, one of
+  another type, and a unit with no `FILE` home);
 * `CallsOK`: an external call of `puts`, unlisted, at a reachable state
   breaks it.
 -/
@@ -530,6 +534,30 @@ example (S : C.Linked) (syms : String → Nat) (m₀ m₁ m₂ : Mem) (b₀ b₁
       ¬ StepClause wF S syms (.ret .void k a [] m₁, []) none (.ret .void k a [] m₂, []) :=
   ⟨fun h => not_kept (by decide) h₀ ha₀ h₁ hc₀ hc₁ (h (by decide) m₀ m₁ rfl rfl),
     fun h => not_kept (by decide) h₁ ha₁ h₂ hc₁ hc₂ (h (by decide) m₁ m₂ rfl rfl)⟩
+
+/-- A world whose units read `stdout` without `fputs` (`World.stdoutModelled`). -/
+def wM : World := { libc := [.putchar], stdoutModelled := true }
+
+-- With `stdout` modelled and no `fputs`: a step that keeps memory is accepted, …
+example (S : C.Linked) (syms : String → Nat) (m : Mem) (evs : List Event) (k : Cont) (a : Act) :
+    StepClause wM S syms (.wait [] m, []) none (.emit evs (.ret .void k a [] m), []) := by
+  intro _ m₁ m₂ h₁ h₂
+  simp only [stateMem, Option.some.injEq] at h₁ h₂
+  subst h₁ h₂; exact stdoutKept_refl _ _
+
+-- … and one that changes a byte of `stdout` is refused.
+example (S : C.Linked) (syms : String → Nat) (m₀ m₁ : Mem) (b₀ b₁ : Block) (h₀ : m₀.blocks 0 = some b₀)
+    (h₁ : m₁.blocks 0 = some b₁) (ha₀ : b₀.addr = some (syms "stdout")) (hc₀ : b₀.contents 3 = .int 1)
+    (hc₁ : b₁.contents 3 = .int 2) (k : Cont) (a : Act) :
+    ¬ StepClause wM S syms (.wait [] m₀, []) none (.ret .void k a [] m₁, []) :=
+  fun h => not_kept (by decide) h₀ ha₀ h₁ hc₀ hc₁ (h (by decide) m₀ m₁ rfl rfl)
+
+/-- `LibFits` in `wM`, decided: with `stdout` modelled and no `fputs`, `stdout` must still be glibc's. -/
+instance (S : C.Linked) : Decidable (LibFits S wM) := by unfold LibFits; infer_instance
+example : LibFits (link [uFile]) wM := by decide
+example : ¬ LibFits (link [uStdout fun g => { g with status := .definition }]) wM := by decide
+example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (.pointer intT) {} none }]) wM := by decide
+example : ¬ LibFits (link [uOther]) wM := by decide
 
 -- A world without `fputs` asks nothing of a step, even one that changes a byte at `stdout`'s address.
 example (S : C.Linked) (syms : String → Nat) (m m' : Mem) (blk blk' : Block) (h : m.blocks 0 = some blk)

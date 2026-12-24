@@ -21,8 +21,9 @@
    returns 0; 1, writing nothing, when the input ends early, n is not in
    1 .. NMAX, an allocation fails or nauty reports an error (stats.errstatus
    nonzero); 1 too when a putchar returns EOF, writing nothing more. NMAX,
-   2^23, is the bound whose peak storage fits under x86-64's 2^47-byte
-   address space (TrackerTheorems/NautyCanonIO/Canon.lean, The bound). */
+   2^23, is a bound under which a run's storage, counted generously, fits
+   below the C model's address bound Mem.addrBound = 2^47
+   (TrackerTheorems/NautyCanonIO/Canon.lean, The bound). */
 #include <stdio.h>
 #include <stdlib.h>
 #include "nauty.h"
@@ -48,7 +49,7 @@ int main(void)
     statsblk stats;
     unsigned long b, v;
     long n;
-    size_t m, i, w;
+    size_t m, i;
     int k;
     graph *g, *h;
     int *lab, *ptn, *orbits;

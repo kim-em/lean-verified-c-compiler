@@ -13,7 +13,8 @@ writes with, and `malloc`, which nauty allocates its work arrays with (`MAXN` 0:
 `int main(void)`. `nauty` reads glibc's `stdout` (nauty.c:393, its fallback for a
 null `outfile`), so the object is modelled (`stdoutModelled`: `putchar` gets
 `Libc.putcharS`, the startup `Libc.hostedTopS`), and the startup's call of `main`
-stores to no object of the program (`entryWrites := false`, `Libc.noEntryWrite`), so
+performs no store at all, not even of a byte's own value (`entryWrites := false`,
+`Libc.noEntryWrite`; the loader's relocations are not such stores), so
 nauty's external objects (`dispatch_graph`, `bit`, `bytecount`, `leftbit`,
 `nauty_kill_request`, ...) hold their initial values when `main` starts.
 
