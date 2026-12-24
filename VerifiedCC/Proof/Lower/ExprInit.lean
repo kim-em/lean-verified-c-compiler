@@ -170,7 +170,7 @@ theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty 
 
 /-- **The type of a volatile subobject an initialiser's step matches**
 (`initTy`) is a slice type (`sliceV?`: a volatile floating type is not
-`flt?`'s), so an integer or pointer type: not `_Atomic`, which discharges
+`flt?`'s), so an integer, enumerated or pointer type: not `_Atomic`, which discharges
 the non-atomic type equality between `C.Step.initVol`'s event type
 (`ty.ty.nonAtomic`) and the type of the shared store half
 (`vstore_half`), and of a lowered type the volatile store admits
