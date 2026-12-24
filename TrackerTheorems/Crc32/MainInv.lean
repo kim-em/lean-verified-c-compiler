@@ -114,7 +114,7 @@ theorem MInv.store (hL : CLink L E u I) (h : MInv L E u I b M) (v : Int) : MInv 
   have hbuf : I.buf ≠ b := by have := hL.ids_lt I.buf (by simp); have := h.hN; bomega
   exact {
     ok := h.ok.storeMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hs) 8 v
-    ext := h.ext.of_ext storeMem_extDefs'
+    ext := h.ext.of_ext storeMem_extCalls'
     gb := h.gb.of_blocks fun c hc => storeMem_blocks_ne (hL.ids_ne h.hN c hc)
     buf := h.buf.of_blocks (storeMem_blocks_ne hbuf)
     hN := h.hN
@@ -128,7 +128,7 @@ theorem MInv.setBuf (hL : CLink L E u I) (h : MInv L E u I b M) (off : Nat) (bs 
   have hbuf : b ≠ I.buf := by have := hL.ids_lt I.buf (by simp); have := h.hN; bomega
   exact {
     ok := h.ok.setMem h.buf.shared off bs
-    ext := h.ext.of_ext setMem_extDefs
+    ext := h.ext.of_ext setMem_extCalls
     gb := h.gb.of_blocks fun c hc => setMem_blocks_ne (hL.bufNe c hc)
     buf := h.buf.setMem _ _ _
     hN := h.hN

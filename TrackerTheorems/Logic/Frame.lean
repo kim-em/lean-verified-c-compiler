@@ -845,7 +845,7 @@ theorem setNew {m m' : Mem} {k : Nat} (h : Pushed m m' k) {b : BlockId} (hb : m.
     simp only [Mem.mk.injEq] at e ⊢
     obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
     exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
-  ext := by rw [setMem_extDefs, h.ext]
+  ext := by rw [setMem_extCalls, h.ext]
 
 /-- A store into a pushed block. -/
 theorem store {m m' : Mem} {k : Nat} (h : Pushed m m' k) {b : BlockId} (hb : m.next ≤ b) (n : Nat) (v : Int) :

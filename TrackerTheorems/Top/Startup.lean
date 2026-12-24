@@ -102,7 +102,7 @@ theorem extInv_after {E : EnvSpec} {u : Nat} {fty : FunType} (hm : InitMem L m)
     (hok : MemOK { m with constraints := cs }) (he : Mem.EnvOps A { m with constraints := cs } ops m₁)
     (hr : Libc.NoReads ops) : ExtInv L E u fty m₁ := fun d hd => by
   rw [(envOps_keep he hr hok.minv).2.2] at hd
-  have := hm.extDefs "putchar"
+  have := hm.extCalls "putchar"
   simp only at hd; rw [this] at hd; cases hd
 
 /-- **A definition the environment can call in to at `main`'s entry**

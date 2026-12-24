@@ -7,9 +7,7 @@
    counted apart: an `int` after two `double`s), a `float` result
    converted to `double` by the caller (6.3.1.5p1), a discarded floating
    result (6.3.2.2p1) of a call made for its side effect, a function pointer of such a
-   type as a parameter, a result (of a direct call: a call through a
-   pointer to a function returning one is refused since #1404,
-   reject/fnptr-fnptr-result.c) and a structure member, eight SSE
+   type as a parameter, a result and a structure member, eight SSE
    arguments (the most the slice passes, Slice.maxSseArgs) through a
    pointer, alone and among fourteen `int`s (22 parameters, the most a
    call passes, Slice.maxCallArgs; each argument weighted by its
@@ -59,6 +57,7 @@ int main(void) {
   int big;
   double (*m)(double, double, int) = mix;
   float (*t)(float) = third;
+  double (*(*pk)(int))(double) = pick;
   double (*s8)(double, double, double, double, double, double, double, double) = sum8;
   struct hooks h = { fsame, mix, 7 };
   long (*w)(int, double, int, double, int, double, int, double, int, double, int, double,
@@ -79,11 +78,11 @@ int main(void) {
     b(2.0);
     put(hits);
   }
-  put((long)apply(sq, 1.5 * 4) + (long)apply(pick(1), 21.0) + (long)pick(0)(84.0));
+  put((long)apply(sq, 1.5 * 4) + (long)apply(pick(1), 21.0) + (long)pk(0)(84.0));
   put((long)s8(1, 2, 3, 4, 5, 6, 7, 8));
   put((long)(h.conv(0.75f) * 4) + (BigFloat == fswap) + 10 * (h.conv != third));
   put(w(1, 1.0, 2, 2.0, 3, 3.0, 4, 4.0, 5, 5.0, 6, 6.0, 7, 7.0, 8, 8.0, 9, 10, 11, 12, 13, 14));
-  put((BigFloat == h.conv) + 10 * (pick(1) == tab[1]) + 100 * (pick(0) == tab[0]) + 1000 * (pick(0) == tab[1]));
+  put((BigFloat == h.conv) + 10 * (pick(1) == tab[1]) + 100 * (pk(0) == tab[0]) + 1000 * (pick(0) == tab[1]));
   erased = (long (*)(long))sq;
   put((long)((double (*)(double))erased)(12.0));
   return 0;

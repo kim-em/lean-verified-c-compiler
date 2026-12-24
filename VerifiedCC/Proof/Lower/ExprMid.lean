@@ -18,7 +18,7 @@ and with the floats slice a format conversion (`fconv`) or a floating
 operation (`farith`), keeps C where it is, and the match is `MidMAt`
 again, at a smaller index. At the `store`, either C takes its combined
 step (`C.Red`, in the context of the redex) and the match is `FullMAt`
-again, with the memories equal but for `extDefs`, or C silently goes
+again, with the memories equal but for `extCalls`, or C silently goes
 wrong, the store succeeding in the target all the same. Two checks can
 fail: the redex's own, when it conflicts with an unsettled write in its
 operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
@@ -51,7 +51,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hrn : c = .ret → a.resDest = none) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
-    (hrs : ActRes a'.fn a'.temps S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+    (hrs : ActRes a'.fn S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid

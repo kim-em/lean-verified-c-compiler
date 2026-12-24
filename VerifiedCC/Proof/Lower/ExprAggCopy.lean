@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprOverflow
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # The `copy` of a structure assignment
@@ -136,14 +137,16 @@ theorem aggTouches_length (w : Bool) (b : C.BlockId) (off n : Nat) : (C.aggTouch
 /-- **An inexact overlap** (`AggSrcOverlap`) of a value just read
 (`Red.loadAgg`'s footprint) with the object it is stored into: the same
 block, at another offset, the ranges meeting. -/
-theorem aggSrcOverlap_read {f : C.Footprint} {bs : C.BlockId} {os : Nat} {bd : C.BlockId} {od n : Nat} (hn : 0 < n) :
-    C.AggSrcOverlap (f ++ C.aggBits bs os n ++ C.aggTouches false bs os n) bd od n ↔
+theorem aggSrcOverlap_read {f : C.Footprint} {m : C.Mem} {e : Ast.Expr} {bs : C.BlockId} {os : Nat} {bd : C.BlockId} {od n : Nat} (hn : 0 < n) :
+    C.AggSrcOverlap (f ++ C.aggBitsAt m e false bs os n ++ C.aggTouchesAt m e false bs os n) bd od n ↔
       bs = bd ∧ os ≠ od ∧ os < od + n ∧ od < os + n := by
-  have hd : (f ++ C.aggBits bs os n ++ C.aggTouches false bs os n).drop
-      ((f ++ C.aggBits bs os n ++ C.aggTouches false bs os n).length - n) = C.aggTouches false bs os n := by
-    rw [List.length_append, aggTouches_length, Nat.add_sub_cancel]; exact List.drop_left
+  have hl : (C.aggTouchesAt m e false bs os n).length = n := by simp [C.aggTouchesAt]
+  have hd : (f ++ C.aggBitsAt m e false bs os n ++ C.aggTouchesAt m e false bs os n).drop
+      ((f ++ C.aggBitsAt m e false bs os n ++ C.aggTouchesAt m e false bs os n).length - n) =
+        C.aggTouchesAt m e false bs os n := by
+    rw [List.length_append, hl, Nat.add_sub_cancel]; exact List.drop_left
   unfold C.AggSrcOverlap
-  rw [hd]
+  rw [hd, C.aggTouchesAt_base]
   constructor
   · rintro ⟨off', he, h1, h2, h3⟩
     have := congrArg (·[0]?) he
@@ -154,8 +157,8 @@ theorem aggSrcOverlap_read {f : C.Footprint} {bs : C.BlockId} {os : Nat} {bd : C
     exact ⟨os, rfl, h1, h2, h3⟩
 
 /-- No inexact overlap is the `copy`'s condition on its two ranges. -/
-theorem not_aggSrcOverlap_read {f : C.Footprint} {bs : C.BlockId} {os : Nat} {bd : C.BlockId} {od n : Nat} (hn : 0 < n) :
-    ¬ C.AggSrcOverlap (f ++ C.aggBits bs os n ++ C.aggTouches false bs os n) bd od n ↔
+theorem not_aggSrcOverlap_read {f : C.Footprint} {m : C.Mem} {e : Ast.Expr} {bs : C.BlockId} {os : Nat} {bd : C.BlockId} {od n : Nat} (hn : 0 < n) :
+    ¬ C.AggSrcOverlap (f ++ C.aggBitsAt m e false bs os n ++ C.aggTouchesAt m e false bs os n) bd od n ↔
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) := by
   rw [aggSrcOverlap_read hn]
   by_cases hb : bs = bd
@@ -222,11 +225,11 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
   have hn' : C.objSize L.target (L.comps a.unit) (L.enums a.unit) e.ty.ty = some _ := hn
   rw [hek, hsz] at hn'; cases hn'
   have hr1 : C.Red ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]) m
-      (.val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBits bS oS sz ++ C.aggTouches false bS oS sz))
+      (.val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBitsAt m e false bS oS sz ++ C.aggTouchesAt m e false bS oS sz))
       (m.commit qe true) := .loadAgg hv hnv hc hn hal (.mk hres hblkS) hcl
   have hs1 := RStar.single ((RStep.red hr1).ctx hK)
   by_cases hA : ¬ ∃ r m₂, C.Red ⟨L, a⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [.loc ql f₁, .val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBits bS oS sz ++ C.aggTouches false bS oS sz)])
+      [.loc ql f₁, .val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBitsAt m e false bS oS sz ++ C.aggTouchesAt m e false bS oS sz)])
       (m.commit qe true) r m₂
   · -- C is stuck at the store.
     have hw : Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -268,7 +271,7 @@ theorem copy_aggLocs {lv e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c' 
         [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m := ⟨_, _, m, hK, .refl, .inl (.inr huS)⟩
     exact ⟨fun _ _ _ => .inr hw, fun _ => hw⟩
   by_cases huD : C.RedUB ⟨L, a⟩ (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
-      [.loc ql f₁, .val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBits bS oS sz ++ C.aggTouches false bS oS sz)])
+      [.loc ql f₁, .val (.agg (C.Mem.getBytes blkS oS sz)) (f₃ ++ C.aggBitsAt m e false bS oS sz ++ C.aggTouchesAt m e false bS oS sz)])
       (m.commit qe true)
   · have hw : Wrongs L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [.loc ql f₁, .op (.conv .lvalue e cf fe rp) rty [.loc qe f₃]]) m := ⟨id, _, _, IsCtx.id, hs1, .inl (.inr huD)⟩

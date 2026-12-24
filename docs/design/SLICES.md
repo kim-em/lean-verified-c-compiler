@@ -945,7 +945,8 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   passes this check, both starts being flagged against `unsigned char *`
   (a `char` member is no `unsigned char`), though `*(char *)` of the
   inner chain alone would be refused (the access is still refused, as a
-  type-changing conversion used inline, `slice.pun`, below). A separate conversion reached below a chain's
+  type-changing conversion used inline, `slice.pun`, below, unless it is
+  read in place). A separate conversion reached below a chain's
   start (through pointer arithmetic or the address or decay of a member;
   the classifier looks through `&*q`, C17 6.5.3.2p3, and through a
   literal `q + 0` or `q - 0`, whose evaluation still needs `q` to point
@@ -962,8 +963,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   no conversion is applied to and whose arms go through none between
   different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
   pass this check; the access may still be refused by `slice.pun`
-  (below: `*(char *)(k ? (void *)&g.i : (void *)&h.i)`, both arms
-  representations, is a conditional outside its recognised forms). Subobject
+  (below: a store `*(char *)(k ? (void *)&g.i : (void *)&h.i) = 0`, both
+  arms representations, is a conditional outside its recognised forms;
+  the lvalue-converted read of the same designation passes `slice.pun`). Subobject
   provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
   removed by #361's P2) refused a conversion to a pointer to a structure
@@ -1033,22 +1035,30 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   change. Conservative: may refuse a round trip through an intermediate
   object pointer type and a byte access whose `*` an `&` cancels (C17
   6.5.3.2p3) (see `Slice.goodPun`); both are listed in #361.
-  Refused: every other byte access, such as
-  type-punned accesses written inline (`*(unsigned char *)&g.i`,
-  `((unsigned char *)&s)[1]`, `((unsigned char *)&p)[0]` for a pointer
-  `p`, docs/C-SEMANTICS.md `c17-144`), a byte member through a
-  type-changing conversion (`((struct s *)v)->c`, until subobject
-  provenance, decision 52), arithmetic or computed offsets between
-  or below the conversions (`((union u *)((unsigned char *)&g + 1 -
-  1))->c`, `*(unsigned char *)(void *)(&g.s + (0 + 0))`), conditionals,
-  and any member access through a type-changing conversion
-  (`((struct s *)v)->a`, `((struct s *)malloc(n))->a`; through a
-  variable it is in: `struct s *p = (struct s *)malloc(n); p->a`). C17
-  makes many of these designate a declared member, which the syntactic
-  classification cannot tell from a representation access, so an
-  unsequenced store to an overlapping member would be a spurious
-  conflict. The list is conservative; subobject provenance (ledger
-  decision 52) widens it.
+  Since #599's C2 a member path the semantics recognises is in
+  (`Slice.memberPun`). Since the `slice.pun` read lift every other
+  access is in when it is read in place (`Slice.checkExpr`'s `rd`: the
+  operand of an lvalue conversion, through member accesses and through
+  `*` of an array's decay or of that decay plus an index) as far as
+  `slice.pun` goes, under `slice.pun-unseq` (`Slice.pun2`): the
+  type-punned reads written inline (`*(unsigned char *)&s.i` for a
+  structure `s`, `((unsigned char *)&s)[1]`,
+  `((unsigned char *)&p)[0]` for a pointer `p`, docs/C-SEMANTICS.md
+  `c17-144`), a byte member through a conversion of pointer arithmetic
+  or of a call's result (`((union u *)((unsigned char *)&g + 1 -
+  1))->c`, `((MemPage *)getExtra(p))->isInit`), and conditionals (a
+  view of a union member, `*(unsigned char *)&g.i`, stays
+  `slice.union-addr`'s); the
+  soundness argument is docs/C-SEMANTICS.md's *Accesses read in place*.
+  Refused: every other such access, a store, a read-modify-write, the
+  operand of `&` (`&*` included), an array's decay used as a value, and
+  the operand of a structure assignment, since an address formed inline
+  may leave the expression (#455) and a byte store or copy into pointer
+  storage is `c17-143`'s and `c17-152`'s. C17 makes many of these
+  designate a declared member, which the syntactic classification cannot
+  tell from a representation access, so an unsequenced store to an
+  overlapping member would be a spurious conflict. The list is
+  conservative; subobject provenance (ledger decision 52) widens it.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `VoidPtrTests` `voidptr_outside`;
   `tests/intake/reject/voidptr.c` for `p + i`):
@@ -1128,7 +1138,8 @@ matching rules (`pointerToInt`, `intToPointer`). The lowering already
 had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
 stay out both ways (`slice.conv`; fn-ptr F5). A member
 access through an inline conversion from an integer
-(`((struct S *)n)->c`, a byte member `c`) is refused by `slice.pun`, as one through a
+(`((struct S *)n)->c`, a byte member `c`) is refused by `slice.pun`
+unless it is read in place (the `slice.pun` read lift), as one through a
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
 (`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
@@ -1552,7 +1563,8 @@ block (`CallStep.external`), the call type and every declaration of the
 function in the units are each checked against one definition type `t`
 (`ExtCallOK`; compatibility is not transitive, so not against each
 other): the type its contract gives, or else the environment's choice,
-fixed by the first call (`Mem.extDefs`). So a mismatched call to a
+made again at each call and matching every earlier call too
+(`ExtDefAgrees` over `Mem.extCalls`). So a mismatched call to a
 foreign function with no contract type, no declaration and no earlier
 call is not caught, as for any call through a converted function
 pointer. A foreign function the units do not refer to has no block at
@@ -1856,8 +1868,8 @@ before: a synthetic form the checker refuses, which the frontend does not
 produce (it keeps an old-style definition's parameter declarations in
 its body, its type's list empty; C17 6.7.6.3p14-p15 distinguish an
 identifier list from a prototype's parameter type list). Such pointers convert to and from compatible prototyped ones
-(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) was in the
-slice, until #1404 (below), when it passes at most `Slice.maxCallArgs` arguments, each a
+(6.7.6.3p15, 6.3.2.3p8), and a call through one (6.5.2.2p6) is in the
+slice when it passes at most `Slice.maxCallArgs` arguments, each a
 pointer to an object type or to `void` (`Slice.unprotoIndirectOk`,
 `slice.call`), in addition to the ordinary checks of its expressions
 and their types (a `long double *` argument is still refused for its
@@ -1868,27 +1880,7 @@ signature check holds (`Proof.Lower.call_sig_ptr`,
 for twins (`slice.fnptr-twin`, decision 72) at the function type its
 arguments' types give it (`Slice.callTwin?`), by the intake and by the
 link check across units (`Driver.CLinkCheck.twinUnitsOK`), since the
-callee's type has no parameter types to inspect.
-
-**Since #1404 (interim refusal, decision 72) a call with arguments
-through such a pointer is refused** (`Slice.checkIndirectRigid`,
-`slice.call`), and so is any call through a pointer whose parameter or
-result types hold a function type, an array type or an enumerated type
-(which `slice.type` refuses too): without a contract
-type the semantics fixes an environment function's type at its first
-call, and 6.5.2.2p6's exceptions, like what nested types leave open,
-let that type disagree with the actual definition, so a later call C17
-defines could go wrong (docs/C-SEMANTICS.md c17-1356-1). The calls
-`unprotoIndirectOk` admits with arguments are thus out of the slice
-until the binding fix lifts the refusal; the lowering's support for
-them stays. What this section says about calls with arguments through
-`T (*)()`, the completeness limits below included, describes
-`unprotoIndirectOk` and the lowering, not what the intake admits today:
-no argument makes such a call admissible until the refusal is lifted.
-The rest (`checkProtoParams`, `checkRedeclShape`) still applies. A call
-through `T (*)()` with no argument is unaffected when its result type is
-rigid (a result that is a pointer to a function is refused). Two completeness
-limits apply:
+callee's type has no parameter types to inspect. Two completeness limits apply:
 
 * integer, floating and function pointer arguments are refused. C17
   6.5.2.2p6 defines a call that passes an `int` for an old-style
@@ -2417,8 +2409,8 @@ arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
 row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
 6.5.9), `&m`, `sizeof`, and conversions between such pointers and
 `void *` or other object pointers, under the conversion guards of any
-pointer (`slice.pun`: `(*(unsigned char (*)[3])v)[0]` for a `void *v` is refused,
-while `unsigned char (*p)[3] = v; return (*p)[0];` is in, and since #361
+pointer (`slice.pun`: `(*(unsigned char (*)[3])v)[0] = 1` for a `void *v` is refused,
+and the read was until the `slice.pun` read lift, while `unsigned char (*p)[3] = v; return (*p)[0];` is in, and since #361
 P1 so is the `int` read `(*(int (*)[3])v)[0]`, `Slice.wideChunk`). The semantics is unchanged: it had
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
