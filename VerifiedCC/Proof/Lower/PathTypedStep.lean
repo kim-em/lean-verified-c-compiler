@@ -366,7 +366,7 @@ theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h
 enters a body that has `StmtPT` (`BodiesPT`). -/
 theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
     (hB : BodiesPT L) (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P)
-    (hi : Progress.SInvAt fl vo L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
+    (hi : Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
   | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
