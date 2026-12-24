@@ -31,3 +31,4 @@ VerifiedCCSpec.Hardening VerifiedCC.Main.StackFrontierStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageFromStatement
 VerifiedCCSpec.Correctness VerifiedCC.Main.RefinesDynStatement
+TrackerTheorems.NautyCanonIO.Canon TrackerTheorems.NautyCanonIO.CanonStatement

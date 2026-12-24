@@ -30,15 +30,15 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Bridge.Flat (touches writeBytes)
 open Rules (bytesOf_low width_bytes)
 
-variable {opt : List Rules.Rule}
+variable {opt : List Rules.Rule} {cb : Bool}
 
 /-- The classes of parameters of types `ts` (`true`: SSE). -/
 def pflts (ts : List Sty) : List Bool := ts.map Sty.isFlt
 
-theorem selFunc_params (f : Cfg.Func) : (selFunc opt f).params = pparams f.paramTys 0 := rfl
+theorem selFunc_params (f : Cfg.Func) : (selFunc opt cb f).params = pparams f.paramTys 0 := rfl
 
 theorem selFunc_pflt (f : Cfg.Func) (h : f.paramTys = f.sig.params) :
-    (selFunc opt f).pflt = pflts f.paramTys := by
+    (selFunc opt cb f).pflt = pflts f.paramTys := by
   simp [Mx.Func.pflt, selFunc, pflts, ← h]
 
 /-- The slot parameters' arguments have the slot parameters' types. -/
@@ -360,12 +360,12 @@ entry zero, but the temp entry parameter's (`Cfg.Func.resParam`), which
 holds the first argument (`resMov`); the other arguments in their
 parameter slots, as `bindParams` stores them. -/
 theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {R : Nat → Bool}
-    {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt fn) (hfr : a.frame = fl)
+    {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt cb fn) (hfr : a.frame = fl)
     (hfl : fl.WF fn) (hB : a.base < 2 ^ 64) (hsize : fl.size ≤ a.base)
     (hstk : ∀ x, R x = true → a.base - fl.size ≤ x → x < a.base → a.reserved x = true)
     (hro : ∀ x, a.base - fl.size ≤ x → x < a.base → writable P FL a.heap x = true)
     (hpar : ∀ p ∈ fn.params, paramOkB fn p = true) (hty : vs.map (·.1) = fn.paramTys)
-    (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) a.regs)
+    (hin : ArgsIn (selFunc opt cb fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params (fn.slotArgs vs) = some m') :
     ∃ ρ', execs P FL R a m (entryBlock fn).body = .ok (ρ', m') ∧
       RegsOn (entryTemps fn) (ofFTemps (FTemps.start fn.resParam vs)) ρ' := by

@@ -167,7 +167,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   obtain ⟨hmo, hact, P₀, B₀, hP, hg, hkg⟩ := hinv.sinv
-  have hkG : Progress.GoodKAt fl vo P₀ a B₀ k := by
+  have hkG : Progress.GoodKAt ⟨fl, vo, false⟩ P₀ a B₀ k := by
     rcases hkg with hkg | ⟨-, hs⟩
     · exact hkg
     · cases hs
