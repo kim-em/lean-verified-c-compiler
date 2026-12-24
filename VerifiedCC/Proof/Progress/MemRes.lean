@@ -65,13 +65,6 @@ theorem internal_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.
     retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false :=
   retInMem_of_notComp (compat_ret_notComp hc (call_retNotComp hp he))
 
-/-- `UnitsAt.memRes` holds of units none of whose definitions returns its
-result in memory (`C.NoSret`). -/
-theorem memRes_of_noSret {P : Program} (h : C.NoSret P) : MemResOK Target.x86_64_linux P := by
-  intro d hd b hb hr
-  rw [h d hd b hb] at hr
-  cases hr
-
 
 /-! ### The return of `x` -/
 

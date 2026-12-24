@@ -1,17 +1,41 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-23 about 19:45 AEDT, main at `674145360` (#1468, merged
-18:35), after merge train 6 (25 PRs, 17:01–18:35). All times are AEDT.
+As of 24 Dec about 14:50 AEDT, main at `421dea22e` (#1522, merged 14:41
+on 24 Dec), after merge train 11 (one PR). All times are AEDT.
+
+## Landed since the last snapshot
+
+- **Train 8** (nine PRs, 24 Dec 07:58–08:17): the lean-c-frontend pin
+  to `9cd0dd83` (#1497); the `malloc`/`free` contracts (#1489); the
+  `getchar` contract (#1494); Enums E1a (#1280), E1b (#1332, closing
+  #987) and E2b (#1351); multi-unit tracker rows (#1495); Quake Q5 R0
+  (#1500); the #1404 interim refusal (#1496, closing #1404).
+- **Train 9** (four PRs, 24 Dec 10:28–10:34): `__has_include`,
+  `__has_include_next` and `__has_embed` lookups in the AST record
+  (#1505, closing #1482); general tracker rows, nauty N1.5 (#1509);
+  #1404 PR 2, each call re-choosing the external definition (#1510);
+  volatile iii-2d-1, volatile automatic objects' initialisation (#1508).
+- **Train 10** (five PRs, 24 Dec 12:50–12:57): the lean-c-frontend pin
+  to `3e8cb26e` (#1521, fixing lean-c-frontend#594 and #595); Quake Q5
+  R1, the result pointer as call metadata (#1504); Enums E2a, accesses
+  of the enumerated types (#1515); the `slice.pun` read lift (#1517);
+  UA1′, opaque accesses for `slice.union-addr` (#1519).
+- **Train 11** (one PR, 24 Dec 14:41): Enums E2c, parameters of
+  enumerated type (#1522).
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
-lean-c-frontend `d4fe3bf7` (Lake package `LeanCFrontend`, pin bump 4,
-#1168), lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat
-`c992de6c`. lean-c-frontend's main is at `020ab8f0`.
+lean-c-frontend `3e8cb26e` (Lake package `LeanCFrontend`, #1521),
+lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat `c992de6c`.
+lean-c-frontend's main has since moved to `f6fd06b9`; no re-pin PR is
+open.
 
 ## Milestones
 
 Milestones as in PLAN.md, *Milestones*. Every date is an estimate: each
-assumes the current pace on main and rests on the work in flight below.
+assumes the current pace on main (about one merge train every few hours,
+with Kim's reviews of trusted PRs keeping up) and rests on the work in
+flight below. Trains 9 to 11 kept that pace, so no date moved since the
+08:40 snapshot.
 
 | # | Milestone | State | Estimated completion (AEDT) |
 |---|---|---|---|
@@ -32,103 +56,106 @@ assumes the current pace on main and rests on the work in flight below.
 
 Basis for each estimate:
 
-- **4.** On main: the first volatile flip (c-2c, #1387) and its
-  unconditional non-vacuity instance (#1464); pointers to volatile
-  (#1190(a)-1, #1462 and #1463); fn-ptr F3c–F3e; varargs 1b-ii; arrays of
-  structures PRs 1 and 2 (#1465, #1466). In train 7: #1190(a)-2, `va_arg`
-  (varargs PR 2) and Enums E1a, E1b and E2b (#1280, #1332, #1351). E2a,
-  E2c, E3a and E4 have no PR. #1370 tracks the volatile flip's
-  completeness limits.
-- **5.** Trails milestone 4 by a few days. `-fcommon` and `-fno-common`
-  (#1467) and `__DATE__`/`__TIME__` replay (#1468) are on main.
+- **4.** On main: the first volatile flip (c-2c), pointers to volatile
+  and volatile iii-2d-1 (#1508); fn-ptr F3c–F3e; varargs 1b-ii; arrays
+  of structures PRs 1 and 2 (#1465, #1466); Enums E1a, E1b, E2a, E2b
+  and E2c (#1280, #1332, #1515, #1351, #1522); #1404 PRs 1 and 2 (#1496,
+  #1510); Quake R0 and R1 (#1500, #1504). Open: `va_arg` (#1490) and
+  `va_copy` (#1502), being ported onto main for train 12. Being
+  prepared for train 12, with no PR yet: the varargs any-reading rule
+  (#1491), volatile iii-2d-1b, Quake PR 4a and UA2′. Enums E3-i (enum
+  types in the frontend intake, design estimate 4–5 days) is preparing
+  its second Codex round; E4 (structure copies with enum members) waits
+  for it. #1370 tracks
+  the volatile flip's completeness limits. The 6–12 Jan window assumes
+  E3-i lands by about 30 Dec and E4 soon after.
+- **5.** Trails milestone 4 by a few days. `-fcommon`, `-fno-common`
+  and `__DATE__`/`__TIME__` replay are on main.
 - **6.** No milestone-6 PR is open.
 - **8.** Only constant folding is on main (#863). No optimisation PR is
   open.
-- **9.** VLA/alloca semantics, the VLA's typed `Block.ty` (#1407), S2a P1
-  (#1411) and atomics A1 are on main. No VLA lowering, atomics A2–A8,
-  TLS, inline-asm or complex PR is open.
+- **9.** VLA/alloca semantics, the VLA's typed `Block.ty`, S2a P1 and
+  atomics A1 are on main. No VLA lowering, atomics A2–A8, TLS,
+  inline-asm or complex PR is open.
 - **10.** Waits on milestone 9's atomics.
 - **11.** The `-g` series is on main. No M11 PR is open.
-- **12.** MUSL-SH-3 is on main (#1450, #1453, #1457); follow-ups in
-  #1454. The shared-`libc.so` statement (Theorem 2D, #1447), restated
-  over Q7's `srcAt` and approved by Kim (ledger 212 a), is in train 7,
-  unproved.
+- **12.** MUSL-SH-3 is on main; follow-ups in #1454. The shared-`libc.so`
+  statement (Theorem 2D, statement B) is on main, unproved.
 - **13.** Not staffed.
-- **14.** #240 is proved on main, and #240 and #290 are closed. #1181,
-  #243, #245 and #238 have no open PR. The external-proof mechanism is
-  #1472. The libc contracts the nauty statements need (`malloc`,
-  `fprintf` to `stderr`, `exit`) are now staffed; group D's library-call
-  PRs have no owner.
+- **14.** #240 is proved on main, and #240 and #290 are closed. The
+  external-proof mechanism (E1), the `malloc`/`free` contracts (#1489),
+  the `getchar` contract (#1494), multi-unit tracker rows (#1495) and
+  general tracker rows (#1509) are on main. #1181, #243, #245 and #238
+  have no open PR. The date assumes the nauty statements (N1, N2) are
+  approved by about 30 Dec.
 
-Targets that are not PLAN.md milestones (estimates, from about 19:45 on
-23 Dec). Changed since the 18:45 snapshot: the nauty statements, from 26–28
-Dec, because N2 now waits on libc contracts and multi-unit tracker
-tooling; the nauty proof follows them. Milestone estimates are unchanged.
+Targets that are not PLAN.md milestones. Unchanged since the 08:40
+snapshot.
 
 | Target | Milestone work it rests on | Estimated |
 |---|---|---|
-| nauty: an externally proved theorem, at n > 64 | 14 | mechanism (#1472) 24–25 Dec; N1 (definitions) 24 Dec; N2 (the statements) 30 Dec – 6 Jan; proof early Feb; all low confidence |
-| nauty: the 64-bit dense dreadnaut tracker row | none | 24 Dec (#1470) |
-| Quake Q5 (structure results in memory) | 4 | 28–30 Dec, low confidence |
-| Quake: the `quake` row compiles | 4, 5 | after Q5 and Enums; 29 Dec – 3 Jan, low confidence |
-| Subobject pointers S2a P4 (design #1037) | none named | 24–26 Dec |
+| nauty: an externally proved theorem, at n > 64 | 14 | N1 (#1481) on ledger 216; N2 (the statements) on ledger 217, 30 Dec – 6 Jan; proof early Feb; all low confidence |
+| Quake Q5 (structure results in memory) | 4 | 28–30 Dec, low confidence; assumes PR 4a is open by about 26 Dec |
+| Quake: the `quake` row compiles | 4, 5, and the provenance and d72-unions kinds | not estimated |
+| Subobject pointers S2a P4 (design #1037) | none named | not estimated; no PR open |
 | #243: lean-cc as Lake's C compiler | 9 (atomics, for `lean.h`) | 20–31 Jan, low confidence |
 | #245: symbol visibility, shared objects | 12 (the `-shared` slice) | 24 Jan – 7 Feb, low confidence |
 
 ## Tracker
 
-The live page (https://kim-em.github.io/lean-verified-c-compiler/) is
-stamped "Generated from results of 2026-12-23T05:36:56Z · revision
-77e645acc", that is 16:36 on 23 Dec, on main as of #1452. That is older
-than main: it predates train 6. CI on `674145360` passed (19:31); a
-tracker run on it has been running since 18:47, and another is pending.
+The live page (https://kim-em.github.io/lean-verified-c-compiler/) was
+last deployed at 14:35 on 24 Dec. It is stamped "Generated from results
+of 2026-12-24T00:06:52Z · revision 033f49569", that is 11:06 on 24 Dec,
+on main as of #1505, the first PR of train 9. It is 9 PRs behind main:
+it shows all of train 8, but none of the rest of train 9 and none of
+trains 10 and 11. A tracker run for `93747f1bc` is in progress.
 
-On that page, 69 of 126 programs compile and 57 are refused. The three
-nauty rows compile. The kinds with the most only-blocker programs:
+On that page, 70 of 128 programs compile, 57 are refused and one is
+"link failed" (letter tally, `-fcommon`). The four nauty rows compile,
+the 64-bit row among them. The kinds with the most only-blocker programs:
 
 - atomics: 4 (lean-binarytrees, lean-deriv, lean-rbmap, refcount)
 - vla: 3 (bg-fannkuchredux, bg-spectralnorm, pascal)
 - fn-ptr: 2 (inih, sentinel)
 - aggregates: 2 (embench-depthconv, tagsort)
 - enums-abi: 2 (coremark, lights)
-- common: 2 (quake, tentative), lifted on main by train 6
 
 The page shows only the first refusing stage of each unit, so lifting one
 kind can expose others.
 
 ## nauty
 
-Status issue: #1424. The three rows (geng, dreadnaut sparse, dreadnaut
-dense) compile on the page, and their output matches gcc's.
+Status issue: #1424. The four rows (geng, dreadnaut sparse, dreadnaut
+dense, and dense with `WORDSIZE` 64) compile on the page.
 
-- **Theorem.** Kim chose statements here and proofs in another
-  repository (ledger 209 a). The statements must cover n > 64: 64-bit set
-  words, dynamic `MAXN`, `m = ceil(n/64)` words per row. The proofs
-  depend only on lvcc and HexGraphIso. The external-proof mechanism (E1)
-  is #1472. The statements come in two parts: N1, the graph definitions
-  and fixtures (`TrackerTheorems/Graphs.lean`), is local and gating; N2,
-  the two statements, waits on libc contracts (`malloc`, `fprintf` to
-  `stderr`, `exit`, possibly the call-in caller) and multi-unit tracker
-  tooling, owned by the same agent.
-- **A 64-bit tracker row** (`nauty-dreadnaut-dense-w64`, `WORDSIZE` 64,
-  dynamic `MAXN`) is #1470, with follow-ups in #1471. It compiles, links
-  and matches gcc at every level, on graphs with 121 vertices so that
-  `m = 2`.
+- **Theorem.** Statements here, proofs in another repository (ledger
+  209 a), covering n > 64. The external-proof mechanism is on main.
+  - N1, the graph definitions (#1481), waits on ledger 216; it
+    conflicts with main.
+  - N1.5, the general theorem row kind, is on main (#1509).
+  - N2, the canonical-form statements: drafted; waits on ledger 217.
+    The lean-c-frontend re-pin it needed (#1521) is on main.
+  - `malloc`/`free` (#1489), `getchar` (#1494), multi-unit tracker rows
+    (#1495) and `__has_include` lookups (#1505) are on main.
+- **The 64-bit row** has follow-ups in #1471.
 
 ## Quake
 
-- **Q7, `-fcommon` (#1077):** on main (train 6, #1119 … #1468). #1446
-  holds the remaining test obligations. The page still shows `quake` as
-  refused by `-fcommon`.
-- **Q5, structure results in memory.** The C chain and C1b-ii are on
-  main. The 2c chain is local: 2c-i and 2c-ii-a have train 6 merged in,
-  2c-ii-0's Codex round 2 is its stop round, and 2c-ii-b is next. #1445
-  (draft) is being redesigned. Then 3, the call-site temporaries (C2-int)
-  and PR 4. Estimate 28–30 Dec, low confidence.
-- **Arrays of structures:** PRs 1 and 2 are on main (#1465, #1466); PR 2
-  covers `r_aclip.c` and `r_draw.c`.
-- **Enums:** #1280 → #1332 → #1351, ported onto main; their gate waits on
-  ledger 213.
+- **Q7, `-fcommon`:** on main; #1446 holds #1077's remaining test
+  obligations. The page now shows `quake` past the driver.
+- **Q5, structure results in memory.** R0, a temporary entry
+  parameter in Lc and Cfg, is on main (#1500), and so is R1, which
+  removes the hidden result slot (#1504). Next: PR 4a, which admits
+  structure results in memory, being prepared. Estimate 28–30 Dec, low
+  confidence.
+- **The `quake` row** is refused on the page by six kinds: abi-domain,
+  fn-ptr, aggregates, enums-abi, provenance (`slice.pun`) and d72-unions
+  (`slice.union-addr`). Q5, Enums and structure assignment address the
+  first four. For the last two: the `slice.pun` read lift (#1517,
+  follow-up #1518) and UA1′ for `slice.union-addr` (#1519, follow-up
+  #1520) are on main. UA1′ changes the semantics only; the refusal stays
+  until UA2′, a train 12 candidate, followed by #1086. #435 and #455
+  remain open. The page predates both PRs.
 
 `net_main.c:953` has known undefined behaviour. It passes one argument
 through `void (*)()` to functions declared `(void)` (C17 6.5.2.2p6). This
@@ -136,30 +163,25 @@ goes in a tracker note; it is not a guarantee item.
 
 ## Work in flight
 
-- **Train 7, being gathered:**
-  - #1447 (Theorem 2D statement, approved), with the digest follow-ups,
-    including the c17-173 widening: ready;
-  - #1190(a)-2 (pointers to volatile, part 2): local; gated except for
-    the area tests, which are running;
-  - the fix for main's stale `tests/area-lines.json` digest: local,
-    gated;
-  - Enums #1280 → #1332 → #1351: ported; the gate waits on ledger 213.
-- **Varargs PR 2 (`va_arg`, ledger 211 a):** local; mutants, then a main
-  merge, then Codex round 3.
-- **lean-c-frontend re-pin to `90bacbb9`** (lean-c-frontend#569, the
-  `__LINE__` fix; its CI passes): local; tracker comparison, then the
-  gate.
-- **Quake Q5 2c chain:** local (see *Quake*).
-- **External-proof mechanism E1:** #1472.
-- **nauty statements:** N1 local, gating; N2 waits on its prerequisites.
-- **64-bit nauty tracker row:** #1470.
-- **Also open:** #1445 (draft); #1238 → #1315 (#1207); #1142 (DOC);
-  #1086 (until union PR B); #1196, #1316 and #1325 (drafts); #1055
-  (draft; Q7 PR 5 landed as #1467); #709 and #712 (plan drafts).
+- **Train 12 candidates:**
+  - #1490 (`va_arg`) → #1502 (`va_copy`, closes #975), being ported onto
+    main (GitHub reports #1490 as conflicting); then #1491 (the
+    any-reading rule for `va_arg`), no PR yet;
+  - volatile iii-2d-1b (parameters), no PR yet;
+  - Quake Q5 PR 4a (structure results in memory), no PR yet;
+  - UA2′ (`slice.union-addr`, part 2), no PR yet; #1086 follows it.
+- **Enums:** E3-i (enum types in the frontend intake) is preparing its
+  second Codex round; E4 (structure copies with enum members) waits for
+  E3-i.
+- **nauty:** N1 (#1481) waits on ledger 216 and conflicts with main; N2
+  (the statements) waits on ledger 217.
+- **Also open:** #1238 → #1315 (#1207); #1142 (DOC); #1086 (after
+  UA2′); #1196, #1316 and #1325 (drafts); #1055 (draft); #709 and #712
+  (plan drafts).
 
-**Hosted CI.** Main runs only the essentials (#1265). The run on
-`674145360` passed. The full suite runs in the local gate before
-each merge.
+**Hosted CI.** Main runs only the essentials (#1265). CI on `93747f1bc`
+passed; CI on `421dea22e` is running. The full suite runs in the local
+gate before each merge.
 
 **Not staffed.** Milestone 13 (AArch64); #818 (a foreign startup pointer
 with a block of its own); #1097 (the gap where lean-cc is less defined
@@ -169,41 +191,72 @@ environment hands over).
 ## Issues of interest
 
 - **#290** (from verified_extern): closed. `CImplements.toImage` (#240,
-  closed) is proved on main: `compile_toImage` (#1419) and
-  `compile_toImageFrom` (#1421).
+  closed) is proved on main.
 - **The frontend pin** (for lean-c-ffi-proofs and verified-extern-29):
-  main pins lean-c-frontend `d4fe3bf7`; its main is at `020ab8f0`. The
-  re-pin to `90bacbb9` is local, before its gate.
+  main pins lean-c-frontend `3e8cb26e` (#1521, with lean-c-frontend#594
+  and #595 fixed). lean-c-frontend's main is at `f6fd06b9`; no re-pin
+  PR is open.
 - **#1181** (from lean-c-ffi-proofs): open, no PR. It asks for
   `CImplementsFrom.topLevel_entry`.
-- **#243** (lean-cc as Lake's C compiler): open. Its exit is a pinned
-  third-party Lake package, which needs `lean.h`, so it comes after
-  milestone 9's atomics.
-- **#245** (symbol visibility): open. Hidden definitions in executables
-  are on main; the shared-object variant comes with the `-shared` slice.
+- **#243** (lean-cc as Lake's C compiler): open; comes after milestone
+  9's atomics, for `lean.h`.
+- **#245** (symbol visibility): open; the shared-object variant comes
+  with the `-shared` slice.
 - **#36** (environment activity between top-level calls): open.
 - **#238** (contract libraries): open, no PR.
 - **#859** (function addresses in non-PIE builds): open.
 - **#987** (an environment object declared only with an enumerated type
-  has an unconstrained block size): open. Enums E1b (#1332) fixes it.
+  has an unconstrained block size): closed by Enums E1b (#1332).
+- **#975** (`va_copy` of a list whose `gp_offset` is indeterminate):
+  open; varargs PR 3 (#1502) closes it.
 - **#1077** (Q7 PR 4): open; #1446 holds its remaining tests.
 - **#1207** (`extern T a[]` across units): open; #1238 and #1315.
-- **#1242** (varargs 1b): open. `va_arg` is varargs PR 2.
+- **#1242** (varargs 1b): open; `va_arg` is #1490.
 - **#1370** (completeness limits of the first volatile flip): open.
-- **#1454** (MUSL-SH-3 follow-ups): open.
 - **#1404** (an untyped external binding fixes nested prototypes at the
-  first call; less defined): open; in ledger 214.
+  first call; less defined): closed by the interim refusal (#1496); PR 2
+  (#1510) is on main, with follow-ups in #1511.
+- **#1454** (MUSL-SH-3 follow-ups): open.
 - **#1004** (volatile `float` and `double`): open.
 - **#999** (DOC findings): open.
+- **#1482** (`__has_include` lookups in the AST record): closed by
+  #1505.
+- **Filed on 23 and 24 Dec**, all open:
+  - #1478: classify an environment placement failure as an environment
+    fault, dropping `NoEnvPlaceUB`;
+  - #1479: Quake Q5 2c-ii-b's return-window fixtures;
+  - #1480: zero-size environment blocks, so `malloc(0)` can return a
+    unique non-null pointer;
+  - #1485: a returned pointer can take a neighbouring object's
+    provenance, and `free` does not commit an ambiguous pointer's choice;
+  - #1486: the tracker worlds' `LibFits` checks only some library calls;
+  - #1487: three drv-flex mutation IDs registered twice;
+  - #1488: `bench/fetch.sh` ignores `find`'s exit status;
+  - #1491: `va_arg`'s undefined reading of a list another function wrote
+    should need every reading to fail;
+  - #1492: pre-existing items found while reviewing #1490;
+  - #1498: `Step.initZero` zeroes an omitted member with a volatile
+    field with no event (blocks composite volatility);
+  - #1499: the check-axioms cross-check of `scripts/main-unproved.txt`
+    matches on names only;
+  - #1503: varargs PR 3 (`va_copy`) follow-ups;
+  - #1506: one-past pointers of distinct subobjects compare equal
+    (C17 6.5.9p6);
+  - #1507: foreign private unions: distinct union members conflict
+    through pointers (see #1097);
+  - #1511: #1404 PR 2 follow-ups;
+  - #1512: a volatile mutation recipe names a test that cannot detect
+    it;
+  - #1513: an aggregate load's footprint conflicts spuriously with a
+    union-member writer (a refusal, pre-existing);
+  - #1514: eight `Slice.lean` mutants not killed on main;
+  - #1516: Enums E2a (#1515) follow-ups, test depth;
+  - #1518: `slice.pun` read lift (#1517) follow-ups, completeness;
+  - #1520: UA1′ (#1519) follow-ups, opacity test gaps;
+  - #1523: Enums E2c (#1522) follow-ups, parameter test depth.
 
 ## Open decisions for Kim
 
-- **213:** approve two token insertions in `Correctness.lean` that pass
-  the enum table to `C.objSize` in Q7's commons statement, so a common
-  of enumerated type gets its compatible integer type's size. The Enums
-  PRs wait on it.
-- **214:** the daily guarantee digest, four blocks: the `ImageGuarantee`
-  premise, the hidden slot of a structure returned in memory, a
-  less-defined corner of `va_arg`, and foreign prototypes fixed at the
-  first call (#1404).
-- **215:** merging this STATUS.md PR.
+- 216
+- 217
+- 218 (this PR)

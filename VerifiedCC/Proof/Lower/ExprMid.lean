@@ -55,7 +55,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
-  obtain ⟨i₀, rest, rfl, hic, hiv⟩ := hH.head
+  obtain ⟨i₀, rest, rfl, hic, hiv, hiva⟩ := hH.head
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
@@ -83,6 +83,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
       · exact .inl (.inl hb)
     · exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl hwr)))
   | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
+  | vaArgPlacedUB hv => rw [hiva] at hv; cases hv
   | exposeRefused hf =>
     exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 fun ⟨_, _, h⟩ => h.not_exposeFails hf))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
