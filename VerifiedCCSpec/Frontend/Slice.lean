@@ -517,15 +517,29 @@ def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .double) q _ => if sliceQuals q then some .double else none
   | _ => none
 
-/-- The type is or holds, through pointers, arrays and atomics, an
-enumerated type: `enum E`, `enum E *`, `enum E [2]` (`enumPtrCompat`).
-A function type it points to is not looked into. -/
+mutual
+/-- The type is or holds, through pointers, arrays, atomics and the
+parameters and results of function types (not through structure or
+union members), an enumerated type: `enum E`, `enum E *`, `enum E [2]`,
+`void (**)(enum E)` (`enumPtrCompat`, `checkRedeclShape`). -/
 def CType.enumHeld : CType → Bool
   | .enum _ => true
   | .pointer (.mk t _ _) => CType.enumHeld t
   | .array (.mk t _ _) _ => CType.enumHeld t
   | .atomic t _ _ => CType.enumHeld t
+  | .function f => FunType.enumHeld f
   | _ => false
+  termination_by structural t => t
+
+def FunType.enumHeld : FunType → Bool
+  | .mk (.mk r _ _) ps _ _ => CType.enumHeld r || paramsEnumHeld ps
+  termination_by structural f => f
+
+def paramsEnumHeld : List QualType → Bool
+  | [] => false
+  | .mk t _ _ :: qs => CType.enumHeld t || paramsEnumHeld qs
+  termination_by structural qs => qs
+end
 
 /-- A parameter or result type of a function type of the slice
 (`Ty.fn`), as the slice type `t?` of `q` (`QualType.slice? q`) gives
@@ -7131,6 +7145,36 @@ def paramsProtoShape : List QualType → List Bool
   termination_by structural qs => qs
 end
 
+mutual
+/-- The enumerated types a type holds, in order, through pointers,
+arrays, atomic types and signatures (not through structure or union
+members), with `none` at every other leaf: two compatible types (C17
+6.2.7p1, 6.7.2.2p4) with the same `protoShape` have the same list exactly
+when they agree, at every leaf, in being the same enumerated type or
+neither an enumerated type (an enumerated type is compatible with its
+compatible integer type, so `enum E *` and `unsigned *` may differ here). -/
+def CType.enumShape : CType → List (Option Nat)
+  | .enum e => [some e]
+  | .pointer q | .array q _ => QualType.enumShape q
+  | .atomic b _ _ => CType.enumShape b
+  | .function f => FunType.enumShape f
+  | _ => [none]
+  termination_by structural t => t
+
+def QualType.enumShape : QualType → List (Option Nat)
+  | .mk t _ _ => CType.enumShape t
+  termination_by structural q => q
+
+def FunType.enumShape : FunType → List (Option Nat)
+  | .mk r ps _ _ => QualType.enumShape r ++ paramsEnumShape ps
+  termination_by structural f => f
+
+def paramsEnumShape : List QualType → List (Option Nat)
+  | [] => []
+  | q :: qs => QualType.enumShape q ++ paramsEnumShape qs
+  termination_by structural qs => qs
+end
+
 /-- **A definition whose type may differ from its composite type**
 (decision 72, fn-ptr F3e): the semantics checks a call (C17 6.5.2.2p9)
 against the function's type as the frontend merges it over all its
@@ -7145,7 +7189,21 @@ goes wrong in the semantics. Refused as a conservative test: a
 prototyped definition whose parameter's declared type differs from the
 merged type's parameter in having a prototype at a nested function type
 (`protoShape`), and a definition with another declaration whose result
-holds a pointer to a function (the result as defined is not recorded). -/
+holds a pointer to a function (the result as defined is not recorded).
+Likewise for enumerated types (docs/design/ENUMS.md E3-ii): an enumerated
+type is compatible with its compatible integer type (C17 6.7.2.2p4), but
+two different enumerated types compatible with the same integer type are
+not compatible with each other, so `extern int g(enum E);` in a block
+that the definition `int g(unsigned x) { ... }` does not see (6.2.7p4:
+no composite) leaves the merged parameter `enum E` (the frontend's
+composite keeps the first declaration's leaf), and a call through
+`int (*)(enum F)` is defined in C and goes wrong in the semantics.
+Refused: a prototyped definition whose parameter's declared type differs
+from the merged type's in its enumerated types (`enumShape`), and a
+definition with a block-scope declaration whose result holds an
+enumerated type (`CType.enumHeld`; a file-scope declaration before the
+definition is visible there, so the merged result is a composite type of
+the definition, 6.2.7p3-p4). -/
 def checkRedeclShape (f : FunctionDecl) : Result :=
   match f.body with
   | none => ok
@@ -7154,6 +7212,17 @@ def checkRedeclShape (f : FunctionDecl) : Result :=
         QualType.protoShape pa.var.type == QualType.protoShape q) then
       reject "slice.function" f.loc
         s!"a parameter of the function '{f.name}' is declared with a type whose nested function types differ in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
+     else ok) ++
+    -- Where the prototypes differ (above) the lists do not align.
+    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>
+        QualType.protoShape pa.var.type != QualType.protoShape q ||
+        QualType.enumShape pa.var.type == QualType.enumShape q) then
+      reject "slice.function" f.loc
+        s!"a parameter of the function '{f.name}' is declared with a type whose enumerated types differ from those of the function's composite type (an enumerated type where the other has its compatible integer type, C17 6.7.2.2p4, or another enumerated type): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
+     else ok) ++
+    (if CType.enumHeld f.type.ret.ty && f.declLocs.any (·.scope == .block) then
+      reject "slice.function" f.loc
+        s!"the function '{f.name}' returns a type holding an enumerated type and has a declaration at block scope: the type it is defined with may differ from its composite type in an enumerated type (C17 6.2.7p4, 6.7.2.2p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
      else ok) ++
     (if CType.fnPtrHeld f.type.ret.ty && f.declLocs.size > 1 then
       reject "slice.function" f.loc

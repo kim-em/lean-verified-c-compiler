@@ -178,15 +178,6 @@ theorem fnRet_erase (r : QualType) (t? : Option Slice.Ty) : Slice.fnRet? r.erase
   obtain ⟨c, q, w⟩ := r
   cases c <;> cases t? <;> simp [QualType.erase, CType.erase, Slice.fnRet?]
 
-theorem enumHeld_erase : ∀ t : CType, Slice.CType.enumHeld t.erase = Slice.CType.enumHeld t
-  | .pointer ⟨t, _, _⟩ => by
-    simp only [CType.erase, QualType.erase, Slice.CType.enumHeld]; exact enumHeld_erase t
-  | .array ⟨t, _, _⟩ _ => by
-    simp only [CType.erase, QualType.erase, Slice.CType.enumHeld]; exact enumHeld_erase t
-  | .atomic t _ _ => by
-    simp only [CType.erase, Slice.CType.enumHeld]; exact enumHeld_erase t
-  | .void | .int _ | .enum _ | .float _ | .complex _ | .composite _ | .nullptr | .function _ => rfl
-
 theorem sigPart_erase (r : QualType) (t? : Option Slice.Ty) : Slice.sigPart? r.erase t? = Slice.sigPart? r t? := by
   obtain ⟨c, q, w⟩ := r
   unfold Slice.sigPart?

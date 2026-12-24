@@ -6163,7 +6163,9 @@ where it would need a variadic class or a default argument promotion
 `checkFunction`), and `Typed`'s counterparts (`callArity`'s trailing
 arguments and `Typed.func`'s named parameters, at each of its three
 arms), and the callee compatibility `Typed.calleeCompat` checks within
-the unit (`C.funCompatIn` with `C.EnumCmp.within`). Each is killed by a
+the unit (`C.funCompatIn` with `C.EnumCmp.within`); and, from Codex round 1,
+`CType.enumHeld` through function types (`enumPtrCompat`) and
+`checkRedeclShape`'s enumerated-type guards. Each is killed by a
 named test of tests/lean/IntakeTests.lean. Each mutant below was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
 killed by the named test. The compiler's proofs were not run against the
@@ -6180,6 +6182,10 @@ mutants.
 | `eii-typed-va-named-vla` | Frontend/Typed | func (variably modified path): the same | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
 | `eii-typed-arity` | Frontend/Typed | callArity: a trailing argument of enumerated type is typed | IntakeTests `ei_typed_enum_va_trailing_refused` | not measured |
 | `eii-callee-within` | Frontend/Typed | calleeCompat: the callee's type compared without the unit's enumerated types (`C.funCompat`) | IntakeTests `ei_typed_callee_enum_compat_admitted` | not measured |
+| `eii-held-fn` | Frontend/Slice | CType.enumHeld: a function type holds no enumerated type (`enumPtrCompat` admits `FE *` for `FU *`) | IntakeTests `eii_enum_ptr_compat_fnptr` | not measured |
+| `eii-redecl-param` | Frontend/Slice | checkRedeclShape: a parameter differing from the merged type's in its enumerated types is in | IntakeTests `eii_redecl_enum_param` | not measured |
+| `eii-enumshape-enum` | Frontend/Slice | CType.enumShape: an enumerated leaf is recorded as none | IntakeTests `eii_redecl_enum_param` | not measured |
+| `eii-redecl-ret` | Frontend/Slice | checkRedeclShape: a result holding an enumerated type with a block-scope declaration is in | IntakeTests `eii_redecl_enum_ret` | not measured |
 
 Re-anchor note (E3-ii): `unproto-indirect-msg` (the general message, now
 in `checkUnprotoCall`'s indirect arm directly, the enum-specific arm gone)

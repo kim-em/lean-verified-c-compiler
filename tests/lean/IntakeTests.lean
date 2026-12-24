@@ -6784,3 +6784,47 @@ theorem ei_enum_vararg_ptr_admitted : True := by
   run_tac expectEqI (slTy? "enum E { A }; int f(int (*gp)(int, ...)) { enum E x = A; return gp(1, &x); }") (some ([], true))
   run_tac expectEqI (slTy? "int f(int (*gp)(int, ...)) { unsigned x = 0; return gp(1, &x); }") (some ([], true))
   trivial
+
+/-! Codex round 1 on E3-ii, P1. -/
+
+/-- An implicit conversion between pointers to function pointers whose
+signatures differ through an enumerated type (P1.1): `FE *` to `FU *`,
+with `FE` `void (*)(enum E)` and `FU` `void (*)(unsigned)`, is refused
+(`slice.conv`; `CType.enumHeld` looks into function types since E3-ii),
+by the intake and by `Typed`, as is one through a pointer to an array of
+them; with a cast it is in, and so is the same conversion between equal
+types. -/
+theorem eii_enum_ptr_compat_fnptr : True := by
+  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = (FU *)p; return q != 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE a[2]; FE (*p)[2] = &a; FU (*q)[2] = p; return q != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; typedef enum E (*RE)(void); typedef unsigned (*RU)(void); int f(void) { RE *p = 0; RU *q = p; return q != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); int f(void) { FE *p = 0; FE *q = p; return q != 0; }") (some ([], true))
+  trivial
+
+/-- A definition whose parameter's declared type differs from its merged
+type's through an enumerated type (P1.2): `extern int g(enum E);` in a
+block the definition `int g(unsigned x)` does not see leaves the merged
+parameter `enum E`, and is refused (`slice.function`, `checkRedeclShape`),
+as is the same through a pointer parameter and in a variadic
+definition's named parameter; the same type declared twice, or a
+file-scope `int g(unsigned);` before the definition, is in. -/
+theorem eii_redecl_enum_param : True := by
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_g(void) { extern int g(enum E); } int g(unsigned x) { return x != 0; } int run(void) { return ((int (*)(enum F))g)(B); }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E *); } int g(unsigned *x) { return x != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E, ...); } int g(unsigned x, ...) { return x != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI (slTy? "enum E { A }; int g(enum E); int g(enum E x) { return x != 0; } int run(void) { return g(A); }") (some ([], true))
+  run_tac expectEqI (slTy? "int g(unsigned); int g(unsigned x) { return x != 0; } int run(void) { return g(1); }") (some ([], true))
+  trivial
+
+/-- A definition returning a type holding an enumerated type, with a
+declaration at block scope (P1.3): `extern enum E h(void);` in a block
+before `unsigned h(void)` leaves the merged result `enum E`, refused
+(`slice.function`); a file-scope declaration of the same type before the
+definition, visible there, is in. -/
+theorem eii_redecl_enum_ret : True := by
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_h(void) { extern enum E h(void); } unsigned h(void) { return 1u; } int run(void) { return ((enum F (*)(void))h)() != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_h(void) { extern enum E *h(void); } unsigned *h(void) { return 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI (slTy? "enum E { A }; enum E h(void); enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
+  run_tac expectEqI (slTy? "void declare_h(void) { extern unsigned h(void); } unsigned h(void) { return 1u; } int run(void) { return h() != 0; }") (some ([], true))
+  trivial

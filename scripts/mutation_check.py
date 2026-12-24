@@ -25855,6 +25855,29 @@ MUTATIONS += [
          hunks=[("    | some d => C.funCompatIn (· == ·) (C.EnumCmp.within X.P.enums) d.type fty",
                  "    | some d => C.funCompat d.type fty")],
          test=(EI_T, "ei_typed_callee_enum_compat_admitted")),
+    dict(id="eii-held-fn",
+         what="CType.enumHeld: a function type holds no enumerated type (enumPtrCompat admits FE * for FU *, "
+              "FE void (*)(enum E), FU void (*)(unsigned))",
+         file=SLICE,
+         hunks=[("  | .function f => FunType.enumHeld f\n", "  | .function _ => false\n")],
+         test=(EI_T, "eii_enum_ptr_compat_fnptr")),
+    dict(id="eii-redecl-param",
+         what="checkRedeclShape: a definition's parameter differing from the merged type's in its enumerated "
+              "types is not refused",
+         file=SLICE,
+         hunks=[("        QualType.enumShape pa.var.type == QualType.enumShape q) then", "        true) then")],
+         test=(EI_T, "eii_redecl_enum_param")),
+    dict(id="eii-enumshape-enum",
+         what="CType.enumShape: an enumerated leaf is recorded as no enumerated type (enum E * and unsigned * agree)",
+         file=SLICE,
+         hunks=[("  | .enum e => [some e]\n", "  | .enum _ => [none]\n")],
+         test=(EI_T, "eii_redecl_enum_param")),
+    dict(id="eii-redecl-ret",
+         what="checkRedeclShape: a definition returning a type holding an enumerated type, with a block-scope "
+              "declaration, is not refused",
+         file=SLICE,
+         hunks=[("    (if CType.enumHeld f.type.ret.ty && f.declLocs.any (·.scope == .block) then", "    (if false then")],
+         test=(EI_T, "eii_redecl_enum_ret")),
 ]
 
 # --- ENUMS.md E2c: enumerated parameters ---
