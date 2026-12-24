@@ -23,7 +23,10 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
   `not_unitsAt_vol`), so the hypothesis does work. **A laid-out,
   non-volatile result with a `long double` member fails `memRes`
   through `Slice.copyTyOk` alone** (`unitL_old`, `unitL_not_copy`,
-  `unitL_not_memRes`).
+  `unitL_not_memRes`). **A result with a `qboolean` member has it**
+  (`unitQ_copy`, `unitQ_memRes`; docs/design/ENUMS.md, E4), **one with a
+  one-byte enumerated member does not** (`unitP_not_copy`,
+  `unitP_not_memRes`).
 * **The typed `return x;` takes `RetMemE`'s first form**
   (`retE_good`, `retE_shape`, `GoodSAt.retMem`), which unfolds to the
   second (`retE_unfold`), designates `x`'s object in the third
@@ -207,6 +210,93 @@ conjuncts hold (`unitL_old`). -/
 theorem unitL_not_memRes : ¬ MemResOK Target.x86_64_linux unitL := fun h => by
   have := (h fF (List.mem_singleton_self _) fBody rfl retInMem_l).2.2.2.2
   rw [unitL_not_copy] at this
+  cases this
+
+/-! ### A result with an enumerated member (docs/design/ENUMS.md, E4) -/
+
+/-- `typedef enum { qfalse, qtrue } qboolean;`: GCC's compatible type
+`unsigned int`. -/
+def eQ : EnumInfo :=
+  { tag := none, compatible := .uint, fixedUnderlying := false, enumerators := #[("qfalse", 0), ("qtrue", 1)],
+    complete := true }
+/-- `enum __attribute__((packed)) P { PA };`: `unsigned char`, one byte. -/
+def eP : EnumInfo :=
+  { tag := some "P", compatible := .uchar, fixedUnderlying := false, enumerators := #[("PA", 0)], complete := true }
+
+def qbTy : QualType := .mk (.enum 0) {} none
+def pTy : QualType := .mk (.enum 1) {} none
+
+/-- `struct q { long a, b; qboolean c; }`: 24 bytes (the `qboolean` at 16,
+four bytes of padding after it). -/
+def qComp : Composite :=
+  { tag := some "q", isUnion := false,
+    members := #[mem "a" longTy 0, mem "b" longTy 8, { name := some "c", type := qbTy, offset := 16, align := 4 }],
+    size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+/-- `struct p { long a, b; enum P c; }`: the same with a one-byte enum. -/
+def pComp : Composite :=
+  { qComp with tag := some "p", members := #[mem "a" longTy 0, mem "b" longTy 8,
+      { name := some "c", type := pTy, offset := 16, align := 1 }] }
+
+/-- `f` returning `struct q` (or `struct p`), with both enumerations. -/
+def unitQ : Program := { unitOf #[qComp] with enums := #[eQ, eP] }
+def unitP : Program := { unitOf #[pComp] with enums := #[eQ, eP] }
+
+theorem retInMem_q : retInMem Target.x86_64_linux #[qComp] #[eQ, eP] (.composite 0) = true := by decide
+
+theorem qbTy_notVolIn {cs : Array Composite} : ¬ VolIn cs qbTy := by
+  intro h
+  cases h with
+  | here h => cases h
+  | elem h => cases h
+  | member h => cases h
+
+/-- **`struct q`, with a `qboolean` member, is of `Slice.copyTyOk`**
+(its `.enum` arm: `qboolean` has a kind of the slice, `unsigned int`). -/
+theorem unitQ_copy : Slice.copyTyOk unitQ.composites unitQ.enums (unitQ.composites.size + 1) fF.type.ret.ty = true := by
+  show Slice.copyTyOk #[qComp] #[eQ, eP] 2 (.composite 0) = true
+  simp [Slice.copyTyOk, qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
+  all_goals decide
+
+/-- **`memRes` of `unitQ`**: `struct q` is laid out (the enum member has
+its compatible type's four bytes), 24 bytes aligned to 8, with no
+volatile part, and of `Slice.copyTyOk` (`unitQ_copy`). -/
+theorem unitQ_memRes : MemResOK Target.x86_64_linux unitQ := by
+  intro d hd b _ _
+  simp only [unitQ, unitOf, List.mem_singleton] at hd
+  subst hd
+  have hty : ∀ mb ∈ qComp.members, mb.type = longTy ∨ mb.type = qbTy := by
+    intro mb hmb
+    simp only [qComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
+    rcases hmb with rfl | rfl | rfl
+    · exact .inl rfl
+    · exact .inl rfl
+    · exact .inr rfl
+  refine ⟨.comp (d := qComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_, unitQ_copy⟩
+  · rcases hty mb hmb with h | h <;> rw [h] <;> decide
+  · rcases hty mb hmb with h | h <;> rw [h] <;> exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
+  · intro q hq hv h
+    cases h with
+    | here h => rw [hv] at h; cases h
+    | elem h => rw [hq] at h; cases h
+    | @member _ c i mb h hm hvm _ =>
+      rw [hq] at h; cases h
+      have hmb : mb ∈ qComp.members := by
+        simp only [memberOf, unitQ, unitOf, fF, fTy, tTy] at hm
+        exact Array.mem_of_getElem? hm
+      rcases hty mb hmb with h | h <;> rw [h] at hvm
+      · exact longTy_notVolIn hvm
+      · exact qbTy_notVolIn hvm
+
+/-- **`struct p`, whose enumerated member is one byte wide, is not**
+(`enumSliceKind?` gives `enum P` no kind), so `memRes` fails of `unitP`. -/
+theorem unitP_not_copy : Slice.copyTyOk unitP.composites unitP.enums (unitP.composites.size + 1) fF.type.ret.ty = false := by
+  show Slice.copyTyOk #[pComp] #[eQ, eP] 2 (.composite 0) = false
+  simp [Slice.copyTyOk, pComp, qComp, mem, longTy, pTy, Slice.maxCopySize, QualType.ty]
+  all_goals decide
+
+theorem unitP_not_memRes : ¬ MemResOK Target.x86_64_linux unitP := fun h => by
+  have := (h fF (List.mem_singleton_self _) fBody rfl (by decide)).2.2.2.2
+  rw [unitP_not_copy] at this
   cases this
 
 /-! ### The forms of `return x;` -/

@@ -2547,8 +2547,13 @@ operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
-`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, `long double`, enumerated, atomic or complex member,
+`float` and `double` (since #949), enumerated with a kind of the slice
+(complete, its compatible type wider than a byte, `Slice.enumSliceKind?`;
+docs/design/ENUMS.md E4: its bytes are its compatible type's, none of
+them padding, `C.PadAt`, so the copy keeps them), array (of a nonzero
+length) or such structure types, none a bit-field or `volatile` (so no
+union, `long double`, atomic or complex member, no enumerated one of no
+kind of the slice, one byte wide, bit-precise, 128-bit or incomplete,
 and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which

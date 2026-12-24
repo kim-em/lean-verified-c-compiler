@@ -23,6 +23,12 @@ at offsets 1 to 7), from a source whose every byte is nonzero:
 * `lc_copy_pad`: `Lc`'s `copy` steps, storing exactly those bytes into
   the result object.
 
+On `struct q { long a, b; qboolean c; }` (an enumerated member,
+docs/design/ENUMS.md E4): the padding offsets are 20 to 23, none of the
+member's (`q_aggPad`, from `Frontend.padB_iff`'s enumerated case), and
+the copy is a `PadStore` that keeps the member's bytes (`q_padStore`,
+`q_out`).
+
 The copy's failure precedence (C17 6.2.4p2 for the dead source; the
 alignment of the result object is checked at the ABI boundary, as
 `Step.retOutMemGone` does):
@@ -120,6 +126,85 @@ theorem out_pad : srcBs[1]? = some (.int 2) ∧ outBs[1]? = some (.int 0) := by
 /-- Every member byte is kept. -/
 theorem out_members : ∀ i < 24, (i = 0 ∨ 8 ≤ i) → outBs[i]? = srcBs[i]? := by
   simp only [outBs, p_aggPad]; decide
+
+/-! ### A structure with an enumerated member (docs/design/ENUMS.md, E4)
+
+`struct q { long a, b; qboolean c; }`, `qboolean` an enumeration
+compatible with `unsigned int`: 24 bytes, the enumerated member at 16
+to 19, padding at 20 to 23. The lowered copy zeroes only the padding,
+keeping the enumerated member's four bytes, and that is a `PadStore`. -/
+
+def eQ : EnumInfo :=
+  { tag := none, compatible := .uint, fixedUnderlying := false, enumerators := #[("qfalse", 0), ("qtrue", 1)],
+    complete := true }
+def esQ : Array EnumInfo := #[eQ]
+def qbTy : QualType := .mk (.enum 0) {} none
+
+def qComp : Composite :=
+  { tag := some "q", isUnion := false, members := #[mem "a" longTy 0 8, mem "b" longTy 8 8, mem "c" qbTy 16 4],
+    size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
+def csQ : Array Composite := #[qComp]
+
+theorem q_copy : Slice.copyTyOk csQ esQ (csQ.size + 1) (.composite 0) = true := by
+  show Slice.copyTyOk #[qComp] #[eQ] 2 (.composite 0) = true
+  simp [Slice.copyTyOk, qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
+  all_goals decide
+
+theorem q_laidOut : LaidOut T csQ esQ (.composite 0) := by
+  have hty : ∀ mb ∈ qComp.members, mb.type = longTy ∨ mb.type = qbTy := by
+    intro mb hmb
+    simp only [qComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
+    rcases hmb with rfl | rfl | rfl
+    · exact .inl rfl
+    · exact .inl rfl
+    · exact .inr rfl
+  refine .comp (d := qComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_)
+  · rcases hty mb hmb with h | h <;> rw [h] <;> decide
+  · rcases hty mb hmb with h | h <;> rw [h] <;> exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
+
+theorem q_pad (o : Nat) : o ∈ aggPad T csQ esQ 0 24 ↔ o < 24 ∧ PadAt T csQ esQ (.composite 0) o := by
+  rw [mem_aggPad]
+  exact and_congr_right fun _ => Frontend.padB_iff _ _ _ q_copy
+
+/-- `padB` at `struct q`: the bytes 20 to 23, none of the enumerated
+member's. -/
+theorem q_padB (o : Nat) : padB T csQ esQ 2 (.composite 0) o = decide (20 ≤ o ∧ o < 24) := by
+  have hl : ∀ f o, padB T csQ esQ f (.int .long) o = false := fun f o => by unfold padB; rfl
+  have he : ∀ f o, padB T csQ esQ f (.enum 0) o = false := fun f o => by unfold padB; rfl
+  have hsl : layoutSize T csQ esQ (.int .long) = some 8 := rfl
+  have hse : layoutSize T csQ esQ (.enum 0) = some 4 := rfl
+  have hd : csQ[0]? = some qComp := rfl
+  rw [padB, hd]
+  simp only [qComp, mem, memberCoversB, longTy, qbTy, hl, he, hsl, hse, QualType.ty, List.all_toArray, List.all_cons,
+    List.all_nil, Option.isNone_none, Bool.true_and, Bool.or_false, Bool.and_true]
+  by_cases h24 : o < 24
+  · clear hl he hsl hse hd
+    revert o; decide
+  · have : ¬ (20 ≤ o ∧ o < 24) := by omega
+    simp [h24, this]
+
+theorem q_aggPad : aggPad T csQ esQ 0 24 = [20, 21, 22, 23] := by
+  simp only [aggPad, padOffsets, show csQ.size + 1 = 2 from rfl]
+  rw [show padB T csQ esQ 2 (.composite 0) = fun o => decide (20 ≤ o ∧ o < 24) from funext q_padB]
+  decide
+
+/-- The bytes `Lc`'s copy stores of `struct q`. -/
+def qOutBs : List AByte := zeroPad (aggPad T csQ esQ 0 24) srcBs
+
+/-- **C's witness** for `struct q`: a `PadStore` of the source's bytes. -/
+theorem q_padStore : PadStore T csQ esQ (.composite 0) srcBs qOutBs := by
+  refine Frontend.padStore_of q_laidOut (zeroPad_length _ _) fun j hj => ?_
+  simp only [qOutBs]
+  rw [zeroPad_getElem?, List.getElem?_eq_getElem hj]
+  by_cases hpj : PadAt T csQ esQ (.composite 0) j
+  · exact .inr ⟨hpj, by simp [(q_pad j).2 ⟨by simpa [srcBs] using hj, hpj⟩]⟩
+  · exact .inl ⟨hpj, by simp [show j ∉ aggPad T csQ esQ 0 24 from fun h => hpj ((q_pad j).1 h).2]⟩
+
+/-- The enumerated member's bytes, 16 to 19, are kept (and so is every
+other member byte); the padding is zeroed. -/
+theorem q_out : (∀ i < 20, qOutBs[i]? = srcBs[i]?) ∧ ∀ i < 24, 20 ≤ i → qOutBs[i]? = some (.int 0) := by
+  simp only [qOutBs, q_aggPad]; decide
 
 /-! ### `Lc`'s copy -/
 

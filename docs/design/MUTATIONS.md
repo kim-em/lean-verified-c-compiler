@@ -6180,6 +6180,25 @@ compiler's proofs were not run against the mutants.
 | `ep-collide` | C/Step | CallStep.internal: the callee's parameters are bound in the caller's unit | C/SemTestsEnumParams `collide_call_binds` | not measured |
 | `ep-callin-table` | C/Step | Step.callIn: the callback's coverage is judged in unit 0's enum table, not the callee's unit's | C/SemTestsEnumParams `callIn_collide_binds` | not measured |
 
+## Enumerated types: copies (ENUMS.md E4)
+
+Mutations of `Slice.copyTyOk`'s `.enum` arm (docs/design/ENUMS.md, E4),
+which admits a structure assignment of a structure with an enumerated
+member when the member's type has a kind of the slice
+(`enumSliceKind?`). The neighbouring `agg-b-copy-union` and
+`agg-b-copy-complete`, whose hunks sit beside the new arm, were rerun.
+Each mutant was run once (`scripts/mutation_check.py`, `-j 4`, without
+the artifact cache) and killed by its named test. The member conjuncts
+that refuse a volatile enumerated member or an enumerated bit-field are
+`copyTyOk`'s existing ones, and `compOk` refuses both first, so no
+separate mutation of them is made here. The compiler's proofs were not
+run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e4-copy-enum-none` | Frontend/Slice | copyTyOk: no enumerated member is copied (the E4 arm refuses every enumerated type) | tests/lean/StructsTests `agg_copy_enum` | not measured |
+| `e4-copy-enum-kind` | Frontend/Slice | copyTyOk: an enumerated member is copied whenever it has a compatible type (one byte wide, _Bool, __int128 included) | tests/lean/StructsTests `agg_copy_enum` | not measured |
+
 ## Enumerated types at the boundary
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
