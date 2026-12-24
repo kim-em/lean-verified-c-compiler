@@ -7,7 +7,7 @@ import VerifiedCC.Compile.Opt.Promote
 /-!
 # What slot promotion's checker guarantees (M3-b)
 
-docs/design/OPT.md, section 8 (M3). `promotable_spec`: a slot the
+docs/design/OPT.md, section 3.3 (M3). `promotable_spec`: a slot the
 checker accepts (`Compile/Opt/Promote.lean`) is a static, non-dynamic,
 non-parameter slot of a writable, non-volatile, non-atomic integer or
 pointer type (`promotableType`), and
@@ -20,12 +20,13 @@ pointer type (`promotableType`), and
   operations (`alloc`, `free`, a return's frees) name `s` by its
   identifier, which is not an address occurrence;
 * its loads are all of one `LoadKind` (`oneKind_spec`);
-* the lifetime analysis's invariant holds (`flowOk_spec`): there are
-  start states of the blocks, the entry's holding at the function's entry
-  (no instance), through which every body meets `stepInst`'s
-  requirements (each load of `s` on every path after a store into a live
-  instance since its `alloc`; each `free` of `s` of a live instance) and
-  ends in a state giving each successor's.
+* there are start states of the blocks (`promotable_spec`'s witness,
+  which `flowOk_spec` decomposes) such that the entry's state holds at
+  the function's entry (no instance), every body meets `stepInst`'s
+  requirements (each load of `s` after a full-width write into a live
+  instance since its `alloc`; each store, initialisation and `free` of
+  `s` of a live instance), and each body's final state gives what each
+  successor's start state says.
 
 `access_spec` spells an access out. This is the form slot promotion's
 proof (M3-c) consumes.
@@ -167,20 +168,24 @@ theorem flowOk_spec {f : Func} {s : SlotId} {ins : Label → PState} (h : flowOk
 
 /-- **What the checker guarantees.** A slot it accepts is a static slot
 (`slotDecl`), not dynamic, not a parameter's, of a type it may keep in
-a temporary (`promotableType`); no terminator mentions it, and every
-instruction either does not mention it or is an access of it at one
-type `t` of the slot's size (`accessTy`), at an alignment dividing the
-slot's.
+a temporary (`promotableType`); no terminator has an `Expr.slot s`
+occurrence (a return's `first` names slots by identifier, dynamic ones
+by `Cfg` well-formedness), and every instruction either has none or is
+an access of it at one type `t` of the slot's size (`accessTy`), at a
+positive alignment dividing the slot's; its loads are of one kind; and
+the lifetime analysis's invariant holds of some start states.
 
-Every load of `s` then reads bytes a store or initialisation wrote into
-the live instance since its `alloc` (C17 6.2.4p2, p6; 6.7.9p10): the
-initial, indeterminate contents an `alloc` gives each instance are never
-read. Nothing here says the stored value is determinate: a store of an
-indeterminate value writes indeterminate bytes, which a later load may
-pick (`Mem.LoadV`, at that load's kind and memory state), so slot
-promotion (M3-c) must account for such values (a determinacy argument or
-an explicit choice), and write the temporary back only into a live
-instance. -/
+So every load of `s` follows, on every path, a successful full-width
+write into the current instance since its `alloc` (C17 6.2.4p2, p6;
+6.7.9p10; `Mem.alloc`'s indeterminate bytes are never what it reads
+first), and every write and `free` of `s` is of a live instance. Not
+said here, and slot promotion's (M3-c): that every removed store's or
+initialisation's value is encodable (`Mem.encode`; a `.void` from a
+`ret none` is not) and determinate, or the pass keeps the write's check.
+A store of an indeterminate value writes indeterminate bytes, which a
+later load may pick, fixing the bytes (`Mem.LoadV`, at that load's kind
+and memory state; a later load reads the bytes the pick installed); and
+M3-c writes the temporary back only into a live instance. -/
 theorem promotable_spec {f : Func} {s : SlotId} (h : promotable f s = true) :
     ∃ d t, f.slotDecl s = some d ∧ s ∉ f.dynIds ∧ s ∉ f.params.map (·.1) ∧ promotableType d.type = true ∧
       (∀ lb ∈ f.blocks, termCount s lb.2.term = 0 ∧ ∀ i ∈ lb.2.body,

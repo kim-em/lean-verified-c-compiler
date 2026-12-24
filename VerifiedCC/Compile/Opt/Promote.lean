@@ -9,7 +9,7 @@ import VerifiedCC.IR.Cfg.Sem
 /-!
 # Slot promotion: which slots may be kept in temporaries (M3-b)
 
-docs/design/OPT.md, section 8 (M3). The checker of slot promotion,
+docs/design/OPT.md, section 3.3 (M3). The checker of slot promotion,
 which no pass uses yet (M3-c will): `promotable f s` holds of a slot
 `s` of `f` that the pass may keep in a temporary, every load of it
 becoming a read of the temporary and every store a write of it.
@@ -150,8 +150,10 @@ def accesses (f : Func) (s : SlotId) : Option (List (Sty × Nat)) :=
 /-! ### The load kind
 
 All the loads of a promoted slot are of one kind (`LoadKind`): a `plain`
-and a `char` load of the same indeterminate bytes read them differently
-(`Mem.LoadV`), which one temporary cannot. -/
+and a `char` load of the same indeterminate bytes can read them
+differently (`Mem.LoadV`: a `char` load may pick where a `plain` one
+gives an indeterminate value; of a `register`-like slot both may give
+`.undef`), which one temporary cannot. -/
 
 /-- The kind of a load of `s`. -/
 def instKind (s : SlotId) : Inst → Option LoadKind
@@ -170,16 +172,21 @@ def oneKind (f : Func) (s : SlotId) : Bool :=
 
 /-! ### Lifetime and initialisation
 
-A forward must-analysis of the slot `s` over `f`'s blocks (C17 6.2.4p2,
-p6; 6.7.9p10). A load of `s` is replaced by a read of the temporary, so
-it must read what a store put there: on every path to it, the slot has a
-live instance, stored into since that instance's `alloc`. A read of
-indeterminate bytes may pick (`Mem.LoadChar.pick`, `Mem.LoadV.wide`: a
-value chosen and then kept in memory) or go `wrong`, which no read of a
-temporary reproduces, and a read with no live instance goes `wrong`.
-Every `free` of `s` frees a live instance on every path, so that the
-pass may write the temporary back before it. `alloc` starts a new
-instance with indeterminate contents and `free` ends one: both reset the
+A forward must-analysis of the slot `s` over `f`'s blocks. In C, an
+automatic object's lifetime is its block's execution and its initial
+value is indeterminate (C17 6.2.4p2, p6; 6.7.9p10); in the model,
+`Mem.alloc` gives each new instance indeterminate bytes, and an access
+with no live instance goes `wrong`. A load of `s` is replaced by a read
+of the temporary, so on every path to it the slot has a live instance
+into which a full-width write (a store or initialisation) was made
+since that instance's `alloc`: the load then never reads the bytes the
+`alloc` gave. (Which bytes it does read may still be ones a picking
+load installed after an indeterminate store, `Mem.LoadV`: the stored
+value's determinacy is slot promotion's, M3-c.) Every store or
+initialisation of `s` writes a live instance, and every `free` of `s`
+frees one, on every path, so that removing the write keeps the source's
+failures and the pass may write the temporary back before the `free`.
+`alloc` starts a new instance and `free` ends one: both reset the
 state. -/
 
 /-- What holds of `s` at a point on every path to it: `live`, it has a
@@ -201,13 +208,14 @@ def PState.imp (a b : PState) : Bool := (!b.live || a.live) && (!b.set || a.set)
 
 /-- The state after an instruction, or `none` where the instruction
 needs more than the state says: a load of `s` before a store into its
-live instance, or a `free` of `s` with no live instance. -/
+live instance, or a store, initialisation or `free` of `s` with no live
+instance. -/
 def stepInst (s : SlotId) (st : PState) : Inst → Option PState
   | .alloc ss => if ss.contains s then some ⟨true, false⟩ else some st
   | .free ss => if ss.contains s then (if st.live then some ⟨false, false⟩ else none) else some st
   | .op (.load _ (.slot s') _ _) => if s' = s then (if st.set then some st else none) else some st
-  | .op (.store (.slot s') _ _) => if s' = s then some ⟨st.live, st.live⟩ else some st
-  | .op (.init (.slot s') _ _) => if s' = s then some ⟨st.live, st.live⟩ else some st
+  | .op (.store (.slot s') _ _) => if s' = s then (if st.live then some ⟨true, true⟩ else none) else some st
+  | .op (.init (.slot s') _ _) => if s' = s then (if st.live then some ⟨true, true⟩ else none) else some st
   | _ => some st
 
 /-- The state after a block's body. -/
@@ -229,19 +237,25 @@ def flowOk (f : Func) (s : SlotId) (ins : Label → PState) : Bool :=
       | none => false
       | some o => (succLabels lb.2.term).all fun l' => o.imp (ins l')
 
+/-- No requirement holds: the state a failed body gives successors in
+the iteration, so that the states only fall. -/
+def PState.bot : PState := ⟨false, false⟩
+
 /-- One round of the analysis: each block's start state, the meet of its
 predecessors' final states (and of the entry's state at the entry). A
-body whose requirement fails counts as `top` here; `flowOk` refuses it. -/
+body whose requirement fails gives `bot` here (`flowOk` refuses it). -/
 def flowRound (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.HashMap Label PState :=
   f.blocks.foldl (fun acc lb =>
-    let o := (stepBody s (ins.getD lb.1 .top) lb.2.body).getD .top
+    let o := (stepBody s (ins.getD lb.1 .top) lb.2.body).getD .bot
     (succLabels lb.2.term).foldl (fun acc l' => acc.insert l' ((acc.getD l' .top).meet o)) acc)
     (({} : Std.HashMap Label PState).insert f.entry .entry)
 
 /-- The analysis, iterated from `top` until the blocks' states are
-stable or the fuel runs out (each state falls at most twice, so
-`2 * |blocks| + 2` rounds suffice); `flowOk` checks the result, so the
-iteration needs no proof. -/
+stable or the fuel runs out. The transfer is monotone (a lower start
+state gives a lower final one, a failure `bot`), so from `top` the
+states only fall, each at most twice, and `2 * |blocks| + 2` rounds
+suffice; `flowOk` checks the result whatever it is, so none of this
+needs a proof. -/
 def flowSolve (f : Func) (s : SlotId) : Nat → Std.HashMap Label PState → Std.HashMap Label PState
   | 0, ins => ins
   | n + 1, ins =>
@@ -249,9 +263,10 @@ def flowSolve (f : Func) (s : SlotId) : Nat → Std.HashMap Label PState → Std
     if f.blocks.all (fun lb => ins'.getD lb.1 .top == ins.getD lb.1 .top) && ins'.getD f.entry .top == ins.getD f.entry .top
     then ins' else flowSolve f s n ins'
 
-/-- The analysis's start states. -/
-def flowIns (f : Func) (s : SlotId) (l : Label) : PState :=
-  (flowSolve f s (2 * f.blocks.length + 2) {}).getD l .top
+/-- The analysis's start states, solved once. -/
+def flowIns (f : Func) (s : SlotId) : Label → PState :=
+  let m := flowSolve f s (2 * f.blocks.length + 2) {}
+  fun l => m.getD l .top
 
 /-! ### The declared type -/
 

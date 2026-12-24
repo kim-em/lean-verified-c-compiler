@@ -1706,16 +1706,25 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the slot's; every other use of its address refuses it, an atomic one
   (#1554) and any future `asm` operand included. Its loads are of one
   kind, and a forward must-analysis checks that on every path each load
-  follows a store into the live instance since that instance's `alloc`,
-  and each `free` frees a live instance: each `alloc` gives a new
-  instance indeterminate contents (C17 6.2.4p6), which a load may pick
-  and keep (`Mem.LoadV`), so no promoted load reads them. Left to M3-c:
-  a stored value may itself be indeterminate, which a load would pick
-  once where a temporary holding it may be observed as two values (a
-  determinacy argument or an explicit choice, the design for the
-  coordinator); write-back only into a live instance; and one walk of
-  the function collecting every slot's facts, for the linear budget of
-  section 5 (the checker now walks the function once per slot).
+  follows a full-width write into the live instance since that
+  instance's `alloc`, and each store, initialisation and `free` is of a
+  live instance. `Mem.alloc` gives each new instance indeterminate bytes
+  (C17 6.2.4p6, 6.7.9p10), which a `char` or wide load may pick, fixing
+  the bytes, and a `plain` load may read as an indeterminate value
+  (`Mem.LoadV`; pointer bytes are interpreted against the memory at each
+  load), so no promoted load reads them. Left to M3-c, in its plan:
+  every removed store's or initialisation's value is encodable
+  (`Mem.encode`: a `.void` from a `ret none` is not) and determinate, or
+  the pass keeps the write's check (a stored indeterminate value is
+  picked once by a load where a temporary holding it may be observed as
+  two values; the choice is the coordinator's); write-back only into a
+  live instance; the operational lemma relating the analysis's
+  invariant to `Cfg.Step` and the activation's instances; the premises
+  that no startup memory holds a pointer to a block not yet allocated
+  (`Opt.Start`, from `C.InitMem`) and that one `free` names a slot once
+  (both filed as an issue); and one walk of the function collecting
+  every slot's facts, for the linear budget of section 5 (the access
+  scan, kind scan, solver and check are separate traversals per slot).
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
