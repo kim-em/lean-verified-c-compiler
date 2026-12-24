@@ -167,18 +167,18 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   obtain ⟨hmo, hact, P₀, B₀, hP, hg, hkg⟩ := hinv.sinv
-  have hkG : Progress.GoodKAt fl vo P₀ a B₀ k := by
+  have hkG : Progress.GoodKAt ⟨fl, vo, false⟩ P₀ a B₀ k := by
     rcases hkg with hkg | ⟨-, hs⟩
     · exact hkg
     · cases hs
   -- C's target, and the lowered one.
   obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
   -- The intake's definitions have no volatile parameter (`Progress.def_noVolParam`, of
-  -- `ObjsNoVol.auto`), so the
+  -- `SettingAt.autoNoVol`), so the
   -- body is entered by itself, not by `C.volEntry` (`LowEntryAt.noVol`).
   -- vol := false: generalised by c-2a-iii-2d
   obtain ⟨_, hdef⟩ := hact.defn
-  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn (Progress.def_noVolParam hS.novol.auto hdef)
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn (Progress.def_noVolParam hS.autoNoVol hdef)
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl
