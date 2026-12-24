@@ -137,9 +137,10 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
 positive size. -/
 theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ObjPos m) : ObjPos m' := by
-  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
-    cases ha with
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
+    induction ha with
     | ptr _ hr _ => exact objPos_revealPtr hr hp
+    | enum _ _ ih => exact ih
     | _ => exact hp
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
@@ -326,10 +327,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     cases hm'
     exact objPos_popView (objPos_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (objPos_envOps hops (hp _ rfl)))
-  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    cases hm'
-    exact objPos_bindParams hb (hO.params hdef) (objPos_bindRes hr (show 0 < Target.x86_64_linux.pointer.size by decide) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl))))
+    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
   | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)

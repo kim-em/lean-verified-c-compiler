@@ -184,7 +184,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
                 rw [hvol] at h2; cases h2
               · exact hc.2.1 hvol
             by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
-                VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av
+                VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av
             · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
               exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩
             · exact ⟨_, _, .initVolUB hca hvol hcx hst⟩

@@ -238,8 +238,8 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
     | objEnv hd => rw [odf] at hd; cases hd
   have hcall : C.Step S C.EnvSpec.any [] (.wait [] m₀) (some (.callIn fa [] [] 0 0))
       (.stmt rBody.body kF aF [] m₀) :=
-    C.Step.callIn (u := 0) (d := rF) (body := rBody) (dest := none) (rs := []) (bs := []) trivial ⟨1, blk₁, "f", hb₁, hal₁, hsh₁, hfa, hk₁, rfl, rfl⟩
-      (by decide +kernel) .nil (.scalar (by decide +kernel) .nil) .none rfl .nil
+    C.Step.callIn (u := 0) (d := rF) (body := rBody) (dest := none) (bs := []) trivial ⟨1, blk₁, "f", hb₁, hal₁, hsh₁, hfa, hk₁, rfl, rfl⟩
+      (by decide +kernel) .nil (.scalar (by decide +kernel) .nil) rfl .nil
       (fun ⟨_, _, _, _, _, _, _, _, h, _⟩ => by omega)
   obtain ⟨blk₀, hb₀, hi₀, hal₀, -, -⟩ := hm.blocks 0 sv sv_get
   obtain ⟨-, a₀, ha₀⟩ := shared_of hm sv_get rfl hb₀
@@ -273,10 +273,10 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
     .mk (.blk hb₀ hal₀ (by simp [C.Block.isObject, hkd₀]) (by simp [C.Chunk.size, hsz₀]) hal) hb₀ hwr rfl
   have hb₀' : m₁.blocks 0 = some (C.Mem.setBytes blk₀ 0 bs) := by simp [m₁, C.Mem.update]
   have hrev : m₁.Reveal 0 m₁ a₀ := .known hb₀' hal₀ ha₀
-  have hva : C.VolAbi S.target m₁ (.int .int) (.int 3) m₁ (.mk (8 * 4) (BitVec.ofInt (8 * 4) 3)) :=
+  have hva : ∀ {es}, C.VolAbi S.target es m₁ (.int .int) (.int 3) m₁ (.mk (8 * 4) (BitVec.ofInt (8 * 4) 3)) :=
     .int (by decide +kernel)
   have hnc : ¬ C.WriteClash ([] ++ []) ⟨true, 0, 0, (C.Chunk.int 4 true).size, false, false,
-      C.MemberRepr m₀ 0 0 TotalVolTests.gv, C.touchKind (.int 4 true) TotalVolTests.gv⟩ := by
+      C.MemberRepr m₀ 0 0 TotalVolTests.gv, C.touchKindAt m₀ 0 0 (.int 4 true) TotalVolTests.gv⟩ := by
     rintro ⟨x, hx, -⟩; simp at hx
   have hNC : C.NoConflict [[], []] := by
     rintro i j f g - hi hj ⟨x, hx, -⟩
@@ -287,7 +287,7 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
   let K₁ : C.Cont := .seq [st₂] (.endBlock [] kF)
   let asg : ExprNode := .assign gv r3
   let tch : C.Touch := ⟨true, 0, 0, (C.Chunk.int 4 true).size, false, false,
-      C.MemberRepr m₀ 0 0 gv, C.touchKind (.int 4 true) gv⟩
+      C.MemberRepr m₀ 0 0 gv, C.touchKindAt m₀ 0 0 (.int 4 true) gv⟩
   have h2 : ∀ log, C.Step S E log (.stmt rBody.body kF aF [] m₀) none
       (.stmt .null (.seq [st₁, st₂] (.endBlock [] kF)) aF [] m₀) := fun _ => .block .nil
   have h3 : ∀ log, C.Step S E log (.stmt .null (.seq [st₁, st₂] (.endBlock [] kF)) aF [] m₀) none

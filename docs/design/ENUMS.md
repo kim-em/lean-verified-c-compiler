@@ -386,7 +386,7 @@ These pin both checks after the lowering has erased the distinction.
   admission, stay refused until E5 (ruling 5). This is a completeness limit, not a lack of
   definition.
 - Deferred to E3b, not E5: GNU enumerators outside `int` (`constantsHaveEnumType`
-  without a fixed underlying type, #844 item 5) are admitted in E3b, after E4 (ruling 6), with
+  without a fixed underlying type, #844 item 5) are admitted in E3b, after E3-ii (rulings 6, 7), with
   GCC 14's typing (section 11, ruling 2).
 
 ## 4. `Typed` and `Slice`
@@ -409,16 +409,16 @@ These pin both checks after the lowering has erased the distinction.
 - `Typed.check`'s `objSize` calls take `es`. Its typing facts about an
   lvalue's type then hold for enums through `Ty`.
 - The member predicates (`memberOk`, `checkLinkReach`,
-  `CLinkCheck.enumOK`/`enumUnitsOK`) admit enumerated members only in E4,
-  after `layoutSize`, `PadStore` and `LaidOut` take the table. E4 narrows
+  `CLinkCheck.enumOK`/`enumUnitsOK`) admit enumerated members only in E3-i (the former E4, ruling 7),
+  after `layoutSize`, `PadStore` and `LaidOut` take the table. E3-i narrows
   their enum condition only: they also keep out complex and atomic
   members (`extern struct S { _Atomic int x; } g;`), and enum
   bit-fields until E5, which stay. `CType.boolHeld`'s exclusion of
-  `_Bool` members applies to an `enum B : bool` member too, so E4 keeps
+  `_Bool` members applies to an `enum B : bool` member too, so E3-i keeps
   it for the compatible kind `_Bool` (a union of such an enum and an
   `unsigned char` is the test). `memberAlign` and `unionFull` get the
   same audit, with a full-width union holding an enum member as a test.
-  E4 pins the used and unused declaration paths.
+  E3-i pins the used and unused declaration paths.
 - Diagnostics: `CType.show` has only the index, and index 0 names
   different tags in different units, so showing the tag (`enum light`)
   needs the unit's table on the rendering path, with "an anonymous
@@ -583,20 +583,21 @@ session through the coordinator.
   of *Conversions*. The "outside the semantics" sentences about enums
   (*Restrictions*, *Small constructs*, *Bit-fields*, the varargs and
   ABI sections) are rewritten in the PR that makes each one false.
-- TRUST.md: the link-gate paragraph about `enumUnitsOK` shrinks in E4.
+- TRUST.md: the link-gate paragraph about `enumUnitsOK` shrinks in E3-i.
   No trusted rewrite is added, and none is removed, since none exists
   on main.
-- PLAN.md: milestone 4's slice list gains *Enumerated types* (E3, E4)
+- PLAN.md: milestone 4's slice list gains *Enumerated types* (E3-i, E3-ii)
   through a PLAN PR for Kim.
 
 ## 9. Tracker effect
 
 - The `enums-abi` row today has 9 programs and 1356 refusals
-  (`slice.type`, `slice.conv`). `lights` is its only-blocker demo. E3
-  lifts the scalar refusals, and `lights` should compile then.
+  (`slice.type`, `slice.conv`). `lights` is its only-blocker demo. E3-i
+  lifts the scalar refusals, E3-ii the parameter and result ones;
+  `lights` should compile after whichever its refusals need.
 - Quake's enum refusals (about 1600, plus most of about 4200 member
   messages, from ledger 188) are mostly members (`qboolean` in
-  `trace_t` and others). So most of Quake's lift is E4. Quake also
+  `trace_t` and others). So most of Quake's lift is E3-i (ruling 7). Quake also
   needed `-fcommon`, which Q7 PR 5 admits, before the tracker showed it
   past the driver.
 
@@ -607,13 +608,13 @@ session through the coordinator.
 | **E0** | no (DOC) | this note | none |
 | **E1a** | yes, mechanical | thread `es` through the table in 3.1, no `.enum` arm; all callers and proofs; behaviour unchanged | E0 ruling |
 | **E1b** | yes | the `.enum` arms of the size and alignment functions; `typedSize` defers to them and `nameSize` is removed; `Linked.WF`, `InitBlock`, StartMem, Open.lean on the one query; #987's test; retire `c17-168` | E1a |
-| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events or their exclusion; an enum load reaching the wide-pick rule `Mem.LoadV.wide` (question 4, #574 landed); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
+| **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events at the compatible type's width (`VolAbi.enum`, chosen over their exclusion); an enum load reaching the wide-pick rule `Mem.LoadV.wide` (question 4, #574 landed); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
 | **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1b (parallel with E2a) |
-| **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to atomic enums; `DefCovered` for callbacks; colliding-index test | E2a, E2b |
-| **E3a** | partly (Slice, Typed) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits scalar enums (not one-byte ones), arrays of them, parameters and results; frontend-boundary tests; `lights` in; tracker rules | E2a–c |
-| **E4** | partly | enumerated members (E1a threads the table and E1b satisfies an enum member's storage-size premise of `LaidOut`; E4 tests the resulting aggregate rules): `memberOk`, `checkLinkReach` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, enum bit-fields stay refused); aggregate copies with enum members; Quake's member sites | E3a |
-| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E4 |
-| **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3a; the owning milestone |
+| **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to atomic enums; `DefCovered` for callbacks; colliding-index test | E2a, E2b (parallel with E3-i, ruling 7) |
+| **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `memberOk` (Slice and Typed), `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, one-byte enum and enum bit-field members stay refused); aggregate copies with enum members; Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused | E2a |
+| **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these | E2c, E3-i |
+| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii |
+| **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
 
 Test depth deferred from E1b's review (round 1), each to the stage that
 exercises the path:
@@ -635,7 +636,7 @@ exercises the path:
 - E2a also: `enum_env_block_size` for a used symbol (a reference to `a`,
   its membership in `Linked.syms`, a live 16-byte, 16-aligned block
   built, and the image interface's size for the same symbol).
-- E4: `LaidOut` and `PadStore` constructed for a structure with an enum
+- E2a (was E4): `LaidOut` and `PadStore` constructed for a structure with an enum
   member, with distinct enum, byte-member and padding contents.
 
 Test depth deferred from the train-5 port's review (E1a merge of main
@@ -643,14 +644,14 @@ Test depth deferred from the train-5 port's review (E1a merge of main
 complete and an incomplete (or missing) enum entry, so that it fails if
 a site passes another table:
 
-- E4: `Mem.argViewAt`/`argViewsAt` on `struct e` (an enum member, a
+- E2a (was E4): `Mem.argViewAt`/`argViewsAt` on `struct e` (an enum member, a
   `char`, padding): a resolvable dead-pointer fragment at byte 4 (the
   `char`) becomes its integer byte with the complete entry and stays a
   fragment with the incomplete one.
-- E4: `argFragsAt` on `struct e`: with the complete entry it drops a
+- E2a (was E4): `argFragsAt` on `struct e`: with the complete entry it drops a
   fragment at padding byte 5 and keeps one at byte 4; with the
   incomplete entry it keeps both.
-- E4: `Mem.argViewsFill` on `struct e` with a completion asking 0 at
+- E2a (was E4): `Mem.argViewsFill` on `struct e` with a completion asking 0 at
   byte 4: the complete entry keeps the stored `char` value 7, the
   incomplete one may give 0 (`ExtPreOK`, `ExtPreSome`).
 - E2a: `Slice.compInitStep`'s re-check without the volatile qualifier
@@ -670,7 +671,7 @@ there and their definitions change, but their text does not. If one
 does need a change, I stop and ask.
 
 Estimate (proof-time guesses, unverified): E1a one day, E1b one day,
-E2a–c two days, E3a three to four days, E4 two days, E3b one day.
+E2a–c two days, E3-i four to five days, E3-ii one to two days, E3b one day.
 
 ## 11. Rulings
 
@@ -730,3 +731,20 @@ Rulings on the stage plan (22 Dec 2026, the coordinator):
    split out of E3 into E3b, which lands after E4. The order is E1b,
    then E2a and E2b in parallel, E2c, E3a, E4, E3b; E5 is not on
    Quake's path.
+
+Ruling on the remaining stages (23 Dec 2026, the coordinator):
+
+7. **E4 folds into E3-i; E3a splits.** About 4790 of Quake's 4831
+   aggregates refusals are enum-rooted records (2975 with `qboolean`
+   alone). Their members cannot be admitted before E2a: today the
+   semantics has no load of an enumerated object (`accessOf` has no
+   `.enum` arm), so admitting `cls.demoplayback` would make its read
+   stuck or undefined where C17 defines it (decision 72). Nor does
+   admitting them alone lift anything: a member read is an enumerated
+   lvalue conversion, refused until the scalar admission. So the
+   members are admitted with the scalars in one intake flip, E3-i,
+   right after E2a, and E2c runs in parallel with it. Parameters,
+   results and calls follow in E3-ii, after E2c. The order is E2a,
+   then E3-i and E2c in parallel, E3-ii, E3b; E5 as before. The
+   semantic tests deferred to E4 (`struct e`'s layout, `PadStore` and
+   argument views) move to E2a, which they exercise.

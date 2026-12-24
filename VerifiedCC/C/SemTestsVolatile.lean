@@ -89,7 +89,7 @@ def vstore (v : Val) (fp : Footprint) : RExpr :=
   .op (.assign (lv vintTy) (rv intTy)) intTy [.loc (.blk 0 4 .whole) [], .val v fp]
 
 /-- An `int` as an ABI value is its 32 bits. -/
-theorem volAbi_int {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T m (.int .int) (.int x) m' av) :
+theorem volAbi_int {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T es m (.int .int) (.int x) m' av) :
     av = .mk 32 (BitVec.ofInt 32 x) := by
   generalize hc : CType.int IntKind.int = t at h
   cases h with
@@ -98,6 +98,7 @@ theorem volAbi_int {m m' : Mem} {x : Int} {av : AbiVal} (h : VolAbi T m (.int .i
     have : n = 4 := by simp [scalarSize, T, Target.x86_64_linux] at hn; omega
     subst this
     rfl
+  | enum => cases hc
 
 /-! ### Reads -/
 
@@ -320,12 +321,13 @@ theorem private_revealFrags {m m' : Mem} {bs : List AByte} (h : Private m) (hr :
   | other _ _ ih => exact ih h
 
 /-- **A volatile access's event value exposes nothing** (`VolAbi`). -/
-theorem private_volAbi {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : Private m) (hv : VolAbi T m t v m' av) :
+theorem private_volAbi {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : Private m) (hv : VolAbi T es m t v m' av) :
     Private m' := by
-  cases hv with
+  induction hv with
   | int => exact h
   | ptr _ hr => exact private_revealPtr h hr
   | f32 | f64 => exact h
+  | enum _ _ ih => exact ih
 
 /-- A pointer-typed load exposes nothing. -/
 theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Private m)
@@ -1314,7 +1316,7 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn (rs := []) (by exact trivial) ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl ?_) .none rfl hb
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl ?_) rfl hb
     (Mem.not_envMeets_zero _ _), hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
@@ -1345,7 +1347,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
         cases h₂
         cases h₁
         obtain ⟨a₁, m₁, hb', -⟩ := knr_float_bind_linked
-        exact hno ⟨_, _, a₁, m₁, [1], .none, hb'⟩
+        exact hno ⟨a₁, m₁, [1], hb'⟩
     · simp [mK, h0] at hb
 
 /-- `g` is the only function the environment may call at 64. -/

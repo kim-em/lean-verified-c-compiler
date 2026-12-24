@@ -274,9 +274,9 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
 as an explicit `0.0` (`VolAbi` of the non-atomic type: the bit pattern,
 not an SSE value; `Step.initStoreVol`). -/
-theorem atomic_dbl_zero_event (m : Mem) :
+theorem atomic_dbl_zero_event {es : Array LeanCFrontend.Ast.EnumInfo} (m : Mem) :
     (scalarSize T #[] (.atomic (.float .double) 8 8)).map (8 * ·) = some 64 ∧
-      VolAbi T m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
+      VolAbi T es m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
   ⟨rfl, .f64 rfl⟩
 
 /-- Atomic types are compatible when their bases are (C17 6.2.7p1) and
@@ -431,7 +431,7 @@ theorem store_conflict_ub :
   cases h with
   | store _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _,
-      ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+      ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-! ### Exchange -/
 
@@ -2390,8 +2390,8 @@ theorem callIn_atomic_param (log : List Event) :
     split at hb
     · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
     · cases hb
-  refine ⟨⟨_, _, _, .callIn (rs := []) trivial ht (by decide) .nil
-    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) .none rfl
+  refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩, ?_, ?_, ?_⟩
   · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩ | hm⟩)
     · cases hbad
@@ -2455,8 +2455,8 @@ theorem callInVol_atomic_param (log : List Event) :
   have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int 1) 5 0
       ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LGv.declTy 0 vaIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  exact ⟨_, _, _, .callInVol (rs := []) trivial ht (by decide) .nil
-    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) .none rfl
+  exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
+    (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
 
 /-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/

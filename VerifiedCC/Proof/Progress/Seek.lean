@@ -168,8 +168,7 @@ theorem enter_good {a : Act} {m : Mem} {fs : List PathFrame} {k : Cont} {a' : Ac
       by rw [af.unit, af.fn, af.body]; exact hact.defn, af.inj hact.inj (hact.lt_next hm.1),
       (by rw [af.resDest, af.unit, af.fn]; exact hact.resDest), af.outDest.trans hact.outDest, (hact.va_af hm.1 af).1, (hact.va_af hm.1 af).2⟩
     have hk₁ : GoodKAt fl vo P a₁ (xs ++ B) (.endBlock bs k) :=
-      ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn af.va (fun x hx => af.other x fun h => hp.1.2 x h hx)
-        (fun b hb => slot_af af hm.1 hm.2.1 b (List.mem_append_left _ hb)))⟩
+      ⟨xs, B, rfl, af.bound, .inr (hk.congr af.body af.fn af.va (fun x hx => af.other x fun h => hp.1.2 x h hx))⟩
     obtain ⟨hm', hact', hu, hb, hf, rest⟩ := ih (hp.2.2.congr af.body af.fn) hk₁ hm₁ hact₁
     exact ⟨hm', hact', hu.trans af.unit, hb.trans af.body, hf.trans af.fn, rest⟩
 

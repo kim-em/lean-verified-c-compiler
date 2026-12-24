@@ -553,7 +553,6 @@ theorem no_violation_one {ev : Event} {c : State × List Event}
         obtain rfl := m0_ops ‹Mem.EnvOps _ m0 [] _›
         obtain ⟨rfl, rfl, rfl⟩ := fn_target hdef ‹C.CallInTarget LX m0 64 _ _ _›
         obtain ⟨hd, rfl⟩ := (‹C.InArgs LX m0 _ _ _ _ _ _ _›).scalar_of_retInMem (by decide)
-        cases ‹C.BindRes LX _ _ _ _ _›
         have hb := ‹C.BindParams LX _ _ _ _ _ _ _›
         obtain ⟨w', rfl, hE⟩ := xor_body "lffi.c" 31 [unitX] _ EnvSpec.any xF [] [] 64 _ [] lo w m0 _ _ _ _ _ hd hb
         have hres := (VerifiedCC.Logic.CallIn.bindParams_act hb).2.2
