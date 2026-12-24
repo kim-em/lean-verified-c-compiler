@@ -1533,7 +1533,7 @@ theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
     cases hr with
     | blk _ =>
       rw [hacc] at *
-      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- A volatile store of a determinate value to a valid complex object
 whose designator's evaluation has an unsettled write of one of its parts
@@ -1552,7 +1552,7 @@ theorem vol_cplx_store_clash_ub (L : Linked) (hT : L.target = T) (a : Act) (r : 
     cases hr with
     | blk _ =>
       rw [hacc] at *
-      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl,
+      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl,
         .inr (.inr (.inr (.inr ⟨rfl, rfl, rfl, .inr rfl⟩)))⟩
 
 /-- The bytes of a `volatile double _Complex z` whose imaginary part

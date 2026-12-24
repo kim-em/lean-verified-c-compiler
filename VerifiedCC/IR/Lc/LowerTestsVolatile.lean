@@ -655,7 +655,7 @@ theorem clash_noStep : ¬ ∃ ev r' m', VolStep L a (.op (.conv .lvalue (lv vint
   | load _ hacc hl hwc =>
     cases hacc
     obtain ⟨rfl, rfl⟩ := loadV_at hl
-    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vload_sim`'s undefined branch, end to end**: the lowered `*p`
 steps (`e2e_load_steps`), but C's read, with an unsettled write of the
@@ -716,7 +716,7 @@ theorem e2e_store_clash_ub : VolUBAt L a (cStoreFp [wTouch true] []) (mem 8 zero
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vstore_sim`'s undefined branch, by a conflict of the operands**:
 the designator writes `v[0]` and the right operand reads it,
@@ -726,7 +726,7 @@ theorem e2e_store_conflict_ub : VolUBAt L a (cStoreFp [oTouch true] [oTouch fals
     cases hc with
     | store _ _ hnc =>
       exact hnc 0 1 _ _ (by decide) rfl rfl
-        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- Mutant: **with neither, C's `*p = 7` steps**: both operands only
 read `v[0]`. -/
@@ -769,7 +769,7 @@ theorem e2e_store_clash_right_ub : VolUBAt L a (cStoreFp [] [wTouch true]) (mem 
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- The conflict fixture has no write clash: `e2e_store_conflict_ub`
 fails by `NoConflict` alone, its write being of `v[0]`, not `*p`. -/

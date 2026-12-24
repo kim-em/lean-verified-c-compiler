@@ -580,7 +580,7 @@ theorem exprCode_volStep {vo : Bool}
       obtain ⟨rfl, hsim⟩ := vstore_sim (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc₀ hcr₀ hs' hk hpq hvr.1 hvi'
       rcases hsim with ⟨b, off, hvs⟩ | hub
       · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extCalls) fl
-            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKind c₀ lv⟩]))
+            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off c₀ lv⟩]))
             n₀ [] (some ⟨t, v⟩) _ :=
           .val hvr br.2.2 (by omega)
         have hme := hmc _ _ _ [] hval (AgreeBelow.refl _)
