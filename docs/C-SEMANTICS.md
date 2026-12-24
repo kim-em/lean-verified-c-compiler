@@ -7920,7 +7920,8 @@ the case as unreachable, and some forbid more, as said:
   (tests/intake/reject/va-list-init-{env,null,unread,copy}.c), and
   `slice.va-arg-list` refuses a `va_arg` whose operand is not an automatic
   list of the function named directly or one whose list escapes. Tying
-  `VaEnvArea` to a list the environment passed in is a later varargs item. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  `VaEnvArea` to a list the environment passed in is a later varargs item
+  (#1552). <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks no provenance of `src`'s pointers: an external variadic
   function with no variadic argument may leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
