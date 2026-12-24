@@ -721,16 +721,20 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation, which has no tile yet. -/
+dynamic pointer operation and no atomic operation, which have no tile
+yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
+  | .aload .. | .astore .. | .armw .. | .afence _ => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
-range, and no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`),
-which selection refuses until milestone 9's PR 5. -/
+range, no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which
+selection refuses until milestone 9's PR 5, and no atomic operation,
+which selection refuses (`scaleOkB`) until docs/design/ATOMICS.md's PR
+A4. -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an

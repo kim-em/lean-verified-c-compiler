@@ -486,6 +486,25 @@ def fvaListBytes (gp fp O R : Nat) : List (BitVec 8) :=
   bytesOf (BitVec.ofNat 32 gp) 4 ++ bytesOf (BitVec.ofNat 32 fp) 4 ++ bytesOf (BitVec.ofNat 64 O) 8 ++
     bytesOf (BitVec.ofNat 64 R) 8
 
+/-- The word an atomic read-modify-write (`Instr.armw`) stores, from the
+old word `x` read and the operand `y`: the operand for `xchg`, else the
+operation on the words, wrapping at their width (the locked
+instructions of docs/design/CONCURRENCY.md 7.1). Wherever
+`IR.ARmwOp.apply` gives a value, this is its word (`Bridge.armw_value`).
+Where `apply` gives none (an operation other than `xchg` at an IR type
+that is not an integer type, a pointer or a floating one, or with an
+old value or an evaluated operand that is not an integer, such as
+indeterminate bytes or `.undef`), the block rule has no step, so the
+source is undefined there, and the flat machine still computes this word
+from the bytes and the operand it holds. -/
+def _root_.VerifiedCC.IR.ARmwOp.bits {n : Nat} : ARmwOp → BitVec n → BitVec n → BitVec n
+  | .xchg, _, y => y
+  | .add, x, y => x + y
+  | .sub, x, y => x - y
+  | .and, x, y => x &&& y
+  | .or, x, y => x ||| y
+  | .xor, x, y => x ^^^ y
+
 /-- What `va_arg` does with a `va_list` whose 24 bytes are `hd`
 (psABI §3.5.7, one eightbyte; `sse` for a floating argument): the offset
 member it uses (`gp_offset` at 0, or `fp_offset` at 4), the address it
@@ -604,10 +623,34 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let z ← a.eval FL st
       if z.toNat = 0 then none else
         pure (a.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / z.toNat)), m)
-  /- Milestone 9's atomic operations (docs/design/ATOMICS.md): refused
-  until PR A2, so they step to `.wrong` (`FStep.instrWrong`).
-  `Bridge.ProgOk.static` excludes them until then. -/
-  | .aload .. | .astore .. | .armw .. | .afence _ => none
+  /- Milestone 9's atomic operations (docs/design/ATOMICS.md, PR A2),
+  under the sequential semantics: with one thread an atomic access is an
+  ordinary one, and its order changes nothing. An atomic load reads as
+  `load` does (for `fn`, a pointer to a function, the same eight bytes),
+  an atomic store writes as `store` does, and a fence does nothing. -/
+  | @Instr.aload t x p _ _ _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      pure (a.temps.set x (ofBytes t.width bs), m)
+  | @Instr.astore t p v _ _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (a.temps, m')
+  /- A read-modify-write: the object's bytes read, the word
+  `ARmwOp.bits` gives from them and the operand written back, in one
+  step; `x` gets the old word. The flat machine computes the word from
+  whatever bytes and operand it holds, also where the block rule has no
+  step because `IR.ARmwOp.apply` gives none (see `ARmwOp.bits`), where
+  the source is undefined. -/
+  | @Instr.armw t op x p v _ _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let old : BitVec t.width := ofBytes t.width bs
+      let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
+      pure (a.temps.set x old, m')
+  | .afence _ => pure (a.temps, m)
   /- `va_arg` (varargs-defs PR 2-ii): the `va_list` object's 24 bytes at
   `p` are read (`fvaArgStep`); the argument is read at the register save
   area's address plus the class's offset (`gp_offset`, or `fp_offset`
@@ -996,8 +1039,7 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- An instruction the flat machine does not run: an undefined one (an
   undefined integer operation, an access to reserved, volatile
   (`ordReserved`) or unmapped bytes, a store to a byte not known to be
-  writable, `writableB`), or one it refuses for now (the atomic
-  operations, `Instr.isAtomic`). -/
+  writable, `writableB`). -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
