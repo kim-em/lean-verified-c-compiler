@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Lower.SELow
 import VerifiedCC.Proof.Lower.SliceV
 
+import VerifiedCC.Proof.Lower.VlaTyped
 /-!
 # The checks after linearisation pass on a lowered unit
 
@@ -674,6 +675,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
   | _, _, _, _, _, _, .alignofType _, _ => by simp [constOf]
+  | _, _, _, _, _, _, .vlaSizeof .., ht | _, _, _, _, _, _, .vlaBoundExpr .., ht
+  | _, _, _, _, _, _, .vmPtrAdd .., ht | _, _, _, _, _, _, .vmPtrDiff .., ht
+  | _, _, _, _, _, _, .vmPtrCompound .., ht | _, _, _, _, _, _, .vmPtrIncDec .., ht =>
+    (typed_not_vlaNode ht trivial).elim
   | _, _, _, _, _, _, .vload hl _ _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo
@@ -1196,6 +1201,8 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     have := lowS_ok hb hN hV (by simpa [Typed.stmt] using ht)
     exact this
   | _, _, _, _, _, .goto _, _, _, _ => trivial
+  | _, _, _, _, _, .vlaBound .., _, _, ht | _, _, _, _, _, .vmDecl, _, _, ht | _, _, _, _, _, .vmStatic, _, _, ht =>
+    (typed_not_vlaStmt ht trivial).elim
 
 theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
