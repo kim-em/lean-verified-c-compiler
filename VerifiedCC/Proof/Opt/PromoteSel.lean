@@ -11,7 +11,8 @@ import VerifiedCC.IR.Instr.Sem
 
 docs/design/OPT.md, section 3.3 (M3). A choice that passes `selOk`
 (`Compile/Opt/PromoteSel.lean`) gives, of every candidate `c` (slot
-`c.slot`, bit `c.idx`):
+`c.slot`, bit `c.idx`) found in the candidates' table, which holds
+every listed candidate (`cand_mem`):
 
 * its declaration facts (`cand_spec`): `f.slotDecl c.slot = some c.decl`,
   not dynamic, not a parameter's, `promotableType`, `accessTy`;
@@ -23,18 +24,23 @@ docs/design/OPT.md, section 3.3 (M3). A choice that passes `selOk`
   of the start states on `c.idx` (`proj`) is `SState.zero` at the entry,
   and each body's per-slot transfer (`step1`) from it ends in a state that
   gives each successor's;
-* the claims' justification (`body_spec`, `edge_spec`): each instruction's
-  definition justifies its claim in the state before it (`defOk`), and
-  each edge's arguments its target's parameter claims (`edgeDetOk`).
+* the claims' justification (`claims_spec`, from `selOk_blocks` and
+  `bodyC_defOk`): each instruction's definition justifies its claim in
+  the state before it (`defOk`), and each edge's arguments its target's
+  parameter claims (`edgeDetOk`);
+* the claims' temporaries (`claims_temps`): non-floating, with a
+  definition site in a block, not the temp entry parameter.
 
 And of the determinacy the claims stand for (`Determ`, `eval_determ`):
 an expression with `detE` evaluates, under temporaries whose claimed ones
 are determinate, to a determinate value; and the pointer instructions'
 results are determinate (`ptrInstr_determ`), `intToPtr` included: an
-address no exposed block holds converts to a pointer of empty
-provenance (`Mem.IntToPtr.none`), not to an indeterminate value
-(`intToPtr_unexposed`), and an indeterminate operand has no step
-(`intToPtr_undef`).
+address that no live, exposed object covers (`Mem.Cand`, its end
+included) converts to a pointer of empty provenance
+(`Mem.IntToPtr.none`; the model's mapping, C17 6.3.2.3p5), not to an
+indeterminate value (`intToPtr_unexposed`), and an `.undef` operand has
+no step (`intToPtr_undef`; a `.mixed` one has none either, the
+instruction asking for an integer).
 
 What a replaced load reads, and that the claims hold on every execution,
 is M3-c-2's, from these facts.
@@ -189,10 +195,15 @@ theorem idxOk_get : ∀ {n : Nat} {cs : List Cand}, idxOk n cs = true → ∀ (j
 
 /-- The facts `selOk` checks of a choice's candidates' table. -/
 theorem selOk_cands {f : Func} {σ : Sel} (h : selOk f σ = true) :
-    idxOk 0 σ.cands = true ∧ ∀ c ∈ σ.cands, candOk f (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1))) c = true := by
+    idxOk 0 σ.cands = true ∧ ∀ c ∈ σ.cands, candOk (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1))) c = true := by
   unfold selOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  exact ⟨h.1.1.1, h.1.1.2⟩
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2⟩
+
+theorem selOk_tab {f : Func} {σ : Sel} (h : selOk f σ = true) : candsTabOk σ.cands = true ∧ claimsOk f σ.claims = true := by
+  unfold selOk at h
+  simp only [Bool.and_eq_true] at h
+  exact ⟨h.1.1.1.2, h.1.1.2⟩
 
 /-- **A candidate's declaration facts.** -/
 theorem cand_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c : Cand}
@@ -217,6 +228,21 @@ theorem cand_idx_inj {f : Func} {σ : Sel} (h : selOk f σ = true) {s s' : SlotI
   obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hm'
   have : j = j' := by have := hi j hj; have := hi j' hj'; omega
   subst this; rfl
+
+/-- **Every listed candidate is its slot's table entry** (no slot is
+listed twice). -/
+theorem cand_mem {f : Func} {σ : Sel} (h : selOk f σ = true) {c : Cand} (hc : c ∈ σ.cands) :
+    (candTab σ.cands)[c.slot]? = some c := by
+  have ht := (selOk_tab h).1
+  simp only [candsTabOk, List.all_eq_true, beq_iff_eq] at ht
+  have hl := ht c hc
+  obtain ⟨c', hc', hi⟩ := Option.map_eq_some_iff.mp hl
+  obtain ⟨hm', -⟩ := candTab_get hc'
+  have hix := idxOk_get (selOk_cands h).1
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+  obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hm'
+  have : j' = j := by have := hix j hj; have := hix j' hj'; omega
+  subst this; exact hc'
 
 /-- **The occurrences of every candidate** (`instOkC_spec`, `termOkC_spec`
 over every block). -/
@@ -401,7 +427,7 @@ theorem imp_proj {a b : St} (h : a.imp b = true) (k : Nat) : (proj k a).imp (pro
 
 /-- The check's facts of the blocks. -/
 theorem selOk_blocks {f : Func} {σ : Sel} (h : selOk f σ = true) :
-    σ.st f.entry = .zero ∧ ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f σ.claims e = true) ∧
+    σ.st f.entry = .zero ∧ ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
       ∃ o, bodyC (candTab σ.cands) σ.claims (σ.st lb.1) lb.2.body = some o ∧
         ∀ l' ∈ lb.2.term.edges.map (·.target), o.imp (σ.st l') = true := by
   unfold selOk at h
@@ -433,18 +459,92 @@ theorem flow_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c 
 the state the check reaches before it, each edge's of its target's
 parameters. Its use (M3-c-2) is the invariant, by induction on the
 number of steps executed, that every claimed temporary assigned so far
-holds a determinate value (`Determ`): a definition's justification reads
-only temporaries assigned at earlier steps (SSA), so a cycle of claims
-(`y := x; x := y` in a loop) only carries values an earlier step
-established, and is not assumed. -/
+holds a determinate value (`Determ`), with these premises: a claimed
+temporary read at a reachable point has been assigned (`claims_temps`:
+its one definition site is in a block, and `Cfg.SsaIntF` makes it
+dominate the read, the temporary being non-floating; the entry
+parameter is never claimed), and the values of the source's other
+definitions are its own. So a cycle of claims (`y := x; x := y` in a
+loop) only carries values an earlier step established. -/
 theorem claims_spec {f : Func} {σ : Sel} (h : selOk f σ = true) :
-    ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f σ.claims e = true) ∧
+    ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
       ∀ pre i post, lb.2.body = pre ++ i :: post →
         defOk (candTab σ.cands) σ.claims (pre.foldl (stepC (candTab σ.cands) σ.claims) (σ.st lb.1)) i = true := by
   intro lb hlb
   obtain ⟨-, hb⟩ := selOk_blocks h
   obtain ⟨he, o, ho, -⟩ := hb lb hlb
   exact ⟨he, fun pre i post hp => bodyC_defOk pre (hp ▸ ho)⟩
+
+theorem tkey_inj {x y : ATemp} (h : tkey x = tkey y) : x = y := by
+  obtain ⟨t, ⟨i⟩⟩ := x
+  obtain ⟨t', ⟨i'⟩⟩ := y
+  simp only [tkey, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rfl
+
+theorem foldl_insert_contains {α β : Type} [BEq β] [Hashable β] [LawfulBEq β] (g : α → β) :
+    ∀ (l : List α) (D : Std.HashSet β) (k : β), (l.foldl (fun D a => D.insert (g a)) D).contains k = true →
+      D.contains k = true ∨ ∃ a ∈ l, g a = k
+  | [], _, _, h => .inl h
+  | a :: l, D, k, h => by
+    rw [List.foldl_cons] at h
+    rcases foldl_insert_contains g l _ k h with h | ⟨a', ha', he⟩
+    · rw [Std.HashSet.contains_insert] at h
+      rcases Bool.or_eq_true _ _ ▸ h with h | h
+      · exact .inr ⟨a, List.mem_cons_self, by simpa using h⟩
+      · exact .inl h
+    · exact .inr ⟨a', List.mem_cons_of_mem _ ha', he⟩
+
+theorem body_keys_contains : ∀ (body : List Inst) (D : Std.HashSet (Sty × Nat)) (k : Sty × Nat),
+    (body.foldl (fun D i => i.defs.foldl (fun D x => D.insert (tkey x)) D) D).contains k = true →
+      D.contains k = true ∨ ∃ i ∈ body, ∃ x ∈ i.defs, tkey x = k
+  | [], _, _, h => .inl h
+  | i :: is, D, k, h => by
+    rw [List.foldl_cons] at h
+    rcases body_keys_contains is _ k h with h | ⟨i', hi', hx⟩
+    · rcases foldl_insert_contains tkey i.defs D k h with h | hx
+      · exact .inl h
+      · exact .inr ⟨i, List.mem_cons_self, hx⟩
+    · exact .inr ⟨i', List.mem_cons_of_mem _ hi', hx⟩
+
+theorem blocks_keys_contains : ∀ (bs : List (Label × Block)) (D : Std.HashSet (Sty × Nat)) (k : Sty × Nat),
+    (bs.foldl (fun D lb =>
+      let D := lb.2.params.foldl (fun D p => D.insert (tkey p)) D
+      lb.2.body.foldl (fun D i => i.defs.foldl (fun D x => D.insert (tkey x)) D) D) D).contains k = true →
+      D.contains k = true ∨ ∃ lb ∈ bs, (∃ p ∈ lb.2.params, tkey p = k) ∨ ∃ i ∈ lb.2.body, ∃ x ∈ i.defs, tkey x = k
+  | [], _, _, h => .inl h
+  | lb :: bs, D, k, h => by
+    rw [List.foldl_cons] at h
+    rcases blocks_keys_contains bs _ k h with h | ⟨lb', hl', hx⟩
+    · rcases body_keys_contains lb.2.body _ k h with h | hx
+      · rcases foldl_insert_contains tkey lb.2.params D k h with h | hx
+        · exact .inl h
+        · exact .inr ⟨lb, List.mem_cons_self, .inl hx⟩
+      · exact .inr ⟨lb, List.mem_cons_self, .inr hx⟩
+    · exact .inr ⟨lb', List.mem_cons_of_mem _ hl', hx⟩
+
+/-- **The claims' temporaries**: each claimed temporary is non-floating,
+has a definition site in a block (a block parameter or an instruction's
+destination), and is not the temp entry parameter. With `Cfg.SsaIntF`,
+that site is its only one and dominates every reachable use, so a
+claimed temporary read at a reachable point has been assigned there. -/
+theorem claims_temps {f : Func} {σ : Sel} (h : selOk f σ = true) {x : ATemp} (hx : claimed σ.claims x = true) :
+    x.1.isFlt = false ∧ (∃ lb ∈ f.blocks, x ∈ lb.2.params ∨ ∃ i ∈ lb.2.body, x ∈ i.defs) ∧ f.resParam ≠ some x := by
+  have hc := (selOk_tab h).2
+  simp only [claimsOk, List.all_eq_true] at hc
+  have hm : tkey x ∈ σ.claims.toList := Std.HashSet.mem_toList.mpr (Std.HashSet.mem_iff_contains.mpr hx)
+  have := hc _ hm
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Option.all_eq_true_iff_get, bne_iff_ne, ne_eq] at this
+  obtain ⟨⟨hf, hk⟩, hr⟩ := this
+  refine ⟨hf, ?_, ?_⟩
+  · rcases blocks_keys_contains f.blocks {} _ hk with h0 | ⟨lb, hl, hp | ⟨i, hi, y, hy, he⟩⟩
+    · simp at h0
+    · obtain ⟨p, hp, he⟩ := hp
+      exact ⟨lb, hl, .inl (tkey_inj he ▸ hp)⟩
+    · exact ⟨lb, hl, .inr ⟨i, hi, tkey_inj he ▸ hy⟩⟩
+  · intro hr'
+    rw [hr'] at hr
+    exact hr rfl rfl
 
 /-! ### Determinacy -/
 
@@ -459,59 +559,61 @@ theorem determ_fltVal (f : C.FFmt) (b : BitVec f.bits) : Determ (fltVal f b) := 
 theorem determ_intToFltS (s : Bool) (f : C.FFmt) (x : Int) : Determ (intToFltS s f x) := by
   cases f <;> simp [intToFltS, Determ]
 
-/-- **An expression `detE` claims determinate is**, under temporaries
-whose claimed ones are. -/
-theorem eval_determ {D : Claims} {X : Cfg.Ctx} {ρ : Cfg.Temps} (hρ : ∀ x, claimed D x = true → Determ (ρ x)) :
-    ∀ {t : Sty} (e : Expr t) {v : C.Val}, detE D e = true → e.eval X ρ = some v → Determ v
-  | _, .temp x, v, hd, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact hρ _ hd
-  | _, .const _, v, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact .inl ⟨_, rfl⟩
-  | _, .sym _, v, _, he | _, .slot _, v, _, he => by
+/-- **An expression `detE` claims determinate is**, given only that the
+temporary it is, if it is a bare claimed one, holds a determinate
+value. -/
+theorem eval_determ {D : Claims} {X : Cfg.Ctx} {ρ : Cfg.Temps} :
+    ∀ {t : Sty} (e : Expr t) {v : C.Val}, (∀ x : Temp t, e = .temp x → claimed D ⟨t, x⟩ = true → Determ (ρ ⟨t, x⟩)) →
+      detE D e = true → e.eval X ρ = some v → Determ v
+  | _, .temp x, v, hρ, hd, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact hρ x rfl hd
+  | _, .const _, v, _, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact .inl ⟨_, rfl⟩
+  | _, .sym _, v, _, _, he | _, .slot _, v, _, _, he => by
     simp only [Expr.eval, Option.map_eq_some_iff] at he
     obtain ⟨_, -, rfl⟩ := he; exact .inr (.inl ⟨_, rfl⟩)
-  | _, .null, v, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact .inr (.inl ⟨_, rfl⟩)
-  | _, .fconst _, v, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact determ_fltVal _ _
-  | _, .bin .., v, _, he | _, .shift .., v, _, he => by
+  | _, .null, v, _, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact .inr (.inl ⟨_, rfl⟩)
+  | _, .fconst _, v, _, _, he => by simp only [Expr.eval, Option.some.injEq] at he; subst he; exact determ_fltVal _ _
+  | _, .bin .., v, _, _, he | _, .shift .., v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · simp only [Option.map_eq_some_iff] at he; obtain ⟨_, -, rfl⟩ := he; exact .inl ⟨_, rfl⟩
     · cases he
-  | _, .un .., v, _, he => by
+  | _, .un .., v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · simp only [Option.map_eq_some_iff] at he; obtain ⟨_, -, rfl⟩ := he; exact .inl ⟨_, rfl⟩
     · cases he
-  | _, .cmp .., v, _, he => by
+  | _, .cmp .., v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · cases he; exact .inl ⟨_, rfl⟩
     · cases he
-  | _, .lnot _, v, _, he | _, .conv _, v, _, he => by
+  | _, .lnot _, v, _, _, he | _, .conv _, v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · cases he; exact .inl ⟨_, rfl⟩
     · cases he
-  | _, .fneg (f := f) a, v, _, he => by
+  | _, .fneg (f := f) a, v, _, _, he => by
     simp only [Expr.eval, Option.bind_eq_some_iff] at he
     obtain ⟨x, -, hx⟩ := he
     cases f <;> cases x <;> simp [C.fltNeg] at hx <;> (subst hx; simp [Determ])
-  | _, .fcmp .., v, _, he => by
+  | _, .fcmp .., v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · simp only [Option.map_eq_some_iff] at he; obtain ⟨_, -, rfl⟩ := he; exact .inl ⟨_, rfl⟩
     · cases he
-  | _, .ftruth _, v, _, he => by
+  | _, .ftruth _, v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · split at he
       · simp only [Option.map_eq_some_iff] at he; obtain ⟨_, -, rfl⟩ := he; exact .inl ⟨_, rfl⟩
       · cases he
     · cases he
-  | _, .itof _, v, _, he => by
+  | _, .itof _, v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · cases he; exact determ_intToFltS _ _ _
     · cases he
-  | _, .ftoi _, v, _, he => by
+  | _, .ftoi _, v, _, _, he => by
     simp only [Expr.eval] at he
     split at he
     · simp only [Option.map_eq_some_iff] at he; obtain ⟨_, -, rfl⟩ := he; exact .inl ⟨_, rfl⟩
@@ -527,7 +629,9 @@ theorem ptrInstr_determ {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C
     (h : InstrStep X ρ i m ρ' m') : ∃ x v, ρ' = ρ.set x v ∧ Determ v := by
   cases h <;> simp at hi <;> exact ⟨_, _, rfl, by simp [Determ]⟩
 
-/-- **`intToPtr` of an address no exposed block holds** converts to a
+/-- **`intToPtr` of an address no live, exposed object covers**
+(`Mem.Cand`: alive, an object, exposed, the address from its start to
+its end inclusive) converts to a
 pointer of empty provenance (`Mem.IntToPtr.none`), a determinate value:
 the instruction has a step, and its result is that pointer. -/
 theorem intToPtr_unexposed {X : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {w : Bits} {sg : Bool} {x : Temp .ptr}
@@ -537,7 +641,7 @@ theorem intToPtr_unexposed {X : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {w : Bits}
       Determ (.ptr (.addr (BitVec.ofInt 64 v))) :=
   ⟨.intToPtr he (.none hn), .inr (.inl ⟨_, rfl⟩)⟩
 
-/-- **`intToPtr` of an indeterminate operand has no step.** -/
+/-- **`intToPtr` of an `.undef` operand has no step.** -/
 theorem intToPtr_undef {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {w : Bits} {sg : Bool} {x : Temp .ptr}
     {e : Expr (.int w sg)} (he : e.eval X ρ = some .undef) : ¬ InstrStep X ρ (.intToPtr x e) m ρ' m' := by
   intro h

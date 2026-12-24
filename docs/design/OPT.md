@@ -1739,23 +1739,29 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   M3-c's privacy and round-trip lemmas; dead private stores (M8) are
   another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
   with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
-  the analysis, not yet run: one walk of each block for every candidate
-  at once (a bit per slot in `live`, `set` and `det` masks, the
-  candidates from a table of the occurrences), and a load is replaced
+  the analysis, not yet run: each traversal handles every candidate at
+  once (a bit per slot in `live`, `set` and `det` masks, the candidates
+  from one walk of the occurrences; the flow transfer is one visit per
+  block per round for all candidates, the search iterating rounds and
+  the check walking each block once), and a load is replaced
   only where its slot's last write on every path stored a value the
   checker certifies determinate (`Determ`: an integer, pointer or
   floating value). The certificate is a set of temporaries checked per
   definition (an operator's result, a pointer instruction's, a load
   that is replaced, a copy of a certified temporary) and per edge for
-  block parameters, and is re-checked rather than trusted (a circular
-  claim is sound because M3-c-2 uses `claims_spec` as a step-indexed
-  invariant, every claimed temporary assigned so far holding a
-  determinate value, so a cycle only carries values an earlier step
-  established); a load
+  block parameters, of non-floating temporaries with a definition site
+  in a block, not the temp entry parameter, and is re-checked rather
+  than trusted. A circular claim is sound because M3-c-2 uses
+  `claims_spec` as a step-indexed invariant, every claimed temporary
+  assigned so far holding a determinate value; a certified read at a
+  reachable point is of an assigned temporary (its one definition site
+  dominates it, `Cfg.SsaIntF`), so a cycle only carries values an
+  earlier step established. A load
   whose reaching value is not certified (a parameter's copy, a call's
   result) stays a memory load, which is sound because memory is
-  exact. An `intToPtr` of an integer not exposed as an address gives a
-  pointer of no provenance, a determinate value (`intToPtr_unexposed`).
+  exact. An `intToPtr` of an address no live, exposed object covers
+  (`Mem.Cand`) gives a pointer of no provenance, a determinate value
+  (`intToPtr_unexposed`; the model's mapping, C17 6.3.2.3p5).
   Certifying more values (loads of other memory, calls) is #1591.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.

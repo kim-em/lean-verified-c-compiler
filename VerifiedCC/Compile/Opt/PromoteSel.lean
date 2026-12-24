@@ -12,10 +12,13 @@ docs/design/OPT.md, section 3.3 (M3). Slot promotion keeps a slot's
 stores and replaces only loads (ruling R1a): each store or
 initialisation `*s := v` of a promoted slot `s` is followed by
 `T_s := v`, and a load of `s` that is **replaceable** becomes
-`x := T_s`. The memory is then the source's at every step. This module
-chooses, in one walk of the function and for every slot at once, the
-promoted slots (the candidates), the replaceable loads, and a set of
-temporaries claimed determinate; `selOk` re-checks the choice, so the
+`x := T_s`. The memory is then the source's at every step (given the
+slot's privacy, M3-c-2's). This module chooses the promoted slots (the
+candidates), the replaceable loads, and a set of temporaries claimed
+determinate. Each traversal handles every candidate at once: one walk
+collects the occurrences, and the flow transfer visits each block once
+per round for all candidates (the search iterates rounds; the check
+walks each block once); `selOk` re-checks the choice, so the
 search needs no proof (`Proof/Opt/PromoteSel.lean` states what a choice
 that passes guarantees). No pass uses it yet (M3-c-2 will).
 
@@ -27,9 +30,11 @@ initialisation at one scalar type `ty` of its full size (`accessTy`), at
 a positive alignment dividing the slot's, whose stored value does not
 mention it, as `promotable` (M3-b) asks, but checked of all the
 candidates in one walk: each instruction's slot occurrences
-(`instrSlots`) are looked up in the candidates' table. Mixed load kinds
-and reads before a store do not refuse a candidate: such loads stay
-loads (memory is exact).
+(`instrSlots`) are looked up in the candidates' table, which names each
+slot once (`candsTabOk`). Mixed load kinds and reads before a store do
+not refuse a candidate: each load is decided by the state reaching it,
+and one that may come before a write on some path stays a memory load
+(memory is exact).
 
 **Replaceable loads.** A forward must-analysis over the candidates at
 once (`St`, one bit per candidate in each of three masks): `live`, the
@@ -42,11 +47,15 @@ determinacy. A load of candidate `s` at type `ty` is replaceable where
 `set` and `det` hold of `s`: the bytes it reads are then those a write
 of a determinate value put there, which read back as that value with no
 memory effect (`Mem.Decode.int`, `ptrWhole`; no pick), so `x := T_s`
-gives the source's result.
+gives the source's result. That read-back is M3-c-2's round-trip lemma,
+with its premises: the slot's privacy, the value in its type's range
+(`.int 256` stored at one unsigned byte reads back as `0`, so it needs
+the temporaries' typing invariant), and the load's own checks kept.
 
-**Determinacy** (`detE`, `defOk`, `edgeDetOk`). Every operator of
-`Expr.eval` needs determinate integer operands, so an expression that is
-not a bare temporary is determinate wherever it evaluates; `.temp x` is
+**Determinacy** (`detE`, `defOk`, `edgeDetOk`, `claimsOk`). Every
+operator of `Expr.eval` needs determinate operands (integers, or
+floating values for the floating ones), so an expression that is not a
+bare temporary is determinate wherever it evaluates; `.temp x` is
 determinate where `x` is claimed determinate (`D`). A claim is justified
 by `x`'s definition: `x := e` with `e` determinate; a pointer
 instruction (`ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`,
@@ -55,9 +64,18 @@ pointer or an integer or no step; a replaceable load of a candidate; a
 block parameter whose argument on every edge into its block is
 determinate. Every other definition (a memory load, a call's result, a
 `va_arg`, an atomic or volatile access, a floating operation) refutes a
-claim. The claims may be circular (a loop's `x := T_s; *s := x`): every
-claimed temporary read is assigned before (SSA, `Cfg.SsaInt`), so an
-induction over the execution makes them hold (M3-c-2).
+claim. A claim is of a temporary by type and index (`tkey`; `Cfg.Temps`
+tells two temporaries of one index apart), of non-floating type, with a
+definition site in a block, and not the temp entry parameter
+(`claimsOk`): a temporary with no definition holds `.undef`, `Cfg.SsaIntF`
+asks nothing of floating ones, and `Act.start` assigns the entry
+parameter from the caller. The claims may be circular (a loop's
+`x := T_s; *s := x`). M3-c-2's induction over the execution keeps
+"every claimed temporary assigned so far is determinate"; a claimed
+temporary read at a reachable point has been assigned, by its one
+definition site, which dominates the read (`Cfg.SsaIntF`, for its
+non-floating type), so every certified read sees a value an earlier
+step established.
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -143,7 +161,8 @@ structure Cand where
   decl : SlotDecl
   deriving Repr
 
-/-- The candidates' table, by slot: `cs[i]` at index `i`. -/
+/-- The candidates' table, by slot (the first entry winning for a slot
+listed twice, which `candsTabOk` refuses). -/
 def candTab (cs : List Cand) : Std.HashMap SlotId Cand :=
   cs.foldr (fun c m => m.insert c.slot c) {}
 
@@ -153,8 +172,8 @@ def declTab (f : Func) : Std.HashMap SlotId SlotDecl :=
 
 /-- A candidate's own facts: its declaration is `f`'s, and its slot and
 type are of the kinds promotion keeps. -/
-def candOk (f : Func) (dyn par : Std.HashSet SlotId) (c : Cand) : Bool :=
-  (declTab f)[c.slot]?.isEqSome c.decl && !dyn.contains c.slot && !par.contains c.slot &&
+def candOk (dt : Std.HashMap SlotId SlotDecl) (dyn par : Std.HashSet SlotId) (c : Cand) : Bool :=
+  dt[c.slot]?.isEqSome c.decl && !dyn.contains c.slot && !par.contains c.slot &&
     promotableType c.decl.type && accessTy c.decl c.ty
 
 /-- The candidates' indices are their positions, from `n`. -/
@@ -198,11 +217,16 @@ def St.zero : St := ⟨0, 0, 0⟩
 
 /-! ### Determinacy -/
 
-/-- The determinacy claims: by temporary index (two temporaries of one
-index are claimed together, which only asks more). -/
-abbrev Claims := Std.HashSet Nat
+deriving instance Hashable for VerifiedCC.C.FFmt, Bits, Sty
 
-def claimed (D : Claims) (x : ATemp) : Bool := D.contains x.2.idx
+/-- A temporary's key: its type and index (`Cfg.Temps` tells two
+temporaries of one index apart by type). -/
+def tkey (x : ATemp) : Sty × Nat := (x.1, x.2.idx)
+
+/-- The determinacy claims, by temporary. -/
+abbrev Claims := Std.HashSet (Sty × Nat)
+
+def claimed (D : Claims) (x : ATemp) : Bool := D.contains (tkey x)
 
 /-- An expression determinate wherever it evaluates, given the claims. -/
 def detE (D : Claims) : {t : Sty} → Expr t → Bool
@@ -261,11 +285,31 @@ def bodyC (C : Std.HashMap SlotId Cand) (D : Claims) : St → List Inst → Opti
   | st, i :: is => if defOk C D st i then bodyC C D (stepC C D st i) is else none
 
 /-- An edge's arguments justify the claims on its target's parameters. -/
-def edgeDetOk (f : Func) (D : Claims) (e : Edge) : Bool :=
-  match f.index[e.target]? with
+def edgeDetOk (ix : Std.HashMap Label Block) (D : Claims) (e : Edge) : Bool :=
+  match ix[e.target]? with
   | none => true
   | some b => b.params.length == e.args.length &&
       (b.params.zip e.args).all fun pa => !claimed D pa.1 || detE D pa.2.2
+
+/-- The temporaries with a definition site in a block: a block's
+parameter or an instruction's destination (not the temp entry
+parameter, `Func.resParam`). -/
+def defKeys (f : Func) : Std.HashSet (Sty × Nat) :=
+  f.blocks.foldl (fun D lb =>
+    let D := lb.2.params.foldl (fun D p => D.insert (tkey p)) D
+    lb.2.body.foldl (fun D i => i.defs.foldl (fun D x => D.insert (tkey x)) D) D) {}
+
+/-- Every claim is of a non-floating temporary (`Cfg.SsaIntF` gives its
+definition's dominance) with a definition site in a block, and not the
+temp entry parameter, which `Act.start` assigns from the caller. -/
+def claimsOk (f : Func) (D : Claims) : Bool :=
+  let ks := defKeys f
+  D.toList.all fun k => !k.1.isFlt && ks.contains k && f.resParam.all fun r => tkey r != k
+
+/-- Every candidate is its slot's entry of the table (no slot twice). -/
+def candsTabOk (cs : List Cand) : Bool :=
+  let C := candTab cs
+  cs.all fun c => (C[c.slot]?.map (·.idx)) == some c.idx
 
 /-! ### The selection and its check -/
 
@@ -277,7 +321,8 @@ structure Sel where
 
 def Sel.st (σ : Sel) (l : Label) : St := σ.ins.getD l .zero
 
-/-- **The check.** Every candidate's facts; every instruction's and
+/-- **The check.** Every candidate's facts, no slot twice; the claims'
+temporaries (`claimsOk`); every instruction's and
 terminator's slot occurrences against them; at the entry no candidate
 has an instance; every block's body justifies its claims from its start
 state and ends in a state giving each successor's; every edge justifies
@@ -286,11 +331,12 @@ def selOk (f : Func) (σ : Sel) : Bool :=
   let C := candTab σ.cands
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
-  idxOk 0 σ.cands && σ.cands.all (candOk f dyn par) &&
+  let ix := f.index
+  idxOk 0 σ.cands && σ.cands.all (candOk (declTab f) dyn par) && candsTabOk σ.cands && claimsOk f σ.claims &&
     σ.st f.entry == .zero &&
     f.blocks.all fun lb =>
       lb.2.body.all (instOkC C) && termOkC C lb.2.term &&
-        (lb.2.term.edges.all (edgeDetOk f σ.claims)) &&
+        (lb.2.term.edges.all (edgeDetOk ix σ.claims)) &&
         match bodyC C σ.claims (σ.st lb.1) lb.2.body with
         | none => false
         | some o => (lb.2.term.edges.map (·.target)).all fun l' => o.imp (σ.st l')
@@ -309,8 +355,7 @@ def scanUse (m : Std.HashMap SlotId (Option Sty)) (s : SlotId) (t? : Option Sty)
 /-- One walk: each slot occurrence, an access recording its type (with
 alignment checked against the declaration) and any other a refusal. A
 slot absent from the result is never accessed. -/
-def scan (f : Func) : Std.HashMap SlotId (Option Sty) :=
-  let dt := declTab f
+def scan (f : Func) (dt : Std.HashMap SlotId SlotDecl) : Std.HashMap SlotId (Option Sty) :=
   let bad (m : Std.HashMap SlotId (Option Sty)) (ss : List SlotId) := ss.foldl (fun m s => m.insert s none) m
   f.blocks.foldl (fun m lb =>
     let m := lb.2.body.foldl (fun m i =>
@@ -329,19 +374,20 @@ def scan (f : Func) : Std.HashMap SlotId (Option Sty) :=
 /-- The candidates the walk leaves: an accessed slot of the right kind,
 with one access type of its size, in declaration order. -/
 def findCands (f : Func) : List Cand :=
-  let sc := scan f
+  let dt := declTab f
+  let sc := scan f dt
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
   let ok := f.slots.filterMap fun d =>
     match sc[d.id]? with
     | some (some t) =>
-      if (declTab f)[d.id]?.isEqSome d && !dyn.contains d.id && !par.contains d.id &&
+      if dt[d.id]?.isEqSome d && !dyn.contains d.id && !par.contains d.id &&
           promotableType d.type && accessTy d t then some (d, t) else none
     | _ => none
   -- One candidate per slot: the first declaration.
   let ok := ok.foldl (fun (acc : List (SlotDecl × Sty) × Std.HashSet SlotId) dt =>
-    if acc.2.contains dt.1.id then acc else (acc.1 ++ [dt], acc.2.insert dt.1.id)) ([], {})
-  ok.1.zipIdx.map fun (dt, i) => { slot := dt.1.id, idx := i, ty := dt.2, decl := dt.1 }
+    if acc.2.contains dt.1.id then acc else (dt :: acc.1, acc.2.insert dt.1.id)) ([], {})
+  ok.1.reverse.zipIdx.map fun (dt, i) => { slot := dt.1.id, idx := i, ty := dt.2, decl := dt.1 }
 
 /-- All bits of the first `k` candidates. -/
 def allBits (k : Nat) : Nat := (1 <<< k) - 1
@@ -366,27 +412,26 @@ def flowSolveC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) 
 
 /-- The claims an instruction's definition keeps, given the state. -/
 def keepClaims (C : Std.HashMap SlotId Cand) (D : Claims) (st : St) (i : Inst) (D' : Claims) : Claims :=
-  if defOk C D st i then D' else i.defs.foldl (fun D' x => D'.erase x.2.idx) D'
+  if defOk C D st i then D' else i.defs.foldl (fun D' x => D'.erase (tkey x)) D'
 
 /-- One round of the claims: drop every claim a definition or an edge does
 not justify, in the states `ins`. -/
-def claimRound (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (atL : Label → St) : Claims :=
+def claimRound (f : Func) (ix : Std.HashMap Label Block) (C : Std.HashMap SlotId Cand) (D : Claims) (atL : Label → St) : Claims :=
   f.blocks.foldl (fun D' lb =>
     let r := lb.2.body.foldl (fun (acc : St × Claims) i =>
       (stepC C D acc.1 i, keepClaims C D acc.1 i acc.2)) (atL lb.1, D')
     lb.2.term.edges.foldl (fun D' e =>
-      match f.index[e.target]? with
+      match ix[e.target]? with
       | none => D'
       | some b =>
         if b.params.length == e.args.length then
-          (b.params.zip e.args).foldl (fun D' pa => if !claimed D pa.1 || detE D pa.2.2 then D' else D'.erase pa.1.2.idx) D'
-        else b.params.foldl (fun D' p => D'.erase p.2.idx) D') r.2) D
+          (b.params.zip e.args).foldl (fun D' pa => if !claimed D pa.1 || detE D pa.2.2 then D' else D'.erase (tkey pa.1)) D'
+        else b.params.foldl (fun D' p => D'.erase (tkey p)) D') r.2) D
 
-/-- Every temporary index a definition or a block parameter makes. -/
+/-- The claims to start from: every temporary `claimsOk` allows. -/
 def allTemps (f : Func) : Claims :=
-  f.blocks.foldl (fun D lb =>
-    let D := lb.2.params.foldl (fun D p => D.insert p.2.idx) D
-    lb.2.body.foldl (fun D i => i.defs.foldl (fun D x => D.insert x.2.idx) D) D) {}
+  (defKeys f).fold (fun D k =>
+    if !k.1.isFlt && f.resParam.all (fun r => tkey r != k) then D.insert k else D) {}
 
 /-- **The search**: candidates from one walk, then claims from all
 temporaries down, each round's flow states solved for the round's
@@ -397,11 +442,12 @@ def select (f : Func) : Sel :=
   let k := cs.length
   let top : St := ⟨allBits k, allBits k, allBits k⟩
   let fuel := 2 * f.blocks.length + 2
+  let ix := f.index
   let rec go : Nat → Claims → Sel
     | 0, D => { cands := cs, claims := D, ins := flowSolveC f C D top fuel {} }
     | n + 1, D =>
       let ins := flowSolveC f C D top fuel {}
-      let D' := claimRound f C D (fun l => ins.getD l top)
+      let D' := claimRound f ix C D (fun l => ins.getD l top)
       if D'.size == D.size then { cands := cs, claims := D, ins } else go n D'
   let σ := go (f.blocks.foldl (fun n lb => n + lb.2.body.length + lb.2.params.length) 1) (allTemps f)
   -- The states are read as `Sel.st`, absent labels as `zero`: give every
@@ -429,8 +475,8 @@ def Sel.replaced (f : Func) (σ : Sel) : List (Label × List Nat) :=
       let hit := match i with
         | .op (.load _ (.slot s) _ _) => replaceable C acc.1 s
         | _ => false
-      (stepC C σ.claims acc.1 i, acc.2.1 + 1, if hit then acc.2.2 ++ [acc.2.1] else acc.2.2)) (σ.st lb.1, 0, [])
-    (lb.1, r.2.2)
+      (stepC C σ.claims acc.1 i, acc.2.1 + 1, if hit then acc.2.1 :: acc.2.2 else acc.2.2)) (σ.st lb.1, 0, [])
+    (lb.1, r.2.2.reverse)
 
 /-- The promoted slots of `f`, and how many loads read a temporary. -/
 def promoSummary (f : Func) : List SlotId × Nat :=
