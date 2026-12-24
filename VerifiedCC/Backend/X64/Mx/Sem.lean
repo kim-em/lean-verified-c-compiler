@@ -43,7 +43,9 @@ unless the byte lies in a pending call's argument window inside a live
 allocation of the environment (a stack buffer it announced there,
 `accReserved`; the byte must still be mapped); an ordinary access to a
 volatile byte of the units' static objects (`FlatLayout.vols`,
-`ordReserved`, as `Cfg.ordReserved`): every access but a `vload`'s read
+`ordReserved`; the static volatile bytes `Cfg.entryReserved` checks, not
+`Cfg.ordReserved`, which adds the live frames' volatile slot bytes):
+every access but a `vload`'s read
 and a `vstore`'s write of its destination (`vexec`'s volatile access,
 checked against `accReserved` only), a `vstore`'s memory source
 included, an ordinary read; not an atomic access that touches one
@@ -303,8 +305,10 @@ def accReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool 
 
 /-- The bytes an ordinary program access (`exec`, and a branch's memory
 operand) may not touch while activation `a` runs on call stack `stk` (as
-`Cfg.ordReserved`): those of `accReserved`, and the volatile bytes of the
-units' static objects (`FlatLayout.volB`). A volatile access (`vexec`)
+`Cfg.entryReserved` for the related flat activation and stack; not as
+`Cfg.ordReserved`, which adds the live frames' volatile slot bytes):
+those of `accReserved`, and the volatile bytes of the units' static
+objects (`FlatLayout.volB`). A volatile access (`vexec`)
 is checked against `accReserved` only; a `vstore`'s memory source, an
 ordinary read, against `ordReserved`. -/
 def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=

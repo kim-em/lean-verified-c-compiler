@@ -1545,7 +1545,7 @@ theorem copy0_dst_unresolved_only_wrong : OnlyWrong FLV (vsC copy0DstIt 0x9034) 
 it only on a slot, so this is the instruction alone): a 4-byte `init` of
 the volatile upper half is undefined under `FLV`, and defined under
 `FLV0`; one of the lower half is defined under `FLV`. -/
-def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
+noncomputable def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
   ((wAct x []).instr FL (ordReserved FL (wAct x []) []) (fun y => !writableB [unitV] FL [] y) m3
     (.init (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)).isSome
 
