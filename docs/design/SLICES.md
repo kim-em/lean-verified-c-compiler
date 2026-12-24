@@ -1553,6 +1553,10 @@ docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 `Typed`'s `vaArg` arms type it (`node'` for the integer and pointer
 types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
+An automatic `va_list` object declared with an initialiser is refused
+at its declaration, whether or not `va_arg` reads it (`slice.va-list-init`,
+tests/intake/reject/va-list-init-*.c): an initialiser can write a list
+the semantics' `va_arg` accepts (`VaEnvArea`, decision 72).
 The list restriction keeps out every list another function could have
 written, a completeness limit: such a list may hold its addresses as
 integer bytes; the register checks then accept any decoding of

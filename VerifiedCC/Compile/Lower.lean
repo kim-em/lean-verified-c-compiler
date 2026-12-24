@@ -396,6 +396,41 @@ def initI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr
   if q.quals.volatile && !volOk t (readKind T es q) then fail "a volatile initialisation outside the lowering's scalar types"
   else emitI (initInstr a v al q.quals.volatile)
 
+-- Milestone 9 (docs/design/ATOMICS.md, PR A5-1): the atomic operations.
+
+/-- The access of an atomic operation on an object designated through an
+lvalue of type `q` that the lowering makes: its IR type `t`, its
+alignment `al` and how it is read (`readKind`, `Instr.aload`'s kind, in
+this order: an object of a pointer to a function as `fnPtr`, another
+whose chunk picks as `char`, a `_Bool` as `plain`), with `q` not
+volatile-qualified (a volatile
+atomic access is outside the lowering, docs/design/ATOMICS.md, 1.4's
+N1), lock-free on the target (`C.atomicAccessOf`: C has no atomic
+operation on another, the frontend calls `libatomic`), of an integer or
+pointer type (`styOf?` of its non-atomic type; a floating atomic access
+is outside the lowering). -/
+def atomAcc (T : Target) (es : Array EnumInfo) (q : QualType) (floats : Bool := false) : Option (Sty × Nat × LoadKind) :=
+  if q.quals.volatile then none else
+  match C.atomicAccessOf T es q, styOf? es T q.ty.nonAtomic floats with
+  | some (_, al), some (.int w s) => some (.int w s, al, readKind T es q)
+  | some (_, al), some .ptr => some (.ptr, al, readKind T es q)
+  | _, _ => none
+
+/-- The locked read-modify-write of a compound assignment's or fetch's
+operator (docs/design/CONCURRENCY.md 7.1): `+ - & | ^`. The others
+(`* / %`, shifts) need the `cmpxchg` loop (PR A7). -/
+def armwOf : ArithOp → Option ARmwOp
+  | .add => some .add | .sub => some .sub | .bitAnd => some .and | .bitOr => some .or | .bitXor => some .xor
+  | _ => none
+
+/-- The value of an atomic store (`C.storeResult`): none for the
+functions and builtins, whose type is `void`, the stored value `v` for an
+assignment. -/
+def storeRes (ty : QualType) (v : AExpr) : Option AExpr :=
+  match ty.ty with
+  | .void => none
+  | _ => some v
+
 /-- An expression of type `t`. -/
 def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
   if h : e.1 = t then pure (h ▸ e.2) else fail "an operand of an unexpected type"
@@ -1077,6 +1112,86 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
       emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
+  -- Milestone 9 (docs/design/ATOMICS.md, PR A5-1): the value forms of
+  -- the atomic operations on a scalar object (`atomAcc`), one
+  -- instruction each at the point C makes the operation (`C.Step.atomic`),
+  -- after its operands, left to right. An order the operation does not
+  -- allow is the source's undefined behaviour, which the lowering never
+  -- emits (an internal error, a completeness limit).
+  | .atomicLoad obj o false, fl => do
+    -- `C.AtomicStep.load`: `aload` at the object's alignment.
+    match atomAcc X.T X.P.enums obj.ty fl with
+    | some (t, al, k) =>
+      if o.isLoadOrder then do
+        let a ← lvalue X obj fl
+        let x ← fresh t
+        emitI (.aload x a al o k)
+        pure (some ⟨t, .temp x⟩)
+      else fail s!"an atomic load with memory_order_{o.name}, which a load does not allow"
+    | none => fail "an atomic access outside the lowering's scalar types"
+  | .atomicStore obj val o false, fl => do
+    -- `C.AtomicStep.store`: the value at the object's type, `astore`; the
+    -- node's value is the stored one for an assignment (`storeRes`).
+    match atomAcc X.T X.P.enums obj.ty fl with
+    | some (t, al, _) =>
+      if o.isStoreOrder then do
+        let a ← lvalue X obj fl
+        let v ← asTy t (← needVal (← rvalue X val fl))
+        emitI (.astore a v al o)
+        pure (storeRes ty ⟨t, v⟩)
+      else fail s!"an atomic store with memory_order_{o.name}, which a store does not allow"
+    | none => fail "an atomic access outside the lowering's scalar types"
+  | .atomicExchange obj val o false, fl => do
+    -- `C.AtomicStep.exchange`: `armw xchg`, whose result is the old value.
+    match atomAcc X.T X.P.enums obj.ty fl with
+    | some (t, al, k) => do
+      let a ← lvalue X obj fl
+      let v ← asTy t (← needVal (← rvalue X val fl))
+      let x ← fresh t
+      emitI (.armw .xchg x a v al o k)
+      pure (some ⟨t, .temp x⟩)
+    | none => fail "an atomic access outside the lowering's scalar types"
+  | .atomicRMW (.arith op k ct _ _ false) obj val old o, fl => do
+    -- `C.AtomicStep.rmw` of `+ - & | ^` on an integer object other than
+    -- `_Bool` (`armwOf`): the operand converted to the object's type,
+    -- then `armw`, which yields the old value and stores the new one at
+    -- the object's width, wrapping (`ARmwOp.apply`). That is C's value
+    -- (`C.AtomicRMWNew.arith`: the old value converted to the
+    -- computation type, the operation, the conversion back) wherever C
+    -- has one, as the computation type is at least as wide as the
+    -- object's and the operations commute with the truncation. The new
+    -- value, when it is the result (`old = false`: compound assignment,
+    -- `__atomic_add_fetch`), is computed again from the old one as C
+    -- computes it, as for `compoundAssign`.
+    match atomAcc X.T X.P.enums obj.ty fl, armwOf op, styOf? X.P.enums X.T ct.ty fl with
+    | some (.int w s, al, ka), some rop, some (.int wc sc) =>
+      if isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) then fail "an atomic read-modify-write of a _Bool" else
+      -- The computation type is at least as wide as the object's (the
+      -- integer promotions, or the fetch builtins' unsigned type), which
+      -- makes the locked operation's wrapped result C's.
+      if wc.n < w.n then fail "an atomic read-modify-write in a narrower type" else do
+        let tc : Sty := .int wc sc
+        checkKind X.T k tc
+        let a ← lvalue X obj fl
+        let vr ← needVal (← rvalue X val fl)
+        let ⟨_, _, ev⟩ ← asInt vr
+        let y ← fresh (.int w s)
+        emitI (.set y (.conv ev))
+        let x ← fresh (.int w s)
+        emitI (.armw rop x a (.temp y) al o ka)
+        if old then pure (some ⟨.int w s, .temp x⟩) else do
+          let u ← convFresh tc ⟨.int w s, .temp x⟩
+          let z ← setFresh (← arithExpr op u vr)
+          some <$> convFresh (.int w s) z
+    | _, _, _ => fail "an atomic read-modify-write outside the lowering's scope"
+  | .atomicFence o, _ => do
+    -- `C.AtomicStep.fence`: `afence`, no value.
+    emitI (.afence o)
+    pure none
+  | .atomicSignalFence _, _ =>
+    -- `C.AtomicStep.signalFence`: no code, at every order
+    -- (docs/design/CONCURRENCY.md 7.1: a compiler barrier only).
+    pure none
   -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
   -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):
   -- both operands, then the element size (`Red.vmStride`), whose reads
@@ -1139,7 +1254,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
-  | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
+  | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
@@ -1281,11 +1396,109 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .dynAlloc sl n dims => .dynAlloc sl n dims
   | .dynFree ss => .dynFree ss
   | .alloca x n => .alloca x n
+  | .callMem dst f sig n al args => .callMem dst f sig n al args
+  | .endFull => .endFull
 
-/-- A full expression as a statement (its value discarded). -/
-def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
+/-- **The entry signature of a call through `fty` whose result is returned
+in memory** (`C.retInMem`, psABI §3.2.3): as `entryType` gives a
+definition's, a pointer to the result type as the result and as a first
+parameter. -/
+def memCallType (fty : FunType) : FunType :=
+  match fty with
+  | .mk _ ps v p => .mk (.mk (.pointer fty.ret) {} none) (.mk (.pointer fty.ret) {} none :: ps) v p
+
+/-- Fail with `msg` unless `b`. -/
+def need (b : Bool) (msg : String) : LM Unit := if b then pure () else fail msg
+
+/-- The two expression statements with a call whose result is returned in
+memory (`C.retInMem`; Quake Q5 PR C2-low) that the lowering takes: the
+call, its result discarded, and a structure assignment from it. -/
+inductive MemStmt where
+  | call (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
+  | assign (lv : Ast.Expr) (k : CompositeId) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
+
+/-- The `MemStmt` the full expression `e` is, if any. A call returned in
+memory anywhere else is refused, as before: `rvalue` finds no signature
+for its result (`sigOf`), and a structure assignment's operand is not an
+lvalue. -/
+def memStmt? (X : ECtx) : Ast.Expr → Option MemStmt
+  | .mk (.call fn args fty _) _ _ _ =>
+    if C.retInMem X.T X.P.composites X.P.enums fty.ret.ty then some (.call fn args fty) else none
+  | .mk (.assign lv (.mk (.call fn args fty _) _ _ _)) _ _ _ =>
+    match lv.ty.ty with
+    | .composite k =>
+      if C.retInMem X.T X.P.composites X.P.enums fty.ret.ty then some (.assign lv k fn args fty) else none
+    | _ => none
+  | _ => none
+
+/-- An expression with no store, call, builtin or volatile read
+(`Slice.ExprNode.noEffect`, at every node). -/
+def noEffect (e : Ast.Expr) : Bool := !Frontend.Slice.Expr.anyNode (fun n => !Frontend.Slice.ExprNode.noEffect n) e
+
+/-- The callee of a call, as `rvalueNode`'s: a function designator's
+symbol, or the pointer to the function. -/
+def calleeOf (X : ECtx) (fn : Ast.Expr) (fl : Bool) : LM Callee :=
+  match fn with
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => do
+    pure (Callee.direct (← symRef X f))
+  | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
+
+/-- A call whose result is returned in memory: the callee, evaluated
+first, then the arguments, which must have no effect (`noEffect`; the
+callee is not checked), then `Lc.Stmt.callMem`, which
+allocates the result object, of the result type's size and alignment,
+and puts its address in a fresh temporary, the value. Not through a
+variadic prototype. -/
+def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (fl : Bool) : LM (Temp .ptr) := do
+  need (args.toList.all noEffect) "a call returned in memory with an argument that has an effect"
+  let callee ← calleeOf X fn fl
+  let vs ← rvalueArgs X args fl
+  need (!vaCallOf fty) "a call through a variadic prototype whose result is returned in memory"
+  let sig ← sigOf X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl
+  let some n := C.objSize X.T X.P.composites X.P.enums fty.ret.ty | fail "a result of unknown size"
+  let some al := C.objAlign X.T X.P.composites X.P.enums fty.ret.ty | fail "a result of unknown alignment"
+  let p ← fresh .ptr
+  emit (.callMem p callee sig n al vs)
+  pure p
+
+/-- A `MemStmt`: `f(args);` is the call; `x = f(args);` is the
+destination's address, the call, then a `copy` of the result object's
+bytes, zero at the structure's padding bytes (`aggPad`), as from an
+lvalue (`rvalueNode`'s structure assignment), the destination of no
+effect and not volatile. Each ends with `Lc.Stmt.endFull`, which frees
+the result object at the end of the full expression (C's
+`Step.tmpsEnd`). -/
+def memStmt (X : ECtx) (fl : Bool) : MemStmt → LM Unit
+  | .call fn args fty => do
+    let _ ← memCall X fn args fty fl
+    emit .endFull
+  | .assign lv k fn args fty => do
+    need (!lv.ty.quals.volatile) "a volatile structure or union assignment"
+    need (noEffect lv) "a structure or union assignment to a destination that has an effect"
+    need (Frontend.Slice.copyOk X.P.composites X.P.enums k) "a structure or union assignment of a type the slice does not copy"
+    let some n := C.objSize X.T X.P.composites X.P.enums lv.ty.ty | fail "a structure or union assignment of unknown size"
+    let a ← lvalue X lv fl
+    let p ← memCall X fn args fty fl
+    emitI (.copy a (.temp p) n (aggPad X.T X.P.composites X.P.enums k n))
+    emit .endFull
+
+/-- The step of a `for` (its value discarded). A call returned in memory
+is refused there (`rvalue` finds no signature for its result), unlike in
+an expression statement (`exprStmt`). -/
+def stepStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
   let (s, _) ← sub (rvalue X.E e floats)
   pure s
+
+/-- A full expression as a statement (its value discarded); a `MemStmt`
+by `memStmt`. -/
+def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
+  match memStmt? X.E e with
+  | some ms =>
+    let (s, _) ← sub (memStmt X.E floats ms)
+    pure s
+  | none =>
+    let (s, _) ← sub (rvalue X.E e floats)
+    pure s
 
 /-- The condition of a selection or iteration statement: its statements
 and the integer it branches on. -/
@@ -1407,7 +1620,15 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
   | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
       | fail "an initialiser of a subobject outside the lowering's scope"
-    let t ← styOf X.E.P.enums X.E.T sty fl
+    -- An `_Atomic` subobject is initialised at its non-atomic type's IR
+    -- type (C17 7.17.2.1p2: initialisation is not an atomic operation;
+    -- `C.Step.initV` writes at `C.accessOf`, its base's chunk). A
+    -- volatile `_Atomic` subobject, by its own qualifier or an enclosing
+    -- object's (`C.volAbove`, C17 6.5.2.3p3), is refused
+    -- (docs/design/CONCURRENCY.md 1.4: no volatile atomic).
+    if sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.E.P.composites ty path.toList) then
+      fail "an initialiser of a volatile atomic object" else
+    let t ← styOf X.E.P.enums X.E.T ⟨sty.ty.nonAtomic, sty.quals, sty.written⟩ fl
     let al ← alignOfQ X.E.T X.E.P.enums sty
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e fl))
@@ -1577,7 +1798,7 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
       | none => pure .skip
     let b ← stmt X.loopBody body fl
     let st ← match step with
-      | some e => exprStmt X e fl
+      | some e => stepStmt X e fl
       | none => pure .skip
     pure (.loop (.seq test (.seq (.block b) st)))
   | .break, _ => match X.brk with

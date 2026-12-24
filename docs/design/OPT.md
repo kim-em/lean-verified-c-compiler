@@ -1700,6 +1700,10 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   temporary related to the stored value's round trip; the slot's
   privacy; any further startup fact, added to `Opt.Start` and derived
   from `C.InitMem`.
+  SSA of the non-floating temporaries (`Cfg.SsaInt`) is rebuilt for the
+  functions promotion rewrites only, by the helper M3-a supplies
+  (`Compile.ssaSel`, `Opt.correct_sel`, `Opt.ssaInt_ssaSel`;
+  docs/design/SSA.md, section 3.6).
   Which slots (M3-b, done: `Compile/Opt/Promote.lean`, `promotable`,
   with `Proof/Opt/PromoteCheck.lean`'s `promotable_spec`): a static,
   non-dynamic slot that is not a parameter's (parameter slots are the

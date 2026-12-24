@@ -152,7 +152,7 @@ theorem lc_vaArg_isVaArg :
     (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).isVaArg = true ∧
       (Instr.vaStart (.temp ⟨1⟩)).isVaArg = false ∧
       (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).isAtomic = false ∧
-      (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true :=
+      (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true :=
   ⟨rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.SemTestsVa

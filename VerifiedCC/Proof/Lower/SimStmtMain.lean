@@ -153,7 +153,7 @@ theorem StmtIHAt.via_any {vo : Bool} {EM : EMatch} {n : Nat} (IH : StmtIHAt fl v
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MSAt EM ps us fl i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : InvAt fl vo ps s₀)
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
-  Reach.prepend_step hst (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv) hlr h)
+  Reach.prepend_step hst (IH hlt hms (InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hS.autoNoVol hst hinv) hlr h)
 
 /-- `StmtIHAt.via_any` without the floats slice. -/
 theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us)
@@ -267,7 +267,7 @@ theorem stmtExpr_run {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {n :
       (by simp [seRank]) .src with ⟨e', -, hst⟩ | ⟨s₂, h₂, hb⟩
   · have hs := h₀.trans hst
     refine Reach.prepend (by simpa using hs) (IH ?_ (.stmt hA hX hV (.run (LowSAt.null (n := 0)) (.seq hl (.stmtExpr hk)) ?_ hm)
-      hi hstk hd) (InvAt.star hS.units hS.objs hS.novol hs hinv) hlr h)
+      hi hstk hd) (InvAt.star hS.units hS.objs hS.novol hS.autoNoVol hs hinv) hlr h)
     · have := Frontend.Stmt.voidStmtExpr?_sizeOf hv
       obtain ⟨bl⟩ := body
       simp only [CMeas, kMeas, Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec, Stmt.null.sizeOf_spec] at hle this ⊢
@@ -280,6 +280,13 @@ theorem not_typed_of {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k
     False := by
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have h1 := hg.1; rw [hs] at h1; cases h1
+
+/-- The lowering's `MemStmt`s are of no typed statement (`Typed`
+refuses a call whose result is returned in memory). -/
+theorem memStmt_none_of {vo : Bool} {e k a stk m} {X : ECtx} {ms} (hinv : InvAt fl vo ps (.stmt (.expr e) k a stk m))
+    (hms : memStmt? X e = some ms) : False := by
+  obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
+  rw [typed_stmt_memStmt? hg.1] at hms; cases hms
 
 /-- **The statement step lemmas**, for the C states of every measure. -/
 theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) (hZ : ZeroHAt fl vo ps us E) :
@@ -297,7 +304,9 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
       cases hs with
       | run hl hk hc hm =>
         cases hl with
-        | expr hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv hlr h
+        | expr _ hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv hlr h
+        | callMem hms _ => exact (memStmt_none_of hinv hms).elim
+        | assignMem hms _ _ _ _ _ => exact (memStmt_none_of hinv hms).elim
         | stmtExpr hv _ hl => exact stmtExpr_run hS ih hA hX hV hv hl hk hc hm hi hstk hd hle hinv hlr h
         | init hsl hlv his => exact init_any_run hS hZ ih hA hX hV hsl hlv his hk hc hm hi hstk hd hle hinv hlr h
         | block hxs hb => exact block_run hS hA hX hV hxs hb hk (by simpa [flatS] using hc) hm hstk hd hst hinv h
