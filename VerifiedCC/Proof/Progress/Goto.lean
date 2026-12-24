@@ -94,8 +94,10 @@ end
 /-! ### The function body -/
 
 /-- **The function body** of an activation of the units is `GoodS` with
-the parameters in scope, its jumps inside loops, its labels distinct
-and its names distinct. -/
+the parameters in scope, its `break`s inside a loop or a `switch` and
+its `continue`s inside a loop (`Typed.jumps`), its labels distinct and
+its names distinct. At `va` the units' flag `vo` is `false` (`hvv`):
+`Typed.func` types a body at `vol := false` there. -/
 theorem body_good (hU : UnitsAt ⟨fl, vo, va⟩ L) (hvv : va = true → vo = false) {m : Mem}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
     GoodSAt ⟨fl, vo, va⟩ P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
@@ -357,7 +359,8 @@ theorem UnitsAt.vlaVo {vo : Bool} (h : UnitsAt ⟨fl, vo, true⟩ L) : UnitsAt �
 
 /-- **The rest of a `goto`'s path is sized**, at either flag `vo` of the
 state and `vo'` of the units: the path is the label's in the function
-body, typed at `vo'` (a size fact, whatever the flag). -/
+body, typed at `vo' && !va` (`Typed.func` types the body at
+`vol := false` at `va`; a size fact, whatever the flag). -/
 theorem goto_sized {vo' : Bool} (hU : UnitsAt ⟨fl, vo', va⟩ L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hm : MemOKAt ⟨fl, vo, va⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)

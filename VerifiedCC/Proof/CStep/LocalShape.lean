@@ -12,9 +12,10 @@ one's and the suspended frames') is bound to a block below `next`, of an
 object kind (`Block.isObject`), and, for a local of an integer type, at
 the alignment of one of the function's declarations of that name
 (`LocalVar.align`; `AllocLocals` and `BindParams` allocate at it,
-`localAlign`). Every step keeps it (`stateShape_step`): one that keeps the
-activations keeps their blocks' shape (`shapeKeep_step`), and the
-activations a step makes bind fresh blocks of that shape.
+`localAlign`). Every step from a state where a VLA allocation binds no
+integer local (`VlaAllocOk`) keeps it (`stateShape_step`): one that
+keeps the activations keeps their blocks' shape (`shapeKeep_step`), and
+the activations a step makes bind fresh blocks of that shape.
 
 This is what the bound store of a VLA declarator (`Step.vlaBoundV`,
 `Mem.Initialise`) needs of the bound's object for progress: it is an
@@ -196,7 +197,9 @@ def VlaAllocOk : State → Prop
   | .expr _ (.vlaAlloc x _) _ a _ _ => ∀ lv, a.localVar x = some lv → (lv.type.ty matches .int _) = false
   | _ => True
 
-/-- **Every step keeps the shape of the locals' blocks.** -/
+/-- **Every step keeps the shape of the locals' blocks**, from a state
+with `VlaAllocOk` (a raw `Step.vlaAllocV` may bind an integer local at
+the VLA alignment). -/
 theorem stateShape_step {L : Linked} {E : EnvSpec} {log s l s'} (h : Step L E log s l s') (hs : StateShape s)
     (hva : VlaAllocOk s) : StateShape s' := by
   have hsk := shapeKeep_step h

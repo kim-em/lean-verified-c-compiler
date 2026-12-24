@@ -332,8 +332,9 @@ def stepRefs : InitStep → List String
   | _ => []
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
-the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
-floats slice at `true`). -/
+the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
+`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form left to VLA PR 3
+(`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
   ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
@@ -348,8 +349,9 @@ the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
 def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
   c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt F P a B (.expr E)
 
-/-- An initialisation step of an object of type `ty`, typed at the flag
-`fl`. -/
+/-- An initialisation step of an object of type `ty`, typed at the flags
+`F`, and at `F.va` with no form left to VLA PR 3
+(`InitStep.hasVlaStore`). -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
   ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
@@ -357,11 +359,13 @@ def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualT
 abbrev GoodStep := GoodStepAt {}
 
 /-- The typing part of `GoodSAt` and `GoodStepAt`: the typing at the
-flags, and at `va` no storage statement of a variable length array
-(`Stmt.hasVlaStore`). -/
+flags (`vlaFree_store` gives the guard's half: at `va`, no form left to
+VLA PR 3). -/
 theorem vlaFree_typed {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : t = true := by
   cases va <;> cases x <;> cases t <;> simp_all
 
+/-- The guard's half of `GoodSAt` and `GoodStepAt`: at `va`, no form
+left to VLA PR 3 (`Stmt.hasVlaStore`). -/
 theorem vlaFree_store {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : va = true → x = false := by
   cases va <;> cases x <;> cases t <;> simp_all
 
@@ -433,10 +437,11 @@ def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .asmOp .. => False
   | .initBF .. => False
   -- A declarator's bound being stored at the flag `va` (`Step.vlaBoundV`,
-  -- `Step.vlaBoundUB`): into the block of a bound object of the
-  -- activation, of an integer type (`size_t`, `Typed.stmt`'s `vlaBound`)
-  -- at the alignment of its access (`Typed.boundObjOk`).
-  -- None without the flag.
+  -- `Step.vlaBoundUB`): into the block of a local of the activation in
+  -- scope, of an integer type, declared at the alignment of its access.
+  -- These are what the store needs; the typing of a source `vlaBound`
+  -- (`Typed.stmt`, `Typed.boundObjOk`) gives more (the type is
+  -- `size_t`). None without the flag.
   | .vlaBound b ty => F.va = true ∧ (∃ kb, ty.ty = .int kb) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty ∧
         (accessOf L.target (L.enums a.unit) ty).any (fun ca => lv.align == ca.2) = true
@@ -553,8 +558,9 @@ returned in memory, at a form of `RetMemE`. -/
 def RetMemAt (L : Linked) (a : Act) (e : RExpr) (c : ExprCont) : Prop :=
   c = .ret ∧ a.resDest.isSome ∧ RetMemE L a e
 
-/-- **The progress invariant**, at the flag `fl` of the units' typing
-(`UnitsAt`): the statements and continuations typed at `fl`. -/
+/-- **The progress invariant**, at the flags `F` of the units' typing
+(`UnitsAt`): the statements and continuations typed at `F` (`GoodSAt`,
+`GoodKAt`, `GoodCAt`). -/
 def SInvAt (F : Flags) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt F P a B s ∧ (GoodKAt F P a B k ∨ (k = .stop ∧ s = .null))
@@ -613,10 +619,12 @@ def MemResOK (t : Target) (P : Program) : Prop :=
       Slice.copyTyOk P.composites P.enums (P.composites.size + 1) d.type.ret.ty = true
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
-the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag
-`vo` of volatile lvalues (`Typed.checkAt fl P false vo`, which
+the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
+variably modified types and volatile lvalues, which
 `Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii),
-the scoping of `Scoped`, for the target of the slice. -/
+at `F.va` with no function body holding a form left to VLA PR 3
+(`Stmt.hasVlaStore`), and the scoping of `Scoped`, for the target of
+the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => !Stmt.hasVlaStore b.body) &&

@@ -13,8 +13,11 @@ one positional `Bool` each, so that a further flag is one more field:
 * `fl`: the floats slice (`Typed`'s `floats`);
 * `vo`: volatile lvalues (`Typed`'s `vol`);
 * `va`: variably modified types (`Typed`'s `vla`; milestone 9,
-  docs/design/VLA.md section 10, the PR 2 row). It is not yet read by
-  any invariant: a later step of PR 2 states the invariants at it.
+  docs/design/VLA.md section 10, the PR 2 row). `GoodSAt`,
+  `GoodStepAt` and `UnitsAt.typed` type at it and, at `true`, refuse
+  the forms left to VLA PR 3 (`Stmt.hasVlaStore`); `GoodCAt .vlaBound`
+  (a bound's store) arises only at `true`; `SInvAt.progress` at `true`
+  takes `StateShape`.
 
 `{}` is the default index, with every flag `false`. The trusted checker
 (`Frontend.Typed.checkAt`) keeps its positional flags.
@@ -28,7 +31,7 @@ structure Flags where
   fl : Bool := false
   /-- Volatile lvalues. -/
   vo : Bool := false
-  /-- Variably modified types (not yet read by any invariant). -/
+  /-- Variably modified types. -/
   va : Bool := false
   deriving DecidableEq, Repr, Inhabited
 

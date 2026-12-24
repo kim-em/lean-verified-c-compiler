@@ -10,11 +10,13 @@ import VerifiedCC.Proof.CStep.LocalShape
 /-!
 # A state satisfying the invariant is not stuck
 
-`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, false⟩`,
-at either flag of the floats slice) that satisfies the progress
-invariant (`SInvAt ⟨fl, vo, false⟩`) and the jump invariant (`JInv`) is final, undefined behaviour, an
-environment violation or a trap (`__builtin_trap()`), or has a step, by its form: statements,
-expressions (`expr_step`) and their values, returns, and the
+`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, va⟩`)
+that satisfies the progress invariant (`SInvAt ⟨fl, vo, va⟩`), the jump
+invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
+locals' shape (`StateShape`), is final, undefined behaviour, an
+environment violation, a fault or a trap (`__builtin_trap()`), or has a
+step, by its form: statements, expressions (`expr_step`) and their
+values (a bound's store, `vlaBound_init`), returns, and the
 environment's turn.
 
 Owner: lane A.

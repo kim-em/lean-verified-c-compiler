@@ -8,30 +8,42 @@ import LeanCFrontend.Ast.Program
 # The statements of a variable length array's storage
 
 The progress invariant at the flag `va` (`Flags.va`, milestone 9,
-docs/design/VLA.md section 10, the PR 2 row) covers the variably
-modified forms that need no storage of their own: the bounds
-(`vlaBound`, `vlaBoundExpr`), `sizeof` of a variably modified type,
-pointer arithmetic through a pointer to a variable length array and the
-markers `vmDecl` and `vmStatic`. The statements of a variable length
+docs/design/VLA.md section 10, the PR 2 row) covers the statement form
+of a bound (`vlaBound`, with its value context `GoodCAt .vlaBound`),
+`sizeof` of a variably modified type, pointer arithmetic through a
+pointer to a variable length array and the markers `vmDecl` and
+`vmStatic`. Left to VLA PR 3 are the statements of a variable length
 array object's storage, its allocation (`vlaAlloc`) and its release
-(`vlaFree`, `vlaExit`), are left to VLA PR 3: `hasVlaStore` finds one at
-any depth of a statement, in its expressions' statement expressions and
-compound literals too, in the shape of `C.Stmt.hasDynAlloc`.
+(`vlaFree`, `vlaExit`), and the expression nodes that store or
+allocate: a type name's bound (`vlaBoundExpr`, `Red.vlaBoundL`) and
+`__builtin_alloca` in any of its forms (`storeNode`). `hasVlaStore`
+finds one at any depth of a statement, in its expressions' statement
+expressions and compound literals too, in the shape of
+`C.Stmt.hasDynAlloc`.
 -/
 
 namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast
 
-mutual
-/-- A storage statement of a variable length array in a statement
-expression of the expression, at any depth. -/
-def Expr.hasVlaStore : Expr → Bool
-  | .mk n _ _ _ => ExprNode.kidsVlaStore n
+/-- The node itself is left to VLA PR 3: a type name's bound
+(`vlaBoundExpr`, which stores into its bound object) or a call of
+`__builtin_alloca`, with or without its alignment and maximum (a wider
+criterion than `C.allocaNode`'s). -/
+def storeNode : ExprNode → Bool
+  | .vlaBoundExpr .. | .builtin (.alloca ..) _ _ _ => true
+  | _ => false
 
-/-- A storage statement of a variable length array in the operands of
-the node, its arguments, a compound literal's initialiser or a
-statement expression. -/
+mutual
+/-- A node left to VLA PR 3 (`storeNode`) or a storage statement of a
+variable length array in a statement expression, at any depth of the
+expression. -/
+def Expr.hasVlaStore : Expr → Bool
+  | .mk n _ _ _ => storeNode n || ExprNode.kidsVlaStore n
+
+/-- A node left to VLA PR 3 or a storage statement of a variable length
+array in the operands of the node, its arguments, a compound literal's
+initialiser or a statement expression. -/
 def ExprNode.kidsVlaStore : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
@@ -72,7 +84,7 @@ def Expr.stepListVlaStore : List InitStep → Bool
 
 /-- A storage statement of a variable length array in the statement, at
 any depth: a `vlaAlloc`, `vlaFree` or `vlaExit`, or one in its
-expressions or statements. -/
+statements, or a node left to VLA PR 3 in its expressions. -/
 def Stmt.hasVlaStore : Stmt → Bool
   | .vlaAlloc _ _ _ | .vlaFree _ | .vlaExit _ _ => true
   | .expr e => Expr.hasVlaStore e

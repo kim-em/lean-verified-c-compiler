@@ -14,20 +14,25 @@ import VerifiedCC.Proof.CStep.Mem
 
 **`ShapeKeep m m'`**: every block of `m` below `m.next` is a block of
 `m'`, with the same alignment (`Block.align`) and kind (`Block.kind`),
-and `m'` allocates no lower. No memory operation of the semantics changes
-an existing block's alignment or kind: it writes contents, flags and
-addresses, frees, or allocates at `next` (`shk_*`, one per memory
-function and relation), so every step keeps them (`shapeKeep_step`).
+and `m'.next` is not below `m.next`. The semantics' uses of its memory
+operations change no existing block's alignment or kind: they write
+contents, flags and addresses, free, or allocate at `next` (`shk_*`,
+one per memory function and relation; `shk_update` takes the equalities
+a direct `Mem.update` must keep, which the uses supply), so every step
+keeps them (`shapeKeep_step`).
 
 This is the fact the bound store of a VLA declarator
 (`Step.vlaBoundV`, `Mem.Initialise`) needs of the bound's object: it is
 still an object (`Block.isObject`) at the alignment of its allocation
-(`AllocLocals`), which the progress invariant records for the locals of
-an activation (`ActOK`).
+(`AllocLocals`), which the locals' shape records for the locals of an
+activation (`ActShape`, lifted to states by `StateShape`,
+LocalShape.lean).
 
-`shk_sat` adds, for every hypothesis an `shk_*` lemma applies to, the
-`ShapeKeep` fact it gives; `shk_close` then chains the facts and the
-memory functions of the goal (`ShapeKeep.trans`).
+`shk_sat` adds, for every hypothesis one of a fixed list of `shk_*`
+relation lemmas applies to, the `ShapeKeep` fact it gives, skipping a
+fact of a memory with itself (up to reducible unfolding); `shk_close`
+then chains the facts and the memory functions of the goal
+(`ShapeKeep.trans`), never through such a fact.
 -/
 
 namespace VerifiedCC.Proof.CStep
@@ -189,7 +194,7 @@ elab "shk_sat" : tactic => withMainContext do
         if t.hasMVar || t.hasExprMVar then continue
         -- Skip a fact of a memory with itself (`shk_close` would loop on it).
         if let some (a, b) := t.app2? ``ShapeKeep then
-          if a == b then continue
+          if ← withReducible (isDefEq a b) then continue
         facts := facts.push (t, e)
       catch _ => pure ()
   for (t, e) in facts do
@@ -245,7 +250,7 @@ elab "shk_back" : tactic => withMainContext do
     if d.isImplementationDetail then continue
     let ty ← instantiateMVars d.type
     if let some (A, B) := ty.app2? ``ShapeKeep then
-      if A == B then continue
+      if ← withReducible (isDefEq A B) then continue
       if ← withReducible (isDefEq B T) then
         let newG ← mkFreshExprMVar (mkApp2 (mkConst ``ShapeKeep) S A)
         g.assign (mkApp5 (mkConst ``ShapeKeep.trans) S A T newG d.toExpr)

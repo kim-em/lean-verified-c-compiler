@@ -16,11 +16,19 @@ type `unsigned long` at its access alignment 8, and its `vlaBound`):
   `va := true` (`UnitsAt ⟨false, false, true⟩`): it is typed at `vla`,
   and has no VLA storage statement (`Stmt.hasVlaStore`);
 - the state storing the bound's value 3 into `b`'s block (`vbState`) has
-  the progress invariant (`SInvAt`), the jump and result facts, and the
+  the progress invariant (`SInvAt`), the jump facts (`JInv`) and the
   locals' shape (`StateShape`), all proved;
 - so progress (`SInvAt.progress`) holds of it: it steps
   (`vbState_steps`), and the store succeeds (`vbState_stores`, through
-  `vlaBound_init`: the step is `Step.vlaBoundV`, not undefined).
+  `vlaBound_init`: the step is `Step.vlaBoundV`, not undefined, and the
+  bound object then holds 3);
+- the statement before it, `vlaBound "b" 3` (`vbStmt`), has the
+  invariants too, progress applies (`vbStmt_steps`), and its step is
+  `Step.vlaBoundS` into that value context (`vbStmt_enters`).
+
+The guard `Stmt.hasVlaStore` refuses each form left to VLA PR 3, also
+nested in a statement expression, a compound literal's initialiser and
+a call's argument (`guard_*`).
 
 Owner: the VLA lane (2b-p-1).
 -/
@@ -192,7 +200,7 @@ theorem vbState_steps (E : EnvSpec) (log : List Event) : ∃ l s', Step LV E log
 /-- The store succeeds: `Step.vlaBoundV`, to the `return`, not undefined
 behaviour (`vlaBound_init`). -/
 theorem vbState_stores (E : EnvSpec) (log : List Event) :
-    ∃ m', Step LV E log vbState none (.stmt .null vbK vbAct [] m') := by
+    ∃ m', Step LV E log vbState none (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 3 := by
   obtain ⟨hm, hact, P, B, hP, -, -, -, hc, hk⟩ := vbState_sInv
   cases hP
   have hxB : "b" ∈ B := by
@@ -205,6 +213,76 @@ theorem vbState_stores (E : EnvSpec) (log : List Event) :
   obtain ⟨m', hst⟩ := vlaBound_init (fl := false) (vo := false) vbUnit_unitsAt (P := vbUnit) (B := B)
     (x := "b") (lv := bVar) (kb := .ulong) (al := 8) hm hact vbState_shape.1 rfl hk hxB rfl
     (by simp [Act.localVar, vbAct, vbBody, bVar]) rfl rfl rfl (convInt LV.target .ulong 3)
-  exact ⟨m', .vlaBoundV (by decide) rfl (by decide) rfl hst⟩
+  refine ⟨m', .vlaBoundV (by decide) rfl (by decide) rfl hst, ?_⟩
+  cases hst with
+  | mk _ hb he =>
+    simp only [vbMem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    rw [show Mem.encode _ (.int (convInt LV.target .ulong 3)) = some ((bytesOfInt 8 3).map .int) from rfl] at he
+    cases he
+    rfl
+
+/-! ### Progress at the bound statement itself
+
+Before the store: the statement `vlaBound "b" 3` (`vbStmt`) has the
+invariants too, so progress applies, and its step is `Step.vlaBoundS`,
+into the bound's value context `vlaBound 0 ulQ` of `vbState`. -/
+
+def vbStmt : State := .stmt (.vlaBound "b" ul3) vbK vbAct [] vbMem
+
+theorem vbStmt_sInv : Progress.SInvAt ⟨false, false, true⟩ LV vbStmt := by
+  refine ⟨⟨vbMem_minv, ⟨by simp [vbK, Cont.scopes, Progress.stkScopes], fun b hb => ?_⟩, fun _ h => by cases h⟩,
+    vbAct_ok, vbUnit, ["b"], rfl, ?_, .inl ?_⟩
+  · simp [vbK, Cont.scopes, Progress.stkScopes] at hb; subst hb
+    exact ⟨bBlk, rfl, rfl, rfl⟩
+  · unfold Progress.GoodSAt; decide +kernel
+  · refine ⟨?_, ["b"], [], rfl, ?_, .inr ?_⟩
+    rotate_right
+    · exact ⟨[], [], rfl, fun x hx => absurd hx List.not_mem_nil,
+        Or.inl ⟨rfl, rfl, rfl, fun b hb => absurd hb List.not_mem_nil⟩⟩
+    · intro s hs
+      simp only [List.mem_singleton] at hs; subst hs
+      unfold Progress.GoodSAt; decide +kernel
+    · intro x hx; simp at hx; subst hx; exact ⟨0, by simp, rfl⟩
+
+theorem vbStmt_jInv : Progress.JInv vbStmt :=
+  ⟨by decide, ⟨by intro s hs; simp at hs; subst hs; decide, trivial⟩, fun _ h => by cases h⟩
+
+theorem vbStmt_steps (E : EnvSpec) (log : List Event) : ∃ l s', Step LV E log vbStmt l s' := by
+  rcases Progress.SInvAt.progress (E := E) (log := log) vbUnit_unitsAt vbStmt_sInv vbStmt_jInv trivial
+    (fun _ => vbState_shape) with h | h | h | h | h
+  · cases h
+  · cases h
+  · cases h
+  · cases h
+  · rcases h with h | h
+    · cases h
+    · exact h
+
+/-- The step enters the bound's value context, `vbState`'s, at the
+source expression. -/
+theorem vbStmt_enters (E : EnvSpec) (log : List Event) :
+    Step LV E log vbStmt none (.expr (.src ul3) (.vlaBound 0 ulQ) vbK vbAct [] vbMem) :=
+  .vlaBoundS (lv := bVar) (by simp [vbAct]) (by simp [Act.localVar, vbAct, vbBody, bVar])
+
+/-! ### The guard refuses the forms left to VLA PR 3 -/
+
+private def x1 : Ast.Expr := .mk (.var (.local "x")) ulQ .lvalue pos
+private def eOf (n : ExprNode) : Ast.Expr := .mk n intQ .rvalue pos
+
+theorem guard_vlaAlloc : Progress.Stmt.hasVlaStore (.vlaAlloc "x" ul3 16) = true := rfl
+theorem guard_vlaFree : Progress.Stmt.hasVlaStore (.vlaFree #["x"]) = true := rfl
+theorem guard_vlaExit : Progress.Stmt.hasVlaStore (.vlaExit #["x"] .break) = true := rfl
+theorem guard_vlaBoundExpr : Progress.Stmt.hasVlaStore (.ret (some (eOf (.vlaBoundExpr "b" ul3 i0)))) = true := rfl
+theorem guard_vlaBoundExpr_init :
+    Progress.Stmt.hasVlaStore (.init "y" #[.store #[] (eOf (.vlaBoundExpr "b" ul3 i0))]) = true := rfl
+theorem guard_alloca : Progress.Stmt.hasVlaStore (.expr (eOf (.builtin (.alloca none none) #[ul3] "__builtin_alloca" false))) = true := rfl
+theorem guard_stmtExpr :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.stmtExpr #[] #[.vlaFree #["x"]] none))) = true := rfl
+theorem guard_compoundLit :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.compoundLit "c" #[.store #[] (eOf (.stmtExpr #[] #[.vlaAlloc "x" ul3 16] none))]))) = true := rfl
+theorem guard_callArg :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.call x1 #[i0, eOf (.stmtExpr #[] #[.vlaExit #["x"] .break] none)] vbFn.type false))) = true := rfl
+/-- The statement form of a bound is in scope. -/
+theorem guard_vlaBound : Progress.Stmt.hasVlaStore (.vlaBound "b" ul3) = false := rfl
 
 end VerifiedCC.Proof.Progress.VlaProgressTests
