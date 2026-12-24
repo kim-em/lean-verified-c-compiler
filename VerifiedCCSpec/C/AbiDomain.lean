@@ -182,8 +182,9 @@ caller passes (`Param.incoming`, the promoted type for a K&R definition)
 is a scalar of the slice, neither it nor the declared type is a `va_list`
 (atomic or not), and a declared type that is enumerated, atomic or not,
 has a chunk in the unit's enum table `es` (`chunkOf`: the compatible
-type's, for a complete enumeration wider than a byte), as `BindParams`
-binds only such a one: an atomic, one-byte, bit-precise or incomplete
+type's, for a complete enumeration whose compatible kind is neither
+`_Bool` nor bit-precise), as `BindParams`
+binds only such a one: an atomic, `bool`-backed, bit-precise or incomplete
 one is bound by no rule (`EnumParams`). The argument for a covered one is
 read as its compatible integer type (`OfAbi.enum`), or for a K&R
 definition as its promoted type, and converted at entry (`entryVal`).
