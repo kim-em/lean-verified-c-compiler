@@ -686,8 +686,16 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
   | callInd => exact absurd rfl (hci _ _ _)
   | vload => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
   | vstore => exact ((allI_ldOp _ _ _ _).append (allI_addr _ _)).append (allI_storeAt _)
-  -- atom: removed by A3-ii
-  | aload | astore | axchg | axadd | alock | afence => exact fun _ h => nomatch h
+  | aload => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
+  | astore w o => exact ((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases w <;> cases o <;> rfl))
+  | axchg w =>
+    exact ((((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases w <;> rfl))).append
+      (allI_zext _ _)).append (allI_stV _ _ _)
+  | axadd sub w =>
+    exact ((((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases sub <;> cases w <;> rfl))).append
+      (allI_zext _ _)).append (allI_stV _ _ _)
+  | alock op w => exact ((allI_ldV _ _ _).append (allI_addr _ _)).append (AllI.of_all (by cases op <;> cases w <;> rfl))
+  | afence => exact AllI.of_all rfl
   | fbin f op =>
     exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
       (allI_stV _ _ _)
@@ -871,13 +879,14 @@ theorem stV_ne_nil (c : FCtx) (v : Mx.VReg) (R : Reg64) : c.stV v R ≠ [] := by
 /-- The instructions of `simAt_straight`: `mov`, `movx`, `alu`, `shift`,
 `setcc`, `neg`, `not`. -/
 def StraightK : Mx.Instr → Prop
-  | .mov .. | .movx .. | .alu .. | .shift .. | .setcc .. | .neg .. | .not .. => True
+  | .mov .. | .movx .. | .alu .. | .shift .. | .setcc .. | .neg .. | .not .. | .aload .. => True
   | _ => False
 
 /-- The operand a `StraightK` instruction reads, with its width. -/
 def opndOf : Mx.Instr → Bits × Mx.Opnd
   | .mov w _ o | .movx _ w _ o | .alu _ w _ _ o | .setcc w _ _ _ o => (w, o)
   | .shift _ _ _ _ o => (.b8, o)
+  | .aload w _ a => (w, .mem a)
   | _ => (.b64, .imm 0)
 
 /-- **The straight-line instructions at a body position** (`StraightK`),
@@ -952,6 +961,13 @@ theorem simAt_straight {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
       (X := Val.notW w (a.regs x)) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
     · simp only [Mx.exec]; rw [not_mx_of writeWZext w (a.regs dst)]; rfl
     · exact instr_not hS (hV (hvs x (by simp [Mx.Instr.vregs]))) (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hQ
+  -- An atomic load is `mov`'s code and meaning, from memory.
+  | aload w dst x =>
+    refine simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)
+      (X := Val.zext w v) (by simp [Mx.Instr.vregs]) ?_ fun Q hS hQ => ?_
+    · simp only [opndOf] at hrd; simp only [Mx.exec, hrd]; rw [mov_mx_of writeWZext w (a.regs dst)]; rfl
+    · exact instr_mov (o := .mem x) hS hsafe hvs hov
+        (hW (hvs dst (by simp [Mx.Instr.vregs]))) hA hma hQ
   | _ => exact absurd hi id
 
 /-! ## `lea` -/

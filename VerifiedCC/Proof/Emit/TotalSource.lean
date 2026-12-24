@@ -44,12 +44,9 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
-/-- Not a call, and not an atomic operation (selection makes none yet;
-docs/design/ATOMICS.md, PR A4). -/
+/-- Not a call. -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
-  -- atom: removed by A3-ii
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => False
   | _ => True
 
 /-- The instructions of `is` are no calls, and their symbols satisfy `G`. -/
@@ -260,8 +257,6 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .callInd _ rs ret => ∃ sig, IndKey sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
-  -- atom: removed by A3-ii
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => False
   | _ => True
 
 open Proof.Lower (SymGood) in
@@ -274,12 +269,6 @@ def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Pro
 theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
     MCall P S i := by
   cases i <;> first | trivial | exact h.elim
-
--- atom: removed by A3-ii
-/-- Selection's instructions are no atomic operations. -/
-theorem MCall.not_atomic {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
-    i.isAtomic = false := by
-  cases i <;> first | rfl | exact h.elim
 
 theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
     (h : MxSyms (Proof.Lower.SymGood P S) is) : ∀ i ∈ is, MGood P S i :=

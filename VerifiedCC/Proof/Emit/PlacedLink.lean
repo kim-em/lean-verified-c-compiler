@@ -95,7 +95,6 @@ theorem objs_length {f : Opts × Mx.Unit → Except CompileError Obj} :
         subst h
         simp [objs_length os ms xs hr (by simpa using hl)]
 
--- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.tag = o.unitTag := by
   unfold emit at h
@@ -104,9 +103,7 @@ theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj 
   · split at h
     · split at h
       · split at h
-        · split at h
-          · cases h; rfl
-          · cases h
+        · cases h; rfl
         · cases h
       · cases h
     · cases h
@@ -1126,10 +1123,6 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
     exact ((h.1.1.1.1.1 f hf).2 lb hlb).2
   volsOff := hvo
-  -- atom: removed by A3-ii
-  noAtom u un hu := by
-    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
-    exact emit_noAtomForms heo
 
 /-! ## `EnvAgree` -/
 

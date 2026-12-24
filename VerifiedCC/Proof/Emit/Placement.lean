@@ -299,10 +299,6 @@ load's access: after its `callPre`. -/
   every volatile range is in a symbol's extent, outside the stack), so an
   access to the stack avoids the volatile ranges (`Placed.spanAvoid_stack`). -/
   volsOff : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → E.FL.volB x = false
-  -- atom: removed by A3-ii
-  /-- **No function has an atomic operation** (`Emit.NoAtomForms`, the
-  interim condition of `emit`, `emit_noAtomForms`). -/
-  noAtom : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoAtomForms un
 
 /-! ## Ordinary accesses under `ordReserved`
 

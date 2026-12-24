@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.ArgWindow
 import VerifiedCC.Proof.Emit.SimVol
+import VerifiedCC.Proof.Emit.SeqAtomic
 
 /-!
 # Memory operands and `store`
@@ -1228,6 +1229,363 @@ theorem simAt_vload {E : ECtx} (hP : Placed E)
         (callerView_congr (ρ' := t'.data.regs.get64) (M' := t'.data.dmem) (fun y _ => by rw [hdm])
           fun r hr _ => hregs r hr)).withRegs _
 
+/-! ## Atomic operations (docs/design/ATOMICS.md, PR A3) -/
+
+theorem loadBytes_ne_stuck (R : Nat → Bool) (m : Mx.FMem) (p n : Nat) : Mx.loadBytes R m p n ≠ .stuck := by
+  intro hl; unfold Mx.loadBytes at hl; split at hl
+  · cases hl
+  · split at hl <;> cases hl
+
+theorem storeBytes_ne_stuck (R ro : Nat → Bool) (m : Mx.FMem) (p : Nat) (bs : List (BitVec 8)) :
+    Mx.storeBytes R ro m p bs ≠ .stuck := by
+  intro hs; unfold Mx.storeBytes at hs; split at hs
+  · cases hs
+  · split at hs <;> cases hs
+
+/-- What an atomic read-modify-write (or store) at `x` does in `Mx`: it
+goes wrong, or reads the `w` bytes `bs` at `x`'s address, writes the
+bytes of `V bs` there, and leaves the registers `ρf bs`. -/
+def AtomStep (P : List Mx.Unit) (FL : Bridge.FlatLayout) (a : Mx.Act) (m : Mx.FMem) (i : Mx.Instr) (w : Bits)
+    (x : Mx.Addr) (V : List (BitVec 8) → BitVec 64) (ρf : List (BitVec 8) → Mx.Regs) : Prop :=
+  ∀ R, Mx.exec P FL R a m i = .wrong ∨ ∃ p bs m', Mx.addrOf FL a x = some p ∧
+    (∀ i < w.bytes, R (p + i) = false) ∧ Bridge.Flat.readBytes m p w.bytes = some bs ∧
+    Mx.storeBytes R (fun y => !Mx.writable P FL a.heap y) m p (Mx.bytesOf w (V bs)) = .ok m' ∧
+    Mx.exec P FL R a m i = .ok (ρf bs, m')
+
+/-- The steps of the four memory-writing atomics share one shape. -/
+theorem atomStep_of {P : List Mx.Unit} {FL : Bridge.FlatLayout} {a : Mx.Act} {m : Mx.FMem} {i : Mx.Instr} {w : Bits}
+    {x : Mx.Addr} {V : List (BitVec 8) → BitVec 64} {ρf : List (BitVec 8) → Mx.Regs}
+    (he : ∀ R, Mx.exec P FL R a m i = (do
+      let p ← Mx.Res.ofOption (Mx.addrOf FL a x)
+      let bs ← Mx.loadBytes R m p w.bytes
+      let m' ← Mx.storeBytes R (fun y => !Mx.writable P FL a.heap y) m p (Mx.bytesOf w (V bs))
+      pure (ρf bs, m'))) :
+    AtomStep P FL a m i w x V ρf := by
+  intro R
+  rw [he R]
+  cases hp : Mx.addrOf FL a x with
+  | none => left; simp [bind, Mx.Res.ofOption]
+  | some p =>
+    cases hl : Mx.loadBytes R m p w.bytes with
+    | wrong => left; simp [bind, Mx.Res.ofOption, hl]
+    | stuck => exact absurd hl (loadBytes_ne_stuck _ _ _ _)
+    | ok bs =>
+      cases hs : Mx.storeBytes R (fun y => !Mx.writable P FL a.heap y) m p (Mx.bytesOf w (V bs)) with
+      | wrong => left; simp [bind, Mx.Res.ofOption, hl, hs]
+      | stuck => exact absurd hs (storeBytes_ne_stuck _ _ _ _ _)
+      | ok m' =>
+        right
+        obtain ⟨h1, h2⟩ := loadBytes_ok hl
+        exact ⟨p, bs, m', rfl, h1, h2, hs, by simp [bind, Mx.Res.ofOption, hl, hs, pure]⟩
+
+/-- `astore`'s step has `AtomStep`'s shape: the bytes it writes are
+readable. -/
+theorem atomStep_astore (P : List Mx.Unit) (FL : Bridge.FlatLayout) (a : Mx.Act) (m : Mx.FMem) (w : Bits)
+    (o : LeanCFrontend.Ast.MemOrder) (x : Mx.Addr) (src : Mx.VReg) :
+    AtomStep P FL a m (.astore w o x src) w x (fun _ => a.regs src) (fun _ => a.regs) := by
+  intro R
+  show (do
+      let p ← Mx.Res.ofOption (Mx.addrOf FL a x)
+      let m' ← Mx.storeBytes R (fun y => !Mx.writable P FL a.heap y) m p (Mx.bytesOf w (a.regs src))
+      pure (a.regs, m')) = _ ∨ _
+  cases hp : Mx.addrOf FL a x with
+  | none => left; simp [bind, Mx.Res.ofOption]
+  | some p =>
+    cases hs : Mx.storeBytes R (fun y => !Mx.writable P FL a.heap y) m p (Mx.bytesOf w (a.regs src)) with
+    | wrong => left; simp [bind, Mx.Res.ofOption, hs]
+    | stuck => exact absurd hs (storeBytes_ne_stuck _ _ _ _ _)
+    | ok m' =>
+      right
+      obtain ⟨hR, hmap, -⟩ := storeBytes_ok hs
+      rw [bytesOf_length] at hR hmap
+      obtain ⟨bs, hbs⟩ : ∃ bs, Bridge.Flat.readBytes m p w.bytes = some bs := by
+        cases hr : Bridge.Flat.readBytes m p w.bytes with
+        | some bs => exact ⟨bs, rfl⟩
+        | none =>
+          obtain ⟨i, hi, hn⟩ := mapM_range_none _ hr
+          have := hmap i hi; rw [hn] at this; cases this
+      exact ⟨p, bs, m', rfl, fun i hi => (hR i hi).1, hbs, hs, by simp [Mx.exec, hp, bind, Mx.Res.ofOption, hs, pure]⟩
+
+theorem low_ofBytes {w : Bits} {bs : List (BitVec 8)} (hl : bs.length = w.bytes) :
+    (Mx.low w (Mx.ofBytes bs)).setWidth 64 = Mx.ofBytes bs := by
+  have hlt := natOfBytes_lt bs
+  rw [hl] at hlt
+  apply BitVec.eq_of_toNat_eq
+  simp only [Mx.low, BitVec.toNat_setWidth, ofBytes_toNat hl, bits_n_eq]
+  rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt
+    (Nat.pow_le_pow_right (by decide) (by have := bytes_le8 w; omega)))]
+
+theorem leVal_eq_trunc {w : Bits} {bs : List (BitVec 8)} (hl : bs.length = w.bytes) :
+    leVal (kw w) bs = (Mx.ofBytes bs).truncate (kw w).bits := by
+  rw [← ldVal_eq w bs hl]
+  simp only [ldVal, BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth]
+  rw [BitVec.setWidth_setWidth_of_le _ (by cases w <;> decide), BitVec.setWidth_eq]
+
+theorem sw64 {n : Nat} (v : BitVec n) (h : n ≤ 64) : (v.setWidth 64).setWidth n = v := by
+  rw [BitVec.setWidth_setWidth_of_le _ h, BitVec.setWidth_eq]
+
+/-- The value `axadd`'s code stores is the source's. -/
+theorem axadd_val (sub : Bool) (w : Bits) {bs : List (BitVec 8)} (hl : bs.length = w.bytes) (y : BitVec 64) :
+    (((if sub then Mx.low w (Mx.ofBytes bs) - Mx.low w y else Mx.low w (Mx.ofBytes bs) + Mx.low w y).setWidth 64).truncate
+      (kw w).bits) =
+      (if sub then - y.truncate (kw w).bits else y.truncate (kw w).bits) + leVal (kw w) bs := by
+  rw [leVal_eq_trunc hl]
+  cases w <;> cases sub <;>
+    simp only [Mx.low, BitVec.truncate_eq_setWidth, Bits.n, kw, Width.bits, Bool.false_eq_true, ite_false, ite_true,
+      sw64 (n := 8) _ (by decide), sw64 (n := 16) _ (by decide), sw64 (n := 32) _ (by decide),
+      sw64 (n := 64) _ (by decide)] <;>
+    first | exact BitVec.add_comm _ _ | exact (BitVec.sub_eq_add_neg _ _).trans (BitVec.add_comm _ _)
+
+/-- The value `alock`'s code stores is the source's. -/
+theorem alock_val (op : Mx.LockOp) (w : Bits) {bs : List (BitVec 8)} (hl : bs.length = w.bytes) (y : BitVec 64) :
+    ((op.eval (Mx.low w (Mx.ofBytes bs)) (Mx.low w y)).setWidth 64).truncate (kw w).bits =
+      op.eval (leVal (kw w) bs) (y.truncate (kw w).bits) := by
+  rw [leVal_eq_trunc hl]
+  cases w <;>
+    simp only [Mx.low, BitVec.truncate_eq_setWidth, Bits.n, kw, Width.bits,
+      sw64 (n := 8) _ (by decide), sw64 (n := 16) _ (by decide), sw64 (n := 32) _ (by decide),
+      sw64 (n := 64) _ (by decide)]
+
+/-- **A memory-writing atomic at a body position**, generically: if its
+`Mx` step has `AtomStep`'s shape and its code, run from the matched
+state with the object's bytes `bs` readable, ends where the bytes of
+`V bs` are stored (after scratch registers changed) and `Post bs` holds,
+and `Post` leads from the invariant after the store to the next match,
+the pair is `SimAt`. -/
+theorem simAt_atomMem {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term}
+    {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h)
+    {w : Bits} {x : Mx.Addr} {V : List (BitVec 8) → BitVec 64} {ρf : List (BitVec 8) → Mx.Regs}
+    (hxv : ∀ v ∈ x.vregs, v ∈ i.vregs)
+    (hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr i))
+    (hne : (ectxOf E a.unit (fidx E a) a.fn).instr i ≠ [])
+    (hst : AtomStep E.P E.FL a m i w x V ρf)
+    {Post : List (BitVec 8) → MachineData → MachineData → Prop}
+    (hw : ∀ (Q : MachineData → Prop) (A : BitVec 64) (bs : List (BitVec 8)), bs.length = w.bytes →
+      Spans E.I.base (E.addr (E.pl.body a.unit (fidx E a) l k)) (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) →
+      AddrVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data x A →
+      readBytes (byte s.data.dmem) A.toNat (kw w).bytes = some bs →
+      (∀ y, A.toNat ≤ y → y < A.toNat + (kw w).bytes → ¬ E.I.base.ReadOnlyAt y) →
+      NatAv (SpanAvoid E.X.volRanges) A.toNat (kw w).bytes →
+      (∀ e, (∃ m1, RegsKeep s.data m1 scratchRegs ∧ m1.df = s.data.df ∧
+        m1.dmem = Mem.storeInt s.data.dmem A (kw w).bytes (((V bs).truncate (kw w).bits).toInt) ∧
+        Post bs m1 e) → Q e) →
+      SeqWpA E.I.base (fun _ => False) (SpanAvoid E.X.volRanges) Q (E.addr (E.pl.body a.unit (fidx E a) l k))
+        (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i)) s.data)
+    (hfin : ∀ bs m1 e m', bs.length = w.bytes → Post bs m1 e → Inv E m1 a stk ctl h m' →
+      Match E (.run ⟨e, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h)
+        (.run { a with regs := ρf bs } is term stk m')) :
+    SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
+  rcases hst (Mx.accReserved E.FL a stk) with hwr | ⟨p, bs, m', hp, hRl, hrl, hsb, hex⟩
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_ord_wrong hwr)) (Star.refl _), Or.inl trivial⟩
+  have hsb' := hsb
+  obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hsb'
+  rw [bytesOf_length] at hRro hmap
+  have hlen : bs.length = w.bytes := (mapM_range_some _ _ hrl).1
+  have hok := hbody.2.2.2.frameOK
+  have hin := hok.frameIn
+  obtain ⟨un, hu, hmf⟩ := hok.1
+  have hf := fidx_spec hu hmf
+  have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hA := addrVal_of_body hP hbody hin (fun v hv => vregs_of_block hb hib (hxv v hv)) hp
+  have hp64 := addrOf_lt hp
+  have hpA : (BitVec.ofNat 64 p).toNat = p := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp64]
+  have hmapM : ∀ i < w.bytes, (byte s.data.dmem (p + i)).isSome := fun i hi => by
+    rw [hmem _ (hRro i hi).1]; exact hmap i hi
+  have hwB : 0 < w.bytes := by cases w <;> decide
+  have hend : p + w.bytes ≤ 2 ^ 64 := by
+    have := hmapM (w.bytes - 1) (by omega)
+    obtain ⟨bb, hbb⟩ := Option.isSome_iff_exists.mp this
+    have := byte_lt hbb; omega
+  have hW : ∀ y, (BitVec.ofNat 64 p).toNat ≤ y → y < (BitVec.ofNat 64 p).toNat + (kw w).bytes →
+      ¬ E.I.base.ReadOnlyAt y := by
+    intro y h1 h2 hro
+    rw [hpA, kw_bytes] at *
+    have := (hRro (y - p) (by omega)).2
+    rw [show p + (y - p) = y by omega, hSW _ y (fun r hr => hHR r (hhp.sub.subset hr)) hro] at this; cases this
+  have hrd : readBytes (byte s.data.dmem) (BitVec.ofNat 64 p).toNat (kw w).bytes = some bs := by
+    rw [hpA, kw_bytes]; exact readBytes_agree hmem hRl hrl
+  have hv : i.isVol = false := isVol_of_exec hex
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, bodyFrom_cons_of _ hv, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  have hne' : ∃ c i', (sized ((ectxOf E a.unit (fidx E a) a.fn).instr i))[0]? = some c ∧
+      c.directive = .instr i' := by
+    obtain ⟨d, ds, hds⟩ := List.exists_cons_of_ne_nil hne
+    obtain ⟨i', hi'⟩ := hall d (by rw [hds]; exact List.mem_cons_self ..)
+    exact ⟨⟨d, dirSize d⟩, i', by rw [hds]; rfl, hi'⟩
+  rcases exec_ord E.P E.FL a stk m i with hwr | heq
+  · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hwr) (Star.refl _), Or.inl trivial⟩
+  -- the source's ordinary step reads and writes no volatile byte
+  rcases hst (Mx.ordReserved E.FL a stk) with hwo | ⟨p', bs', m'', hpo, -, -, hso, -⟩
+  · rw [heq, hex] at hwo; cases hwo
+  obtain rfl : p = p' := Option.some.inj (hp.symm.trans hpo)
+  obtain ⟨hRo, -, -⟩ := storeBytes_ok hso
+  rw [bytesOf_length] at hRo
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
+    (Q := fun e => ∃ m1, RegsKeep s.data m1 scratchRegs ∧ m1.df = s.data.df ∧
+      m1.dmem = Mem.storeInt s.data.dmem (BitVec.ofNat 64 p) (kw w).bytes (((V bs).truncate (kw w).bits).toInt) ∧
+      Post bs m1 e)
+    (hw _ _ bs hlen hS hA hrd hW (by rw [hpA, kw_bytes]; exact natAv_ord fun i hi => (hRo i hi).1) fun _ h => h)
+    fun e ⟨m1, hke, hdfe, hme, hpost⟩ => ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hex))
+      (Star.refl _), hfin bs m1 e _ hlen hpost (store_inv hP hN hhp hdf hmem hbody (fun i hi => (hRro i hi).1)
+        hend hke hdfe hme).2⟩
+
+/-- The match after an atomic that writes `X` to `dst`, from the
+invariant after its store. -/
+theorem match_after_atomDst {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m' : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat} {m1 e : MachineData} {dst : Mx.VReg} {X : BitVec 64}
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (hdst : dst ∈ a.fn.vregs)
+    (hinv : Inv E m1 a stk ctl h m') (hpost : StoredHome (fctx E a) m1 e dst X) :
+    Match E (.run ⟨e, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ ctl h)
+      (.run { a with regs := a.regs.set dst X } is term stk m') :=
+  match_after_dst (s := ⟨m1, s.pc⟩) hV hinv.heap hinv.df hinv.mem hb hdrop hterm
+    ⟨hbody.1, hinv.rsp, hinv.homes, hinv.rest⟩ hinv.rest.frameOK.frameIn hdst ⟨m1, RegEffect.rfl', hpost⟩
+
+/-- **`astore` at a body position.** -/
+theorem simAt_astore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {w : Bits} {o : LeanCFrontend.Ast.MemOrder} {x : Mx.Addr} {src : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .astore w o x src :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
+    SimAt E (.run s ctl h) (.run a (.astore w o x src :: is) term stk m) := by
+  have hin := hbody.2.2.2.frameOK.frameIn
+  have hib : Mx.Instr.astore w o x src ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.astore w o x src).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
+  refine simAt_atomMem hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR (w := w) (x := x)
+    (V := fun _ => a.regs src) (ρf := fun _ => a.regs) (Post := fun _ m1 e => e = m1)
+    (fun v hv => by simp [Mx.Instr.vregs, hv]) (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h)
+      (fun _ _ _ _ _ _ h => nomatch h)) (by
+        intro hn; simp only [SCtx.instr, List.append_eq_nil_iff, and_assoc] at hn; exact ldV_ne_nil _ _ _ hn.1)
+    (atomStep_astore _ _ _ _ _ _ _ _) (fun Q A bs _ hS hA hrd hW hAv hQ => instr_astore hS hsafe hvs
+      (homeVal_of_body hbody (hvs src (by simp [Mx.Instr.vregs]))) hA hrd hW
+      (fun v hv => homeAv_of_body hP hbody hin (hvs v hv)) hAv fun e h1 h2 h3 => hQ e ⟨e, h1, h2, h3, rfl⟩) ?_
+  intro bs m1 e m' _ he hinv
+  subst he
+  exact hinv.toMatch hinv.heap hb hdrop hterm
+
+/-- **`alock` at a body position.** -/
+theorem simAt_alock {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {op : Mx.LockOp} {w : Bits} {x : Mx.Addr} {src : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .alock op w x src :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
+    SimAt E (.run s ctl h) (.run a (.alock op w x src :: is) term stk m) := by
+  have hin := hbody.2.2.2.frameOK.frameIn
+  have hib : Mx.Instr.alock op w x src ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.alock op w x src).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
+  refine simAt_atomMem hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR (w := w) (x := x)
+    (V := fun bs => (op.eval (Mx.low w (Mx.ofBytes bs)) (Mx.low w (a.regs src))).setWidth 64)
+    (ρf := fun _ => a.regs) (Post := fun _ m1 e => e = m1)
+    (fun v hv => by simp [Mx.Instr.vregs, hv]) (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h)
+      (fun _ _ _ _ _ _ h => nomatch h)) (by
+        intro hn; simp only [SCtx.instr, List.append_eq_nil_iff, and_assoc] at hn; exact ldV_ne_nil _ _ _ hn.1)
+    (atomStep_of fun _ => rfl) (fun Q A bs hl hS hA hrd hW hAv hQ => instr_alock hS hsafe hvs
+      (homeVal_of_body hbody (hvs src (by simp [Mx.Instr.vregs]))) hA hrd hW
+      (fun v hv => homeAv_of_body hP hbody hin (hvs v hv)) hAv fun e h1 h2 h3 => hQ e ⟨e, h1, h2, by
+        rw [h3, alock_val op w hl (a.regs src)], rfl⟩) ?_
+  intro bs m1 e m' _ he hinv
+  subst he
+  exact hinv.toMatch hinv.heap hb hdrop hterm
+
+/-- **`axchg` at a body position.** -/
+theorem simAt_axchg {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {w : Bits} {dst : Mx.VReg} {x : Mx.Addr} {src : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .axchg w dst x src :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
+    SimAt E (.run s ctl h) (.run a (.axchg w dst x src :: is) term stk m) := by
+  have hin := hbody.2.2.2.frameOK.frameIn
+  have hib : Mx.Instr.axchg w dst x src ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.axchg w dst x src).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
+  refine simAt_atomMem hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR (w := w) (x := x)
+    (V := fun _ => a.regs src) (ρf := fun bs => a.regs.setW w dst (Mx.low w (Mx.ofBytes bs)))
+    (Post := fun bs m1 e => StoredHome (fctx E a) m1 e dst (ldVal w bs))
+    (fun v hv => by simp [Mx.Instr.vregs, hv]) (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h)
+      (fun _ _ _ _ _ _ h => nomatch h)) (by
+        intro hn; simp only [SCtx.instr, List.append_eq_nil_iff, and_assoc] at hn; exact ldV_ne_nil _ _ _ hn.1)
+    (atomStep_of fun _ => rfl) (fun Q A bs hl hS hA hrd hW hAv hQ => instr_axchg hS hsafe hvs
+      (homeVal_of_body hbody (hvs src (by simp [Mx.Instr.vregs]))) hA hrd hW
+      (homeWritable_of_body hP hbody hin (hvs dst (by simp [Mx.Instr.vregs])))
+      (fun v hv => homeAv_of_body hP hbody hin (hvs v hv)) hAv fun e ⟨m1, h1, h2, h3, h4⟩ => hQ e ⟨m1, h1, h2, h3, h4⟩) ?_
+  intro bs m1 e m' hlen hpost hinv
+  have := match_after_atomDst hP.valid hb hdrop hterm hbody (hvs dst (by simp [Mx.Instr.vregs])) hinv hpost
+  rwa [ldVal_eq w bs hlen, ← low_ofBytes hlen] at this
+
+/-- **`axadd` at a body position.** -/
+theorem simAt_axadd {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
+    {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {sub : Bool} {w : Bits} {dst : Mx.VReg} {x : Mx.Addr} {src : Mx.VReg} {is : List Mx.Instr}
+    {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .axadd sub w dst x src :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
+    SimAt E (.run s ctl h) (.run a (.axadd sub w dst x src :: is) term stk m) := by
+  have hin := hbody.2.2.2.frameOK.frameIn
+  have hib : Mx.Instr.axadd sub w dst x src ∈ b.body :=
+    List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+  have hvs : ∀ v ∈ (Mx.Instr.axadd sub w dst x src).vregs, v ∈ a.fn.vregs := fun v hv => vregs_of_block hb hib hv
+  have hsafe : HomesSafe (E.al a.fn) a.fn.vregs := Assignment.Valid.homesSafe (hP.valid.of hbody.2.2.2.frameOK)
+  refine simAt_atomMem hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR (w := w) (x := x)
+    (V := fun bs => (if sub then Mx.low w (Mx.ofBytes bs) - Mx.low w (a.regs src)
+      else Mx.low w (Mx.ofBytes bs) + Mx.low w (a.regs src)).setWidth 64)
+    (ρf := fun bs => a.regs.setW w dst (Mx.low w (Mx.ofBytes bs)))
+    (Post := fun bs m1 e => StoredHome (fctx E a) m1 e dst (ldVal w bs))
+    (fun v hv => by simp [Mx.Instr.vregs, hv]) (allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h)
+      (fun _ _ _ _ _ _ h => nomatch h)) (by
+        intro hn; simp only [SCtx.instr, List.append_eq_nil_iff, and_assoc] at hn; exact ldV_ne_nil _ _ _ hn.1)
+    (atomStep_of fun _ => rfl) (fun Q A bs hl hS hA hrd hW hAv hQ => instr_axadd hS hsafe hvs
+      (homeVal_of_body hbody (hvs src (by simp [Mx.Instr.vregs]))) hA hrd hW
+      (homeWritable_of_body hP hbody hin (hvs dst (by simp [Mx.Instr.vregs])))
+      (fun v hv => homeAv_of_body hP hbody hin (hvs v hv)) hAv fun e ⟨m1, h1, h2, h3, h4⟩ => hQ e ⟨m1, h1, h2, by
+        rw [h3, axadd_val sub w hl (a.regs src)], h4⟩) ?_
+  intro bs m1 e m' hlen hpost hinv
+  have := match_after_atomDst hP.valid hb hdrop hterm hbody (hvs dst (by simp [Mx.Instr.vregs])) hinv hpost
+  rwa [ldVal_eq w bs hlen, ← low_ofBytes hlen] at this
+
+/-- **`afence` at a body position**: its code (`mfence`, or nothing)
+changes no state the match sees. -/
+theorem simAt_afence {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
+    {a : Mx.Act} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {l : IR.Label} {b : Mx.Block} {k : Nat}
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
+    (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .afence :: is) (hterm : term = b.term)
+    (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
+    SimAt E (.run s ctl h) (.run a (.afence :: is) term stk m) := by
+  obtain ⟨un, hu, hmf⟩ := hbody.2.2.2.frameOK.1
+  have hf := fidx_spec hu hmf
+  have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr .afence) :=
+    allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
+  obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
+  rw [hdrop, bodyFrom_cons_of _ rfl, List.append_assoc, List.append_assoc, sized_append] at hpl hrun
+  have hS := spans_of_instrs hP.good hpl.append.1 hrun.append.1 (sized_allI hall)
+  refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv rfl ⟨_, _, rfl, rfl⟩ (Q := fun e => e = s.data)
+    (instr_afence hS rfl) fun e he => ?_
+  subst he
+  exact ⟨_, Plus.step (l := none) (Mx.Step.exec rfl) (Star.refl _),
+    (Inv.of_body hhp hdf hmem hbody).toMatch hhp hb hdrop hterm⟩
+
 /-- **Every instruction other than a call at a body position.** -/
 theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
@@ -1250,11 +1608,11 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | callInd g args ret => exact absurd rfl (hci g args ret)
   | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
     exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
-  -- atom: removed by A3-ii (`emit` refuses atomic operations, `Placed.noAtom`)
-  | aload | astore | axchg | axadd | alock | afence =>
-    obtain ⟨⟨un, hu, hfm⟩, -⟩ := hbody.2.2.2.frameOK
-    have hi : _ ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
-    exact absurd (hP.noAtom _ _ hu _ hfm _ (block_mem hb) _ hi) (by simp [Mx.Instr.isAtomic])
+  | astore => exact simAt_astore hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR
+  | axchg => exact simAt_axchg hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR
+  | axadd => exact simAt_axadd hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR
+  | alock => exact simAt_alock hP hN hSW hhp hdf hmem hb hdrop hterm hbody henv hHR
+  | afence => exact simAt_afence hP hhp hdf hmem hb hdrop hterm hbody henv
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

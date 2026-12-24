@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCCSpec.Compile.Error
+import X86Asm.Atomic.Code
 
 /-!
 # The Kraken sequence of each `Mx` instruction
@@ -448,6 +449,28 @@ def fsetccCore (f : C.FFmt) (op : Cmp) : Code :=
   [toX x14 .rax, toX x15 .rcx, isse (if fcmpSwap op then ucomiOp f x15 x14 else ucomiOp f x14 x15)] ++
   fcmpSet op ++ zext .b8 .rax
 
+/-! ### Atomics -/
+
+/-- The asm library's memory order of a C memory order. -/
+def atomOrder : LeanCFrontend.Ast.MemOrder → X86Asm.Atomic.Order
+  | .relaxed => .relaxed | .consume => .consume | .acquire => .acquire
+  | .release => .release | .acqRel => .acqRel | .seqCst => .seqCst
+
+/-- The asm library's read-modify-write operation of a locked one. -/
+def atomOp : Mx.LockOp → X86Asm.Atomic.RmwOp
+  | .add => .add | .sub => .sub | .and => .and | .or => .or | .xor => .xor
+
+/-- The atomic object's operand: `[rcx]`, where `SCtx.addr` leaves its
+address. -/
+def atomAt : X86Asm.Block.Addr := ⟨.rcx, 0⟩
+
+/-- An atomic read-modify-write with a result at width `w` on `[rcx]`,
+the source in `rax`, which gets the old value: `lock xadd`
+(`X86Asm.Atomic.fetchAddProg`), after `neg` for a subtraction
+(`fetchSubProg`); or `xchg` (`exchangeProg`). -/
+def xaddCore (sub : Bool) (w : Bits) : Code :=
+  if sub then X86Asm.Atomic.fetchSubProg (kw w) atomAt .rax else X86Asm.Atomic.fetchAddProg (kw w) atomAt .rax
+
 /-- The Kraken sequence of an `Mx` instruction. -/
 def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .mov w d s => c.ldOp w .rax s ++ zext w .rax ++ c.stV d .rax
@@ -484,9 +507,17 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   -- read before it, and the homes' reads and writes are ordinary.
   | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
-  -- atom: removed by A3-ii. The atomic operations have no sequence yet:
-  -- `emit` refuses a unit containing one (`Emit.NoAtomForms`).
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => []
+  -- Atomics (docs/design/ATOMICS.md, section 4): the source into `rax`,
+  -- the address into `rcx`, then `X86Asm.Atomic`'s directives on `[rcx]`;
+  -- a result, the old value, comes back in `rax` and is zero-extended.
+  -- A load is `mov`'s sequence.
+  | .aload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
+  | .astore w o a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.storeProg (kw w) (atomOrder o) atomAt .rax
+  | .axchg w d a s =>
+      c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.exchangeProg (kw w) atomAt .rax ++ zext w .rax ++ c.stV d .rax
+  | .axadd sub w d a s => c.ldV .rax s ++ c.addr a ++ xaddCore sub w ++ zext w .rax ++ c.stV d .rax
+  | .alock op w a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.rmwProg (kw w) (atomOp op) atomAt .rax
+  | .afence => X86Asm.Atomic.fenceProg .seqCst
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
 a volatile access, its label (`volLabel`) just before the access
