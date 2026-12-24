@@ -77,8 +77,22 @@ structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List 
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
   wf : (srcL ps).WF
-  /-- The objects of the definitions have no volatile part (`objsNoVol_of_lower`). -/
-  novol : ObjsNoVol ps
+  /-- The objects of the definitions are free of volatile bits or
+  automatic volatile objects (`ObjsVolOK`; `objsVolOK_objs_of_lower`,
+  `autoVolOK_of_lower`). -/
+  novol : ObjsVolOK ps
+  /-- Transitional (c-2a-iii-2d-2b-1): the objects of the definitions
+  have no volatile part (`objsNoVol_of_lower`). Read only by the
+  designation invariant's local case (`InvAt.volAcc`, through
+  `LocalTys.actNoVol`), which c-2a-iii-2d-2b-2 generalises and which then
+  deletes it. -/
+  noVolObjs : ObjsNoVol ps
+  /-- Transitional (c-2a-iii-2d-2b): no subobject of a parameter or an
+  automatic object is volatile (`Progress.AutoNoVol`,
+  `autoNoVol_of_lower`). Read only at the `generalised by c-2a-iii-2d`
+  labels 11–16 (`done_init`, `call_reach`, `callIn_step`, `goto_run`);
+  c-2a-iii-2d-2d deletes it. -/
+  autoNoVol : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting := SettingAt false false

@@ -674,6 +674,8 @@ import VerifiedCC.Proof.Lower.PathTypedStep
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigTyped
+import VerifiedCC.Proof.Lower.AutoVol
+import VerifiedCC.Proof.Lower.AutoVolTests
 import VerifiedCC.Proof.Lower.DesigMem
 import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.DesigAcc

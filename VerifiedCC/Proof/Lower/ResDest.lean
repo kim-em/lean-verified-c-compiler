@@ -24,12 +24,14 @@ record there still falls under the condition. A resolution of a
 positive number of bytes, when it succeeds, selects such a position
 (`resPos_of_resolve`). A block's volatile bits depend only on its
 declared type and size (`tySize`), so the fact carries over every
-memory growth by blocks with no volatile bit (`NVBack`,
+memory growth by blocks with no volatile bit, and the block of the
+result object of positive size is one the memory has, so it is not one
+of the new blocks of automatic volatile objects (`NVBack`,
 `ResDestOK.back`). `ResDests` states it of every activation of a state;
 it is part of `InvAt` (`Rel.lean`), kept by every step under the Lower
-hypotheses (`resDests_step`, `DesigStep.lean`, from `ObjsNoVol` and
-`InvAt`: a raw C step can allocate a volatile local, which
-`memGrow_step` excludes).
+hypotheses (`resDests_step`, `DesigStep.lean`, from `ObjsVolOK` and
+`InvAt`: a raw C step can allocate a volatile local of any shape, which
+`memGrow_step` bounds).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -85,10 +87,14 @@ theorem volBits_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (off n
 over the bytes of the function's result type (`objSize`), in memory `m`,
 at any potential position of its pointer (`ResPos`, whether or not the
 pointer resolves there now; a successful resolution of a positive
-number of bytes selects one, `resPos_of_resolve`). -/
+number of bytes selects one, `resPos_of_resolve`); and for a result of
+positive size the block there is one of `m` (so a block a later step
+allocates, `NVBack`'s automatic volatile objects, is never it;
+c-2a-iii-2d-2b). -/
 def ResDestOK (L : Linked) (m : C.Mem) (a : C.Act) : Prop :=
   ∀ p, a.resDest = some p → ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
-    ∀ b off, ResPos p b off → ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
+    ∀ b off, ResPos p b off → (0 < n → (m.blocks b).isSome) ∧
+      ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
 /-- Every activation of the state (the current one and the suspended
 callers') has `ResDestOK` in memory `m`. -/
@@ -100,19 +106,30 @@ def ResDests (L : Linked) (m : C.Mem) : C.State → Prop
 
 variable {L : Linked}
 
-/-- `ResDestOK` carries over a memory growth by blocks with no volatile bit. -/
-theorem ResDestOK.back {m m' : C.Mem} {a : C.Act} (h : ResDestOK L m a) (hk : NVBack m m') : ResDestOK L m' a := by
-  intro p hp n hn b off hpos blk' hb' hv
-  rcases hk b blk' hb' with h₀ | ⟨blk, hb, he⟩
-  · obtain ⟨j, k, -, -, -, hv⟩ := hv
-    exact h₀ j k hv
-  · exact h p hp n hn b off hpos blk hb ((volBits_congr he off n _).1 hv)
+/-- `ResDestOK` carries over a memory growth by blocks with no volatile
+bit or new blocks of automatic volatile objects. -/
+theorem ResDestOK.back {m m' : C.Mem} {a : C.Act} (h : ResDestOK L m a) (hg : TyGrow m m') (hk : NVBack m m') :
+    ResDestOK L m' a := by
+  intro p hp n hn b off hpos
+  obtain ⟨hex, hnv⟩ := h p hp n hn b off hpos
+  refine ⟨fun hn0 => ?_, fun blk' hb' hv => ?_⟩
+  · obtain ⟨blk, hb⟩ := Option.isSome_iff_exists.1 (hex hn0)
+    obtain ⟨blk', hb', -⟩ := hg b blk hb
+    simp [hb']
+  · rcases hk b blk' hb' with h₀ | ⟨blk, hb, he⟩ | ⟨hb₀, -⟩
+    · obtain ⟨j, k, -, -, -, hv⟩ := hv
+      exact h₀ j k hv
+    · exact hnv blk hb ((volBits_congr he off n _).1 hv)
+    · obtain ⟨j, -, h₁, h₂, -⟩ := hv
+      have := hex (by omega)
+      rw [hb₀] at this; cases this
 
-theorem ResDests.back {m m' : C.Mem} : ∀ {s : C.State}, ResDests L m s → NVBack m m' → ResDests L m' s
-  | .stmt .., h, hk | .expr .., h, hk | .ret .., h, hk => ⟨h.1.back hk, fun f hf => (h.2 f hf).back hk⟩
-  | .wait .., h, hk => fun f hf => (h f hf).back hk
-  | .wrong, _, _ | .envWrong, _, _ | .halted, _, _ | .trapped, _, _ | .refused, _, _ => trivial
-  | .emit _ s, h, hk => ResDests.back (s := s) h hk
+theorem ResDests.back {m m' : C.Mem} : ∀ {s : C.State}, ResDests L m s → TyGrow m m' → NVBack m m' → ResDests L m' s
+  | .stmt .., h, hg, hk | .expr .., h, hg, hk | .ret .., h, hg, hk =>
+    ⟨h.1.back hg hk, fun f hf => (h.2 f hf).back hg hk⟩
+  | .wait .., h, hg, hk => fun f hf => (h f hf).back hg hk
+  | .wrong, _, _, _ | .envWrong, _, _, _ | .halted, _, _, _ | .trapped, _, _, _ | .refused, _, _, _ => trivial
+  | .emit _ s, h, hg, hk => ResDests.back (s := s) h hg hk
 
 theorem ResDestOK.allocLocals {m : C.Mem} {a a' : C.Act} {m₁ m₁' : C.Mem} {xs bs}
     (h : AllocLocals L a m₁ xs a' m₁' bs) (ha : ResDestOK L m a) : ResDestOK L m a' := by
@@ -165,26 +182,35 @@ theorem resDestOK_start {m : C.Mem} {u d body} : ResDestOK L m (Act.start u d bo
   fun _ hp => nomatch hp
 
 /-- **The activation a call in starts** has `ResDestOK` in any memory
-that grows the call in's argument memory by blocks with no volatile bit:
-`InArgs.mem` finds no volatile bit where the result pointer resolves. -/
+that grows the call in's argument memory (`TyGrow`) by blocks with no
+volatile bit or fresh automatic volatile objects (`NVBack`'s third
+case): `InArgs.mem` supplies a destination block the argument memory
+has, for a result of positive size, with no volatile bit where the
+result pointer resolves, and `ResDestOK.back` carries both over. -/
 theorem resDestOK_startIn {m₁ m₂ m' : C.Mem} {u d body args vs dest}
-    (hv : InArgs L m₁ u d body args m₂ vs dest) (hk : NVBack m₂ m') :
+    (hv : InArgs L m₁ u d body args m₂ vs dest) (hg : TyGrow m₂ m') (hk : NVBack m₂ m') :
     ResDestOK L m' (Act.startIn u d body dest) := by
-  intro p hp n hn b off hpos blk' hb' hvb
+  intro p hp n hn b off hpos
   cases hv with
   | scalar => cases hp
   | mem _ _ hn₀ _ hr hb₀ _ hnv hl =>
     cases hp
-    have hk' := (TyKeep.ofAbiList hl).nvBack.trans hk
+    have hkl := TyKeep.ofAbiList hl
+    have hg' := hkl.grow.trans hg
+    have hk' := hkl.nvBack.trans hkl.grow hk
     simp only [Act.startIn, Act.start] at hn
     rw [hn₀] at hn; cases hn
     rcases Nat.eq_zero_or_pos n with rfl | hpos₀
-    · obtain ⟨j, -, h₁, h₂, -⟩ := hvb; omega
+    · exact ⟨fun h => absurd h (Nat.lt_irrefl _), fun blk' _ hvb => by obtain ⟨j, -, h₁, h₂, -⟩ := hvb; omega⟩
     obtain ⟨rfl, rfl⟩ := (resPos_of_resolve hr hpos₀).unique hpos
-    rcases hk' _ blk' hb' with h₀ | ⟨blk, hb, he⟩
+    refine ⟨fun _ => ?_, fun blk' hb' hvb => ?_⟩
+    · obtain ⟨blk', hb', -⟩ := hg' _ _ hb₀
+      simp [hb']
+    rcases hk' _ blk' hb' with h₀ | ⟨blk, hb, he⟩ | ⟨hn, -⟩
     · obtain ⟨j, k, -, -, -, hv⟩ := hvb
       exact h₀ j k hv
     · rw [hb₀] at hb; cases hb
       exact hnv ((volBits_congr he _ _ _).1 hvb)
+    · rw [hb₀] at hn; cases hn
 
 end VerifiedCC.Proof.Lower
