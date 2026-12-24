@@ -139,15 +139,20 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact objPos_vaPtrField h₃ (objPos_vaPtrField h₂ (objPos_decode h₁ (objPos_commit hp _ _)))
 
+/-- The ABI value of a volatile access reveals at most a pointer's block,
+keeping live objects of positive size. -/
+theorem objPos_volAbi {T : Target} {es : Array EnumInfo} {m m' : Mem} {t v av} (h : VolAbi T es m t v m' av)
+    (hp : ObjPos m) : ObjPos m' := by
+  induction h with
+  | ptr _ hr _ => exact objPos_revealPtr hr hp
+  | enum _ _ ih => exact ih
+  | _ => exact hp
+
 /-- A volatile load or assignment (`VolStep`) keeps live objects of
 positive size. -/
 theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ObjPos m) : ObjPos m' := by
-  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
-    induction ha with
-    | ptr _ hr _ => exact objPos_revealPtr hr hp
-    | enum _ _ ih => exact ih
-    | _ => exact hp
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := objPos_volAbi
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (objPos_reveal hr (objPos_store hs hp))
@@ -315,11 +320,7 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact objPos_initAgg hi (hp _ rfl)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha => cases hm'; exact objPos_volAbi ha (objPos_reveal hr (objPos_initialise hi (hp _ rfl)))
   | retInternal => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'

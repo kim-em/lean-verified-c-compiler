@@ -311,14 +311,18 @@ theorem funBlocks_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
+/-- The ABI value of a volatile access reveals at most a pointer's block. -/
+theorem funBlocks_volAbi {T : Target} {es : Array EnumInfo} {m m' : Mem} {t v av} (h : VolAbi T es m t v m' av)
+    (hp : FunBlocks L m) : FunBlocks L m' := by
+  induction h with
+  | ptr _ hr _ => exact funBlocks_revealPtr hr hp
+  | enum _ _ ih => exact ih
+  | _ => exact hp
+
 /-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
 theorem funBlocks_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : FunBlocks L m) : FunBlocks L m' := by
-  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → FunBlocks L m₁ → FunBlocks L m₂ := fun ha hp => by
-    induction ha with
-    | ptr _ hr _ => exact funBlocks_revealPtr hr hp
-    | enum _ _ ih => exact ih
-    | _ => exact hp
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → FunBlocks L m₁ → FunBlocks L m₂ := funBlocks_volAbi
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_store hs hp))

@@ -543,11 +543,7 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact funBlocks_initAgg hi (hp _ rfl)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha => cases hm'; exact funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_initialise hi (hp _ rfl)))
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'
@@ -662,11 +658,7 @@ theorem expAddr_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact expAddr_initAgg hi (hp _ rfl)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha => cases hm'; exact expAddr_volAbi ha (expAddr_reveal hr (expAddr_initialise hi (hp _ rfl)))
   | retInternal => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'

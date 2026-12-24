@@ -190,10 +190,8 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initialise hi)
   | initIndet _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
   | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha =>
+    cases hm'; exact kp rfl ((TyKeep.initialise hi).trans ((TyKeep.reveal hr).trans (TyKeep.volAbi ha)))
   | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'

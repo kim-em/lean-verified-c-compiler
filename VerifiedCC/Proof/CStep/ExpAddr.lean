@@ -282,14 +282,18 @@ theorem expAddr_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} 
   cases h with
   | mk _ _ h₁ h₂ h₃ => exact expAddr_vaPtrField h₃ (expAddr_vaPtrField h₂ (expAddr_decode h₁ (expAddr_commit hp _ _)))
 
+/-- The ABI value of a volatile access reveals at most a pointer's block. -/
+theorem expAddr_volAbi {T : Target} {es : Array EnumInfo} {m m' : Mem} {t v av} (h : VolAbi T es m t v m' av)
+    (hp : ExpAddr m) : ExpAddr m' := by
+  induction h with
+  | ptr _ hr _ => exact expAddr_revealPtr hr hp
+  | enum _ _ ih => exact ih
+  | _ => exact hp
+
 /-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
 theorem expAddr_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ExpAddr m) : ExpAddr m' := by
-  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ExpAddr m₁ → ExpAddr m₂ := fun ha hp => by
-    induction ha with
-    | ptr _ hr _ => exact expAddr_revealPtr hr hp
-    | enum _ _ ih => exact ih
-    | _ => exact hp
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ExpAddr m₁ → ExpAddr m₂ := expAddr_volAbi
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (expAddr_reveal hr (expAddr_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (expAddr_reveal hr (expAddr_store hs hp))
