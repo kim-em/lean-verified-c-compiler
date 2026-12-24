@@ -413,13 +413,13 @@ theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo 
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
 theorem gr_of_typed {L : C.Linked} {fl' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
-    (h : Progress.GR L a e ∨ Progress.SEAt fl' vo P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
+    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo, false⟩ P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
 theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
     (hn : ¬ SESpecial s) : TInvAt₀ ps fl vo s' := by
   cases h with
   | nullSeq =>
@@ -769,7 +769,7 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
 theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt ps fl vo s) :
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt ps fl vo s) :
     TInvAt ps fl vo s' := by
   cases s with
   | expr e c k a stk m =>

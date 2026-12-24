@@ -56,7 +56,7 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice, from a startup memory up to recorded placement facts
 (`InitMemUpTo`, the statements' pinned initial memory). -/
-theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, false⟩ L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with

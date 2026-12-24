@@ -37,7 +37,7 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s)
+theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, false⟩ L s) (hj : JInv s)
     (hr : RInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
@@ -124,7 +124,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
-    replace hc : GoodCAt fl vo L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    replace hc : GoodCAt ⟨fl, vo, false⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv
