@@ -102,7 +102,8 @@ structure Act where
   va : Option C.VaFrame := none
   /-- The result objects of the calls of `Stmt.callMem` (Quake Q5 PR
   C2-low) in the current full expression, oldest first, which
-  `Stmt.endFull` frees (`C.ExprCont.tmps`). -/
+  `Stmt.endFull` frees (`C.ExprCont.tmps`), or else the activation's
+  return, after its scopes' blocks (`C.Cont.addBase`). -/
   tmps : List BlockId := []
 
 /-- The evaluation context of an activation. -/
@@ -668,16 +669,19 @@ inductive Step : State → Option Event → State → Prop
   | allocaUB {x n k a stk m} :
       (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.stmt (.alloca x n) k a stk m) none .wrong
-  -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`).
+  -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`). A return frees the
+  -- scopes' blocks, then the result objects of `callMem` that no `endFull` freed (`Act.tmps`,
+  -- oldest first), as C's activation base holds them last (`C.Cont.addBase`).
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
-      Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))
+      Step (.ret v k a (.internal dst k' a' :: stk) m) none
+        (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll (k.scopes ++ a.tmps)))
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
+      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   | retOutRefused {v k a stk m f m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       (¬ ∃ f m₁ r, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
@@ -710,6 +714,32 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)
   | envBad {stk m ev} : EnvViolation us E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+
+/-! The returns of an activation with no pending result object
+(`Act.tmps` empty), which free the scopes' blocks alone. -/
+
+variable {us E log}
+
+theorem Step.retInternal_nil {v k a dst k' a' stk m} (htm : a.tmps = []) (hv : ¬ v.Indet) :
+    Step us E log (.ret v k a (.internal dst k' a' :: stk) m) none
+      (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes)) := by
+  have h := Step.retInternal (us := us) (E := E) (log := log) (k := k) (a := a) (dst := dst) (k' := k') (a' := a')
+    (stk := stk) (m := m) hv
+  rwa [htm, List.append_nil] at h
+
+theorem Step.retOut_nil {v k a stk m m₁ r m₃ m₄ s} (htm : a.tmps = [])
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet m a.fn.sig.ret v m₁ r)
+    (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃) (hrs : m₃.RevealShared m₄) (hs : m₄.SnapOK s) :
+    Step us E log (.ret v k a stk m) (some (.retOut r s))
+      (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet) :=
+  .retOut hn hr (by rw [htm, List.append_nil]; exact hx) hrs hs
+
+theorem Step.retOutRefused_nil {v k a stk m f m₁ r m₃} (htm : a.tmps = [])
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r)
+    (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃)
+    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+      m₃.RevealShared m₄) : Step us E log (.ret v k a stk m) none .refused :=
+  .retOutRefused hn hr (by rw [htm, List.append_nil]; exact hx) (by rw [htm, List.append_nil]; exact hno)
 
 end Semantics
 

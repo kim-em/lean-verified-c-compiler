@@ -298,11 +298,11 @@ inductive FrameR : Cfg.Frame → Lc.Frame → Prop
   | internal {dst body term a k env T Δ L} : a.fn.check = true → a.fn.DynScoped →
       KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k (body, term) →
       LR (lineariseFunc a.fn) a.slots Δ L k.scopes → AX (lineariseFunc a.fn) a.slots k →
-      Suffix (lineariseFunc a.fn) (body, term) → FrameR (.internal dst body term (cact a L)) (.internal dst k a)
+      Suffix (lineariseFunc a.fn) (body, term) → a.tmps = [] → FrameR (.internal dst body term (cact a L)) (.internal dst k a)
   | pending {f args hist rt dst body term a k env T Δ L} : a.fn.check = true → a.fn.DynScoped →
       KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k (body, term) →
       LR (lineariseFunc a.fn) a.slots Δ L k.scopes → AX (lineariseFunc a.fn) a.slots k →
-      Suffix (lineariseFunc a.fn) (body, term) →
+      Suffix (lineariseFunc a.fn) (body, term) → a.tmps = [] →
       FrameR (.pending f args hist rt dst body term (cact a L)) (.pending f args hist rt dst k a)
 
 /-- Corresponding call stacks. -/
@@ -337,7 +337,7 @@ def JumpStep (us : List Lc.Unit) (a : Lc.Act) (s : Lc.Stmt) (k : Lc.Cont) (fs : 
 inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
   | run {t s k a stk stk' m env T Δ L} : a.fn.check = true → a.fn.DynScoped →
       SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env s k t → LR (lineariseFunc a.fn) a.slots Δ L k.scopes →
-      AX (lineariseFunc a.fn) a.slots k → Suffix (lineariseFunc a.fn) t → StackR stk stk' →
+      AX (lineariseFunc a.fn) a.slots k → Suffix (lineariseFunc a.fn) t → StackR stk stk' → a.tmps = [] →
       Rel us (jidx t + sidx s) (.run t.1 t.2 (cact a L) stk m) (.stmt s k a stk' m)
   | wait {stk stk' m} : StackR stk stk' → Rel us 0 (.wait stk m) (.wait stk' m)
   | halted : Rel us 0 .halted .halted
@@ -362,7 +362,7 @@ inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
       Suffix (lineariseFunc a.fn) (allocs rs, goto l) → StackR stk stk' →
       LR (lineariseFunc a.fn) σ₁ Δt LK K.scopes → AX (lineariseFunc a.fn) σ₁ K → (∃ ys, K.base = .scope ys .stop) →
       rs.flatten.Nodup → (∀ x ∈ rs.flatten, ∀ b, σ₁ x = some b → b ∉ L ++ LK) →
-      (∀ x ∈ rs.flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) →
+      (∀ x ∈ rs.flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) → a.tmps = [] →
       Rel us (rs.length + 1) (.run (allocs rs) (goto l) (cact { a with slots := σ₁ } (L ++ LK)) stk m₁)
         (.stmt s k a stk' m)
   /-- A `switch`'s compare chain in progress: the tests `pre` of the
@@ -379,7 +379,7 @@ inductive Rel (us : List Lc.Unit) : Nat → Cfg.State → Lc.State → Prop
         (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2).1 →
       StackR stk stk' → body.caseCands = pre ++ cs → cs ≠ [] →
       (∀ n, e.eval (a.ctx us) a.temps = some (.int n) → ∀ p ∈ pre, (Lc.JumpTo.case n).hits p.2 = false) →
-      Rel us (cs.length + body.scopeCount + 2)
+      a.tmps = [] → Rel us (cs.length + body.scopeCount + 2)
         (.run (chain (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
           (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2).1.1
           (chain (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
@@ -429,8 +429,8 @@ theorem recordEv_rel {ev : Event} {stk stk'} (h : StackR stk stk') :
   induction h with
   | nil => exact .nil
   | cons hf hs ih => cases hf with
-    | internal h1 h2 h3 h4 h5 h6 => exact .cons (.internal h1 h2 h3 h4 h5 h6) ih
-    | pending h1 h2 h3 h4 h5 h6 => exact .cons (.pending h1 h2 h3 h4 h5 h6) hs
+    | internal h1 h2 h3 h4 h5 h6 h7 => exact .cons (.internal h1 h2 h3 h4 h5 h6 h7) ih
+    | pending h1 h2 h3 h4 h5 h6 h7 => exact .cons (.pending h1 h2 h3 h4 h5 h6 h7) hs
 
 theorem contractOK_iff {lg : List Event} {V : C.Mem} {ev : Event} {stk stk'} (h : StackR stk stk') :
     (Cfg.ContractOK E lg V stk ev ↔ Lc.ContractOK E lg V stk' ev) := by
@@ -467,7 +467,7 @@ theorem rel_resume {dst body term a k env T Δ L} {stk : List Cfg.Frame} {stk₀
     (h1 : a.fn.check = true) (hds : a.fn.DynScoped)
     (h2 : KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k (body, term))
     (hLR : LR (lineariseFunc a.fn) a.slots Δ L k.scopes) (hax : AX (lineariseFunc a.fn) a.slots k)
-    (h3 : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk₀) :
+    (h3 : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk₀) (htm : a.tmps = []) :
     Rel us (jidx (body, term)) (.run body term ((cact a L).setDst dst v) stk m)
       (.stmt .skip k (a.setDst dst v) stk₀ m) := by
   rw [cact_setDst]
@@ -476,7 +476,7 @@ theorem rel_resume {dst body term a k env T Δ L} {stk : List Cfg.Frame} {stk₀
   have h := Rel.run (us := us) (t := (body, term)) (s := .skip) (k := k) (a := a.setDst dst v) (m := m) (env := env)
     (T := T) (Δ := Δ) (L := L) (by rw [hfn]; exact h1) (by rw [hfn]; exact hds)
     (by rw [hfn, hsl]; exact SI.skip h2) (by rw [hfn, hsl]; exact hLR) (by rw [hfn, hsl]; exact hax)
-    (by rw [hfn]; exact h3) hs
+    (by rw [hfn]; exact h3) hs (by cases dst <;> exact htm)
   exact h
 
 theorem notPending' {stk stk'} (h : StackR stk stk')
@@ -607,7 +607,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
     (hck : a.fn.check = true) (hds : a.fn.DynScoped)
     (hk : KI a.fn.body (lineariseFunc a.fn) a.slots T Δ env k (body, term))
     (hLR : LR (lineariseFunc a.fn) a.slots Δ L k.scopes) (hax : AX (lineariseFunc a.fn) a.slots k)
-    (hsuf : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk')
+    (hsuf : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk') (htm : a.tmps = [])
     (h : Cfg.CallStep instrSem (us.map linearise) lg (cact a L) dst f sig args body term stk m l c) :
     ∃ i s', Rel us i c s' ∧ Lc.CallStep us lg a k stk' m (.call dst f sig args) l s' := by
   cases h with
@@ -629,7 +629,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
       (stk' := .internal dst k a :: stk') (m := m'') (env := []) hlf hdl
       ⟨_, _, [], htop, stmtOK_body hlf, hbuilt, rfl, hdl.1⟩ (by simpa [Lc.Cont.scopes] using (LR.nil : LR _ σ [] (bs ++ xs) (bs ++ xs)))
       (fun y b hy _ => bindParams_none hbp hy)
-      (Suffix.blk hentry) (.cons (.internal hck hds hk hLR hax hsuf) hs)
+      (Suffix.blk hentry) (.cons (.internal hck hds hk hLR hax hsuf htm) hs) rfl
     have hc : cact { Lc.Act.start u lf vs with slots := σ, va } (bs ++ xs) =
         { Cfg.Act.start u (lineariseFunc lf) σ (bs ++ xs) vs with va } := by
       simp [cact, Cfg.Act.start, Lc.Act.start]
@@ -638,7 +638,7 @@ theorem callStep_cfg (hok : ∀ U ∈ us, OkD U) {a : Lc.Act} {k : Lc.Cont} {dst
   | @external p vs b blk sym m₁ abis m₂ _ _ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
-    exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
+    exact ⟨_, _, .wait (.cons (.pending hck hds hk hLR hax hsuf htm) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10 h11⟩
   | @placeRefused p vs b blk sym _ _ _ _ h1 h2 h3 h4 h5 h6 hx hsa h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
@@ -695,7 +695,7 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     (hX : ∀ v, Cfg.retVal instrSem (us.map linearise) (cact a L) r = some v →
       RetOK us E X lg a stk' m ((cact a L).retFrees first) v)
     (hXn : Cfg.retVal instrSem (us.map linearise) (cact a L) r = none → SilentBad (Lc.lts us E) (X, lg))
-    (hs : StackR stk stk') {l c}
+    (hs : StackR stk stk') (htm : a.tmps = []) {l c}
     (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (.ret r first) (cact a L) stk m) l c) :
     Goal us E i X lg l c := by
   cases h with
@@ -704,10 +704,11 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     cases hs with
     | cons hf' hs' =>
       cases hf' with
-      | internal h1 hds h2 hLR hax h3 =>
-        refine Goal.pre_star hst (Goal.step (rel_resume h1 hds h2 hLR hax h3 hs') ?_)
+      | internal h1 hds h2 hLR hax h3 htm' =>
+        refine Goal.pre_star hst (Goal.step (rel_resume h1 hds h2 hLR hax h3 hs' htm') ?_)
         show Lc.Step us E _ _ none (.stmt .skip _ _ _ (m.freeAll ((cact a L).retFrees first)))
-        rw [← hf]; exact .retInternal hni
+        have e : kk.scopes = kk.scopes ++ a.tmps := by rw [htm, List.append_nil]
+        rw [← hf, e]; exact .retInternal hni
   | retIndetUB hv hi =>
     obtain ⟨kk, mm, hst, -, -, -⟩ := hX _ hv
     cases hs with
@@ -719,13 +720,14 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     obtain ⟨m₁', hT', hf⟩ := hA (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
     rw [C.Mem.withAddrs_none] at hT'
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
-    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hrs hsn
+    exact .retOut (notInternal hs hn) hT' (by rw [htm, List.append_nil, hf]; exact hE) hrs hsn
   | retOutRefused hn hv hT hE hno =>
     obtain ⟨kk, mm, hst, -, hA, hB⟩ := hX _ hv
     obtain ⟨m₁', hT', hf⟩ := hA _ _ _ hT
     refine Goal.pre_star hst (Goal.step .refused ?_)
-    refine .retOutRefused (notInternal hs hn) hT' (by rw [hf]; exact hE) ?_
+    refine .retOutRefused (notInternal hs hn) hT' (by rw [htm, List.append_nil, hf]; exact hE) ?_
     rintro ⟨m₁', x, m₃, m₄, hT', hE', hR⟩
+    rw [htm, List.append_nil] at hE'
     obtain ⟨m₁, hT, hf⟩ := hB (fun _ => none) _ _ (by rwa [C.Mem.withAddrs_none])
     rw [C.Mem.withAddrs_none] at hT
     exact hno ⟨m₁, x, m₃, m₄, hT, by rw [← hf]; exact hE', hR⟩
@@ -868,7 +870,7 @@ theorem step_jump {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     {s k stk stk' m env l lg T Δ L}
     (hsi : SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env s k ([], goto l))
     (hLR : LR (lineariseFunc a.fn) a.slots Δ L k.scopes) (hax : AX (lineariseFunc a.fn) a.slots k)
-    (hknd : k.scopes.Nodup) (hstk : StackR stk stk') {lb c}
+    (hknd : k.scopes.Nodup) (hstk : StackR stk stk') (htm : a.tmps = []) {lb c}
     (h : Cfg.Step instrSem (us.map linearise) E lg (.run [] (goto l) (cact a L) stk m) lb c) :
     Goal us E 1 (.stmt s k a stk' m) lg lb c := by
   obtain ⟨hl, -, -, -⟩ := lineariseFunc_spec hck
@@ -883,7 +885,7 @@ theorem step_jump {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     have hc : (cact a L).enter blk [] = cact a L := by simp [Cfg.Act.enter, Cfg.Temps.setAll, cact]
     rw [hc]
     have hr := Rel.run (us := us) (t := (blk.body, blk.term)) (stk := stk) (m := m) hck hds h1
-      (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk
+      (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk htm
     rcases h3 with h3 | ⟨hj, rfl, rfl, rfl⟩
     · exact .inr ⟨_, _, hr, .inl (by simpa using h3)⟩
     · exact .inr ⟨_, _, hr, .inr ⟨by simp only [Option.toList, List.append_nil]; exact .refl _,
@@ -937,7 +939,7 @@ theorem enter_arrive {a : Lc.Act} (hck : a.fn.check = true) (hds : a.fn.DynScope
       ∃ env' T', SI a.fn.body (lineariseFunc a.fn) a'.slots T' Δt env' t k' ([], goto l))
     (hLR : LR (lineariseFunc a.fn) σ₁ Δt LK K.scopes) (hax : AX (lineariseFunc a.fn) σ₁ K)
     (hKb : ∃ ys, K.base = .scope ys .stop) (hnd : (L ++ LK).Nodup)
-    (hblk : (lineariseFunc a.fn).block l = some blk) (hstk : StackR stk stk') {i : Nat} :
+    (hblk : (lineariseFunc a.fn).block l = some blk) (hstk : StackR stk stk') (htm : a.tmps = []) {i : Nat} :
     Goal us E i (.stmt s k a stk' m) lg none
       (.run blk.body blk.term (cact { a with slots := σ₁ } (L ++ LK)) stk m₁) := by
   obtain ⟨hlb, -, -, -⟩ := lineariseFunc_spec hck
@@ -959,7 +961,7 @@ theorem enter_arrive {a : Lc.Act} (hck : a.fn.check = true) (hds : a.fn.DynScope
   obtain ⟨ys, hys⟩ := hKb
   have hax' : AX (lineariseFunc a.fn) σ₁ k' := hax.of_base (by rw [Enter.base hE hys, hys])
   have hr := Rel.run (us := us) (a := { a with slots := σ₁ }) (k := k') (t := (blk.body, blk.term)) (stk := stk)
-    (m := m₁) hck hds h1 hLR' hax' (Suffix.blk hblk) hstk
+    (m := m₁) hck hds h1 hLR' hax' (Suffix.blk hblk) hstk htm
   exact .inr ⟨_, _, hr, .inl (by
     simpa using plus_cons (lcSilent hstep) (Star.single (l := none) (lcSilent (h2 _ stk' m₁ lg))))⟩
 
@@ -975,7 +977,7 @@ theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {�
     (hLR : LR (lineariseFunc a.fn) σ₁ Δt LK K.scopes) (hax : AX (lineariseFunc a.fn) σ₁ K)
     (hKb : ∃ ys, K.base = .scope ys .stop) (hnd : rs.flatten.Nodup)
     (hfr : ∀ x ∈ rs.flatten, ∀ b, σ₁ x = some b → b ∉ L ++ LK)
-    (hdy : ∀ x ∈ rs.flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id))
+    (hdy : ∀ x ∈ rs.flatten, x ∉ (lineariseFunc a.fn).dyns.map (·.id)) (htm : a.tmps = [])
     (hla : LA (.run (allocs rs) (goto l) (cact { a with slots := σ₁ } (L ++ LK)) stk m₁))
     (hsv : ActOK m₁.next (cact { a with slots := σ₁ } (L ++ LK)))
     {lg lb c}
@@ -995,7 +997,7 @@ theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {�
         simp [Cfg.Act.enter, Cfg.Temps.setAll, cact]
       rw [hc]
       rw [List.append_nil] at hfs
-      exact enter_arrive hck hds hj hl (hfs ▸ hA) hent hLR hax hKb hLA.1 hblk hstk
+      exact enter_arrive hck hds hj hl (hfs ▸ hA) hent hLR hax hKb hLA.1 hblk hstk htm
     | edgeUB hev => simp [Cfg.evalList] at hev
   | cons r rs =>
     have hnd' := hnd; simp only [List.flatten_cons] at hnd'
@@ -1028,7 +1030,7 @@ theorem step_enter {s k a stk stk' m fs K t l} {done rs : List (List SlotId)} {�
         · exact hfr x (by simp only [List.flatten_cons]; exact List.mem_append_right _ hx) b hb h'
       have hr := Rel.enter (us := us) (done := done ++ [r]) (rs := rs) (L := bs ++ L) hck hds hj hl
         (by rw [hfs]; simp) (hA.snoc hA'') hent hsuf.tail hstk hLR' hax' hKb hrsn hfr'
-        (fun x hx => hdy x (by simp only [List.flatten_cons]; exact List.mem_append_right _ hx))
+        (fun x hx => hdy x (by simp only [List.flatten_cons]; exact List.mem_append_right _ hx)) htm
       show Goal us E _ _ lg none (.run (allocs rs) (goto l) (cact { a with slots := σ₂ } (bs ++ (L ++ LK))) stk m₂)
       rw [← List.append_assoc]
       exact .inr ⟨_, _, hr, .inr ⟨by simpa using Star.refl _, by simp⟩⟩
@@ -1088,7 +1090,7 @@ theorem case_target_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj
     (hev : e.eval (a.ctx us) a.temps = some (.int n)) (hsel : Lc.selectCase n body = some (fs, t))
     (hm : (fs, t) ∈ body.cands false)
     (hr : Runs (lineariseFunc a.fn) lb (enterTail (Lc.PathFrame.scopes fs) (t.labelId.getD 0)))
-    (hblk : (lineariseFunc a.fn).block lb = some blk) (hstk : StackR stk stk') (hi : body.scopeCount + 1 < i) :
+    (hblk : (lineariseFunc a.fn).block lb = some blk) (hstk : StackR stk stk') (htm : a.tmps = []) (hi : body.scopeCount + 1 < i) :
     Goal us E i (.stmt (.switch e body) k a stk' m) lg none (.run blk.body blk.term (cact a L) stk m) := by
   obtain ⟨l, hlab, hfnd, hout, hdyn, hent⟩ := switch_enter hck hk hs hd hbb hm hsel
   have hj : JumpStep us a (.switch e body) k fs (.block k) t := .inr ⟨w, sg, e, body, n, rfl, hev, hsel, rfl⟩
@@ -1105,7 +1107,7 @@ theorem case_target_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj
     have hA : Allocs a.fn.slots (a.fn.tables.declTy a.unit) a.slots m (Lc.PathFrame.scopes fs) a.slots m [] := by
       rw [hsc]; exact .nil
     exact enter_arrive (us := us) (E := E) (LK := L) hck hds hj hlab hA (fun a' m' k' hE => hent a' m m' k' hE)
-      hLR hax hKb hLn hblk hstk
+      hLR hax hKb hLn hblk hstk htm
   · rw [hb] at hblk; cases hblk
     have hfr : ∀ x ∈ (Lc.PathFrame.scopes fs).flatten, ∀ b, a.slots x = some b → b ∉ [] ++ L := by
       intro x hx b hb hbL
@@ -1113,7 +1115,7 @@ theorem case_target_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj
       · rw [hinj x y b hb hyb] at hx; exact hdyn y hx (hLR.dyn y hy)
       · exact hout x hx (hk.owner hax hinj b hbk x hb)
     have hr := Rel.enter (us := us) (done := []) (rs := Lc.PathFrame.scopes fs) (L := []) (LK := L) (σ₁ := a.slots)
-      hck hds hj hlab rfl .nil (fun a' m' k' hE => hent a' m m' k' hE) (Suffix.blk hb) hstk hLR hax hKb hfnd hfr hdyn
+      hck hds hj hlab rfl .nil (fun a' m' k' hE => hent a' m m' k' hE) (Suffix.blk hb) hstk hLR hax hKb hfnd hfr hdyn htm
     refine .inr ⟨_, _, hr, .inr ⟨by simpa using Star.refl _, ?_⟩⟩
     have := Lc.mem_cands_scopeCount hm
     dsimp only at this
@@ -1130,14 +1132,14 @@ theorem fallback_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.
     (hbb : Built (lineariseFunc a.fn) (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2)
     (hev : e.eval (a.ctx us) a.temps = some (.int n)) (hnone : Lc.seek (.case n) body = none)
     (hr : Runs (lineariseFunc a.fn) lb (switchFallback body (mat kt st).1))
-    (hblk : (lineariseFunc a.fn).block lb = some blk) (hstk : StackR stk stk') (hi : body.scopeCount + 1 < i) :
+    (hblk : (lineariseFunc a.fn).block lb = some blk) (hstk : StackR stk stk') (htm : a.tmps = []) (hi : body.scopeCount + 1 < i) :
     Goal us E i (.stmt (.switch e body) k a stk' m) lg none (.run blk.body blk.term (cact a L) stk m) := by
   obtain ⟨hl, -, -, -⟩ := lineariseFunc_spec hck
   unfold switchFallback at hr
   split at hr
   · rename_i fs t hd'
     have hsel : Lc.selectCase n body = some (fs, t) := by simp [Lc.selectCase, hnone, hd']
-    exact case_target_goal hck hinj hds hk hs hd hLR hax hLn hbb hev hsel (Lc.mem_of_seek hd').1 hr hblk hstk hi
+    exact case_target_goal hck hinj hds hk hs hd hLR hax hLn hbb hev hsel (Lc.mem_of_seek hd').1 hr hblk hstk htm hi
   · rename_i hd'
     have hsel : Lc.selectCase n body = none := by simp [Lc.selectCase, hnone, hd']
     rcases hr with h | ⟨-, hj⟩
@@ -1146,7 +1148,7 @@ theorem fallback_goal {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.
       obtain ⟨s₂, k₂, env₂, T₂, h1, h2, h2', h3⟩ := arrive (us := us) (E := E) hl lg
         (fun hax hknd hsi hblk => goto_bare hck hinj hds stk' m lg hax hknd hsi hblk) hax (hLR.nodup hLn)
         (SI.skip hk) (mat_runs hl hbb.go) hblk
-      exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk,
+      exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk htm,
         .inl (by simpa using plus_cons (lcSilent (.switchSkip hev hsel)) h3)⟩
     · simp [jidx, goto] at hj
 
@@ -1161,7 +1163,7 @@ theorem step_chain {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slo
     (hbb : Built (lineariseFunc a.fn) (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2)
     (hbc : Built (lineariseFunc a.fn) (chain (cs.map (caseEntry e)) (switchFallback body (mat kt st).1)
       (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2).2)
-    (hstk : StackR stk stk') (hcc : body.caseCands = pre ++ cs) (hne : cs ≠ [])
+    (hstk : StackR stk stk') (htm : a.tmps = []) (hcc : body.caseCands = pre ++ cs) (hne : cs ≠ [])
     (hpre : ∀ n, e.eval (a.ctx us) a.temps = some (.int n) → ∀ p ∈ pre, (Lc.JumpTo.case n).hits p.2 = false)
     {lg lb c}
     (h : Cfg.Step instrSem (us.map linearise) E lg
@@ -1223,7 +1225,7 @@ theorem step_chain {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slo
             · exact hpre n hn y hy
             · simp at hy; subst hy; exact hphit
           subst hfb hst₀
-          exact fallback_goal hck hinj hds hk hs hd hLR hax hLn hbb hn hnone hrun hblk hstk (by simp; omega)
+          exact fallback_goal hck hinj hds hk hs hd hLR hax hLn hbb hn hnone hrun hblk hstk htm (by simp; omega)
         | cons p' cs'' =>
           obtain ⟨c', tl, fl, hsh⟩ := chain_shape (p' :: cs'' |>.map (caseEntry e)) fb st₀ (by simp)
           rw [hr] at hsh
@@ -1237,7 +1239,7 @@ theorem step_chain {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slo
                 rcases List.mem_append.1 hq with hq | hq
                 · exact hpre n' hn' q hq
                 · simp at hq; subst hq
-                  rw [hn] at hn'; cases hn'; exact hphit)
+                  rw [hn] at hn'; cases hn'; exact hphit) htm
             exact .inr ⟨_, _, hrel, .inr ⟨by simpa using Star.refl _, by simp⟩⟩
       · rw [hb] at htr
         simp [C.truth] at htr
@@ -1248,7 +1250,7 @@ theorem step_chain {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slo
           exact Lc.find?_eq_some_of pre cs' (hpre n hn) (by rw [hhit, hb])
         have hsel : Lc.selectCase n body = some (fs, t) := by simp [Lc.selectCase, hsome]
         subst hfb hst₀
-        exact case_target_goal hck hinj hds hk hs hd hLR hax hLn hbb hn hsel hpc.1 (mat_runs hl hbc) hblk hstk (by simp; omega)
+        exact case_target_goal hck hinj hds hk hs hd hLR hax hLn hbb hn hsel hpc.1 (mat_runs hl hbc) hblk hstk htm (by simp; omega)
     | branchUB hno =>
       exact Goal.bad (.switchUB fun n hn => by
         have := hno _ (by rw [ctx_cact]; exact caseTest_eval hn hfits.1 hfits.2)
@@ -1289,12 +1291,12 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
     msize s k < n → a.fn.check = true → a.fn.DynScoped → ActOK m.next (cact a L) →
     LA (.run t.1 t.2 (cact a L) stk m) →
     SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env s k t → LR (lineariseFunc a.fn) a.slots Δ L k.scopes →
-    AX (lineariseFunc a.fn) a.slots k → Suffix (lineariseFunc a.fn) t → StackR stk stk' → ∀ {lg l c},
+    AX (lineariseFunc a.fn) a.slots k → Suffix (lineariseFunc a.fn) t → StackR stk stk' → a.tmps = [] → ∀ {lg l c},
     Cfg.Step instrSem (us.map linearise) E lg (.run t.1 t.2 (cact a L) stk m) l c →
     Goal us E (jidx t + sidx s) (.stmt s k a stk' m) lg l c
-  | 0, _, _, _, _, _, _, _, _, _, _, _, hn, _, _, _, _, _, _, _, _, _, _, _, _, _ => absurd hn (Nat.not_lt_zero _)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, hn, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, s, k, a, stk, stk', m, env, T, Δ, L, t, hn, hck, hds, hsv, hla, ⟨kt, st, Δo, hk, hs, hb, ht, hd⟩, hLR, hax,
-      hsuf, hstk, lg, l, c, hstep => by
+      hsuf, hstk, htm, lg, l, c, hstep => by
     obtain ⟨hl, -, -, -⟩ := lineariseFunc_spec hck
     have hinj : SlotsInj a.slots := hsv.2
     have hbnd : ∀ x b, a.slots x = some b → b < m.next := hsv.1
@@ -1308,7 +1310,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         ⟨kt, st, Δo, hk, hs, hb, hrf.symm, hd⟩
       rw [hrf] at hstep
       have hX := ret_ok (us := us) (E := E) (stk' := stk') (lg := lg) hck hsi hLR hLA
-      exact step_ret hX.1 hX.2 hstk hstep
+      exact step_ret hX.1 hX.2 hstk htm hstep
     cases s with
     | skip =>
       simp only [Lc.Stmt.dyn, Option.some.injEq] at hd; subst hd
@@ -1316,11 +1318,11 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
       | top => exact absurd ⟨_, _, rfl⟩ hret
       | seq hk' hs' hd' hb' =>
         exact Goal.pre .skipSeq (step_run hok n (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) hck hds hsv
-          hla ⟨_, _, _, hk', hs', hb', rfl, hd'⟩ hLR hax hsuf hstk hstep)
-      | block hk' hr => exact step_jump hck hinj hds (SI.skip (.block hk' hr)) hLR hax hknd hstk hstep
+          hla ⟨_, _, _, hk', hs', hb', rfl, hd'⟩ hLR hax hsuf hstk htm hstep)
+      | block hk' hr => exact step_jump hck hinj hds (SI.skip (.block hk' hr)) hLR hax hknd hstk htm hstep
       | loop hk' hr hs' hd' hb' hh =>
-        exact step_jump hck hinj hds (SI.skip (.loop hk' hr hs' hd' hb' hh)) hLR hax hknd hstk hstep
-      | jump hk' hb' hj => exact step_jump hck hinj hds (SI.skip (.jump hk' hb' hj)) hLR hax hknd hstk hstep
+        exact step_jump hck hinj hds (SI.skip (.loop hk' hr hs' hd' hb' hh)) hLR hax hknd hstk htm hstep
+      | jump hk' hb' hj => exact step_jump hck hinj hds (SI.skip (.jump hk' hb' hj)) hLR hax hknd hstk htm hstep
       | @scope T Δ env₀ k₀ kt₀ ss bs hk' hm _ _ _ =>
         cases hstep with
         | free =>
@@ -1331,27 +1333,27 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           rw [show (Lc.Cont.scope bs k₀).scopes = bs ++ k₀.scopes from rfl, filter_append_not hknd] at hLR'
           obtain ⟨ys, xs, hb0, -⟩ := hk'.base
           exact Goal.step (Rel.run (t := kt₀) (L := Cfg.eraseEach L bs) hck hds (SI.skip hk') hLR'
-            (hax.of_base (base_scope hb0).symm) hsuf.tail hstk) .skipScope
+            (hax.of_base (base_scope hb0).symm) hsuf.tail hstk htm) .skipScope
     | seq s₁ s₂ =>
       have ⟨hs₁, hs₂⟩ := hs.seq
       obtain ⟨Δ₁, hd₁, hd₂⟩ := dyn_seq hd
       have hb₁ : Built (lineariseFunc a.fn) (go s₁ env (go s₂ env kt st).1 (go s₂ env kt st).2).2 := hb
       exact Goal.pre .seq (step_run hok n (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) hck hds hsv hla
-        ⟨_, _, _, .seq hk hs₂ hd₂ hb₁.go, hs₁, hb, rfl, hd₁⟩ hLR hax hsuf hstk hstep)
+        ⟨_, _, _, .seq hk hs₂ hd₂ hb₁.go, hs₁, hb, rfl, hd₁⟩ hLR hax hsuf hstk htm hstep)
     | block body =>
       obtain ⟨hdb, rfl⟩ := dyn_block hd
       have hb₁ : Built (lineariseFunc a.fn)
           (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb
       exact Goal.pre .block (step_run hok n (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) hck hds hsv hla
-        ⟨_, _, _, .block hk (mat_runs hl hb₁.go), hs.block _, hb, rfl, hdb⟩ hLR hax hsuf hstk hstep)
-    | loop body => exact step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, rfl, hd⟩ hLR hax hknd hstk hstep
+        ⟨_, _, _, .block hk (mat_runs hl hb₁.go), hs.block _, hb, rfl, hdb⟩ hLR hax hsuf hstk htm hstep)
+    | loop body => exact step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, rfl, hd⟩ hLR hax hknd hstk htm hstep
     | instr i =>
       simp only [Lc.Stmt.dyn, Option.some.injEq] at hd; subst hd
       cases hstep with
       | @op _ _ _ _ _ _ ρ' m' hc _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
-          hsuf.tail hstk) (.instr hx)
+          hsuf.tail hstk htm) (.instr hx)
       | opUB hc hv hno hnf =>
         refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩) fun h => hnf ?_)
         · show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
@@ -1365,12 +1367,12 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
       | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
-          hsuf.tail (recordEv_rel hstk)) (.vol hx)
+          hsuf.tail (recordEv_rel hstk) htm) (.vol hx)
       | volUB hv hno =>
         refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', h.volEv, ?_⟩)
         show VolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h
       | call hcs =>
-        obtain ⟨i', s', hr, hlc⟩ := callStep_cfg hok hck hds hk hLR hax hsuf.tail hstk hcs
+        obtain ⟨i', s', hr, hlc⟩ := callStep_cfg hok hck hds hk hLR hax hsuf.tail hstk htm hcs
         exact Goal.step hr (.call hlc)
       | callUB hno =>
         exact Goal.bad (.callUB rfl fun ⟨l', s', h⟩ => hno (by
@@ -1403,13 +1405,13 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           obtain ⟨s₂, k₂, env₂, T₂, h1, h2, h2', h3⟩ := arrive (us := us) (E := E) (stk' := stk') (m := m) hl lg
             (fun hax hknd hsi hblk => goto_bare hck hinj hds stk' m lg hax hknd hsi hblk) hax hknd
             ⟨_, _, _, hk0, hsab.1, hbta, rfl, hda⟩ hra hblk
-          exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk,
+          exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk htm,
             .inl (by simpa using plus_cons (lcSilent hlc) h3)⟩
         | false =>
           obtain ⟨s₂, k₂, env₂, T₂, h1, h2, h2', h3⟩ := arrive (us := us) (E := E) (stk' := stk') (m := m) hl lg
             (fun hax hknd hsi hblk => goto_bare hck hinj hds stk' m lg hax hknd hsi hblk) hax hknd
             ⟨_, _, _, hk0, hsab.2, hbtb, rfl, hdb⟩ hrb hblk
-          exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk,
+          exact .inr ⟨_, _, Rel.run hck hds h1 (by rw [h2]; exact hLR) (hax.of_base h2') (Suffix.blk hblk) hstk htm,
             .inl (by simpa using plus_cons (lcSilent hlc) h3)⟩
       | branchUB hno =>
         exact Goal.bad (.iteUB fun v h => hno v (by rw [ctx_cact]; exact h))
@@ -1427,7 +1429,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         have hsi : SI a.fn.body (lineariseFunc a.fn) a.slots T Δ env (.exit n') k ([], goto l') :=
           ⟨kt, st, Δ, hk, hs, hb, ht'.symm, hd⟩
         rw [ht'] at hstep ⊢
-        exact step_jump hck hinj hds hsi hLR hax hknd hstk hstep
+        exact step_jump hck hinj hds hsi hLR hax hknd hstk htm hstep
       · rw [freeOf_cons hSS] at ht
         rw [ht] at hstep hsuf ⊢
         cases hstep with
@@ -1438,7 +1440,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           have hLR' := hLR.free hLA.1 hXk
           rw [hsc, filter_append_not (hsc ▸ hknd)] at hLR'
           exact Goal.step (Rel.run (t := ([], goto l')) (L := Cfg.eraseEach L X) hck hds (SI.skip (h4.of_runs h5))
-            hLR' (hax.of_base h7) hsuf.tail hstk) (.exit h1)
+            hLR' (hax.of_base h7) hsuf.tail hstk htm) (.exit h1)
     | scope ss body =>
       obtain ⟨hnd, hdisj, hsb⟩ := hs.scope
       obtain ⟨hdb, hΔo⟩ := dyn_scope hd
@@ -1469,7 +1471,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
             exact absurd (hLR.sub b (base_sub k b hbb)) (hfL b (by simpa using this))
           · rw [hout y hys] at hy; exact hax y b hy hbb
         exact Goal.step (Rel.run (a := { a with slots := σ' }) (k := .scope bs k) (L := bs ++ L) hck hds
-          ⟨_, st, _, hk', hsb, hb, rfl, hdb⟩ hLR' hax' hsuf.tail hstk) (.scope hA')
+          ⟨_, st, _, hk', hsb, hb, rfl, hdb⟩ hLR' hax' hsuf.tail hstk htm) (.scope hA')
       | allocUB hd hno =>
         exact Goal.bad (.scopeUB hd fun ⟨σ', m', bs, h⟩ => hno ⟨σ', m', bs, allocSlots_iff.2 h⟩)
     | ret r => exact absurd ⟨_, _, rfl⟩ hret
@@ -1500,7 +1502,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
             exact absurd (hLR.sub b (base_sub k b hbb)) (hy ▸ hnL)
           · rw [hne y hys] at hy; exact hax y b hy hbb
         exact Goal.step (Rel.run (a := { a with slots := a.slots.bind s' (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 })
-          (t := kt) (L := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk)
+          (t := kt) (L := (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 :: L) hck hds (SI.skip hk') hLR' hax' hsuf.tail hstk htm)
           (.dynAlloc h1 h2 h3 h4 h5)
       | dynAllocUB hd' hno =>
         exact Goal.bad (.dynAllocUB hd' fun ⟨sz, ds, t, h1, h2, h3, h4⟩ =>
@@ -1513,7 +1515,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         obtain ⟨D₁, hmM, hmap, hDL, -, hLR'⟩ := hLR.pop hLA.1
         have hi : (cact a L).instances ss = D₁ := instances_eq hmap hDL
         simp only [hi]
-        exact Goal.step (Rel.run (t := kt) (L := Cfg.eraseEach L D₁) hck hds (SI.skip hk) hLR' hax hsuf.tail hstk)
+        exact Goal.step (Rel.run (t := kt) (L := Cfg.eraseEach L D₁) hck hds (SI.skip hk) hLR' hax hsuf.tail hstk htm)
           (.dynFree hmM)
     | alloca x n' =>
       obtain ⟨rfl, rfl⟩ := dyn_alloca hd
@@ -1535,7 +1537,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         exact Goal.step (Rel.run (a := { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)) })
           (k := k.addBase (allocDyn m sz (.object true)).2) (t := kt)
           (L := k.scopes ++ [(allocDyn m sz (.object true)).2]) hck hds
-          (SI.skip (hk.addBase _)) hLR' hax' hsuf.tail hstk) (.alloca h1 h2)
+          (SI.skip (hk.addBase _)) hLR' hax' hsuf.tail hstk htm) (.alloca h1 h2)
       | allocaUB hno =>
         exact Goal.bad (.allocaUB fun ⟨sz, h1, h2⟩ => hno ⟨sz, by rw [ctx_cact]; exact h1, h2⟩)
     | dynExit ss j =>
@@ -1574,7 +1576,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           rw [hsc, filter_append_not (hsc ▸ hknd)] at hLR'
           have hex : (Lc.Cont.scope D₁ k).exitOut n' = some (D₁ ++ X, k') := by simp [Lc.Cont.exitOut, h1]
           have hr := Rel.run (us := us) (t := ([], goto l')) (L := Cfg.eraseEach L (D₁ ++ X)) (stk := stk)
-            (m := m.freeAll (D₁ ++ X)) hck hds (SI.skip (h4.of_runs h5)) hLR' (hax.of_base h7) hsuf.tail hstk
+            (m := m.freeAll (D₁ ++ X)) hck hds (SI.skip (h4.of_runs h5)) hLR' (hax.of_base h7) hsuf.tail hstk htm
           exact .inr ⟨_, _, hr, .inl (by
             simpa using plus_cons (lcSilent hs1) (Star.single (l := none) (lcSilent (.exit hex))))⟩
       | goto l' path =>
@@ -1635,7 +1637,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
             have hr := Rel.enter (us := us) (done := []) (L := []) (LK := Cfg.eraseEach L (D₁ ++ Xk))
               (σ₁ := a.slots) (rs := Lc.PathFrame.scopes rest) (m := m.freeAll (D₁ ++ Xk)) hck hds
               (.inl ⟨l', path, fs₀, rfl, hseek, hkp', fun b hb => hb⟩) hlab rfl .nil
-              (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn
+              (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn htm
             exact .inr ⟨_, _, hr, .inl (by
               simpa using plus_cons (lcSilent hs1) (Star.single (l := none) (lcSilent hs2)))⟩
           · have hall : ∀ b ∈ (Lc.Cont.scope D₁ k).scopes, b ∈ K.scopes := fun b hb =>
@@ -1647,21 +1649,21 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
             have hr := Rel.enter (us := us) (done := []) (L := []) (LK := Cfg.eraseEach L [])
               (σ₁ := a.slots) (rs := Lc.PathFrame.scopes rest) (m := m) (k := .scope D₁ k) hck hds
               (.inl ⟨l', path, fs₀, rfl, hseek, hkpD, hall⟩) hlab rfl .nil
-              (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK' (hax.of_base hKb) hKb' hrnd hfr hrdyn
+              (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK' (hax.of_base hKb) hKb' hrnd hfr hrdyn htm
             exact .inr ⟨_, _, hr, .inl (by simpa using plus_one (l := none) (lcSilent hs1))⟩
       | _ => simp [Lc.Stmt.isJump] at hjmp
     | label l' b =>
       have ht : (go (.label l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep
-      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk hstep)
+      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk htm hstep)
     | case l' lo hi b =>
       have ht : (go (.case l' lo hi b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep
-      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk hstep)
+      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk htm hstep)
     | dflt l' b =>
       have ht : (go (.dflt l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep
-      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk hstep)
+      exact Goal.mono (Nat.le_refl _) (step_jump hck hinj hds ⟨kt, st, Δo, hk, hs, hb, ht.symm, hd⟩ hLR hax hknd hstk htm hstep)
     | goto l' path =>
       obtain ⟨hΛ, hΔo⟩ := dyn_goto hd
       subst Δo
@@ -1700,7 +1702,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         rw [hF] at hstep hsuf hla
         exact Goal.mono hbound (step_enter (us := us) (E := E) (done := []) (L := []) (σ₁ := a.slots) hck hds
           (.inl ⟨l', path, fs₀, rfl, hseek, hkp, hall⟩) hlab rfl .nil (fun a' m' k' hE => hentu a' m m' k' hE)
-          hsuf hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn hla hsv hstep)
+          hsuf hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn htm hla hsv hstep)
       · rw [freeOf_cons hF] at hstep hsuf
         cases hstep with
         | free =>
@@ -1712,7 +1714,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           have hr := Rel.enter (us := us) (done := []) (L := []) (LK := Cfg.eraseEach L Xk) (σ₁ := a.slots)
             (rs := Lc.PathFrame.scopes rest) (m := m.freeAll Xk) hck hds
             (.inl ⟨l', path, fs₀, rfl, hseek, hkp', fun b hb => hb⟩) hlab rfl .nil
-            (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn
+            (fun a' m' k' hE => hentu a' _ m' k' hE) hsuf.tail hstk hLRK (hax.of_base hKb) hKb' hrnd hfr hrdyn htm
           refine Goal.step hr ?_
           rw [← hXk]; exact .gotoLeave hseek hkp hleave
     | switch e body =>
@@ -1750,11 +1752,11 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
           · simp only [Bool.false_eq_true, ite_false] at hblk
             have hrun := mat_runs hl hb.mat
             subst hfb hst₀
-            exact fallback_goal hck hinj hds hk hs hd hLR hax hLA.1 hbb hn' hnone hrun hblk hstk hbound
+            exact fallback_goal hck hinj hds hk hs hd hLR hax hLA.1 hbb hn' hnone hrun hblk hstk htm hbound
           · simp only [ite_true] at hblk
             have hrun := mat_runs hl hb
             subst hfb hst₀
-            exact fallback_goal hck hinj hds hk hs hd hLR hax hLA.1 hbb hn' hnone hrun hblk hstk hbound
+            exact fallback_goal hck hinj hds hk hs hd hLR hax hLA.1 hbb hn' hnone hrun hblk hstk htm hbound
         | branchUB hno =>
           exact Goal.bad (.switchUB fun n hn => by
             have := hno _ (by rw [ctx_cact]; exact cmpSelf_eval hn)
@@ -1769,7 +1771,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
             jidx (go (.switch e body) env kt st).1 + sidx (.switch e body) := by
           simp only [sidx, testCount, hcc]; omega
         rw [hcode] at hstep hb
-        exact Goal.mono hbound (step_chain (pre := []) hck hinj hds hk hs hd hLR hax hLA.1 hbb hb hstk
+        exact Goal.mono hbound (step_chain (pre := []) hck hinj hds hk hs hd hLR hax hLA.1 hbb hb hstk htm
           (by rw [hcc]; rfl) (by simp) (by simp) hstep)
 
 end VerifiedCC.Compile.Linearise

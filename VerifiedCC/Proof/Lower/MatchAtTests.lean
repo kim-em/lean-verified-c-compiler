@@ -100,6 +100,7 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view
   va := rfl
   res := by decide
   resVal := fun _ h => by cases h
+  tmps := rfl
 
 /-- `return 1.0;` typed at the flag. -/
 theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] true vo (.expr (.src oneD) .ret .stop dblAct [] m) :=

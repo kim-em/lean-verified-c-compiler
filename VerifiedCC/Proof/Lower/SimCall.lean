@@ -600,7 +600,8 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
           -- The frames are equal by construction: `IR.VaEntry.va`'s
           -- blocks are `C.CallStep.internalVa`'s (`IR.vaAlloc`).
           rfl, hA'.res, fun p h => by
-            simpa only [Lc.Act.start, func_resParam hf hrm, Cfg.Temps.start_none] using hA'.resVal p h⟩ (by rw [hbody]) (by rw [hbody]; rfl)
+            simpa only [Lc.Act.start, func_resParam hf hrm, Cfg.Temps.start_none] using hA'.resVal p h, hA'.tmps⟩
+          (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]; exact ⟨rfl, rfl⟩) (memEq_vaEntry _ _ _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg']; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb

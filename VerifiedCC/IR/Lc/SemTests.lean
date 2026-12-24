@@ -2453,8 +2453,8 @@ theorem lc_dynExit_ret (E : EnvSpec) (k₀ : Cont) (a₀ : Act) :
       (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
   ⟨_, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro b rfl; exact memAX_live0),
     .retSome (by decide), .retInternal (by simp [Val.Indet]),
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
 
 /-- A `dynExit` naming a slot with no instance has no step (the
 activation binds no block to it: `ss.mapM a.slots` fails). -/
@@ -3057,6 +3057,16 @@ theorem lc_endFull_frees (E : EnvSpec) (k : Cont) :
       (.stmt .skip k { callerGML.withRes ⟨7⟩ 2 with tmps := [] } [] (memGML.freeAll [2])) ∧
     memGML.aliveB 2 = true ∧ (memGML.freeAll [2]).aliveB 2 = false :=
   ⟨.endFull, rfl, rfl⟩
+
+/-- **A return frees the result objects no `endFull` freed**, after the
+scopes' blocks (C's activation base, `C.Cont.addBase`): a return of the
+activation with block 2 pending, as after a jump out of its full
+expression, frees block 2. -/
+theorem lc_ret_frees_tmps (E : EnvSpec) :
+    Step [unitGML] E [] (.ret .void (.scope [] .stop) (callerGML.withRes ⟨7⟩ 2) [.internal none .stop callerGML] memGML)
+      none (.stmt .skip .stop (callerGML.setDst none .void) [] (memGML.freeAll ([] ++ [2]))) ∧
+    (memGML.freeAll ([] ++ [2])).aliveB 2 = false :=
+  ⟨.retInternal (by simp [Val.Indet]), rfl⟩
 
 /-- A `callMem` with no callee (an undeclared symbol) is undefined
 (`Step.callMemUB`, as `callUB`). -/
