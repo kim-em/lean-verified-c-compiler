@@ -926,10 +926,15 @@ private def ids23? (src : String) : Option (List String) :=
 -- whose constants all have the enumerated type after its closing brace
 -- (C23; the frontend does it in GNU17 too, with a warning). Since
 -- docs/design/ENUMS.md E3-i a size of a multi-byte enumerated type with a
--- fixed underlying type is in (`Lower.memcpyLen?` takes the table); one
+-- fixed underlying type is in (`Slice.memcpyLen?` takes the table); one
 -- of a GNU enumeration outside `int` stays out until E3b
 -- (`Slice.gnuWideEnum`). A C17 enumeration constant has type `int`
--- (C17 6.7.2.2p3), and is in.
+-- (C17 6.7.2.2p3), and is in. Both fixed-underlying fixtures, the
+-- `unsigned long` one too, reach `memcpyLen?`'s converted arm: an
+-- enumerated type is not `.int .ulong`, so the frontend converts the
+-- argument to `size_t` (`convertAssign`). The direct arm, a constant of an
+-- enumerated type compatible with `unsigned long`, is pinned by a
+-- constructed operand (`ei_memcpy_enum_len_direct`).
 #guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
   some []
 #guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
@@ -6209,3 +6214,23 @@ theorem ei_unproto_enum_ptr_arg_refused : True := by
   run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }" "each a pointer to an object type or to void") (some true)
   run_tac expectEqI (anyMsg? "int f(int (*g)()) { int x = 0; return g(&x); }" "each a pointer to an object type or to void") (some false)
   trivial
+
+/-- An enumerated member two bytes wide (a packed enumeration with an
+enumerator of 256: GCC gives it two bytes, compatible with `unsigned
+short`) is in the slice (`enumSliceKind?`'s size test), beside the
+one-byte control of `ei_member_onebyte_refused`. -/
+theorem ei_member_twobyte_admitted : True := by
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A, B = 256 }; struct s { enum P k; int x; }; struct s g; int f(void) { g.k = B; return g.k; }") (some [])
+  trivial
+
+/-- `memcpyLen?`'s direct arm: a constant of an enumerated type compatible
+with `unsigned long` is a `__builtin_memcpy` size from 0 to 4096, and
+4097 is not (`memcpySize?`); one compatible with `unsigned int` is not
+`size_t`. The source fixtures above reach the converted arm only. -/
+theorem ei_memcpy_enum_len_direct :
+    (VerifiedCC.Frontend.Slice.memcpyLen? (esK .ulong) (ex (.intConst 0) eQ),
+      VerifiedCC.Frontend.Slice.memcpyLen? (esK .ulong) (ex (.intConst 4096) eQ),
+      VerifiedCC.Frontend.Slice.memcpyLen? (esK .ulong) (ex (.intConst 4097) eQ),
+      VerifiedCC.Frontend.Slice.memcpyLen? (esK .uint) (ex (.intConst 16) eQ)) =
+      (some 0, some 4096, none, none) := by
+  decide +kernel

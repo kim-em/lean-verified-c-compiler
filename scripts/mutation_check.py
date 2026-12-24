@@ -5645,7 +5645,7 @@ MUTATIONS += [
 # Milestone 4, structures and unions: Codex round 2 on PR #51.
 MUTATIONS += [
     dict(id="m4s-r2-member-enum",
-         what="Slice.memberOk: a member of an enumerated type (compared across units by index) is of the slice",
+         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise, 128-bit or GNU-wide, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
          file=SLICE,
          hunks=[('!QualType.volatileHeld m.type && memberEnumOk es m &&', "!QualType.volatileHeld m.type &&")],
          test=(STRUCTS_TESTS, "comp_member_align_enum")),

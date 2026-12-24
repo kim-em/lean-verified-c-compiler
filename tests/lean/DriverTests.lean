@@ -3424,6 +3424,14 @@ keeps out of structures and unions (`Slice.memberEnumOk`). -/
 def enumDeclBf : String :=
   "enum e { A }; struct in { enum e k : 2; }; struct out { struct in *p; }; void f(struct out *q); int main(void) { return 0; }"
 
+/-- An unused object declaration (`gp`, its storage-class keyword spelt in
+pieces as in `cDeclKw`) reaching an enumerated bit-field member, which the
+slice keeps out of structures and unions, and no function reaching it:
+the link check's walk from the `.globals` roots alone refuses it. -/
+def enumObjDeclBf : String :=
+  "enum e { A }; struct in { enum e k : 2; }; struct out { struct in *p; }; " ++ "ext" ++ "ern" ++
+    " struct out *gp; int main(void) { return 0; }"
+
 /-- A unit defining `struct out *{g}`, its `struct in` incomplete. -/
 def outDef (g : String) : String := s!"struct in; struct out {"{"} struct in *p; {"}"}; struct out *{g};"
 
@@ -3445,6 +3453,11 @@ theorem link_enum_unused : True := by
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
     fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
+  -- The object path (`enumWalks`' `.globals` roots), apart from the
+  -- functions': refused when another unit defines `gp` (its `struct in`
+  -- incomplete there), accepted when it defines another object.
+  run_tac expectEq (links? [enumObjDeclBf, outDef "gp"]) (some false)
+  run_tac expectEq (links? [enumObjDeclBf, outDef "other"]) (some true)
   trivial
 
 /-- The storage-class keyword for a declaration that is not a
@@ -4008,11 +4021,10 @@ theorem link_enum_signature_gap : True := by
   -- Issue #121: the refusals for the enumerated types themselves, not
   -- only the id, which `return C;` (a conversion of an enumerated
   -- value) also produces. Issue #130: each fixture has one enumerated
-  -- type and nothing else to refuse, so one refusal each, by id: the
-  -- call's type (discarded, so no value is converted), and `f`'s result
-  -- type (a body that never returns). The call is now refused
-  -- twice, for `f`'s result type as declared and as called
-  -- (`checkFunType`).
+  -- type and nothing else to refuse. The call's fixture is refused at
+  -- two sites, `f`'s result type as declared and as called
+  -- (`checkFunType`; the call is discarded, so no value is converted);
+  -- the definition's, whose body never returns, at one, its result type.
   run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some ["slice.type", "slice.type"])
   run_tac expectEq (sliceIds? "enum d { B, C }; enum d f(void) { for (;;) ; }") (some ["slice.type"])
   -- Unused, the prototype is not refused: it is left to the link check,
