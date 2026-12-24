@@ -11,8 +11,7 @@ import VerifiedCC.Proof.Progress.Step
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
-memory (`memRes`) and no volatile parameter or automatic object
-(`noVolObj`))
+memory (`memRes`))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
@@ -24,20 +23,23 @@ any profiles (the composition gives each unit its own, its edition
 among them), from `(.wait [] m₀, [])` for an `m₀`
 with `InitMemUpTo` (`InitMem` once the recorded placement comparisons are
 cleared, and a placement consistent with them; see it). `Main.progressUnits` proves lane G's
-`Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK`,
-`MemResOK` and `AutoNoVol`, at the source the link resolves (`srcAt`), from
+`Main.ProgressUnits`, the form with `Typed`, `Scoped`, `IncomingOK`
+and `MemResOK`, at the source the link resolves (`srcAt`), from
 `progress` itself (`Proof.Lower.unitsAt_srcAt`), and `ProgressStatement.of_units`
 lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed`,
-`Scoped`, `IncomingOK`, `MemResOK` and `AutoNoVol` of each unit (see them;
+`Scoped`, `IncomingOK` and `MemResOK` of each unit (see them;
 `IncomingOK`, from `InSlice`'s `Slice.checkFunction`, gives a variadic
 definition's named parameters a `va_list` layout; `MemResOK`, from
 `InSlice`'s `Slice.retMemDefOk`, the results returned in memory a layout,
 a size, an alignment, no volatile part (`VolIn`, which the aggregate load
 of `return x;` checks) and `Slice.copyTyOk` (which the lowered copy's
-padding mask needs); `AutoNoVol`, from
-`InSlice`'s `Slice.checkLocal`, no volatile parameter or automatic
-object, at every flag of `vol`). `InSlice` alone does not require a variable to be used inside its
+padding mask needs). Progress needs no separate `AutoNoVol` intake
+premise: the entry of a function with volatile parameters
+(`C.volEntry`, chosen by `hasVolParam`) and a volatile object's
+initialisation (`Step.initVol`, whose volatility and non-complex facts
+`GoodCAt`'s `.init` context carries from the typing) keep its
+invariant. `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
 has no rule for such a use (`Red.localVar` needs the binding; see
 `Frontend/Scoped.lean`). `Typed` now checks
@@ -72,16 +74,16 @@ theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L
 /-- **Progress** for the linked program of a list of units (with their
 options of any type), with no commons' rewrite (lane G's
 `ProgressStatement` is at `srcAt`, from `progress`), with
-`Typed`, `Scoped`, `IncomingOK`, `MemResOK` and `AutoNoVol` of each unit as hypotheses, at every assignment of
+`Typed`, `Scoped`, `IncomingOK` and `MemResOK` of each unit as hypotheses, at every assignment of
 profiles to the units (`profile`; the composition gives the units' own,
 so that a link of units of different editions is covered). -/
 theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (profile : Nat → Profile) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2) (hi : ∀ u ∈ units, IncomingOK u.2)
-    (hmr : ∀ u ∈ units, MemResOK Target.x86_64_linux u.2) (hv : ∀ u ∈ units, AutoNoVol Target.x86_64_linux u.2)
+    (hmr : ∀ u ∈ units, MemResOK Target.x86_64_linux u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress (fl := true) (vo := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
-    fun P hP => ?_, fun P hP d hd b hb p hp => ?_, fun P hP => ?_⟩ h₀ tr
+    fun P hP => ?_, fun P hP d hd b hb p hp => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
@@ -92,7 +94,5 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     exact hmr u hu
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact (hi u hu d hd b hb p hp).2.2
-  · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
-    exact hv u hu
 
 end VerifiedCC.C

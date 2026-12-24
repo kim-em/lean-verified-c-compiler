@@ -348,6 +348,8 @@ inductive VaHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
       MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.vaArg e) ty [k]) n [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))]
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  | copy {d s ty ks n pd ps n₁ nm fe} : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      VaHeadAt (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n [.instr (.vaCopy pd ps)] none n₁
 
 end
 

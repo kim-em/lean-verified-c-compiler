@@ -859,7 +859,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   refine ⟨_, .run a b.body b.term stk m', hlbl', plus_one (L := E.src) (l := some _)
     (Mx.Step.callIn hresp hfind hva hfit hfrm henvsp hfits hb
       (argsIn_entry dflt fn.params fn.pflt _ (hEI.paramsNodup u un fn hu hfm) hpl hlen')), ?_⟩
-  have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, ⟨by show (r + 8) % 16 = 0; omega, Nat.zero_le _⟩,
+  have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, ⟨by show (r + 8) % 16 = 0; omega, Nat.zero_le _, rfl, rfl⟩,
     by show E.I.base.stackLo ≤ r + 8 - (frameOf fn (E.al fn)).size; omega,
     by show (frameOf fn (E.al fn)).size ≤ r + 8; omega,
     by show r + 8 ≤ _; omega, hP.topLe⟩

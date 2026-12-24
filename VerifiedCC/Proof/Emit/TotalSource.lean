@@ -44,12 +44,15 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
-/-- Not a call. -/
+/-- Not a call, and not a dynamic-stack instruction (selection makes
+none yet; docs/design/VLA.md section 10, row 5). -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
+  | .dynAlloc .. | .alloca .. | .release .. => False
   | _ => True
 
-/-- The instructions of `is` are no calls, and their symbols satisfy `G`. -/
+/-- The instructions of `is` are no calls and no dynamic-stack
+instructions (`NotCall`), and their symbols satisfy `G`. -/
 def MxSyms (G : SymRef → Prop) (is : List Mx.Instr) : Prop :=
   ∀ i ∈ is, (∀ g ∈ instrSyms i, G g) ∧ NotCall i
 
@@ -134,6 +137,14 @@ theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
     (selArgs T args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w T args k); simpa using this
 
+
+/-- `va_arg`'s code has no dynamic-stack instruction. -/
+theorem vaArgCode_notDyn {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
+    (hy : y ∈ Rules.vaArgCode t d a k) : y.isDyn = false := by
+  simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl <;> rfl
+
 /-- The instruction is no call. -/
 def IRNotCall : IR.Instr → Prop
   | .call .. => False
@@ -171,14 +182,24 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
         simp only [Mx.Instr.refSyms, Mx.Opnd.refSyms, e, List.append_nil] at hg <;>
         first | exact ha.2.2 g hg | simp [Mx.Addr.refSyms] at hg
     | vaEnd p => rw [selInstr_vaEnd]; exact MxSyms.nil
+    | vaCopy d e =>
+      rw [selInstr_vaCopy]
+      have ha := selAddr_in (S := fun _ => True) opt d k (exprIn_syms h.1)
+      have hb := selAddr_in (S := fun _ => True) opt e (selAddr (ET opt) d k).2.2 (exprIn_syms h.2)
+      refine ((MxSyms.of_codeIn ha.1).append (MxSyms.of_codeIn hb.1)).append ?_
+      intro y hy
+      obtain ⟨hs, hc₁, hc₂⟩ := vaCopyCode_mem hy
+      refine ⟨fun g hg => (hs g (by rwa [instrSyms_eq] at hg)).elim (ha.2.2 g) (hb.2.2 g), ?_⟩
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
     | vaArg x p fn =>
       rw [selInstr_vaArg]
       have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
       refine (MxSyms.of_codeIn ha.1).append ?_
       intro y hy
       obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
+      have hnd := vaArgCode_notDyn hy
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
-      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
@@ -252,7 +273,8 @@ them for a type without a prototype), with at most `Slice.maxCallArgs`
 arguments of class INTEGER and `Slice.maxSseArgs` of class SSE if
 variadic (`Typed.callArity`). A selected indirect call (fn-ptr F3a,
 F3c) has the widths and classes of a signature `IndKey` takes. No other
-instruction is a call. -/
+instruction is a call, and no selected instruction is a dynamic-stack
+instruction (`dynAlloc`, `alloca`, `release`: selection makes none yet). -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
@@ -265,18 +287,25 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .callInd _ rs ret => ∃ sig, IndKey sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
+  | .dynAlloc .. | .alloca .. | .release .. => False
   | _ => True
 
 open Proof.Lower (SymGood) in
 /-- A selected instruction: each of its symbols is the unit's, by its
 linkage, used by its definitions, or the internal object of one of the
-unit's string literals (`SymGood`), and a call is an `MCall`. -/
+unit's string literals (`SymGood`), and it is an `MCall` (a call as
+`MCall` says; no dynamic-stack instruction). -/
 def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
   (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
 
 theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
     MCall P S i := by
   cases i <;> first | trivial | exact h.elim
+
+/-- Selection's instructions are no dynamic-stack instructions. -/
+theorem MCall.not_dyn {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
+    i.isDyn = false := by
+  cases i <;> first | rfl | exact h.elim
 
 theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
     (h : MxSyms (Proof.Lower.SymGood P S) is) : ∀ i ∈ is, MGood P S i :=
@@ -360,25 +389,6 @@ theorem stmtRefs_used {f : FunctionDecl} {b : FunctionBody} (hf : f ∈ p.functi
   unfold C.usedSyms
   exact List.mem_append.2 (.inl (List.mem_flatMap.2 ⟨f, hf, by rw [hb]; exact hx⟩))
 
-/-- `C.volEntry`'s initialisations read locals only: its references are
-the body's. -/
-theorem stmtRefs_volEntry (b : FunctionBody) : ∀ x ∈ C.stmtRefs (C.volEntry b), x ∈ C.stmtRefs b.body := by
-  have key : ∀ xs : List Ast.Stmt, (∀ y ∈ xs, C.stmtRefs y = []) →
-      C.stmtListRefs (xs ++ [b.body]) = C.stmtRefs b.body := by
-    intro xs hxs
-    induction xs with
-    | nil => simp [C.stmtListRefs]
-    | cons y ys ih => simp [C.stmtListRefs, hxs y (by simp), ih (fun z hz => hxs z (by simp [hz]))]
-  rw [volEntry_stmts]
-  simp only [C.stmtRefs, C.stmtArrRefs]
-  rw [key]
-  · exact fun _ h => h
-  · intro y hy
-    simp only [entryInits, List.mem_filterMap] at hy
-    obtain ⟨p, -, hp⟩ := hy
-    split at hp <;> cases hp
-    rfl
-
 /-- **The body of a lowered `Typed` function** names only the unit's
 symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
@@ -404,8 +414,8 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
           (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
         exact lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
           (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
-          rfl rfl hl rfl rfl (volEntry_typed (typed_func' ht hf hb))
-          (fun x hx => stmtRefs_used hf hb x (stmtRefs_volEntry b x hx))
+          rfl rfl hl rfl rfl (Progress.volEntry_typed (typed_func' ht hf hb))
+          (fun x hx => stmtRefs_used hf hb x (Progress.stmtRefs_volEntry b x hx))
     cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       exact hbody _ _ _ hl
@@ -950,10 +960,11 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
     (hdc : ∀ d ∈ m.decls, regsFit (d.sig.params.map Sty.isFlt) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
-    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
+    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
+    (hro : ∀ f ∈ m.funcs, releaseOk f = true) :
     unitChecks m secs = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true]
-  exact ⟨⟨⟨⟨⟨fun f hf => ⟨⟨hp f hf, hv f hf⟩, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
-    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
+  exact ⟨⟨⟨⟨⟨⟨fun f hf => ⟨⟨hp f hf, hv f hf⟩, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩, hro⟩
 
 end VerifiedCC.Proof.Emit

@@ -84,13 +84,6 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
-  noVolObj := by
-    intro P hP d hd b hb v hv
-    simp only [List.mem_singleton] at hP; subst hP
-    have hd' : d = dblFn := by simpa [dblUnit] using hd
-    subst hd'
-    simp only [dblFn, Option.some.injEq] at hb; subst hb
-    simp [jumpBody] at hv
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -118,7 +111,8 @@ example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.
 
 /-- **Entering a function of `dblUnit` at `vol := true`**: the start of
 its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
-c-2a-iii-2b-1, through `UnitsAt true true`). -/
+c-2a-iii-2b-1, through `UnitsAt true true`, at the entry statement
+`entryS`, which is the body itself: `f` has no volatile parameter). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
@@ -129,7 +123,15 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := dblUnit_retInMem P (List.mem_of_getElem? hP) _ hd _ hbd
   rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
-  exact Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  have hnv : C.hasVolParam body = false := by
+    have hPm := List.mem_of_getElem? hP
+    simp only [List.mem_singleton] at hPm; subst hPm
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hbd; subst hbd
+    rfl
+  have := Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  rwa [Progress.entryS_of_noVol hnv] at this
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
 `vol := true` (`body_good`, which a `goto` needs). -/

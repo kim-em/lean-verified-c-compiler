@@ -63,7 +63,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("memflip", "provenance"), ("vcopy", "varargs-defs"), ("tagsort", "aggregates"),
+        ("memflip", "provenance"), ("vpoints", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
@@ -101,7 +101,8 @@ DEMOS = {
 # option; constcommon took the common demo's role over; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
 # volatile read-modify-write, the demo now; vsum: va_arg, varargs-defs
-# PR 2, vcopy.c, a va_copy, the demo now; membyte: a byte view of a
+# PR 2; vcopy: va_copy, varargs-defs PR 3, vpoints.c, a va_arg of a
+# structure pointer, the demo now; membyte: a byte view of a
 # member read inline, the slice.pun read lift, memflip.c, a store through
 # one, the demo now; wordbytes: a union member's address taken from the
 # declared union, d72-unions UA2', wordptr.c, the address through a
@@ -111,7 +112,7 @@ DEMOS = {
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "membyte", "wordbytes"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -973,10 +974,10 @@ check("classify: a function pointer refused for a qualifier or an array of array
 check("classify: va_arg, va_copy and the va_start/va_end placement and operand limits are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start, va_end or va_copy other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.va-arg-comp", "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice", rules) == "varargs-defs")
+      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
 # Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
 # definitions and drops the "is variadic" rule: a slice.abi refusal whose
@@ -1008,9 +1009,15 @@ d72_msgs = [
      "a call or another lvalue whose syntax does not name a declared object: the semantics cannot tell an access "
      "through it from one to the representation of the union's other members, where C17 has distinct objects "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
-    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
-     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
-     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member, and member accesses selecting "
+     "two distinct members of unions: the semantics takes two members with the same bytes for one object, "
+     "where C17 has two, and the check does not tell whether the accesses overlap or are sequenced "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a member access to a union reached through a pointer, a call or a conversion "
+     "rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the "
+     "semantics may take such a byte access for one to the representation of another member, where C17 has "
+     "distinct objects, and the check does not tell whether the accesses overlap or are sequenced "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
      "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
      "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
@@ -1311,7 +1318,7 @@ try:
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     # trace, the former varargs-defs demo, stays a library row: compiled
-    # alone, neither linked nor run, with no witness (vcopy.c is the demo).
+    # alone, neither linked nor run, with no witness (vpoints.c is the demo).
     check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
           {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
           == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
@@ -1945,7 +1952,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "vsum", "membyte", "wordbytes"]:
+                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -9063,6 +9070,41 @@ check("programs.toml: nauty-dreadnaut-dense-w64 is nauty-dreadnaut-dense with WO
       and prow_["nauty-dreadnaut-dense-w64"]["defs"] == ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
       and not any(d_.startswith("-DMAXN") for d_ in prow_["nauty-dreadnaut-dense-w64"]["defs"])
       and "| `nauty-dreadnaut-dense-w64` | `[nauty]` |" in rdoc_)
+# nauty's canonical-labelling driver's graphs: canon16.h is what
+# canon16.py writes from dreadnaut-dense.dre (it checks the graphs too).
+c16_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "canon16.py")
+c16_gen_ = subprocess.run([sys.executable, "-I", c16_, "--check"], capture_output=True, text=True)
+check("packages: canon16.h is, byte for byte, what canon16.py writes from dreadnaut-dense.dre", c16_gen_.returncode == 0)
+# ... and the generator refuses what it should, on copies of its inputs.
+# Under $TMPDIR when it is set (/var/tmp otherwise: /tmp is RAM on the shared host).
+c16_dir_ = tempfile.mkdtemp(prefix="vcc-tracker-canon16-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+def c16_run_(dre, hdr, arg="--check"):
+    for f_, t_ in (("canon16.py", None), ("dreadnaut-dense.dre", dre), ("canon16.h", hdr)):
+        with open(os.path.join(os.path.dirname(c16_), f_), "rb") as f:
+            b_ = f.read()
+        with open(os.path.join(c16_dir_, f_), "wb") as f:
+            f.write(t_(b_) if t_ else b_)
+    return subprocess.run([sys.executable, "-I", os.path.join(c16_dir_, "canon16.py"), arg], capture_output=True, text=True)
+c16_rook_ = re.search(rb"rook's graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_shr_ = re.search(rb"Shrikhande graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_cases_ = [
+    ("its own inputs pass", None, None, 0),
+    ("a header with CRLF line ends fails", None, lambda b: b.replace(b"\n", b"\r\n"), 1),
+    ("a changed header fails", None, lambda b: b.replace(b"0x7888", b"0x7889", 1), 1),
+    # The two graphs swapped: the rook's graph then has no 4-clique.
+    ("the two graphs swapped fail", lambda b: b.replace(c16_rook_.group(1), b"\0").replace(c16_shr_.group(1), c16_rook_.group(1))
+     .replace(b"\0", c16_shr_.group(1)), None, 1),
+    # The rook's graph's first adjacency character changed: no longer srg(16, 6, 2, 2).
+    ("a graph that is not srg(16, 6, 2, 2) fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
+     + bytes([c16_rook_.group(1)[1] ^ 1]) + c16_rook_.group(1)[2:]), None, 1),
+    # graph6's alphabet and length: a character 64 below its own, and one extra character.
+    ("a character outside graph6's alphabet fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
+     + bytes([c16_rook_.group(1)[1] - 64]) + c16_rook_.group(1)[2:]), None, 1),
+    ("an overlong graph6 string fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1) + b"?"), None, 1)]
+for d_, dre_, hdr_, want_ in c16_cases_:
+    r_ = c16_run_(dre_, hdr_)
+    check(f"packages: canon16.py --check: {d_}", c16_rook_ is not None and c16_shr_ is not None and r_.returncode == want_)
+shutil.rmtree(c16_dir_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",

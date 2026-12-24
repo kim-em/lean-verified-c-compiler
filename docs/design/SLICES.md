@@ -396,9 +396,10 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   expression, even from a declared object (`&g.a.x == &g.b.y`,
   `g.a.x + 2 == g.b.y + 1`, `slice.union-addr`, #1506),
   and, in a full expression with a
-  write not at its root, two union member accesses with the write
-  through a union member, or a union member access and a dereference
-  with the write through either (`slice.union-unseq`);
+  write not at its root, union member accesses selecting at least two
+  distinct `(composite, member index)` pairs with the write through a union member, or a member
+  access to a union that is not rooted (`C.rootedLv`), a dereference and a character or `_Bool` access through a union member
+  or a dereference with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and
@@ -1366,9 +1367,10 @@ A block-scope `static` array is in the slice with block-scope statics
 The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
 units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
-definitions*, below), not definitions with a `va_list` parameter or
-`va_copy` (`va_start` and `va_end` are in since PR 1b, and `va_arg`
-since PR 2, at the operands and types *`va_arg`*, below, lists); a
+definitions*, below), not definitions with a `va_list` parameter
+(`va_start` and `va_end` are in since PR 1b, `va_arg` since PR 2, at the
+operands and types *`va_arg`*, below, lists, and `va_copy` since PR 3,
+*`va_copy`*, below); a
 `va_list` object itself is accepted, and so are ordinary accesses to
 its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
@@ -1530,10 +1532,11 @@ admitted expression (the enclosing expression's checks still apply)
 when its operand is a pointer to the `va_list` structure
 (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
-object of the function, named directly, which is used nowhere but as the
-operand of `va_start`, `va_end` and `va_arg` (`Expr.vaObj?`,
-`Stmt.vaEsc`; `slice.va-arg-list`, at the `va_arg` or at the object's
-declaration), and `T` is `int`, `unsigned int`, `long`,
+object of the function, named directly, which is used nowhere but as an
+operand of `va_start`, `va_end`, `va_copy` and `va_arg` (`Expr.vaObj?`,
+`Stmt.vaEsc`) and into which `va_copy` copies only such objects,
+transitively (`Slice.vaTainted`; `slice.va-arg-list`, at the `va_arg` or
+at the object's declaration), and `T` is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
 (`CType.namesComp`, `slice.va-arg-comp`, decision 72:
@@ -1549,7 +1552,8 @@ or one reached through a pointer or a member, could have been written
 by a foreign function that `va_copy`s into it and calls back before its
 `va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
 function); a list whose address or decay is passed on could have been
-read by `va_arg` through it (7.16p3 and its footnote). A `va_list`
+read by `va_arg` through it (7.16p3 and its footnote), and a copy of
+such a list holds what that function wrote. A `va_list`
 parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
 deferred design) or lifting the list restriction must first close that
 departure (the any-reading rule).
@@ -1568,6 +1572,38 @@ step (`vaArgPlacedUB`, as `C.RedUB.placed`). The flat step
 add 8 to it. GCC compares a `double`'s `fp_offset` with 175 instead of
 160; the two agree on every offset a list's layout produces. The
 selected code is branch-free and stores both cursor fields.
+
+### `va_copy` (varargs-defs PR 3)
+
+`Slice.checkVaUses` admits `va_copy(dest, src)` where it admits
+`va_start` and `va_end`: as an expression statement of its own, each
+operand the decay of an automatic `va_list` object of the function, named
+directly, neither `const` nor `volatile` (`vaPlaceMsg`, `vaOperandMsg`;
+tests/intake/reject/va-copy-env.c). Its operands are no escapes
+(`Stmt.vaEsc`), so a list copied from is still read by `va_arg`; a
+`va_arg` of a list into which `va_copy` copies, transitively, a list that
+escapes is refused at that list's declaration (`Slice.vaTainted`,
+`slice.va-arg-list`; tests/intake/reject/va-arg-list-copy.c), as the copy
+holds what another function may have written. `Typed` types it at every
+flag, `vol := true` included (`OrdAccess.vaCopy` covers its accesses).
+
+`C.Red.vaCopy` copies the 24 bytes of `src` to `dest` without decoding a
+member, as GCC's expansion does, and records `dest` as initialised: a copy
+of a list not initialised is undefined in C17 (7.16.1.2p2) and steps here,
+a refinement (docs/C-SEMANTICS.md, c17-56). The lowering emits one IR
+instruction, `Instr.vaCopy d s`, whose rule (`InstrStep.vaCopy`) is the C
+rule's memory operation; the flat step loads the 24 bytes, then stores
+them. The selected code (`Rules.vaCopyRule`, `vaCopyCode`) loads the
+three eightbytes of `src` into three scratch registers before it stores
+any to `dest`, so it is right however the two lists overlap
+(`Mx/SelectTests.vaCopy_slot_temp`).
+
+Tests: `va_copy_*` (C/SemTestsVarargs.lean), `va_arg_list_copy` and the
+`va_copy` guards (IR/Lc/LowerTests.lean), the `va_copy` guards of
+IR/Lc/LowerTestsVolatile.lean, `vaCopy_accepted`
+(Proof/Select/OkTests.lean), and `tests/intake/accept/va-copy.c`
+(copies read alongside the original, a copy onto
+itself and a copy of a copy, compared with gcc).
 
 ## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 

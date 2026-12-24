@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Iface.Lower
 import VerifiedCC.Proof.Lower.SELow
 import VerifiedCC.Proof.Lower.SliceV
 
+import VerifiedCC.Proof.Lower.VlaTyped
 /-!
 # The checks after linearisation pass on a lowered unit
 
@@ -674,6 +675,10 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .intConst _, _ => by simp [constOf]
   | _, _, _, _, _, _, .sizeofType _, _ => by simp [constOf]
   | _, _, _, _, _, _, .alignofType _, _ => by simp [constOf]
+  | _, _, _, _, _, _, .vlaSizeof .., ht | _, _, _, _, _, _, .vlaBoundExpr .., ht
+  | _, _, _, _, _, _, .vmPtrAdd .., ht | _, _, _, _, _, _, .vmPtrDiff .., ht
+  | _, _, _, _, _, _, .vmPtrCompound .., ht | _, _, _, _, _, _, .vmPtrIncDec .., ht =>
+    (typed_not_vlaNode ht trivial).elim
   | _, _, _, _, _, _, .vload hl _ _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo
@@ -942,6 +947,25 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     refine ⟨?_, k₁.2⟩
     simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
     exact ⟨⟨k₁.1, k₂.1, k₃.1⟩, hi _, trivial⟩
+  | fl, _, _, _, _, _, .vaCopy (d := d) (s := sx) (pd := pd) (ps := ps) (.cons h₁ (.cons h₂ .nil)), ht => by
+    have ht' : Typed.expr Y d fl false vo = true ∧ Typed.expr Y sx fl false vo = true := by
+      rcases expr_node ht with h' | ⟨rfl, h'⟩
+      · simp only [Typed.node', Bool.and_eq_true] at h'
+        exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+      · simp [Typed.nodeF] at h'
+    have k₁ := lowR_ok h₁ ht'.1
+    have k₂ := lowR_ok h₂ ht'.2
+    have p₁ : SlotsLt N pd := k₁.2 _ rfl
+    have p₂ : SlotsLt N ps := k₂.2 _ rfl
+    have hi : IOkAt vo N (.vaCopy pd ps) := by
+      refine ⟨rfl, fun s hs => ?_, fun _ => rfl⟩
+      simp only [instrSlots, List.mem_append] at hs
+      rcases hs with hs | hs
+      · exact p₁ s hs
+      · exact p₂ s hs
+    refine ⟨?_, by simp [ROk]⟩
+    simp only [codeOk_append, codeOk_cons, codeOk_nil, every_instr, List.append_nil]
+    exact ⟨⟨k₁.1, k₂.1⟩, hi, trivial⟩
   | _, _, _, _, _, _, .fconst32 _, _ => by simp
   | _, _, _, _, _, _, .fconst64 _, _ => by simp
   | _, _, _, _, _, _, .fltConv hk h _ _ hc, ht => by
@@ -1204,6 +1228,8 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     have := lowS_ok hb hN hV (by simpa [Typed.stmt] using ht)
     exact this
   | _, _, _, _, _, .goto _, _, _, _ => trivial
+  | _, _, _, _, _, .vlaBound .., _, _, ht | _, _, _, _, _, .vmDecl, _, _, ht | _, _, _, _, _, .vmStatic, _, _, ht =>
+    (typed_not_vlaStmt ht trivial).elim
 
 theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     ∀ {X : SCtx} {ss n sts n'}, LowSLAt fl X ss n sts n' →
@@ -1271,7 +1297,7 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
         exact ⟨1, n, hl⟩
     rw [slots_length hfn]
     exact lowEntry_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => volEntry_typed (typed_func' ht hf hb))
+      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => Progress.volEntry_typed (typed_func' ht hf hb))
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)

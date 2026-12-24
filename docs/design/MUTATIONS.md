@@ -3962,7 +3962,7 @@ reject them).
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
 | `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
-| `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
+| `va-copy-decodes` | C/Expr | Red.vaCopy: a source needs every byte determinate | C/SemTestsVarargs `va_copy_uninit` | not measured |
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
@@ -6402,7 +6402,9 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
 `Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
 went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
-4`, without the artifact cache) and killed by the named test.
+4`, without the artifact cache) and killed by the named test; the
+`m72-union-unseq*` rows were run again, all fourteen killed, for
+d72-unions U1 with UA4′ (#1086).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6418,8 +6420,19 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
-| `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with another union member access, or through a union member or a pointer with a union member access and a dereference; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
-| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with union member accesses selecting two distinct members, or through a union member or a pointer with a member access to a union that is not rooted, a dereference and a character or `_Bool` access through either; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
+| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq never refuses (a member access to a union that is not rooted, a dereference, a write not at the root through either, and a character or `_Bool` access through either) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-members` | Frontend/Slice | Slice.FullFacts.join: a union member selected in both operands counts twice, so one member selected twice counts as two distinct members (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-one` | Frontend/Slice | Slice.fullChecks: the first clause of slice.union-unseq needs one union member selected, not two distinct ones, beside a write not at the root through a union member | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq drops its character-or-`_Bool`-access requirement (a member access to a union that is not rooted, a dereference and a write not at the root through either suffice) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-read` | Frontend/Slice | Slice.ExprNode.facts: a character or `_Bool` read through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-write` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-compound` | Frontend/Slice | Slice.ExprNode.facts: a compound assignment's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-incdec` | Frontend/Slice | Slice.ExprNode.facts: an increment's or decrement's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-bool` | Frontend/Slice | Slice.Expr.reprAccess: a `_Bool` access through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-named` | Frontend/Slice | Slice.Expr.reprAccess: a character or `_Bool` access to a named object counts, as if it could share a union's bytes (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-rooted` | Frontend/Slice | Slice.ExprNode.facts: a member access to a rooted union (a variable, or a member or element of one) counts as one that is not rooted, for the second clause of slice.union-unseq | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-unrooted-join` | Frontend/Slice | Slice.FullFacts.join: a member access to a union that is not rooted in the second summary is dropped (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
 | `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
 | `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
@@ -9002,6 +9015,8 @@ Registered and run once on the PR.
 | `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
 | `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
+| `va-arg-list-copy` | Slice | vaTainted: a va_copy from a list that escapes does not taint its destination | LowerTests `va_arg_list_copy` | not measured |
+| `va-arg-list-copy-round` | Slice | vaTainted: one round, not the fixpoint | LowerTests `va_arg_list_copy` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 
