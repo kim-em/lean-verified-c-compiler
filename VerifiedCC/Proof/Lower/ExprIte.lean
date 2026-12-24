@@ -104,7 +104,7 @@ theorem head_of_readyD {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
     · obtain ⟨-, hno⟩ := h
       cases ht : C.truth m w with
       | none => exact (seq_wrongsD hnd ht).pre (hs.ctx (isCtx_one nd ty))
-      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
+      | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ (hno.of_not_va rfl)
 
 /-- The `ite` of a ready node has a step: its condition has a truth value. -/
 theorem ready_not_stuckD {w : C.Val} {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {s₁ s₂ : St}

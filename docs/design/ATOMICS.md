@@ -51,7 +51,9 @@ new-value form's result from it (7.1), and the C operation's own
 undefined cases (a signed overflow of `+=`, 6.5p5) are the source's,
 which the lowering's proof meets there: `ARmwOp.apply` wraps at the
 object's width, as the locked instructions do. An atomic access is
-undefined on a volatile byte (`NoVolHit`), as an ordinary one is; 1.4's
+undefined on a volatile byte (`NoVolHit`), as an ordinary access governed by
+that predicate is (every ordinary access but an entry read, `LoadKind.entry`,
+which asks `LoadOk`'s slot condition instead); 1.4's
 N1 keeps volatile atomics out of the intake.
 
 Not in these forms, and refused at intake until a later PR of the
@@ -80,7 +82,7 @@ instruction only for a dead result and refuses the rest.
 | A2 | the flat semantics of the four forms and the bridge's simulation of them; `StaticInst` no longer excludes them | no | `Bridge.instr_sim`'s four cases |
 | A3 | `Mx` atomic operations through emission, over `X86Asm.Atomic`'s building blocks | no | the emission simulation, from the blocks' contracts; register allocation and destruction |
 | A4 | selection by 7.1's table, but for a used bitwise result (above); `scaleOkB` no longer refuses them | no | the selection simulation |
-| A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered instruction is C's `AtomicStep`, or C's step is undefined (`Step.atomicUB`'s premises); the typing consumers dismiss the atomic cases (section 4) |
+| A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered atomic instruction (`aload`, `astore`, `armw`, `afence`) is C's `AtomicStep`, or C's step is undefined (`AtomNoStep`, the memory part of `Step.atomicUB`'s premises); the pure `set`s around an `armw` are the operand's conversion and, for a new-value result, its recomputation (`armwNew_sets`); the typing consumers dismiss the atomic cases (section 4) |
 | A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |
 | A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic` and `Step.atomicUB` (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
 | A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 4's pins made real; the lowered-code checks (`IOkAt`) once A4 lands; possibly two PRs | no | `Lower.correct` at `atom := true`, with section 4's obligations |
@@ -99,9 +101,13 @@ trusted PR of the sequence.
 ## 4. A5's pins and obligations
 
 A5-1 lowers the atomic nodes, but `Typed` has no rule for them (before
-A5-2), so every proof that takes the typing of the lowered expression
-dismisses their cases (`AtomPins.typed_atomic`). Each such site is
-labelled `-- atom: generalised by A5-4`:
+A5-2). The proofs below need typing facts that atomic nodes do not have,
+so they dismiss those cases by a typing contradiction
+(`AtomPins.typed_atomic`, or the slice's refusal of an `_Atomic`
+subobject). Proofs that establish an atomic case directly (the store's
+and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
+`lowR_ok`) are not listed. Each dismissal is labelled
+`-- atom: generalised by A5-4`:
 
 | file | theorem | what A5-4 proves there |
 |---|---|---|
@@ -112,6 +118,8 @@ labelled `-- atom: generalised by A5-4`:
 | `EmitFacts.lean` | `lowR_good` | the emitted instructions' facts |
 | `LinChecks.lean` | `lowR_ok` | the lowered-code checks, which also need A4's `scaleOkB` |
 | `SimStmtInit.lean` | `initStore_init` | the initialisation of an `_Atomic` subobject, at its non-atomic type (`Lower.initStep`) |
+| `Stmt.lean` | `succ_initStoreT`, `succ_initStep` | the same initialisation's lowering succeeds (no volatile atomic subobject) |
+| `RvalueAt.lean` | `rvalue_ok` (its `node_ok` cases) | the atomic value nodes' lowering succeeds |
 
 The obligations beyond them:
 

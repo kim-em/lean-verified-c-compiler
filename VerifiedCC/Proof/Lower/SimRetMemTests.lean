@@ -16,9 +16,8 @@ window of the simulation (`RetWin.ret`): C holds the aggregate
 `.ret (.agg bs24)` in `mB`, before its store, and `Lc` holds the
 object's address `.ret (.ptr (.blk 1 0 .whole))` in `mS`, the memory
 after the store and the (identity) exposure. The premises are
-satisfiable and are not `UnitsAt`'s (whose `noSret` excludes this
-return today): the transition is checked apart from the
-re-establishment of `InvAt`.
+satisfiable; the transition is checked apart from the re-establishment
+of `InvAt` (whole-invariant tests of an admitted unit: Quake Q5 PR 4b).
 
 * `lc_retOut`: `Lc` has a return to the environment there, converting
   the address, completing the closure and resolving the shared byte.

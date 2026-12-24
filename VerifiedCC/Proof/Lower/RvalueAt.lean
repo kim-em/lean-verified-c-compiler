@@ -285,6 +285,24 @@ theorem nodeF_neg (hc : Compat X Y) {ty : QualType} {op k e} (ih : IHT X Y e vo)
   refine Succ.bindF (ih he) hke fun x => ?_
   exact Succ.bind (succ_checkFltKind hc.T hke hk) fun _ _ => Succ.map (succ_setFresh _) fun _ _ => trivial
 
+/-- `va_arg(ap, double)` with the floats slice. -/
+theorem nodeF_vaArg (hc : Compat X Y) {ty : QualType} {e} (ih : IHT X Y e vo)
+    (h : Typed.nodeF Y ty (.vaArg e) false vo = true) : Succ (rvalueNode X ty (.vaArg e) true) (fun _ => True) := by
+  simp only [Typed.nodeF, Bool.and_eq_true] at h
+  obtain ⟨⟨he, hp⟩, hk⟩ := h
+  have hk : Slice.QualType.flt? ty = some .double := by
+    revert hk; cases Slice.QualType.flt? ty with
+    | none => intro h; cases h
+    | some k => cases k <;> intro h <;> first | rfl | cases h
+  obtain ⟨τp, hτp⟩ := ptrAt_of hp
+  have hd : ty.ty = .float .double := flt?_ty hk
+  rw [rvalueNode]
+  refine Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
+  subst ht
+  rw [if_pos (by rw [hd]; rfl)]
+  exact Succ.bindS (ih he) hτp fun v => Succ.bind (succ_asTy rfl) fun _ _ =>
+    Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure trivial
+
 theorem fbinOf_some {op : ArithOp} (h : Slice.fltOp op = true) : ∃ o, fbinOf op = some o := by
   cases op <;> first | exact ⟨_, rfl⟩ | cases h
 
@@ -775,8 +793,8 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.bitField _ _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
-  | _, (.vaArg _), fl, h => by
-      rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
+  | _, .vaArg e, fl, h => h.elim (fun h => Succ.triv (node_vaArg hc (ih_of hc (rvalue_ok hc e fl)) h)) fun hF => by
+      obtain ⟨rfl, hF⟩ := hF; exact nodeF_vaArg hc (ihT_of hc (rvalue_ok hc e true)) hF
   | _, (.compoundLit _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.stmtExpr _ _ _), fl, h => by
@@ -804,6 +822,7 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.intPtrAddAssign ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
+  -- atom: generalised by A5-4 (the atomic value nodes' lowering succeeds)
   | _, (.atomicLoad ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.atomicStore ..), fl, h => by
