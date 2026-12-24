@@ -170,7 +170,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
 setting's flags-off typing. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
