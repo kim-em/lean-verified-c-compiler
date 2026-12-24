@@ -1281,12 +1281,40 @@ def twinProblem (L : Linked) : String :=
     s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names and bit-field widths, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the called type with the function's through the defining unit's tables (or those of one home unit, for a definition outside the checked units) and asks completed entries of two units for one layout (C.CompMatch), leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
   | none => "the link check fails"
 
+/-- **Enumerated twins across units** (decision 72, docs/design/ENUMS.md
+E3-ii): the first pair of units `u < v` and entries of their tables that
+are compatible in C17 (6.2.7p1: complete, the same tag, the same
+constants) but of different compatible integer types or uses of a fixed
+underlying type (`Slice.enumTwin`: GCC's `packed` attribute or
+`-fshort-enums` in one unit), which the semantics' `C.enumMatch` does not
+relate. A call through a pointer type naming one of a function defined
+with the other, or a `va_arg` of a pointer to one of an argument of a
+pointer to the other, is defined in C and undefined in the semantics.
+Refused, every pair of the units' tables whether or not they are used;
+the intake refuses twins within one unit (`Slice.checkEnumTwins`). -/
+def enumTwinHit (L : Linked) : Option (Nat × Nat × EnumInfo) :=
+  let n := L.units.length
+  (List.range n).findSome? fun u =>
+    ((List.range n).filter (u < ·)).findSome? fun v =>
+      (L.enums u).toList.findSome? fun e =>
+        if (L.enums v).toList.any (VerifiedCC.Frontend.Slice.enumTwin e) then some (u, v, e) else none
+
+/-- No two units of the link have enumerated twins (`enumTwinHit`). -/
+def enumTwinUnitsOK (L : Linked) : Bool := (enumTwinHit L).isNone
+
+/-- Why `enumTwinUnitsOK` fails. -/
+def enumTwinProblem (L : Linked) : String :=
+  match enumTwinHit L with
+  | some (u, v, e) =>
+    s!"C units {u + 1} and {v + 1} of the link have complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} with the same constants and different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 (6.2.7p1), but the semantics compares enumerated types of two units by their compatible integer types too (C.enumMatch), so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii) [slice.type]"
+  | none => "the link check fails"
+
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
-with the member-type guard (`enumUnitsOK`) and the twin guard
-(`twinUnitsOK`), so that `problem`, which has computed
+with the member-type guard (`enumUnitsOK`), the twin guard
+(`twinUnitsOK`) and the enumerated twin guard (`enumTwinUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
-  core && enumUnitsOK L && twinUnitsOK L
+  core && enumUnitsOK L && twinUnitsOK L && enumTwinUnitsOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -1330,8 +1358,10 @@ def wfCheck (L : Linked) : Bool :=
 
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
-  simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
-  exact wfCore_sound h.1.1
+  -- Through `wfCore` alone, so that the guards after it may change.
+  cases hc : wfCore L
+  · simp [wfCheck, wfCheckWith, hc] at h
+  · exact wfCore_sound hc
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
 declaration of which reaches a member whose type mentions an enumerated
@@ -1495,7 +1525,8 @@ def problem (units : List (Profile × Program)) (names : List (String × String)
   let U := useSets L
   let core := wfCoreWith U L
   if wfCheckWith core L then none
-  else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
+  else if core then some (if !enumUnitsOK L then enumProblem L
+    else if !twinUnitsOK L then twinProblem L else enumTwinProblem L)
   else coreProblemWith U L fun u => match names[u]? with
     | some (n, t) => if (names.filter (·.1 == n)).length > 1 then s!"{n} (tag {t})" else n
     | none => s!"unit {u + 1}"

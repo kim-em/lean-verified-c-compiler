@@ -6828,3 +6828,39 @@ theorem eii_redecl_enum_ret : True := by
   run_tac expectEqI (slTy? "enum E { A }; enum E h(void); enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
   run_tac expectEqI (slTy? "void declare_h(void) { extern unsigned h(void); } unsigned h(void) { return 1u; } int run(void) { return h() != 0; }") (some ([], true))
   trivial
+
+/-! Codex round 2 on E3-ii. -/
+
+/-- P1.1: a `static` definition's result, with another declaration: for
+internal linkage the frontend composes the definition's visible type
+preferring its own leaf (`static enum E h(void); static unsigned
+h(void)` is defined at `unsigned (void)`), not the merged type's, so
+`checkRedeclShape` refuses a result holding an enumerated type there
+(`slice.function`); with the same type twice it is not refused for that,
+nor is a `static` definition declared once. -/
+theorem eii_redecl_enum_ret_static : True := by
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 7 }; static enum E h(void); static unsigned h(void) { return 7u; } int run(void) { return ((enum F (*)(void))h)() == B; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; static enum E *h(void); static unsigned *h(void) { return 0; } int run(void) { return h() != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI (slTy? "enum E { A }; static enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
+  run_tac expectEqI (slTy? "static unsigned h(void); static unsigned h(void) { return 7u; } int run(void) { return h() != 0; }") (some ([], true))
+  trivial
+
+/-- P3: `enumShape` through a parameter's function type (an enumerated
+parameter or result of a callback parameter), and `enumHeld` past a
+callback's first parameter. -/
+theorem eii_redecl_enum_nested : True := by
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(void (*)(enum E)); } int g(void (*cb)(unsigned)) { return cb == 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E (*)(void)); } int g(unsigned (*cb)(void)) { return cb == 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(int, enum E); typedef void (*FU)(int, unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv"], false))
+  trivial
+
+/-- P1.3: two complete enumerated types of one unit with the same tag and
+constants and different compatible integer types (a block-scope `packed`
+one) are refused (`checkEnumTwins`, `slice.type`), every pair of the
+table; with the same compatible type, or different constants, they are
+not. -/
+theorem eii_enum_twins_unit : True := by
+  run_tac expectEqI ((slTy? "enum E { V = 256 }; int f(void) { enum __attribute__((packed)) E { V = 256 }; return 0; }").map (·.1)) (some ["slice.type"])
+  run_tac expectEqI (slTy? "enum E { V = 256 }; int f(void) { enum E { V = 256 }; return 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { V = 256 }; int f(void) { enum __attribute__((packed)) E { V = 255, W }; return 0; }") (some ([], true))
+  trivial

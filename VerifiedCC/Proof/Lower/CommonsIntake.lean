@@ -804,8 +804,9 @@ theorem checkD72_rewriteProg {N : List String} {P : Program} {U U' : String → 
     · simp only [rej_ok, refs_ok, Array.append_empty, and_self]
   unfold checkD72 at h ⊢
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
-  refine ⟨⟨⟨?_, h.1.1.2⟩, h.1.2⟩, by rw [checkTwins_rewriteProg hU h.2]; rfl⟩
-  have h1 := h.1.1.1
+  refine ⟨⟨⟨⟨?_, h.1.1.1.2⟩, h.1.1.2⟩, by rw [checkTwins_rewriteProg hU h.1.2]; rfl⟩,
+    by simpa only [checkEnumTwins, rewriteProg_enums] using h.2⟩
+  have h1 := h.1.1.1.1
   simp only [rewriteProg_composites, rewriteProg_enums, confinedParam_rewriteProg]
   simp only [rewriteProg, Array.toList_map, List.foldl_map]
   have hstep' : AppStep (fun acc g =>

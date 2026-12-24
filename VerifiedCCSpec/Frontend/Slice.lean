@@ -7200,10 +7200,15 @@ composite keeps the first declaration's leaf), and a call through
 `int (*)(enum F)` is defined in C and goes wrong in the semantics.
 Refused: a prototyped definition whose parameter's declared type differs
 from the merged type's in its enumerated types (`enumShape`), and a
-definition with a block-scope declaration whose result holds an
-enumerated type (`CType.enumHeld`; a file-scope declaration before the
-definition is visible there, so the merged result is a composite type of
-the definition, 6.2.7p3-p4). -/
+definition whose result holds an enumerated type (`CType.enumHeld`)
+with a block-scope declaration, or with internal linkage and another
+declaration: for external linkage a file-scope declaration before the
+definition is visible there and the frontend's merged result keeps its
+leaf, a composite type of the definition (6.2.7p3-p4), but for internal
+linkage the frontend composes the definition's visible type preferring
+the definition's own leaf (`static enum E h(void); static unsigned
+h(void)` is defined at `unsigned (void)`), which the merged type does not
+keep. -/
 def checkRedeclShape (f : FunctionDecl) : Result :=
   match f.body with
   | none => ok
@@ -7220,22 +7225,52 @@ def checkRedeclShape (f : FunctionDecl) : Result :=
       reject "slice.function" f.loc
         s!"a parameter of the function '{f.name}' is declared with a type whose enumerated types differ from those of the function's composite type (an enumerated type where the other has its compatible integer type, C17 6.7.2.2p4, or another enumerated type): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
      else ok) ++
-    (if CType.enumHeld f.type.ret.ty && f.declLocs.any (·.scope == .block) then
+    (if CType.enumHeld f.type.ret.ty &&
+        (f.declLocs.any (·.scope == .block) || f.linkage == .internal && f.declLocs.size > 1) then
       reject "slice.function" f.loc
-        s!"the function '{f.name}' returns a type holding an enumerated type and has a declaration at block scope: the type it is defined with may differ from its composite type in an enumerated type (C17 6.2.7p4, 6.7.2.2p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
+        s!"the function '{f.name}' returns a type holding an enumerated type and has a declaration at block scope, or has internal linkage and a declaration besides its definition: the type it is defined with may differ from its composite type in an enumerated type (C17 6.2.7p4, 6.7.2.2p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
      else ok) ++
     (if CType.fnPtrHeld f.type.ret.ty && f.declLocs.size > 1 then
       reject "slice.function" f.loc
         s!"the function '{f.name}' returns a type holding a pointer to a function and has a declaration besides its definition: the type it is defined with may differ from its composite type in having a prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
      else ok)
 
+/-- **Two enumerated types compatible in C that the semantics does not
+relate** (decision 72, docs/design/ENUMS.md E3-ii): complete, of the same
+tag (or both without one) and the same constants with the same values,
+so compatible across units (C17 6.2.7p1), but of different compatible
+integer types or uses of a fixed underlying type (GCC's `packed`
+attribute or `-fshort-enums`; 6.7.2.2p4 leaves the choice to the
+implementation), which `C.enumMatch` asks to agree. -/
+def enumTwin (e e' : EnumInfo) : Bool :=
+  e.complete && e'.complete && e.tag == e'.tag &&
+    e.enumerators.size == e'.enumerators.size && e.enumerators.all (e'.enumerators.contains ·) &&
+    !VerifiedCC.C.enumMatch e e'
+
+/-- **No enumerated twins in one unit** (`enumTwin`): a block-scope
+`enum __attribute__((packed)) E { V = 256 };` beside a file-scope
+`enum E { V = 256 };`. A call through a pointer type naming one, to a
+function another unit defines with the other's tag and constants, is
+defined in C (6.2.7p1, 6.5.2.2p9), but no type the semantics' call rules
+compare is compatible with both (`C.ExtDefOK`, `C.Linked.CompatTy`); the
+semantics' `va_arg` likewise (`C.VaArgOK`). Refused, every pair of the
+table whether or not the unit uses them; `Driver.CLinkCheck` refuses
+twins across units. -/
+def checkEnumTwins (p : Program) : Result :=
+  let es := p.enums.toList
+  match es.zipIdx.find? (fun (e, i) => (es.drop (i + 1)).any (enumTwin e)) with
+  | some (e, _) =>
+    { rejections := #[{ id := "slice.type", message :=
+      s!"the unit has two complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} of the same tag and constants with different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 across units (6.2.7p1), but the semantics compares enumerated types by their compatible integer types too, so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii)" }] }
+  | none => ok
+
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
 constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
 scope), the refusal of a definition whose type may differ from its
-composite type (`checkRedeclShape`), and the twin refusal (`checkTwins`,
-`slice.fnptr-twin`). -/
+composite type (`checkRedeclShape`), the twin refusal (`checkTwins`,
+`slice.fnptr-twin`) and the enumerated twins' (`checkEnumTwins`). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
@@ -7248,7 +7283,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
-  checkTwins p used
+  checkTwins p used ++ checkEnumTwins p
 
 /-- **No incomplete entry with members**: in the table the frontend saves
 after elaboration, an entry left incomplete (a structure or union

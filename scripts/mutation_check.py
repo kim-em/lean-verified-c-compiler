@@ -25890,8 +25890,32 @@ MUTATIONS += [
          what="checkRedeclShape: a definition returning a type holding an enumerated type, with a block-scope "
               "declaration, is not refused",
          file=SLICE,
-         hunks=[("    (if CType.enumHeld f.type.ret.ty && f.declLocs.any (·.scope == .block) then", "    (if false then")],
+         hunks=[("    (if CType.enumHeld f.type.ret.ty &&\n", "    (if false &&\n")],
          test=(EI_T, "eii_redecl_enum_ret")),
+    dict(id="eii-redecl-ret-static",
+         what="checkRedeclShape: a static definition returning a type holding an enumerated type, with another "
+              "declaration, is not refused",
+         file=SLICE,
+         hunks=[("        (f.declLocs.any (·.scope == .block) || f.linkage == .internal && f.declLocs.size > 1) then",
+                 "        (f.declLocs.any (·.scope == .block)) then")],
+         test=(EI_T, "eii_redecl_enum_ret_static")),
+    dict(id="eii-enum-twins-unit",
+         what="checkEnumTwins: two enumerated twins of one unit are not refused",
+         file=SLICE,
+         hunks=[("  match es.zipIdx.find? (fun (e, i) => (es.drop (i + 1)).any (enumTwin e)) with",
+                 "  match (none : Option (EnumInfo × Nat)) with")],
+         test=(EI_T, "eii_enum_twins_unit")),
+    dict(id="eii-enum-twin-kind",
+         what="enumTwin: entries of the same tag and constants are never twins (their compatible types not compared)",
+         file=SLICE,
+         hunks=[("    !VerifiedCC.C.enumMatch e e'\n", "    false\n")],
+         test=(EI_T, "eii_enum_twins_unit")),
+    dict(id="eii-enum-twin-units",
+         what="CLinkCheck.wfCheckWith: enumerated twins across units are not refused",
+         file="Driver/CLinkCheck.lean",
+         hunks=[("  core && enumUnitsOK L && twinUnitsOK L && enumTwinUnitsOK L",
+                 "  core && enumUnitsOK L && twinUnitsOK L")],
+         test=(EI_D, "eii_enum_twin_units")),
 ]
 
 # --- ENUMS.md E2c: enumerated parameters ---

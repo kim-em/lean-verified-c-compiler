@@ -6170,7 +6170,9 @@ arguments and `Typed.func`'s named parameters, at each of its three
 arms), and the callee compatibility `Typed.calleeCompat` checks within
 the unit (`C.funCompatIn` with `C.EnumCmp.within`); and, from Codex round 1,
 `CType.enumHeld` through function types (`enumPtrCompat`) and
-`checkRedeclShape`'s enumerated-type guards. Each is killed by a
+`checkRedeclShape`'s enumerated-type guards; and, from round 2, the
+internal-linkage result guard and the enumerated twins of one unit
+(`checkEnumTwins`) and across units (`CLinkCheck.enumTwinUnitsOK`). Each is killed by a
 named test of tests/lean/IntakeTests.lean. Each mutant below was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
 killed by the named test. The compiler's proofs were not run against the
@@ -6191,6 +6193,10 @@ mutants.
 | `eii-redecl-param` | Frontend/Slice | checkRedeclShape: a parameter differing from the merged type's in its enumerated types is in | IntakeTests `eii_redecl_enum_param` | not measured |
 | `eii-enumshape-enum` | Frontend/Slice | CType.enumShape: an enumerated leaf is recorded as none | IntakeTests `eii_redecl_enum_param` | not measured |
 | `eii-redecl-ret` | Frontend/Slice | checkRedeclShape: a result holding an enumerated type with a block-scope declaration is in | IntakeTests `eii_redecl_enum_ret` | not measured |
+| `eii-redecl-ret-static` | Frontend/Slice | checkRedeclShape: a static definition's enumerated result with another declaration is in | IntakeTests `eii_redecl_enum_ret_static` | not measured |
+| `eii-enum-twins-unit` | Frontend/Slice | checkEnumTwins: enumerated twins of one unit are in | IntakeTests `eii_enum_twins_unit` | not measured |
+| `eii-enum-twin-kind` | Frontend/Slice | enumTwin: the compatible integer types are not compared | IntakeTests `eii_enum_twins_unit` | not measured |
+| `eii-enum-twin-units` | Driver/CLinkCheck | wfCheckWith: enumerated twins across units link | DriverTests `eii_enum_twin_units` | not measured |
 
 Re-anchor note (E3-ii, Codex round 1): `redecl-shape-params`'s hunk now
 spans its condition's two lines, since the enumerated-type guard after it
