@@ -77,7 +77,7 @@ theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
 
 /-- **`LayoutGaps.globalAlign`**: every object of the units, at its
 address, is aligned. -/
-theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
@@ -91,9 +91,9 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List R
       (Emit.layout L objs st F).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
   intro u g x hg hx a ha
   have hwf := hld.link.wf
-  have hu : ((Select.selUnits O gs).map prepare)[u]? = some (prepare (selectWith (O u) g)) := by
+  have hu : ((Select.selUnits O gs).map prepare)[u]? = some (prepare (selectWith (O u).1 (O u).2 g)) := by
     simp [Select.selUnits, hg]
-  have hx' : x ∈ (prepare (selectWith (O u) g)).globals := by simpa [selectWith] using hx
+  have hx' : x ∈ (prepare (selectWith (O u).1 (O u).2 g)).globals := by simpa [selectWith] using hx
   -- A stored definition `y` (unit `u'`) of `x`'s symbol.
   have viaStored : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' →
       y ∈ un'.globals → stored y = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name →

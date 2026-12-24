@@ -22,8 +22,8 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Bridge
 
-theorem block_selFunc {opt : List Rules.Rule} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt f).block l = some b) :
-    b = Select.entryBlock f ∨ ∃ cb k, (l, cb) ∈ f.blocks ∧ b = (Select.selBlock opt f.va cb k).1 := by
+theorem block_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt cb f).block l = some b) :
+    b = Select.entryBlock f ∨ ∃ cb k, (l, cb) ∈ f.blocks ∧ b = (Select.selBlock opt cb f.va cb k).1 := by
   unfold Mx.Func.block at h
   obtain ⟨⟨l', b'⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp h
   have hm := List.mem_of_find?_eq_some hf
@@ -36,10 +36,10 @@ theorem block_selFunc {opt : List Rules.Rule} {f : Cfg.Func} {l : IR.Label} {b :
 
 /-- **A selected function's returns have its result's width**, when the
 `Cfg` function's returns are of its result type. -/
-theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l, blk) ∈ f.blocks → Bridge.RetTyped f blk.term)
-    {l : IR.Label} {b : Mx.Block} {w' : Bits} {r : Mx.VReg} (hb : (Select.selFunc opt f).block l = some b)
+theorem retW_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} (hr : ∀ l blk, (l, blk) ∈ f.blocks → Bridge.RetTyped f blk.term)
+    {l : IR.Label} {b : Mx.Block} {w' : Bits} {r : Mx.VReg} (hb : (Select.selFunc opt cb f).block l = some b)
     (ht : b.term = .ret (some (w', r))) :
-    (Select.selFunc opt f).sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
+    (Select.selFunc opt cb f).sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
   rcases block_selFunc hb with rfl | ⟨cb, k, hcb, rfl⟩
   · simp [Select.entryBlock] at ht
   · have hty := hr l cb hcb
@@ -62,7 +62,7 @@ theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l,
 
 /-- **`EmitGaps.retW`** of a context whose units are the selections of
 `Bridge.ProgOk` units. -/
-theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} (hP : E.P = Select.selUnits O gs) (hok : Bridge.ProgOk gs) :
+theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} (hP : E.P = Select.selUnits O gs) (hok : Bridge.ProgOk gs) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
       ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
         b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by

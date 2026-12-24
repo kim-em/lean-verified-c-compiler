@@ -207,7 +207,7 @@ def incF : Cfg.Func :=
 
 /-- `i`'s register after the selected block body, from `i = 41`. -/
 def incRun : Option (BitVec 64) :=
-  ((selFunc [] incF).block 0).bind fun b =>
+  ((selFunc [] false incF).block 0).bind fun b =>
     (runMem (fun r => if r = tempReg (ti 0) then 41 else 0) (fun _ => none) b.body).map fun (ρ, _) => ρ (tempReg (ti 0))
 
 theorem aliased_inc : incRun = some 43 := by decide +kernel
@@ -475,7 +475,7 @@ def agreeConv (a : Nat) : Option (BitVec 64) :=
 
 /-- A branch on `c`, selected and run: whether it takes the true edge. -/
 def brTaken (c : Expr (.int .b32 true)) : Option Bool :=
-  match selTerm [] (.branch c ⟨1, []⟩ ⟨2, []⟩) 0 with
+  match selTerm [] false (.branch c ⟨1, []⟩ ⟨2, []⟩) 0 with
   | (is, .br w cnd x y t f) =>
       if t.target = 1 ∧ f.target = 2 then
         (runMem fregs (fun _ => none) is).map fun (ρ, _) => cnd.eval (low w (ρ x)) (low w (opVal ρ y))
@@ -510,7 +510,7 @@ theorem call_flt_selected :
 /-- `return d` with a `double` `d`: the value's register, at 64 bits (its
 class is the function's result type's, `Mx.Func.rflt`). -/
 theorem ret_flt_selected :
-    selTerm [] (.ret (some ⟨.flt .f64, .temp (fd 1)⟩)) 0 = ([], .ret (some (.b64, tempReg (fd 1)))) := by
+    selTerm [] false (.ret (some ⟨.flt .f64, .temp (fd 1)⟩)) 0 = ([], .ret (some (.b64, tempReg (fd 1)))) := by
   decide +kernel
 
 /-- A discarded floating result keeps its class, directly and through
@@ -547,16 +547,16 @@ def fltF : Cfg.Func :=
 
 -- The selected function passes `Mx.Func.check` (evaluated: its entry
 -- block's zeroing does not reduce in the kernel) ...
-#guard (selFunc [] fltF).check
+#guard (selFunc [] false fltF).check
 
 /-- ... keeps the signature, so its classes are `[true, false]` and an
 SSE result, has 32-bit parameters, loads slot 0 into the register, and
 returns it at 32 bits. -/
 theorem flt_func_selected :
-      (selFunc [] fltF).sig = fltF.sig ∧
-      ((selFunc [] fltF).block 0).map (·.body) = some [.mov .b32 (tempReg (fs 1)) (.mem { base := .slot 0 })] ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
-      (selFunc [] fltF).params.map (·.1) = [.b32, .b32] ∧
-      ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b32, tempReg (fs 1)))) := by
+      (selFunc [] false fltF).sig = fltF.sig ∧
+      ((selFunc [] false fltF).block 0).map (·.body) = some [.mov .b32 (tempReg (fs 1)) (.mem { base := .slot 0 })] ∧ (selFunc [] false fltF).pflt = [true, false] ∧ (selFunc [] false fltF).rflt = true ∧
+      (selFunc [] false fltF).params.map (·.1) = [.b32, .b32] ∧
+      ((selFunc [] false fltF).block 0).map (·.term) = some (.ret (some (.b32, tempReg (fs 1)))) := by
   decide +kernel
 
 /-! ### Optional rules: maximal munch

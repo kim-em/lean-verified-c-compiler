@@ -53,7 +53,7 @@ Proved:
   each unit with the rules it is paired with), `Select.correct_per ps`
   (`ps : List (Compile.Opts × Cfg.Unit)`, each unit with `selectFor` of
   its options), and the special case of one list `opt` for every unit,
-  `Select.correct_with opt`, with `Mx.lts (gs.map (selectWith opt)) FL (.windows FL)`,
+  `Select.correct_with opt`, with `Mx.lts (gs.map (selectWith opt cb)) FL (.windows FL)`,
   and `Select.correct` (`opt = Rules.opt`). The proof is by the backward simulation
   `Select.bsim` with relation `Select.RS`: `Select.R`
   (`Proof/Select/Sim.lean`, `Proof/Select/Rel.lean`) to a flat state

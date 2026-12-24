@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Prune.Basic
 /-!
 # Emission's premises, from the source
 
-This file proves, of the selected unit `m = selectWith opt g` (any
+This file proves, of the selected unit `m = selectWith opt cb g` (any
 optional rules `opt`) of a unit `g` whose blocks are `BlockGood` (for
 the intake, the middle end's output of a lowered unit `q` after the
 passes of any level, `middleAt o q`: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`), the facts
@@ -743,7 +743,7 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {opt : List Rules.Rule} {va : VaOffs}
+variable {p : Ast.Program} {opt : List Rules.Rule} {cb : Bool} {va : VaOffs}
 
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt va i k).1, MGood p (C.usedSyms p) x := by
   cases i with
@@ -803,9 +803,9 @@ theorem selEdge_fst (T : Rules.ETiler) (e : Cfg.Edge) (k : Nat) : (selEdge T e k
   unfold selEdge; split; rename_i h; rw [h]
 
 theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) (k : Nat) :
-    (∀ x ∈ (selTerm opt t k).1, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selTerm opt t k).2, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selTerm opt t k).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selTerm opt cb t k).1, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selTerm opt cb t k).2, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selTerm opt cb t k).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   cases t with
   | jump e =>
     rw [selTerm_jump]
@@ -837,7 +837,7 @@ end
 
 section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
-variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {va : VaOffs}
+variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule} {cb : Bool} {va : VaOffs}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
   intro x hx
@@ -858,9 +858,9 @@ theorem selBody_good : ∀ {is : List Cfg.Inst}, (∀ i ∈ is, InstGood p i) �
     · exact selBody_good (fun j hj => h j (List.mem_cons_of_mem _ hj)) _ x hx
 
 theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (k : Nat) :
-    (∀ x ∈ (selBlock opt va b k).1.body, MGood p (C.usedSyms p) x) ∧
-      (∀ g ∈ termSyms (selBlock opt va b k).1.term, SymGood p (C.usedSyms p) g) ∧
-      (∀ w r, (selBlock opt va b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
+    (∀ x ∈ (selBlock opt cb va b k).1.body, MGood p (C.usedSyms p) x) ∧
+      (∀ g ∈ termSyms (selBlock opt cb va b k).1.term, SymGood p (C.usedSyms p) g) ∧
+      (∀ w r, (selBlock opt cb va b k).1.term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
   obtain ⟨hi, ht⟩ := h
   have := selTerm_good (opt := opt) ht (selBody opt va b.body k).2
   refine ⟨?_, this.2.1, this.2.2⟩
@@ -890,7 +890,7 @@ theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.block
     obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt fn.va hlb
     have := selBlock_good (opt := opt) (va := fn.va) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock opt fn.va b k).1.term with
+    cases hterm : (selBlock opt cb fn.va b k).1.term with
     | ret v =>
       cases v with
       | some v =>

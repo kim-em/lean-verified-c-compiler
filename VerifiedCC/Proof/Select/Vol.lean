@@ -52,7 +52,7 @@ theorem abiMk_toW (t : Sty) (v : BitVec t.width) : C.AbiVal.mk (width t).n (toW 
 
 section Flat
 
-variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {opt : List Rule}
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {opt : List Rule} {cb : Bool}
 
 /-- **A volatile access's code**, where the flat semantics runs it: the
 code before the access (its operands') runs to the same memory, and the
@@ -175,16 +175,16 @@ theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Inst
 
 section Item
 
-variable {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {opt : List Rules.Rule} {FL : FlatLayout}
+variable {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout}
 
 /-- **A volatile access** at a tile boundary: its operands' code runs
 silently, then the access's step is labelled with the flat step's
 event; an undefined flat access goes wrong silently. -/
 theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
-    {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)
+    {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt cb FL k a code term stk m fa (.op i :: b) fterm fstk)
     (hv : Cfg.isVol i = true) :
-    ItemOK gs O opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
+    ItemOK gs O opt cb FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   cases hfi : fa.vinstr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.volWrong hv hfi))
@@ -195,10 +195,10 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   have hfi' : fa.vinstr FL (vrsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
-  have hstut : stut opt fa.fn.va k (.op i :: b) fterm = pre := by
-    rw [stut_op _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv) (by rintro p n rfl; simp [Cfg.isVol] at hv), hc,
+  have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
+    rw [stut_op _ _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv) (by rintro p n rfl; simp [Cfg.isVol] at hv), hc,
       List.dropLast_concat]
-  refine .inr ⟨ρs, m, vi :: selRest opt fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
+  refine .inr ⟨ρs, m, vi :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]
     simp only [selRest, selBody_cons, selInst, hc]
     simp

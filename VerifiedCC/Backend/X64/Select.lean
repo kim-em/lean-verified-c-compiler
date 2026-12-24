@@ -362,6 +362,37 @@ theorem selTerm_cmpBranch (opt : List Rule) {w : Bits} {s : Bool} (op : Cmp) (a 
     (k : Nat) :
     selTerm opt true (.branch (.cmp op a b) t f) k = (cmpBranchK (ET opt) op a b t f k).1 := rfl
 
+/-- A comparison found by `condCmp` is the branch condition itself, at
+the C `int` type. -/
+theorem condCmp_some {w : Bits} {s : Bool} {c : Expr (.int w s)} {w' : Bits} {s' : Bool} {op : Cmp}
+    {a b : Expr (.int w' s')} (h : condCmp c = some ⟨w', s', op, a, b⟩) :
+    ∃ (hw : w = .b32) (hs : s = true), hw ▸ hs ▸ c = .cmp op a b := by
+  match c, h with
+  | .cmp op' a' b', h =>
+    simp only [condCmp, Option.some.injEq, Sigma.mk.injEq] at h
+    obtain ⟨rfl, h⟩ := h; simp only [heq_eq_eq, Sigma.mk.injEq] at h
+    obtain ⟨rfl, h⟩ := h; simp only [heq_eq_eq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, rfl, rfl⟩
+
+/-- **A branch's two lowerings**: by its fixed rule, or, in
+compare-and-branch mode on a comparison, by `cmpBranchK`. -/
+theorem selTerm_branch_cases (opt : List Rule) (cb : Bool) {w : Bits} {s : Bool} (c : Expr (.int w s)) (t f : Cfg.Edge)
+    (k : Nat) :
+    (cb = false ∨ condCmp c = none) ∨
+      ∃ (w' : Bits) (s' : Bool) (op : Cmp) (a b : Expr (.int w' s')), cb = true ∧
+        condCmp c = some ⟨w', s', op, a, b⟩ ∧
+        selTerm opt cb (.branch c t f) k = (cmpBranchK (ET opt) op a b t f k).1 := by
+  cases cb with
+  | false => exact .inl (.inl rfl)
+  | true =>
+    cases h : condCmp c with
+    | none => exact .inl (.inr rfl)
+    | some x =>
+      obtain ⟨w', s', op, a, b⟩ := x
+      refine .inr ⟨w', s', op, a, b, rfl, rfl, ?_⟩
+      simp only [selTerm, selTermK, branchK, h]
+
 theorem selTerm_retNone (opt : List Rule) (cb : Bool) (k : Nat) {first : List SlotId} :
     selTerm opt cb (.ret none first) k = ([], .ret none) := rfl
 

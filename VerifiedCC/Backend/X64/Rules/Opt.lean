@@ -49,7 +49,7 @@ instructions.
   type at the call (`Frame.argExt`) in either case.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
-covers any list of rules, so `select` (`selectWith opt`), the pipeline's
+covers any list of rules, so `select` (`selectWith opt cb`), the pipeline's
 selection at every level but `-O0` (`selectFor`, `rulesFor`), is correct
 with these.
 

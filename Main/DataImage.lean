@@ -345,7 +345,7 @@ theorem find?_filter_of {α : Type} {p k : α → Bool} (hk : ∀ x, p x = true 
 /-! ### Which symbol an initialiser's name is -/
 
 section
-variable {ps : List Ast.Program} {S : C.Linked} {f : GlobalVar → GlobalVar} {lcs : List Lc.Unit} {opt : List Rules.Rule} {O : Nat → List Rules.Rule}
+variable {ps : List Ast.Program} {S : C.Linked} {f : GlobalVar → GlobalVar} {lcs : List Lc.Unit} {opt : List Rules.Rule} {cb : Bool} {O : Nat → List Rules.Rule × Bool}
   {o : Opts}
 
 /-- A symbol of internal or no linkage of unit `u` is defined there
@@ -404,7 +404,7 @@ against `C.declLinkage`). -/
 theorem refInternal_eq (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : ∀ s ∈ S.syms, s.unit.isSome → (S.objDefs s).length + (S.funDefs s).length = 1) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {l : Linkage} (hl : C.declLinkage P sym = some l) (hs : C.symOf u sym l ∈ S.syms) :
-    refInternal (prepare (selectWith opt (middleAt o U))) sym = (l != .external) := by
+    refInternal (prepare (selectWith opt cb (middleAt o U))) sym = (l != .external) := by
   have hU' := (lower_ok hU).2.2
   obtain ⟨gs, hpw, hgs⟩ := unit_globals hU'
   -- No literal's global has the name: a literal's symbol is no declaration's.
@@ -441,7 +441,7 @@ theorem refInternal_eq (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Progr
     have hf0m := List.mem_of_find?_eq_some hf0
     have hf0s : f0.symbol = sym := by simpa using List.find?_some hf0
     have hgn := hglob.2 hg0
-    have hfuncs : (prepare (selectWith opt (middleAt o U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc opt (postFunc o U f)) :=
+    have hfuncs : (prepare (selectWith opt cb (middleAt o U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc opt cb (postFunc o U f)) :=
       (unit_select_middleAt o U).2.2
     simp only [refInternal]
     rw [(unit_select_middleAt (opt := opt) o U).1, (unit_select_middleAt (opt := opt) o U).2.1]
@@ -450,7 +450,7 @@ theorem refInternal_eq (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Progr
       | none => _) = _
     rw [hfind, hgn]; dsimp only
     rw [hfuncs, List.find?_map]
-    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc opt (postFunc o U f))) with
+    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc opt cb (postFunc o U f))) with
     | some fn =>
       have hm := List.mem_of_find?_eq_some hfn
       have hn : fn.name.name = f0.symbol := by
@@ -500,7 +500,7 @@ selected lowering (`Proof.Emit.DefIn`). -/
 theorem defIn_of (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (hwf : ∀ s ∈ S.syms, s.unit.isSome → (S.objDefs s).length + (S.funDefs s).length = 1) {sym : String} {l : Linkage} (hl : l ≠ .external)
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ S.syms) :
-    Proof.Emit.DefIn (prepare (selectWith opt (middleAt o U))) (Lower.refOf sym l) := by
+    Proof.Emit.DefIn (prepare (selectWith opt cb (middleAt o U))) (Lower.refOf sym l) := by
   have hU' := (lower_ok hU).2.2
   have hr : ∀ l', l' ≠ .external → Lower.refOf sym l' = Lower.refOf sym l := by
     intro l' hl'; cases l <;> cases l' <;> simp_all [Lower.refOf] <;> decide
@@ -512,7 +512,7 @@ theorem defIn_of (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Program} {U
     exact .inr ⟨y, globals_ms_mem hy, items, (stored_of_not_comm (by simp [isComm, hint])).trans hitems,
       by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
-    refine .inl ⟨prepareFunc (Select.selFunc opt (postFunc o U fn)), ?_, ?_⟩
+    refine .inl ⟨prepareFunc (Select.selFunc opt cb (postFunc o U fn)), ?_, ?_⟩
     · rw [(unit_select_middleAt o U).2.2]; exact List.mem_map_of_mem hfn
     · rw [(funcA_post o U fn).1]
       rw [func_name hffn, hfs, hr _ hfl]
@@ -520,7 +520,7 @@ theorem defIn_of (hS : Proof.Iface.LinkRw ps S f) {u : Nat} {P : Ast.Program} {U
 /-- **A string literal of a lowered unit, as an initialiser's name,
 resolves to the unit's internal object of the literal** (`refInternal`). -/
 theorem refInternal_lit {P : Ast.Program} {U : Lc.Unit} (hU : lower P = .ok U) {d : StringData}
-    (hd : d ∈ P.strings.toList) : refInternal (prepare (selectWith opt (middleAt o U))) d.symbol = true := by
+    (hd : d ∈ P.strings.toList) : refInternal (prepare (selectWith opt cb (middleAt o U))) d.symbol = true := by
   obtain ⟨y, hf, hi⟩ := Proof.Emit.lit_find (Proof.Lower.lower_strings hU) (lower_ok hU).2.2 hd
   unfold refInternal
   simp only [prepare]
@@ -538,7 +538,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     (ht : Frontend.Typed P) (hwf : S.WF) {sym : String}
     (hused : (C.usedSyms P).contains sym = true) {b : Nat} (hb : S.resolve u sym = some b) :
     ∃ s, S.statics[b]? = some s ∧
-      (Emit.layout L objs st F).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middleAt (optsAt os u) U))) sym) := by
+      (Emit.layout L objs st F).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U))) sym) := by
   unfold C.Linked.resolve at hb
   rw [hS.get_some hP] at hb
   simp only [SrcJ.declLinkage_progRw hS.rw] at hb
@@ -580,7 +580,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     refine ⟨C.symOf u sym l, Proof.Lower.statics_getElem?_syms (by
       rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf]), ?_⟩
     have hri := refInternal_eq (opt := O u) (o := optsAt os u) hS hP hPU ht hwf.localDef hused hl hs
-    have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middleAt (optsAt os u) U))) sym =
+    have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
       simp only [refLabel, hri]; rfl
     rw [hlab, Proof.Emit.layout_symAddr, ← symOfRef_refOf',
