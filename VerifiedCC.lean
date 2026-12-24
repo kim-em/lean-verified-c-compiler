@@ -560,6 +560,7 @@ import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
+import VerifiedCC.Proof.Progress.VlaProgressTests
 import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv
