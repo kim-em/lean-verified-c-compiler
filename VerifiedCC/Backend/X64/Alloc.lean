@@ -74,6 +74,10 @@ def Instr.vregs : Instr → List VReg
   | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2.2)).toList
   | .vload _ d a => d :: a.vregs
   | .vstore _ a s => a.vregs ++ s.vregs
+  | .aload _ d a => d :: a.vregs
+  | .astore _ _ a s | .alock _ _ a s => a.vregs ++ [s]
+  | .axchg _ d a s | .axadd _ _ d a s => d :: a.vregs ++ [s]
+  | .afence => []
   | .dynAlloc d mk n => [d, mk, n]
   | .alloca d n => [d, n]
   | .release mk => [mk]

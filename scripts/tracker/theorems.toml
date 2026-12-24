@@ -253,3 +253,22 @@ summary = "The squares below 100000 sum to 333328333350000"
 proofs = ["c_spec", "machine_spec"]
 math = "TrackerTheorems/Digits/Math.lean"
 fact = "output_line1"
+
+[[theorem]]
+program = "nauty-canon16"
+namespace = "TrackerTheorems.NautyCanon"
+ast = "TrackerTheorems/NautyCanon/Program.lean"
+file = "TrackerTheorems/NautyCanon/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "nauty tells the 4 x 4 rook's graph from the Shrikhande graph"
+world = "TrackerTheorems/NautyCanon/World.lean"
+libc = ["putchar", "malloc"]
+
+[[theorem]]
+program = "nauty-canonio"
+kind = "general"
+namespace = "TrackerTheorems.NautyCanonIO"
+ast = "TrackerTheorems/NautyCanonIO/Program.lean"
+file = "TrackerTheorems/NautyCanonIO/Canon.lean"
+statements = ["CanonStatement"]
+summary = "nauty's canonical form decides isomorphism of simple undirected graphs, for every graph of 1 to 2^23 vertices"

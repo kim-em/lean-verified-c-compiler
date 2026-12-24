@@ -11,7 +11,9 @@ sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
 PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
-SSA value lemma, no code change; section 2.3); the rest has not (section 8). It fixes
+SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
+(PR 2b-i, #1546, the selection case, and PR 2b-ii, the pass after constant
+folding; section 3.3, *B3*); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -82,7 +84,8 @@ PR named in section 8. Lean names are provisional until that PR.
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
-   │  selectFor o (baseline rules; optional rules at every level but O0)
+   │  selectFor o (baseline rules; optional rules and compare-and-branch
+   │    at every level but O0)
    ▼
  Mx.Unit
    │  ── Mx passes, by level ──                     new, proved on Mx.lts
@@ -764,15 +767,16 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
     (hgs : ∀ p ∈ us, Cfg.Ok p.2 ∧ ShapeExtra p.2)
     (hwf : FL.WF (us.map (·.2)))
     (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
-    Refines (Mx.lts (us.map fun (o, g) => selectFor o g) FL) (Mx.init FL f₀)
+    Refines (Mx.lts (us.map fun (o, g) => selectFor o g) FL (.windows FL)) (Mx.init FL f₀)
       (Cfg.flatLTS (us.map (·.2)) FL) (Cfg.flatInit FL f₀)
 ```
 
 *(proved in PR 1a: `Select.correct_per`; the composition uses its
-form over a rule list per unit index, `Select.correct_units`)*, where
+form over a rule list (from PR 2b-i, a rule list and a
+compare-and-branch mode) per unit index, `Select.correct_units`)*, where
 `selectFor o` is the selector the pipeline runs for options `o`:
-`selectWith (rulesFor o)` since PR 1a, and from B3 on also the unit's
-terminator mode (still to come). `correct_per` takes the units paired
+`selectWith (rulesFor o)` since PR 1a, and from B3 (PR 2b-i) on also the
+unit's terminator mode, `selectWith (rulesFor o) (cmpBrFor o)`. `correct_per` takes the units paired
 with their options, so no unit can be dropped by a length mismatch. The
 composition in `Main/Compose.lean` uses the indexed `correct_units` and
 builds emission's inputs with `zip`, which by itself would truncate
@@ -1513,8 +1517,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
   which imports each pass's proof. **Its place in the global order:**
   first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
-  later passes see folded operands; it is the only pass, and its
-  estimate assumes the `-O1` pipeline of the day (`Rules.opt`, no other
+  later passes see folded operands; it was the only pass when it
+  landed (compare-and-branch follows it since PR 2b-ii), and its
+  estimate assumes the `-O1` pipeline of that day (`Rules.opt`, no other
   pass). It folds within one expression only: the lowering puts the
   result of each arithmetic operator in its own temporary, so
   `2 * 3 + 4` folds its product and keeps the addition, which waits for
@@ -1589,7 +1594,97 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   selector and allocator, counting spills under the actual placement.
 * **B3**: one target step against two source steps; no substitution
   into edge arguments; before B2 it is emitted with the present `cmov`
-  sequence.
+  sequence. *As implemented, the selection case (PR 2b-i, 2026-12-24):*
+  selection takes a compare-and-branch mode next to its rule list
+  (`selectWith opt cb`, threaded through `selTerm`, `selBlock` and
+  `selFunc`; per unit, `selUnits` takes a rule list and a mode per unit
+  index). `cmpBrFor o` is on at every level but `-O0` (F3), and
+  `selectFor o` is `selectWith (rulesFor o) (cmpBrFor o)`. With the mode
+  on, a terminator `branch (cmp op a b) t f` (`condCmp`) is selected as
+  `a` into a register, `b` as an operand, and one `Mx.br w (cmpCond s op)`
+  on them (`cmpBranchK`), instead of the comparison's `setcc` into a 0/1
+  value and a `br .ne` against 0. Emission's `br` takes any operand
+  already, and before B2 emits it with the `cmov` sequence on the
+  comparison's own condition. The simulation proof is one target step
+  against the branch's one source step (`Proof/Select/Terms.lean`,
+  `item_branch_cmp`); the two source steps arrive with 2b-ii's
+  substitution. Until 2b-ii, the lowering gives a top-level comparison as
+  a branch condition in two places: a switch's dispatch without case
+  labels (its value against itself), and the loops it generates to zero
+  the rest of an aggregate or pad a string (`Lower.zeroBody`'s counter
+  against the bound, C17 6.7.9p21); a source `if (a < b)` still sets a
+  temporary first, which 2b-ii substitutes. The register-allocation
+  corpus (`RegallocTests.checkCorpus`, tests/regalloc-corpus.sh) now
+  selects each level's `middleAt` output and checks that each unit it
+  counts emits `compileUnit`'s assembly at that level, so its totals
+  (the slots under `spillAll` before allocation, the distinct registers,
+  the colours after, and the emitted functions' spill slots under the
+  actual placement, `place`, a count added here) are of the code the
+  level compiles.
+  Tests: `Backend/X64/Mx/SelectTests.lean` (for every operator, signed and
+  unsigned, at 32 and 64 bits, the selected `br`'s condition, operands
+  and edges; a constant on the left; computed operands' scratch; the
+  selector at each level; a non-comparison branch alike in both modes),
+  tests/run.sh's level block (at `-O0` the `sete` and a `cmove`, at
+  `-O1` the compare straight before a `cmovne` and no `setcc`, both
+  running; and links of zero-filling units at mixed levels, checked
+  from their records), and tests/regalloc-corpus.sh (zero-agg.c, whose
+  zero-fill and loops take both outcomes, run at `-O1` too).
+  *As implemented, the pass (PR 2b-ii, 2026-12-24):* `Opt.cmpbr`
+  (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
+  (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
+  never makes an assignment and a branch on it, so no later pass of the
+  schedule makes a new candidate), at every level but `-O0`. A block
+  whose last instruction is `x := cmp op a b` (`x` of type `int`) and
+  whose terminator is a branch on the temporary `x` becomes the block
+  without the assignment and a `branch (cmp op a b)`, when `x` is read
+  exactly once in the function (`useCount`; the pass counts every
+  temporary's reads in one walk, `useCounts`, proved equal), by that branch; edge
+  arguments are never substituted into, and every other block,
+  instruction, edge and header is kept. A function counts as changed
+  when it is smaller (`funcSize`): each rewritten block loses one node.
+  The position table follows the code (`cbPos`, `IR/Pos.lean`'s rule):
+  the entry of a rewritten block (the first with its label) loses the
+  position at the assignment's index, if it has one, and the branch
+  keeps its own; other positions and entries are kept, so an aligned
+  table stays aligned. The proof (`Proof/Opt/CmpBranch.lean`) is
+  `cmpbr_correct : cmpbr.Correct`, whose refinement is `CbOk.sim`, an
+  `Opt.MxBSim` with no escape: the relation keeps the frames' code
+  rewritten by the same per-function choice the pass makes, and the
+  temporaries agreeing on every temporary the output function reads;
+  `x` is read nowhere in the output (a count argument, `not_read` in
+  `Proof/Opt/CmpBranchCode.lean`), so the assignment the input runs and the
+  output does not changes nothing the output reads. The input's two
+  steps (the assignment, then the branch) match the output's one, a
+  stutter; for progress, where the output's branch is stuck (a missing
+  or ill-shaped target) the input may take its assignment, one silent
+  step, and is then stuck too (`stutter_fwd`). *An undefined comparison* (point checked against the
+  semantics, not assumed): a comparison of indeterminate operands does
+  not evaluate (`Expr.eval` is `none`; it is undefined, never an
+  indeterminate value), so the input's assignment has no instruction
+  step and goes to `.wrong` (`Cfg.Step.opUB`, its only step), and the
+  output's branch on the same comparison has only `Cfg.Step.branchUB`,
+  also to `.wrong`; the assignment never stores an indeterminate value
+  for the branch to read (`CmpBranchTests.src_undef`, `tgt_undef`): one
+  output step against one input step there.
+  *At `-Og`:* `x` is a lowering temporary, never a source variable, and
+  the back end supplies no C variable information (`-g` gives line rows
+  only, docs/DRIVER.md), so the pass removes no variable a debugger
+  could show; dropping the assignment can change the line rows, as any
+  pass's removal of an instruction does. It runs at `-Og` with
+  the other nonzero levels (section 2.1's rule, one pass list for them
+  all). Tests: `Proof/Opt/CmpBranchTests.lean` (rewritten and kept
+  fixtures by hand, positions in aligned, short, long, repeated and
+  missing entries and repeated block labels, the undefined comparison,
+  lowered `if`,
+  `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
+  branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
+  (fold then cmpbr reach a fixpoint: the first run's counts, and a
+  second run changes nothing), and tests/run.sh's level block
+  (`if (a < b)`: a `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on
+  its condition, with no `setcc`; both run, over signed operands across
+  the sign bit, an equality and unsigned operands with the high bit
+  set).
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
   lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
   non-floating destination, every temporary read non-floating, no
@@ -1674,6 +1769,10 @@ optimisation is measured on:
    row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
+   Its totals (since PR 2b-i, of each level's own code) are the slots
+   under `spillAll` before allocation, the distinct registers, the
+   colours after allocation, and the emitted functions' spill slots under
+   the actual placement (`place`).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): differential
    testing of exit status and output on the difftest seeds at `-O1` (initially, as above) (PLAN.md, *Testing* item
    1), and compile time on the largest functions, for the speed budget
@@ -1964,7 +2063,10 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    re-measured it on `8a10ad341`, the merge base of its measured revision `dce4b4aa9`, after #292, before
    M1's row.
 2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
-   (2b), after 1.
+   (2b), after 1. 2b lands in two parts (2026-12-24): 2b-i the
+   selection case and its mode, with the register-allocation corpus at
+   each level (#1546); 2b-ii the `Cfg` pass that substitutes the
+   comparison into its branch (section 3.3, *B3*).
 3. **SSA of the non-floating temporaries (M2)**, after 1.
 4. **Direct branches (B2)**, after its cross-repository change (section
    6).
