@@ -342,11 +342,11 @@ def ppI : Instr → String
   | .vstore (t := t) p v al => s!"vstore<{tyS t}> {ppE p} {ppE v} @{al}"
   | .ptrAddDyn x p k sub st => s!"t{x.idx}:ptr := ptrAddDyn {ppE p} {ppE k} sub {sub} *{ppE st}"
   | .ptrDiffDyn x p q st => s!"t{x.idx}:i64 := ptrDiffDyn({ppE p}, {ppE q}) /{ppE st}"
-  | .aload (t := t) x p al o fn =>
-    s!"t{x.idx}:{tyS t} := aload{if fn then " fnptr" else ""} {ctor (reprStr o)} {ppE p} @{al}"
+  | .aload (t := t) x p al o ch =>
+    s!"t{x.idx}:{tyS t} := aload{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ctor (reprStr o)} {ppE p} @{al}"
   | .astore (t := t) p v al o => s!"astore<{tyS t}> {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
-  | .armw (t := t) op x p v al o fn =>
-    s!"t{x.idx}:{tyS t} := armw{if fn then " fnptr" else ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
+  | .armw (t := t) op x p v al o ch =>
+    s!"t{x.idx}:{tyS t} := armw{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
   | .afence o => s!"afence {ctor (reprStr o)}"
   | .vaStart p => s!"vaStart {ppE p}"
   | .vaEnd p => s!"vaEnd {ppE p}"

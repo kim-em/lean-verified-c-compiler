@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
@@ -669,6 +670,7 @@ section exprs
 variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx} {vo : Bool}
 include hN
 
+set_option maxHeartbeats 400000 in
 mutual
 theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true →
     CodeOkAt vo N code ∧ ROk N r
@@ -721,6 +723,11 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     cases pre <;> simp_all [constOf]
+  -- atom: generalised by A5-4 (and A4's `scaleOkB`)
+  | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
+  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht => by
+    atom_untyped ht
+  | _, _, _, _, _, _, .asfence, _ => by simp [CodeOkAt, ROk]
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo
