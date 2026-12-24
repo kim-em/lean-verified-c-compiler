@@ -345,8 +345,9 @@ through a pointer to a `va_list` structure neither const nor volatile, at
 `int`, `long`, `long long`, their unsigned types, a pointer and `double`,
 naming no structure or union, on the decay of an automatic `va_list`
 object of the function, named directly and used only as the operand of
-`va_start`, `va_end` and `va_arg` (`Slice.checkVaUses`, `slice.expr`,
-`slice.va-arg-comp`, `slice.va-arg-list`), `va_start` and
+`va_start`, `va_end` and `va_arg`, and declared without an initialiser
+(`Slice.checkVaUses`, `slice.expr`, `slice.va-arg-comp`,
+`slice.va-arg-list`, `slice.va-list-init`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -7900,7 +7901,20 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet` or `VaListGetFp`, as every read
-  of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  of the structure is), which may reveal or expose blocks as any pointer read does.
+  `VaEnvArea` asks only the slot's block's owner, not that the environment
+  started the list: a list whose bytes the units wrote, with a
+  `reg_save_area` naming storage the environment owns (an argument
+  string, an external object), passes it too, and `va_arg` on it would be
+  defined where C17 makes it undefined (no `va_start` or `va_copy`
+  initialised it, 7.16.1.1p2). The disjunct is sound for compiled programs
+  only because the intake keeps every such list out: the units write a
+  `va_list` that `va_arg` reads only by `va_start`, `va_copy` and
+  `va_arg` (`slice.va-list-init` refuses every initialiser of an automatic
+  `va_list`, tests/intake/reject/va-list-init-{env,null,unread,copy}.c;
+  `slice.va-arg-list` a list that escapes; `slice.va-list-ptr` access
+  through a pointer). Tying `VaEnvArea` to a list the environment passed
+  in is a later varargs item. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks no provenance of `src`'s pointers: an external variadic
   function with no variadic argument may leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
@@ -8018,7 +8032,9 @@ structure (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
 object of the function, named directly, used only as the operand of
 `va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a keep-out of
-[Known imprecisions](#ki-va-env-list)), and its type is `int`, `unsigned int`, `long`,
+[Known imprecisions](#ki-va-env-list)), declared without an initialiser
+(`slice.va-list-init`: only `va_start` and `va_copy` initialise a
+`va_list`, and `VaEnvArea` would read a list an initialiser wrote), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types

@@ -935,6 +935,15 @@ unblocker = "varargs-defs"
 code = "slice.va-list-entry"
 unblocker = "varargs-defs"
 
+# An automatic va_list object declared with an initialiser
+# (Slice.vaListInitMsg's slice.va-list-init): only va_start and va_copy
+# initialise a va_list, and the semantics would read a list an
+# initialiser wrote (decision 72); the same varargs item's, lifted only if
+# the environment's areas are tied to lists the environment passed in.
+[[rule]]
+code = "slice.va-list-init"
+unblocker = "varargs-defs"
+
 # A definition outside the ABI relation's domain (Slice.checkCovered,
 # decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
 # definitions, a variadic one is refused here only for a named parameter

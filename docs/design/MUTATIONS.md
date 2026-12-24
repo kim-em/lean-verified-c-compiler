@@ -8977,6 +8977,9 @@ Registered and run once on the PR.
 | `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
 | `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
+| `va-list-init-unchecked` | Slice | checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72) | LowerTests `va_list_init` | not measured |
+| `va-list-init-any-ty` | Slice | Slice.vaListTy: no type is a va_list, so no initialiser is refused | LowerTests `va_list_init` | not measured |
+| `va-list-init-every-ty` | Slice | Slice.vaListTy: every array type is a va_list, so an initialised int array is refused too | LowerTests `va_list_init` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

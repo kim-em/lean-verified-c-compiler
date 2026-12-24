@@ -7157,9 +7157,8 @@ hold its addresses as integer bytes, which the semantics may read
 ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc` restricts
 the references to the named object, not its writes: a list of the
 function's own that never escapes is written only by that function (its
-declaration's initialiser, if any, which needs no escaping reference,
-its `va_start` and its `va_arg`), and no other function reaches its
-storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
+`va_start` and its `va_arg`; an initialiser is refused, `vaListInitMsg`),
+and no other function reaches its storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
 its own function (C17 7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
   "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
@@ -7435,17 +7434,44 @@ def Stmt.vaArgReads (cs : Array Composite) (x : String) (s : Stmt) : Bool :=
     | .vaArg e => Expr.vaObj? cs e == some x
     | _ => false) s
 
+/-- The type is a `va_list` (`__builtin_va_list`): an array of the
+built-in `va_list` structure (`C.isVaListParam`), with any qualifiers. -/
+def vaListTy (cs : Array Composite) : QualType → Bool
+  | .mk (.array el _) _ _ => C.isVaListParam cs (.pointer el)
+  | _ => false
+
+/-- `Slice.checkVaUses`'s message for an automatic `va_list` object
+declared with an initialiser (code `slice.va-list-init`). Only
+`va_start` and `va_copy` initialise a `va_list` (C17 7.16.1.1p2: `va_arg`
+on any other is undefined), and C17 gives it no initialiser. The
+semantics reads a list by its bytes (`VaListGet`) and takes a slot in an
+area of the environment's without a record (`VaEnvArea`), so an
+initialiser that wrote a list whose `reg_save_area` names storage the
+environment owns (`va_list ap = {{0, 48, 0, argv[0]}};`) would make that
+`va_arg` defined (decision 72); the slice refuses every initialiser of
+one, as no portable program has one. -/
+def vaListInitMsg : String :=
+  "an automatic va_list object with an initialiser is outside the slice (only va_start and va_copy initialise a va_list, C17 7.16.1.1p2; the semantics would read a list an initialiser wrote, decision 72)"
+
 /-- The restriction on `va_start` and `va_end`, and the checks of
-`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and, at
-its declaration, each automatic `va_list` object that `va_arg` reads and
-that escapes (`Stmt.vaEsc`, `vaArgListMsg`). -/
+`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); at its
+declaration, each automatic `va_list` object that `va_arg` reads and
+that escapes (`Stmt.vaEsc`, `vaArgListMsg`); and each automatic
+`va_list` object declared with an initialiser (`stmtInits`,
+`vaListInitMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => Stmt.foldFull (checkVaFull p.composites) b.body ++
+  | some b =>
+      let inits := stmtInits b.body
+      Stmt.foldFull (checkVaFull p.composites) b.body ++
       b.locals.toList.foldl (fun acc v =>
         if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
             Stmt.vaEsc p.composites v.name b.body then
           acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
+        else acc) ok ++
+      b.locals.toList.foldl (fun acc v =>
+        if vaListTy p.composites v.type && inits.contains v.name then
+          acc ++ reject "slice.va-list-init" v.loc vaListInitMsg
         else acc) ok
   | none => ok
 

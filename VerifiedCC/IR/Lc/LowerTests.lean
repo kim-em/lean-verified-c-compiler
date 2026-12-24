@@ -3036,6 +3036,24 @@ theorem va_arg_list_uses :
     ((checkVaUses vaProg (vaFn (.block #[] #[esc]))).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
+open VerifiedCC.Frontend.Slice (checkVaUses) in
+/-- `checkVaUses` refuses, at its declaration, an automatic `va_list`
+object with an initialiser (`slice.va-list-init`), whether or not
+`va_arg` reads it, inside a block or not; and not one declared without
+an initialiser, nor an initialised object of another type. -/
+theorem va_list_init :
+    let zero : Ast.Expr := .mk (.intConst 0) intTy .rvalue pos0
+    let rd : Ast.Stmt := .expr (.mk (.vaArg (apD {})) intTy .rvalue pos0)
+    let withX (st : Ast.Stmt) : Ast.FunctionDecl :=
+      { (default : Ast.FunctionDecl) with
+        body := some { params := #[], locals := #[{ name := "x", type := intTy, align := 4, loc := pos0 }], body := st } }
+    ((checkVaUses vaProg (vaFn (.block #[] #[.init "ap" #[.store #[] zero], rd]))).rejections.map (·.id)).toList =
+      ["slice.va-list-init"] ∧
+    ((checkVaUses vaProg (vaFn (.init "ap" #[.store #[] zero]))).rejections.map (·.id)).toList = ["slice.va-list-init"] ∧
+    ((checkVaUses vaProg (vaFn (.block #[] #[.init "ap" #[], rd]))).rejections.map (·.id)).toList = [] ∧
+    ((checkVaUses vaProg (withX (.init "x" #[.store #[] zero]))).rejections.map (·.id)).toList = [] := by
+  decide +kernel
+
 open VerifiedCC.Frontend.Slice (checkExpr) in
 /-- `checkExpr` checks `va_arg`'s operand as an expression: a bit-field
 read (outside the slice) on the left of a comma in it is refused, and

@@ -6001,6 +6001,18 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
     pass "intake: $n.c is refused at line $ln ($id), with its case's message"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# An automatic va_list declared with an initialiser (Slice.checkVaUses,
+# slice.va-list-init): each fixture is refused at that declaration, the
+# list read by va_arg or not, written as an environment's area or not,
+# and copied by va_copy or not (docs/C-SEMANTICS.md, Variadic functions,
+# *The compiler*). From the loop's run.
+for t in "va-list-init-env:10" "va-list-init-null:7" "va-list-init-unread:8" "va-list-init-copy:8"; do
+  n=${t%%:*}; ln=${t#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "an automatic va_list object with an initialiser is outside the slice (only va_start and va_copy initialise a va_list, C17 7.16.1.1p2; the semantics would read a list an initialiser wrote, decision 72)" | has -F -- "[slice.va-list-init]"; then
+    pass "intake: $n.c is refused at its va_list's initialiser, line $ln (slice.va-list-init)"
+  else fail "intake: $n.c: expected the va_list initialiser's refusal at line $ln; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # The other refusals of two of those fixtures, each pinned at its own
 # site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
 # parameter's type (slice.va-list-ptr, Slice.typeReject), and
