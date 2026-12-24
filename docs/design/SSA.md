@@ -1769,9 +1769,11 @@ settled details:
   gives it its baseline rule),
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
-  `selectWith opt` is selection with the rules `opt`, and `select` was
+  `selectWith opt` was selection with the rules `opt`, and `select` was
   `selectWith []` until PR 6c, which made it `selectWith Rules.opt`
-  (below).
+  (below); since milestone 8's PR 2b-i it is `selectWith opt cb`, with a
+  compare-and-branch mode `cb` (docs/design/OPT.md section 3.3, *B3*),
+  and `select` is `selectWith Rules.opt true`.
 * Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
   register (`toReg`) at once, so that a constant child's move comes
   right after the child's code, as the tiles before the rules had it.
@@ -1790,10 +1792,11 @@ settled details:
   PR 1a, `correct` was the pipeline's instance: `[]` until PR 6c,
   `Rules.opt` from PR 6c (below). Since PR 1a the pipeline selects each
   unit with its own options' rules (`selectFor o` = `selectWith (rulesFor
-  o)`: `[]` at `-O0`, `Rules.opt` otherwise), and its theorem is
+  o)`: `[]` at `-O0`, `Rules.opt` otherwise; since PR 2b-i also the mode,
+  `selectWith (rulesFor o) (cmpBrFor o)`), and its theorem is
   `Select.correct_units O`, with `correct_with` and `correct` its
   constant-rule corollaries. The activation relations (`ARel`, `Bnd`)
-  take a rule list `opt` witnessing the selection of the activation's own
+  take a rule list `opt` (since PR 2b-i, with the mode `cb`) witnessing the selection of the activation's own
   function (not necessarily the unit's assigned list, where both select
   alike); the state relation (`R`, `RS`) takes the unit-indexed
   assignment `O` for new calls and call-ins, and each suspended frame
@@ -1826,7 +1829,7 @@ settled details:
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
   past a value return (`retF`), through both edges of a branch
   (`branchF`), into and past a copy's chunks (`copyF`), and restarted
-  for each function of a unit (`selectWith [] allU` and `select allU`). A test also checks,
+  for each function of a unit (`selectWith [] false allU` and `select allU`). A test also checks,
   on the compiled code, that `selBlock` calls the accumulator version
   of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
   applies only to code compiled after it).
@@ -1854,7 +1857,8 @@ settled details:
 `selectWith Rules.opt` at every level, and `Select.correct` its
 theorem, `correct_with Rules.opt`. Since milestone 8's PR 1a the
 pipeline runs `selectFor o`, `Rules.opt` at every level but `-O0` and
-`[]` at `-O0`, with `Select.correct_units`. The
+`[]` at `-O0` (since PR 2b-i also compare-and-branch at the same levels),
+with `Select.correct_units`. The
 optional rules, in list order:
 
 * `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`
@@ -1998,7 +2002,8 @@ section 2.4).
 
 With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = selUnits (rulesOf os) gs'`
 (`os = units.map (·.1)`, the input units' options in link order; each
-unit selected with its own options' rules, `rulesFor` of its `os[u]`;
+unit selected with its own options' rules and compare-and-branch mode,
+`rulesFor` and `cmpBrFor` of its `os[u]`;
 before milestone 8's PR 1a, `ms = gs'.map select`),
 `ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
 `place`:
@@ -2059,7 +2064,7 @@ definition.
 * **The interface and the data image** (`Main/Compose.lean`
   `iface_lower`, `Main/DataImage.lean`) are about the prepared units of
   8.1's chain, the units emission takes: `(selUnits … (lcs.map
-  middle)).map prepare` (selection with each unit's rules, `selectWith`,
+  middle)).map prepare` (selection with each unit's rules and mode, `selectWith`,
   after `middle`, then allocation and destruction; before milestone 8's
   PR 1a, `prepare (select (middle q))`).
 
@@ -2100,8 +2105,8 @@ Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, for selection's optional rules (`Select.correct_units` over
-each unit's `rulesFor`), and since PR 1c for the middle end's passes
+option, for selection's optional rules and compare-and-branch mode
+(`Select.correct_units` over each unit's `rulesFor` and `cmpBrFor`), and since PR 1c for the middle end's passes
 too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
 branches of each are proved. `compileWithPasses` also takes any pass
 list, which tests use to supply unchecked passes (a pass adding a

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg
 import VerifiedCC.Compile.Opt.Fold
+import VerifiedCC.Compile.Opt.CmpBranch
 import VerifiedCCSpec.Compile.Error
 import Std.Data.HashSet
 
@@ -29,8 +30,8 @@ schedule (its contract, `Opt.Pass.Correct`) is in
 that run it (`Pass.levels`). `run o` runs, in that order, the passes of
 the unit's level `o.optLevel`, and returns each one's outcome counts
 (section 2.3, *Reporting*). Since PR 1c it is constant folding (M1,
-`fold`) at every level but `-O0`, which runs no pass
-(`passesAt_schedule_O0`).
+`fold`), and since PR 2b-ii compare-and-branch (B3, `cmpbr`) after it, at
+every level but `-O0`, which runs no pass (`passesAt_schedule_O0`).
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -134,10 +135,31 @@ def fold : Pass where
   needsSsa := false
   levels := [.O1, .O2, .O3, .Os, .Og]
 
+/-- **Compare-and-branch (B3)** (`Compile/Opt/CmpBranch.lean`): each
+function's blocks that end `x := cmp op a b; branch x`, with `x` read
+only there, rewritten to `branch (cmp op a b)`; counted as changed when
+the function got smaller (`funcSize`), which it does exactly when a
+block was rewritten. It needs no unit-wide input and no SSA. It runs at
+`-O1`, `-O2`, `-O3`, `-Os` and `-Og` (not at `-O0`, F3), the same five
+levels at which selection's compare-and-branch mode (`X64.cmpBrFor`) is
+on. -/
+def cmpbr : Pass where
+  name := "cmpbr"
+  prep g := { unit := g }
+  run _ f :=
+    let g := cbFunc f
+    if h : funcSize g < funcSize f then
+      .changed g fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+    else .noChange
+  needsSsa := false
+  levels := [.O1, .O2, .O3, .Os, .Og]
+
 /-- **The schedule**: every middle-end pass, in the one global order
 they run in. Constant folding first: it needs nothing of the others, and
-the passes after it see its constants. -/
-def schedule : List Pass := [fold]
+the passes after it see its constants. Compare-and-branch last: no pass
+creates an assignment and a branch on it (folding rewrites expressions in
+place), so it sees every candidate the others leave. -/
+def schedule : List Pass := [fold, cmpbr]
 
 /-- The passes of the schedule that level `l` runs, in order. -/
 def passesAt (ps : List Pass) (l : OptLevel) : List Pass :=

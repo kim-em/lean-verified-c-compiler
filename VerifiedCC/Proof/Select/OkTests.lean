@@ -616,7 +616,7 @@ def outCases : List (Cfg.Func × Bool) :=
 theorem out_call_facts : outCases.all (fun (f, c) => f.callsOut == c) = true := by decide
 
 -- The selected functions' areas (`selFunc` does not reduce in the kernel).
-#guard outCases.all fun (f, c) => outAreaOf (selFunc [] f) == Bridge.outAreaFor c
+#guard outCases.all fun (f, c) => outAreaOf (selFunc [] false f) == Bridge.outAreaFor c
 
 theorem out_call_facts_nontrivial : outCases.map (fun p => Bridge.outAreaFor p.2) = [0, 128, 0, 128, 128, 128, 128] := by
   decide

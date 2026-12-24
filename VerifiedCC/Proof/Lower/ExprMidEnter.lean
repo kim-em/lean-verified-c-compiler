@@ -596,7 +596,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   rw [← hx.ctx] at hAt
   have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
   obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hstep, hstuck⟩ := own_enter hAt hE hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
-    ((hinv.volAcc.star hrs).ctx hK)
+    (((hinv.volAcc hS.noVolObjs).star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega
