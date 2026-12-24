@@ -9118,6 +9118,11 @@ Registered and run once on the PR.
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 | `va-arg-list-copy` | Slice | vaTainted: a va_copy from a list that escapes does not taint its destination | LowerTests `va_arg_list_copy` | not measured |
 | `va-arg-list-copy-round` | Slice | vaTainted: one round, not the fixpoint | LowerTests `va_arg_list_copy` | not measured |
+| `va-list-init-unchecked` | Slice | checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72) | LowerTests `va_list_init` | not measured |
+| `va-list-init-length` | Slice | Slice.vaListTy: an array of the va_list structure of any length is a va_list | LowerTests `va_list_init` (the two-structure array) | not measured |
+| `va-list-init-unqual` | Slice | Slice.vaListTy: a const va_list is not a va_list (as vaListObjTy) | LowerTests `va_list_init` (the const list) | not measured |
+| `va-list-init-any-ty` | Slice | Slice.vaListTy: no array of one va_list structure is a va_list | LowerTests `va_list_init` | not measured |
+| `va-list-init-every-ty` | Slice | Slice.vaListTy: every array type is a va_list | LowerTests `va_list_init` (the int[2]) | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

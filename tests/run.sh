@@ -6060,6 +6060,37 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
     pass "intake: $n.c is refused at line $ln ($id), with its case's message"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# An automatic va_list declared with an initialiser (Slice.checkVaUses,
+# slice.va-list-init): each fixture is refused at that declaration, the
+# list read by va_arg or not, written as an environment's area or not,
+# and copied by va_copy or not; va-list-init-null.c's initialiser starts
+# on the line after its declarator, so the refusal is at the declaration,
+# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The
+# compiler*). From the loop's run.
+for t in "va-list-init-env:11" "va-list-init-null:8" "va-list-init-unread:9" "va-list-init-copy:8"; do
+  n=${t%%:*}; ln=${t#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "an automatic va_list object with an initialiser is outside the slice (an initialiser can write a list the semantics' va_arg accepts, though only va_start and va_copy make a list fit for va_arg, C17 7.16.1.1p2; decision 72)" | has -F -- "[slice.va-list-init]"; then
+    pass "intake: $n.c is refused at its va_list's initialiser, line $ln (slice.va-list-init)"
+  else fail "intake: $n.c: expected the va_list initialiser's refusal at line $ln; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A static va_list is named by symbol (VarRef.global), never as a local,
+# so va_arg on one is refused at its operand (slice.va-arg-list, line 10),
+# not by slice.va-list-init, and that refusal alone: slice.va-list-init
+# needs to refuse automatic lists only. From the loop's run.
+f="$root/tests/intake/reject/va-arg-list-static.c"; e="$out/reject-va-arg-list-static.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && grep -F -- "$f:10:" "$e" | has -F -- "[slice.va-arg-list]"; then
+  pass "intake: va-arg-list-static.c is refused at its va_arg's operand alone (slice.va-arg-list)"
+else fail "intake: va-arg-list-static.c: expected the operand's refusal alone at line 10; got: $(head -3 "$e" 2>/dev/null)"; fi
+# va-copy-static.c's va_copy is refused at line 12 for its operand, a
+# static list named by symbol (Expr.vaObj? asks .local; slice.expr), and
+# that refusal alone. From the loop's run.
+f="$root/tests/intake/reject/va-copy-static.c"; e="$out/reject-va-copy-static.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && grep -F -- "$f:12:" "$e" | grep -F -- "a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function" | has -F -- "[slice.expr]"; then
+  pass "intake: va-copy-static.c is refused at its va_copy's operand alone, line 12 (slice.expr)"
+else fail "intake: va-copy-static.c: expected the va_copy operand's refusal alone at line 12; got: $(head -3 "$e" 2>/dev/null)"; fi
 # The other refusals of two of those fixtures, each pinned at its own
 # site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
 # parameter's type (slice.va-list-ptr, Slice.typeReject), and
