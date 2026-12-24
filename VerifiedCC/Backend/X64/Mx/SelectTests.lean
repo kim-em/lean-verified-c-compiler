@@ -1163,7 +1163,7 @@ def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, 
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
-    heap := [] }
+    heap := [], sp := 0 }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/
 def runCode (ρ : Regs) : List Mx.Instr → Option Regs

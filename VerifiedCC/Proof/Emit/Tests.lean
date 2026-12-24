@@ -415,6 +415,60 @@ def commonHasLabelOf (u : Mx.Unit) : Bool :=
   | .error (.internal "emit" m) => m.startsWith "the asm library's checker rejected the program"
   | _ => false
 
+/-! ### The dynamic stack (docs/design/VLA.md section 10, row 4a)
+
+`emit` refuses every unit with a `dynAlloc`, an `alloca` or a `release`
+(`Emit.NoDynForms`, the interim condition), while the common checks
+(`unitChecks`) refuse only a `release` in a function with no allocation
+(`releaseOk`). -/
+
+/-- `long *aleaf(long n) { return alloca(n); }`: a well-formed, named,
+one-block `alloca` leaf. -/
+def allocaLeaf : Mx.Func where
+  name := { name := "aleaf" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.alloca (v 1) (v 0)], term := .ret (some (.b64, v 1)) })]
+
+def allocaU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [allocaLeaf] }
+
+-- Well-formed, and its checked assembly passes the common checks.
+#guard allocaU.check
+#guard (emitUnit opts1 allocaU spillAll).asm.check.isEmpty
+#guard unitChecks allocaU (emitUnit opts1 allocaU spillAll).sections
+-- The interim condition fails, so `emit` refuses it, with its message.
+#guard !decide (Emit.NoDynForms allocaU)
+#guard match emit opts1 allocaU spillAll with
+  | .error (.internal "emit" m) => m.startsWith "a function has a dynAlloc, an alloca or a release"
+  | _ => false
+
+/-- A release-only function: zero in a register, a `release` of it, a
+return. -/
+def relOnly (pre : List Mx.Instr) : Mx.Func where
+  name := { name := "relonly" }
+  sig := { params := [], ret := none }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := pre ++ [.mov .b64 (v 0) (.imm 0), .release (v 0)], term := .ret none })]
+
+def relU (pre : List Mx.Instr) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [], funcs := [relOnly pre] }
+
+-- `unitChecks` refuses the release-only function (`releaseOk`), with
+-- its checked assembly; with a `dynAlloc` or an `alloca` before the
+-- release it passes.
+#guard (relU []).check
+#guard (emitUnit opts1 (relU []) spillAll).asm.check.isEmpty
+#guard !unitChecks (relU []) (emitUnit opts1 (relU []) spillAll).sections
+#guard unitChecks (relU [.dynAlloc (v 1) (v 2) (v 3)]) []
+#guard unitChecks (relU [.alloca (v 1) (v 3)]) []
+-- Without the release the same function passes.
+#guard unitChecks { relU [] with funcs := [{ relOnly [] with
+  blocks := [(0, { params := [], body := [.mov .b64 (v 0) (.imm 0)], term := .ret none })] }] } []
+
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests

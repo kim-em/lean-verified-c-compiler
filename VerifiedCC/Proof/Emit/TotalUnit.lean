@@ -1353,6 +1353,24 @@ theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.v
     rw [hvf fn hfn v hv, fvaFixed, ← postFunc_params oa q, hpt, hok.sig]
     rfl
 
+/-- **The selected unit of a lowered unit has no dynamic-stack
+instruction** (`Emit.NoDynForms`, the interim condition of `emit`):
+selection makes none (`MCall.not_dyn`). -/
+theorem noDynForms_of_lower (hq : lower p = .ok q) : Emit.NoDynForms (selectWith opt (middleAt oa q)) :=
+  fun _ hf lb hlb i hi => MCall.not_dyn ((select_good (post_good hq) hf lb hlb).1 i hi).2
+
+/-- A function with no dynamic-stack instruction passes `releaseOk`. -/
+theorem releaseOk_of_noDyn {f : Mx.Func} (h : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false) :
+    releaseOk f = true := by
+  have : f.releases = false := by
+    rw [Mx.Func.releases, List.any_eq_false]
+    intro lb hlb
+    rw [Bool.not_eq_true, List.any_eq_false]
+    intro i hi hr
+    have := h lb hlb i hi
+    cases i <;> simp_all [Mx.Instr.isRelease, Mx.Instr.isDyn]
+  simp [releaseOk, this]
+
 /-- **`unitChecks` of the selected unit of a lowered unit**, after the
 passes of any level, given that every directive of its model is
 placeable (`Placeable.emitUnit_placeable'`). -/
@@ -1368,6 +1386,7 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, �
     (declsFit_of hq)
     (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2)
+    (fun f hf => releaseOk_of_noDyn (noDynForms_of_lower hq f hf))
 
 end assemble
 

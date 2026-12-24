@@ -116,7 +116,24 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `[stackLo, sp)` and the pending calls' argument windows, outside the
   live allocations) and the reserved bytes outside a live allocation in
   an argument window: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
-  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`;
+* the dynamic stack (docs/design/VLA.md section 4.5): a write and a read
+  through a `dynAlloc`'s and an `alloca`'s result (`dynAlloc_write_read`,
+  `alloca_write_read`), the rounding padding reserved
+  (`dynAlloc_padding_wrong`), a second instance of one VLA site after a
+  release at the same address (`dynAlloc_second_instance`); a release of
+  a value that is no live mark (`release_nonmark_only_wrong`) and a
+  hand-built release across an `alloca` (`release_across_alloca_only_wrong`)
+  are undefined, while a stale register equal to a newer live mark
+  releases that entry (`release_stale_equal_mark`); the size domain
+  `16 + vlaBytes n ≤ addrBound`: `UINT64_MAX` (`dyn_max_only_wrong`) and
+  `addrBound - 15` (`dyn_bound15_only_wrong`) are undefined, `addrBound -
+  16` faults on the small stack (`dyn_bound16_only_fault`, the resource
+  fault, not `.wrong`); the stack's own boundary, with the rounding and
+  the outgoing area (`dyn_fits_exactly`, `dyn_one_more_fault`,
+  `dyn_out_fits_exactly`, `dyn_out_one_more_fault`); a zero size is one
+  byte (`dyn_zero_one_byte`); a size register shared with the destination
+  or the mark is read first (`dynAlloc_size_shared`).
 -/
 
 namespace VerifiedCC.Backend.X64.Mx.SemTests
@@ -170,7 +187,7 @@ def mem0 : FMem := fun x =>
   if 0x100 ≤ x ∧ x < 0x400 then some 0 else if 0x2000 ≤ x ∧ x < 0x2008 then some (BitVec.ofNat 8 (x - 0x1FF0))
   else none
 
-def act0 (ρ : Regs) : Act := { unit := 0, fn := incF, base := 0x400, frame := fr, outSP := 0x400, regs := ρ, heap := [] }
+def act0 (ρ : Regs) : Act := { unit := 0, fn := incF, base := 0x400, frame := fr, outSP := 0x400, regs := ρ, heap := [], sp := 0x400 - fr.size }
 
 /-- A frame of `inc` with a 128-byte outgoing area below its slot and
 return address, as emission's frames of a function that calls out: the
@@ -178,7 +195,7 @@ pending call's argument window `[0x360, 0x3E8)` leaves the return address
 `0x3F8` reserved. -/
 def frP : FrameLayout := { size := 0x98, outArea := 128, slotOff := fun s => if s = 0 then some 16 else none }
 
-def actP (ρ : Regs) : Act := { act0 ρ with frame := frP }
+def actP (ρ : Regs) : Act := { act0 ρ with frame := frP, sp := 0x400 - frP.size }
 
 def run (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
   exec [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
@@ -515,7 +532,7 @@ theorem vstore_wrong_steps_silent :
 /-- A callee (frame base `0x3D0`) below `act0`'s suspended frame: a
 16-bit access at `0x3F7`, the caller's slot 0 then its return address,
 is defined with no frame below ... -/
-def callee (x : BitVec 64) : Act := { act0 (regs2 x 0) with base := 0x3D0, outSP := 0x3D0 }
+def callee (x : BitVec 64) : Act := { act0 (regs2 x 0) with base := 0x3D0, outSP := 0x3D0, sp := 0x3D0 - fr.size }
 
 def callerStk : List Frame := [.internal (act0 (regs2 0 0)) none [] (.ret none)]
 
@@ -678,7 +695,8 @@ def intArgsN (n : Nat) : List Arg := (List.range n).map fun i => ⟨.b32, true, 
 aligned stack pointer `0x3E0` leaves `vinc`'s 24-byte frame far above
 the guard `0x100`. -/
 def vaCaller : Act :=
-  { unit := 0, fn := deepF, base := 0x400, frame := fr, outSP := 0x400, regs := fun i => BitVec.ofNat 64 i.1, heap := [] }
+  { unit := 0, fn := deepF, base := 0x400, frame := fr, outSP := 0x400, regs := fun i => BitVec.ofNat 64 i.1, heap := [],
+    sp := 0x400 - fr.size }
 
 /-- **A variadic call whose overflow area exceeds the argument window
 faults, with ample stack** (`callFault`'s second disjunct, as the flat
@@ -920,7 +938,7 @@ theorem retOut_value_heap :
 
 /-- `inc` called in at `0x300` under the environment's free-stack bound
 `0x400`. -/
-def act300 : Act := { act0 (fun _ => 0) with base := 0x300 }
+def act300 : Act := { act0 (fun _ => 0) with base := 0x300, sp := 0x300 - fr.size }
 
 /-- `mem0` with another byte at `0x350`: free stack under the bound
 `0x400`, though above the call in's frame. -/
@@ -971,7 +989,8 @@ theorem retOut_missing_some (sn : C.Snapshot) (s : State) :
 `0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at
 `0x108`; its call of `inc` needs 24 bytes below `0x100`: a fault. -/
 def deepAct : Act :=
-  { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0, heap := [] }
+  { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0, heap := [],
+    sp := 0x400 - deepFr.size }
 
 theorem callInt_fault :
     L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0, false⟩] none] (.ret none) [] mem0) none .fault :=
@@ -984,7 +1003,7 @@ def swapF : Func :=
       (1, { params := [r 0, r 1], body := [], term := .jmp ⟨1, [r 1, r 0]⟩ })] }
 
 theorem edge_simultaneous :
-    (takeEdge { unit := 0, fn := swapF, base := 0, frame := fr, outSP := 0, regs := regs2 3 4, heap := [] }
+    (takeEdge { unit := 0, fn := swapF, base := 0, frame := fr, outSP := 0, regs := regs2 3 4, heap := [], sp := 0 - fr.size }
       ⟨1, [r 1, r 0]⟩).map
       (fun (ρ, _) => (ρ (r 0), ρ (r 1))) = some (4, 3) := by decide
 
@@ -1582,5 +1601,213 @@ theorem env_write_misread_no_step (s : State) :
         · exact absurd h (by decide)
         · rw [h1] at h; cases h
       | read _ hv _ => rw [h1] at hv; cases hv
+
+/-! ### The dynamic stack (docs/design/VLA.md section 4.5)
+
+`act0` runs `inc`'s 24-byte frame at base `0x400`, so its stack pointer
+is `0x3E8`, above `stackLo = 0x100`; `regs2 5 0` makes `r 0` five. -/
+
+/-- The stack pointer and the live dynamic entries of a running state. -/
+def spOf : State → Option Nat
+  | .run a _ _ _ _ => some a.sp
+  | _ => none
+def dynOf : State → Option (List Dyn)
+  | .run a _ _ _ _ => some a.dyn
+  | _ => none
+
+/-- `act0` with `r 0 = n`, about to run `is`. -/
+def dynSt (n : BitVec 64) (is : List Instr) : State := .run (act0 (regs2 n 0)) is (.ret none) [] mem0
+
+/-- A write of 7 to the last byte of a 5-byte block at `p`, and a read
+of it into `r 4`. -/
+def wr (p : VReg) : List Instr :=
+  [.store .b8 { base := .reg p, disp := 4 } (.imm 7), .mov .b8 (r 4) (.mem { base := .reg p, disp := 4 })]
+
+/-- `FrameMem` with the memory unchanged. -/
+theorem frameMem_same (lo hi : Nat) (m : FMem) : Bridge.Flat.FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
+
+/-- **A VLA instance**: five bytes reserve 16 (`dynRound`); the mark
+receives the old stack pointer `0x3E8`, the destination the block's
+address `0x3D8`, which is the new stack pointer (no outgoing area); a
+write and a read through it are defined. -/
+theorem dynAlloc_write_read :
+    ∃ s1 s2 s3, L.step (dynSt 5 (.dynAlloc (r 2) (r 3) (r 0) :: wr (r 2))) none s1 ∧ L.step s1 none s2 ∧
+      L.step s2 none s3 ∧ regOf s1 (r 2) = some 0x3D8 ∧ regOf s1 (r 3) = some 0x3E8 ∧ spOf s1 = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 5, some 0x3E8⟩] ∧ regOf s3 (r 4) = some 7 :=
+  ⟨_, _, _, Step.dynAlloc (by decide) (by decide), Step.exec rfl, Step.exec rfl, by decide, by decide, by decide, by decide, by decide⟩
+
+/-- **An `alloca` block**, with no mark: the same address, and a write
+and a read through it. -/
+theorem alloca_write_read :
+    ∃ s1 s2 s3, L.step (dynSt 5 (.alloca (r 2) (r 0) :: wr (r 2))) none s1 ∧ L.step s1 none s2 ∧
+      L.step s2 none s3 ∧ regOf s1 (r 2) = some 0x3D8 ∧ spOf s1 = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 5, none⟩] ∧ regOf s3 (r 4) = some 7 :=
+  ⟨_, _, _, Step.alloca (by decide) (by decide), Step.exec rfl, Step.exec rfl, by decide, by decide, by decide, by decide⟩
+
+/-- The rounding padding `[0x3DD, 0x3E8)` above the 5-byte block is
+the frame's own (`Act.reserved`): a write to it is undefined. -/
+theorem dynAlloc_padding_wrong :
+    ∃ s1, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .store .b8 { base := .reg (r 2), disp := 5 } (.imm 7)])
+      none s1 ∧ L.step s1 none .wrong :=
+  ⟨_, Step.dynAlloc (by decide) (by decide), Step.execWrong rfl⟩
+
+/-- **A second instance of one VLA site after its release** (a loop's
+body): the release restores the stack pointer to the mark, and the next
+instance is at the same address, written and read again. -/
+theorem dynAlloc_second_instance :
+    ∃ s1 s2 s3 s4 s5, L.step (dynSt 5 ([.dynAlloc (r 2) (r 3) (r 0), .release (r 3), .dynAlloc (r 5) (r 6) (r 0)] ++
+        wr (r 5))) none s1 ∧ L.step s1 none s2 ∧ L.step s2 none s3 ∧ L.step s3 none s4 ∧ L.step s4 none s5 ∧
+      spOf s2 = some 0x3E8 ∧ dynOf s2 = some [] ∧ regOf s3 (r 5) = some 0x3D8 ∧ regOf s3 (r 6) = some 0x3E8 ∧
+      dynOf s3 = some [⟨0x3D8, 5, some 0x3E8⟩] ∧ regOf s5 (r 4) = some 7 :=
+  ⟨_, _, _, _, _, Step.dynAlloc (by decide) (by decide), Step.release rfl (frameMem_same _ _ _),
+    Step.dynAlloc (by decide) (by decide), Step.exec rfl, Step.exec rfl, by decide, by decide, by decide, by decide, by decide, by decide⟩
+
+/-- The steps of a state about to run a `release`, `dynAlloc` or
+`alloca`, by the rules: `exec` and `vexec` have none, nor any other rule
+but the dynamic stack's. -/
+theorem release_only_wrong {a : Act} {mk : VReg} {is : List Instr} {t : Term} {stk : List Frame} {m : FMem}
+    (h : relSplit (a.regs mk).toNat a.dyn = none) : OnlyWrong L (.run a (.release mk :: is) t stk m) :=
+  ⟨Step.releaseWrong h, fun l s' hs => by
+    cases hs with
+    | release h' _ => rw [h] at h'; cases h'
+    | releaseWrong _ => exact ⟨rfl, rfl⟩
+    | exec h' => cases h'
+    | execWrong h' => cases h'
+    | vol h' => cases h'
+    | volWrong h' => cases h'
+    | dynFault h' _ _ => cases h'
+    | dynWrong h' _ => cases h'⟩
+
+/-- **A release of a value that is no live mark** (here the block's
+address) is undefined, and has no other step. -/
+theorem release_nonmark_only_wrong :
+    ∃ s1, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .release (r 2)]) none s1 ∧ OnlyWrong L s1 :=
+  ⟨_, Step.dynAlloc (by decide) (by decide), release_only_wrong (by decide)⟩
+
+/-- **A hand-built release across an `alloca`**: a VLA, an `alloca`
+above it, then the VLA's mark released, which would end the `alloca`
+block before the return; undefined, with no other step. -/
+theorem release_across_alloca_only_wrong :
+    ∃ s1 s2, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .alloca (r 5) (r 0), .release (r 3)]) none s1 ∧
+      L.step s1 none s2 ∧ OnlyWrong L s2 :=
+  ⟨_, _, Step.dynAlloc (by decide) (by decide), Step.alloca (by decide) (by decide), release_only_wrong (by decide)⟩
+
+/-- **A stale register equal to a newer live mark**: after the first
+instance's release, the second instance's mark is again `0x3E8`, so the
+first mark's stale register releases the second instance; defined. -/
+theorem release_stale_equal_mark :
+    ∃ s1 s2 s3 s4, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .release (r 3), .dynAlloc (r 5) (r 6) (r 0),
+        .release (r 3)]) none s1 ∧ L.step s1 none s2 ∧ L.step s2 none s3 ∧ L.step s3 none s4 ∧
+      spOf s4 = some 0x3E8 ∧ dynOf s4 = some [] :=
+  ⟨_, _, _, _, Step.dynAlloc (by decide) (by decide), Step.release rfl (frameMem_same _ _ _),
+    Step.dynAlloc (by decide) (by decide), Step.release rfl (frameMem_same _ _ _), by decide, by decide⟩
+
+/-- The steps of a state about to run a dynamic allocation outside the
+size domain: `.wrong` only. -/
+theorem dyn_only_wrong {a : Act} {i : Instr} {n : VReg} {is : List Instr} {t : Term} {stk : List Frame} {m : FMem}
+    (hn : i.dynSizeReg = some n) (hi : i.isDynAlloc = true) (h : C.Mem.addrBound < 16 + dynBytes a n) :
+    OnlyWrong L (.run a (i :: is) t stk m) :=
+  ⟨Step.dynWrong hn h, fun l s' hs => by
+    cases hs with
+    | dynAlloc h' _ => simp [Instr.dynSizeReg] at hn; subst hn; omega
+    | alloca h' _ => simp [Instr.dynSizeReg] at hn; subst hn; omega
+    | dynFault hn' h' _ => rw [hn] at hn'; cases hn'; omega
+    | dynWrong _ _ => exact ⟨rfl, rfl⟩
+    | exec h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | execWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | vol h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | volWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | _ => simp [Instr.isDynAlloc] at hi⟩
+
+/-- **`UINT64_MAX` bytes** are outside the size domain: undefined (the
+source's `vlaAllocUB`), not a fault, for both allocations. -/
+theorem dyn_max_only_wrong :
+    OnlyWrong L (dynSt 0xFFFFFFFFFFFFFFFF [.dynAlloc (r 2) (r 3) (r 0)]) ∧
+      OnlyWrong L (dynSt 0xFFFFFFFFFFFFFFFF [.alloca (r 2) (r 0)]) :=
+  ⟨by apply dyn_only_wrong (n := r 0) <;> decide, by apply dyn_only_wrong (n := r 0) <;> decide⟩
+
+/-- **`addrBound - 15` bytes**: `16 + n` exceeds `addrBound` by one;
+undefined. -/
+theorem dyn_bound15_only_wrong :
+    OnlyWrong L (dynSt (BitVec.ofNat 64 (2 ^ 47 - 15)) [.dynAlloc (r 2) (r 3) (r 0)]) ∧
+      OnlyWrong L (dynSt (BitVec.ofNat 64 (2 ^ 47 - 15)) [.alloca (r 2) (r 0)]) :=
+  ⟨by apply dyn_only_wrong (n := r 0) <;> decide, by apply dyn_only_wrong (n := r 0) <;> decide⟩
+
+/-- `s` steps silently to the resource fault, and has no other step. -/
+def OnlyFault (L : LTS State C.Event) (s : State) : Prop :=
+  L.step s none .fault ∧ ∀ l s', L.step s l s' → l = none ∧ s' = .fault
+
+/-- The steps of a state about to run a dynamic allocation in the size
+domain that the stack cannot hold: the fault only. -/
+theorem dyn_only_fault {a : Act} {i : Instr} {n : VReg} {is : List Instr} {t : Term} {stk : List Frame} {m : FMem}
+    (hn : i.dynSizeReg = some n) (hi : i.isDynAlloc = true) (hd : 16 + dynBytes a n ≤ C.Mem.addrBound)
+    (h : a.sp < FL.stackLo + dynRound (dynBytes a n) + a.frame.outArea) :
+    OnlyFault L (.run a (i :: is) t stk m) :=
+  ⟨Step.dynFault hn hd h, fun l s' hs => by
+    cases hs with
+    | dynAlloc _ h' => simp [Instr.dynSizeReg] at hn; subst hn; omega
+    | alloca _ h' => simp [Instr.dynSizeReg] at hn; subst hn; omega
+    | dynFault _ _ _ => exact ⟨rfl, rfl⟩
+    | dynWrong hn' h' => rw [hn] at hn'; cases hn'; omega
+    | exec h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | execWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | vol h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | volWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | _ => simp [Instr.isDynAlloc] at hi⟩
+
+/-- **`addrBound - 16` bytes** are in the size domain; the 0x300-byte
+stack cannot hold them: the resource fault (docs/design/RESOURCE-FAULT.md),
+not `.wrong`. -/
+theorem dyn_bound16_only_fault :
+    OnlyFault L (dynSt (BitVec.ofNat 64 (2 ^ 47 - 16)) [.dynAlloc (r 2) (r 3) (r 0)]) ∧
+      OnlyFault L (dynSt (BitVec.ofNat 64 (2 ^ 47 - 16)) [.alloca (r 2) (r 0)]) :=
+  ⟨by apply dyn_only_fault (n := r 0) <;> decide, by apply dyn_only_fault (n := r 0) <;> decide⟩
+
+/-- **The stack's boundary, with the rounding**: the free stack
+`[0x100, 0x3E8)` holds `0x2E8` bytes; `0x2E0`, a multiple of 16, fit,
+leaving the stack pointer at `0x108`, while `0x2E1` round up to `0x2F0`
+and fault, though `0x2E1 ≤ 0x2E8`. -/
+theorem dyn_fits_exactly :
+    ∃ s1, L.step (dynSt 0x2E0 [.dynAlloc (r 2) (r 3) (r 0)]) none s1 ∧ spOf s1 = some 0x108 ∧
+      regOf s1 (r 2) = some 0x108 :=
+  ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩
+
+theorem dyn_one_more_fault : OnlyFault L (dynSt 0x2E1 [.dynAlloc (r 2) (r 3) (r 0)]) :=
+  by apply dyn_only_fault (n := r 0) <;> decide
+
+/-- `actP`'s frame (`0x98` bytes, a 128-byte outgoing area) at base
+`0x400`, `r 0 = n`. -/
+def dynStP (n : BitVec 64) (is : List Instr) : State := .run (actP (regs2 n 0)) is (.ret none) [] mem0
+
+/-- **With an outgoing area** `O = 128`: the block is at `sp - N` and the
+stack pointer `sp - N - O`, so from `sp = 0x368` the room for `N` is
+`0x1E8` bytes: `0x1E0` fit, with the block at `0x188` and the stack
+pointer at `0x108`, and `0x1E1` (`N = 0x1F0`) fault. -/
+theorem dyn_out_fits_exactly :
+    ∃ s1, L.step (dynStP 0x1E0 [.alloca (r 2) (r 0)]) none s1 ∧ spOf s1 = some 0x108 ∧
+      regOf s1 (r 2) = some 0x188 ∧ dynOf s1 = some [⟨0x188, 0x1E0, none⟩] :=
+  ⟨_, Step.alloca (by decide) (by decide), by decide, by decide, by decide⟩
+
+theorem dyn_out_one_more_fault : OnlyFault L (dynStP 0x1E1 [.alloca (r 2) (r 0)]) :=
+  by apply dyn_only_fault (n := r 0) <;> decide
+
+/-- **A zero size is one byte** (`C.vlaBytes`), reserving 16. -/
+theorem dyn_zero_one_byte :
+    ∃ s1, L.step (dynSt 0 [.dynAlloc (r 2) (r 3) (r 0)]) none s1 ∧ spOf s1 = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 1, some 0x3E8⟩] :=
+  ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩
+
+/-- **A size register shared with the destination, or with the mark**:
+the size is read first, so the block has five bytes; the destination
+then holds the address, the mark the old stack pointer. -/
+theorem dynAlloc_size_shared :
+    (∃ s1, L.step (dynSt 5 [.dynAlloc (r 0) (r 3) (r 0)]) none s1 ∧ regOf s1 (r 0) = some 0x3D8 ∧
+      regOf s1 (r 3) = some 0x3E8 ∧ dynOf s1 = some [⟨0x3D8, 5, some 0x3E8⟩]) ∧
+    (∃ s1, L.step (dynSt 5 [.dynAlloc (r 2) (r 0) (r 0)]) none s1 ∧ regOf s1 (r 2) = some 0x3D8 ∧
+      regOf s1 (r 0) = some 0x3E8 ∧ dynOf s1 = some [⟨0x3D8, 5, some 0x3E8⟩]) ∧
+    (∃ s1, L.step (dynSt 5 [.alloca (r 0) (r 0)]) none s1 ∧ regOf s1 (r 0) = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 5, none⟩]) :=
+  ⟨⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide, by decide⟩, ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide, by decide⟩,
+    ⟨_, Step.alloca (by decide) (by decide), by decide, by decide⟩⟩
 
 end VerifiedCC.Backend.X64.Mx.SemTests

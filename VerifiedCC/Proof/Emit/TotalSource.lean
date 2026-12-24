@@ -44,9 +44,11 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
-/-- Not a call. -/
+/-- Not a call, and not a dynamic-stack instruction (selection makes
+none yet; docs/design/VLA.md section 10, row 5). -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
+  | .dynAlloc .. | .alloca .. | .release .. => False
   | _ => True
 
 /-- The instructions of `is` are no calls, and their symbols satisfy `G`. -/
@@ -257,6 +259,7 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .callInd _ rs ret => ∃ sig, IndKey sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
+  | .dynAlloc .. | .alloca .. | .release .. => False
   | _ => True
 
 open Proof.Lower (SymGood) in
@@ -269,6 +272,11 @@ def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Pro
 theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
     MCall P S i := by
   cases i <;> first | trivial | exact h.elim
+
+/-- Selection's instructions are no dynamic-stack instructions. -/
+theorem MCall.not_dyn {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
+    i.isDyn = false := by
+  cases i <;> first | rfl | exact h.elim
 
 theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
     (h : MxSyms (Proof.Lower.SymGood P S) is) : ∀ i ∈ is, MGood P S i :=
@@ -911,10 +919,11 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (ha : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true)
     (hdc : ∀ d ∈ m.decls, regsFit (d.sig.params.map Sty.isFlt) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
-    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true) :
+    (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
+    (hro : ∀ f ∈ m.funcs, releaseOk f = true) :
     unitChecks m secs = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true]
-  exact ⟨⟨⟨⟨⟨fun f hf => ⟨⟨hp f hf, hv f hf⟩, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
-    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩
+  exact ⟨⟨⟨⟨⟨⟨fun f hf => ⟨⟨hp f hf, hv f hf⟩, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+    by simpa [List.all_eq_true] using hd⟩, ha⟩, hdc⟩, hg⟩, hc⟩, hro⟩
 
 end VerifiedCC.Proof.Emit

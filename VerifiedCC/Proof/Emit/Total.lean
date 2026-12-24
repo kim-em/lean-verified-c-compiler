@@ -9,8 +9,10 @@ import VerifiedCC.Backend.X64
 
 `emit` fails exactly when the asm library's checker rejects the emitted
 program, the unit fails emission's checks (`unitChecks`), a section
-labels a common symbol (`commLabelFree`) or a symbol is defined twice (`emit_ok_iff`; the checker rejects that too,
-`emitUnit_defNames`), and on success its artifact is the emitted
+labels a common symbol (`commLabelFree`), a symbol is defined twice (the checker rejects that too,
+`emitUnit_defNames`) or a function has a dynamic-stack instruction
+(`Emit.NoDynForms`, the interim refusal of dynamic functions)
+(`emit_ok_iff`), and on success its artifact is the emitted
 program and model (`emit_ok_eq`). Totality therefore needs the
 checker's acceptance of `(emitUnit o u alloc).asm`, `unitChecks`, which
 can refuse a unit the checker accepts (23 parameters, say), and
@@ -28,7 +30,8 @@ open VerifiedCC.Backend.X64 VerifiedCC.Compile
 theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     (∃ obj, emit o u alloc = .ok obj) ↔
       (emitUnit o u alloc).asm.check.isEmpty = true ∧ unitChecks u (emitUnit o u alloc).sections = true ∧
-        commLabelFree o u (emitUnit o u alloc).sections = true ∧ ((emitUnit o u alloc).defs.map (·.name)).Nodup := by
+        commLabelFree o u (emitUnit o u alloc).sections = true ∧ ((emitUnit o u alloc).defs.map (·.name)).Nodup ∧
+          Emit.NoDynForms u := by
   unfold emit
   simp only []
   by_cases h : (emitUnit o u alloc).asm.check.isEmpty = true
@@ -38,7 +41,10 @@ theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
       by_cases hl : commLabelFree o u (emitUnit o u alloc).sections = true
       · rw [dite_eq_left hl]
         by_cases hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup
-        · rw [dite_eq_left (nodupB_iff.mpr hd)]; simp [h, hc, hl, hd]
+        · rw [dite_eq_left (nodupB_iff.mpr hd)]
+          by_cases hn : Emit.NoDynForms u
+          · rw [if_pos ((Emit.noDynForms_iff u).mpr hn)]; simp [h, hc, hl, hd, hn]
+          · rw [if_neg (fun h' => hn ((Emit.noDynForms_iff u).mp h'))]; simp [hn]
         · rw [dite_eq_right (fun h' => hd (nodupB_iff.mp h'))]; simp [hd]
       · rw [dite_eq_right hl]; simp [hl]
     · rw [dite_eq_right hc]; simp [hc]
@@ -55,7 +61,9 @@ theorem emit_ok_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {ob
   · split at h
     · split at h
       · split at h
-        · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+        · split at h
+          · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+          · cases h
         · cases h
       · cases h
     · cases h
@@ -65,6 +73,11 @@ theorem emit_ok_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {ob
 theorem emit_unitChecks {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : unitChecks u (emitUnit o u alloc).sections = true :=
   ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2.1
+
+/-- A successful emission's unit has no dynamic-stack instruction. -/
+theorem emit_noDynForms {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : Emit.NoDynForms u :=
+  ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2.2.2.2
 
 /-- The back end's emission is `emit` with `place` of the allocated,
 destructed unit. -/

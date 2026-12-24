@@ -60,10 +60,10 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call nor a volatile access: the instructions a rule's
-code may contain. -/
+/-- Neither a call, a volatile access nor a dynamic-stack instruction:
+the instructions a rule's code may contain. -/
 def Instr.straight : Instr → Bool
-  | .call .. | .callInd .. | .vload .. | .vstore .. => false
+  | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call

@@ -337,12 +337,13 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 
 /-- **`Emit.total`, from the checker's specification**: if `CheckOk`
 programs pass the checker, emission succeeds whenever its program is
-`CheckOk` and the unit passes `unitChecks` and `commLabelFree`. -/
+`CheckOk` and the unit passes `unitChecks` and `commLabelFree` and has
+no dynamic-stack instruction (`Emit.NoDynForms`, the interim condition). -/
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
     (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true)
-    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) (hd : Emit.NoDynForms m) :
     ∃ obj, emit o m al = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, hl, emitUnit_defNames o m al h.symbolsNodup⟩
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, hl, emitUnit_defNames o m al h.symbolsNodup, hd⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
@@ -1356,11 +1357,12 @@ the return widths from the pipeline's `progExtra`, the internal calls from
 the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with
 the callee's declaration in its unit by `Typed.calleeCompat`, and the
-encoder's success on every emitted instruction). -/
+encoder's success on every emitted instruction), and with no
+dynamic-stack instruction (`Emit.NoDynForms`, the interim condition). -/
 theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hok : Mx.Unit.Ok m)
     (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true)
-    (hl : commLabelFree o m (emitUnit o m al).sections = true) :
+    (hl : commLabelFree o m (emitUnit o m al).sections = true) (hd : Emit.NoDynForms m) :
     ∃ obj, emit o m al = .ok obj :=
-  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hl
+  Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc hl hd
 
 end VerifiedCC.Proof.Emit

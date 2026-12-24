@@ -269,7 +269,7 @@ def selRegs (p q : BitVec 64) : Mx.Regs := fun r =>
 
 def selAct (p q : BitVec 64) : Mx.Act :=
   { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, outArea := 0, slotOff := fun _ => none }, outSP := 0x20000,
-    regs := selRegs p q, heap := [] }
+    regs := selRegs p q, heap := [], sp := 0x20000 - 16 }
 
 /-- The selected code of `t3 := (t1 - t2) / 4` (`selInstr`), run on the
 `Mx` machine; its result read from `t3`'s register. -/

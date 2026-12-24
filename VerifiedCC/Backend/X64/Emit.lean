@@ -726,6 +726,13 @@ vaGpEnd, 0)`, as `IR.fvaFixed`), which are where the caller's moves
 def vaFixedOk (f : Mx.Func) : Bool :=
   f.va.all fun v => v == IR.fvaFix 0 C.vaGpEnd 0 f.sig.params
 
+/-- **The release-only condition** (docs/design/VLA.md section 4.5): a
+function with a `release` has a `dynAlloc` or an `alloca`
+(`Mx.Func.dynamic`). The dynamic frame (a frame pointer) is chosen by
+`Mx.Func.dynamic`; a `release` in a static frame would restore `%rsp`
+to a value the fixed frame's addressing does not survive. -/
+def releaseOk (f : Mx.Func) : Bool := !f.releases || f.dynamic
+
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
 registers, the rest on the stack) and eight SSE ones, in registers
@@ -746,7 +753,8 @@ fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
 declarations the unit uses, and `Bounds.check` bounds each), and every
 defined object's alignment is a power of two (`globalAlignOk`), and
 every variadic function's initial offsets are those of its named
-parameters' types (`vaFixedOk`). Each
+parameters' types (`vaFixedOk`), and every function with a `release`
+has a `dynAlloc` or an `alloca` (`releaseOk`). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
@@ -757,7 +765,8 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
   u.decls.all (fun d => regsFit (d.sig.params.map Sty.isFlt)) &&
   u.globals.all globalAlignOk &&
-  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u))
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
+  u.funcs.all releaseOk
 
 /-! ### The model is the program's (`Object.Models`)
 
@@ -1128,7 +1137,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   intro p hp
   simp only [emitUnit, List.map_map] at hp hb
   obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
@@ -1389,26 +1398,48 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 
 end Models
 
+/-- **No function of the unit contains a dynamic-stack instruction**
+(`dynAlloc`, `alloca`, `release`): the interim condition of the public
+`emit` (docs/design/VLA.md section 10, rows 4a and 5), which refuses
+dynamic functions until it is composed with the dynamic frame's
+emission (7b removes the condition). It is not in `unitChecks`, the
+common object checks. -/
+def Emit.NoDynForms (u : Mx.Unit) : Prop :=
+  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isDyn = false
+
+/-- Decide `Emit.NoDynForms`. -/
+def Emit.noDynForms (u : Mx.Unit) : Bool :=
+  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isDyn
+
+theorem Emit.noDynForms_iff (u : Mx.Unit) : Emit.noDynForms u = true ↔ Emit.NoDynForms u := by
+  simp [Emit.noDynForms, Emit.NoDynForms, List.all_eq_true]
+
+instance (u : Mx.Unit) : Decidable (Emit.NoDynForms u) := decidable_of_iff _ (Emit.noDynForms_iff u)
+
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, a section labels a
-common symbol (`commLabelFree`), or a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
-needs distinct names). None is taken under
-the premises of `Proof.Emit.Emit.total'` (see it). -/
+common symbol (`commLabelFree`), a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
+needs distinct names), or a function has a dynamic-stack instruction
+(`Emit.NoDynForms`, the interim refusal of dynamic functions). None is
+taken under the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
     if hu : unitChecks u e.sections = true then
       if hl : commLabelFree o u e.sections = true then
         if hd : nodupB (e.defs.map (·.name)) ∅ = true then
-          .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
-                models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
-                tag := o.unitTag, writable := e.writable, vols := e.vols }
+          if Emit.noDynForms u = true then
+            .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
+                  models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
+                  tag := o.unitTag, writable := e.writable, vols := e.vols }
+          else
+            .error (.internal "emit" "a function has a dynAlloc, an alloca or a release (Emit.NoDynForms: dynamic functions are not emitted yet)")
         else
           .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
       else
         .error (.internal "emit" "a section has a label of a common symbol (commLabelFree; Object.noCommonLabel)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, SSE argument and result widths of 32 or 64 bits, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, calls of their declarations' widths and classes)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, SSE argument and result widths of 32 or 64 bits, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, calls of their declarations' widths and classes, a release only in a function with a dynAlloc or an alloca)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
@@ -1422,7 +1453,9 @@ theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {o
   · split at h
     · split at h
       · split at h
-        · cases h; rfl
+        · split at h
+          · cases h; rfl
+          · cases h
         · cases h
       · cases h
     · cases h
