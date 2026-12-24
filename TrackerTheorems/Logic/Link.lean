@@ -360,10 +360,10 @@ macro "agree_va_reg" r:ident : tactic => `(tactic| (
   rcases ‹(VaCursor _ _ _ _ ∧ _ ∧ _) ∨ VaEnvArea _ _› with ⟨h1, h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
     apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inl ⟨h1, h2, (hA.va _ hu _ _ _).2 h3⟩
   · apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inr h1))
 
 set_option hygiene false in
@@ -371,10 +371,10 @@ macro "agree_va_ovf" r:ident : tactic => `(tactic| (
   rcases ‹(Mem.vaSlots _ _ _ = _ ∧ _) ∨ VaEnvArea _ _› with ⟨h2, h3⟩ | h1
   · have hu := NB.slot hN (by va_close) h2
     apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inl ⟨h2, (hA.va _ hu _ _ _).2 h3⟩
   · apply $r
-    all_goals (try simp only [hT])
+    all_goals (try simp only [hT, hE])
     all_goals first | assumption | exact .inr h1))
 
 set_option maxHeartbeats 8000000 in
@@ -487,7 +487,7 @@ theorem volStep_agree {a : Act} (hA : AgreeAt L L' a.unit) {r m ev r' m'} (h : V
 theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m ev r' m'} (hN : NB B m)
     (h : AtomicVolStep L a r m ev r' m') : AtomicVolStep L' a r m ev r' m' := by
   have hT := hA.at_.target
-  cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT]) <;>
+  cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT, hA.at_.enums]) <;>
     first | assumption | exact atomicStep_agree hA hN ‹_›
 
 theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by

@@ -95,9 +95,9 @@ theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : C
 
 /-- **An Lc event value of a defined value is C's** (`C.VolAbi`), at the
 types the lowering admits. -/
-theorem volAbi_of_volVal {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
+theorem volAbi_of_volVal {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
     {x : BitVec t.width} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (hv : VolVal m t v m' x)
-    (hd : VolDef m t v) : C.VolAbi T m τ v m' (.mk t.width x) := by
+    (hd : VolDef m t v) : C.VolAbi T es m τ v m' (.mk t.width x) := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases hv with
     | int => simp only [Sty.width]; rw [hw]; exact .int hsz
@@ -108,8 +108,8 @@ theorem volAbi_of_volVal {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : Lo
 
 /-- **A C event value is an Lc one**, of a defined value, with the same
 bits, at the types the lowering admits. -/
-theorem volVal_of_volAbi {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
-    {av : C.AbiVal} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T m τ v m' av) :
+theorem volVal_of_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
+    {av : C.AbiVal} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T es m τ v m' av) :
     VolDef m t v ∧ ∃ x : BitVec t.width, av = .mk t.width x ∧ VolVal m t v m' x := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases h with
@@ -264,7 +264,7 @@ theorem volUB_load {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Pt
     (hrp : C.RevealPick L.target (L.enums a.unit) (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m m₃)
     (hno : ∀ b off m₁ v m₄ base m₅ av, m₃.LoadV c al q b off m₁ v →
       ¬ C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m₃ b off e, C.touchKind c e⟩ →
-      m₁.Reveal b m₄ base → C.VolAbi L.target m₄ e.ty.ty v m₅ av → False) :
+      m₁.Reveal b m₄ base → C.VolAbi L.target (L.enums a.unit) m₄ e.ty.ty v m₅ av → False) :
     VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m₃, hrp, fun ⟨_, _, _, h⟩ => by
     cases h with
@@ -278,7 +278,7 @@ theorem volUB_store {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f�
     (hcx : ¬ C.IsCplx L.target l.ty.ty)
     (hno : ∀ b off m₁ m₄ base m₅ av, C.NoConflict [f₁, f₂] → m.Store c al q v b off m₁ →
       ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ →
-      m₁.Reveal b m₄ base → C.VolAbi L.target m₄ l.ty.ty v m₅ av → False) :
+      m₁.Reveal b m₄ base → C.VolAbi L.target (L.enums a.unit) m₄ l.ty.ty v m₅ av → False) :
     VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m, .reveal .refl, fun ⟨_, _, _, h⟩ => by
     cases h with

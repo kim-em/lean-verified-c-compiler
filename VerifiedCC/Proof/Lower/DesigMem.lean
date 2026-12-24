@@ -375,9 +375,10 @@ theorem rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : CS
 
 /-- The ABI value of a volatile access's event reveals at most a pointer's
 block (`VolAbi.ptr`). -/
-theorem volAbi {T : Target} {m m' : C.Mem} {t v av} (h : C.VolAbi T m t v m' av) : TyKeep m m' := by
-  cases h with
+theorem volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : C.Mem} {t v av} (h : C.VolAbi T es m t v m' av) : TyKeep m m' := by
+  induction h with
   | ptr _ hr _ => exact revealPtr hr
+  | enum _ _ ih => exact ih
   | _ => exact refl _
 
 /-- A volatile load or assignment (`C.VolStep`) keeps every block's

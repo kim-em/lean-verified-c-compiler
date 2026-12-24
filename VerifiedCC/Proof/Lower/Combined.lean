@@ -259,7 +259,7 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl <;> rfl
       · subst hT hE
-        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
+        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
       · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
         cases hr with
@@ -330,7 +330,7 @@ theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = 
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hnc hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) hty).1 h)
 
@@ -485,7 +485,7 @@ theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T)
         ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · rintro ⟨kl', kc', s, w, xi, r, m₂, hl', hc', hk, rfl, hi, hs, hwc⟩
     rw [hty.hl] at hl'; cases hl'
@@ -551,7 +551,7 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
               .int (if pre then C.convInt L.target kl z else xi) := by
             cases pre <;> simp [convTo_convInt hty.sl' hty.nbl]
           rw [e]
-          refine C.Red.incDec hv hacc hty.hl hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
+          refine C.Red.incDec hv hacc (by rw [hty.hl]; rfl) hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
           · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
           · rw [← convTo_convInt hty.sl' hty.nbl]; exact hst
       · exact .inr (incDec_wrong hT hE hty hw hpos hv hacc hl ht)

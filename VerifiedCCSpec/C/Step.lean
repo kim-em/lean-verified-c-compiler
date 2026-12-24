@@ -1635,13 +1635,13 @@ inductive VolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av rp} : e.ty.quals.volatile = true →
       accessOf L.target (L.enums a.unit) e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
       ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ e.ty.ty v m₃ av →
+      VolAbi L.target (L.enums a.unit) m₂ e.ty.ty v m₃ av →
       VolStep a (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
         (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target (L.enums a.unit) l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ l.ty.ty v m₃ av →
+      VolAbi L.target (L.enums a.unit) m₂ l.ty.ty v m₃ av →
       VolStep a (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
 
@@ -1656,11 +1656,11 @@ access is undefined, as for `VolStep`. -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
       AtomicVolStep a (.op (.atomicLoad obj o false) ty kids) m (.vol false (base + off) av) r' m₃
   | store {obj val o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
       AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m (.vol true (base + off) av) r' m₃
   /-- An atomic exchange of a volatile object (`__atomic_test_and_set`
   through a `volatile unsigned char`, lean-c-frontend#177): one
@@ -1668,8 +1668,8 @@ inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem �
   value written (`Event.volRMW`, C17 7.17.7.3). -/
   | exchange {obj val o ty kids m o' b off sz x v r' m₁ base m₂ m₃ av₁ m₄ av₂} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty kids) m (.access o' b off sz (some x) (some v)) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
-      VolAbi L.target m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
       AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄
 
 variable (log : List Event)
@@ -2345,7 +2345,7 @@ inductive Step : State → Option Event → State → Prop
   the subobject, revealed. -/
   | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target (L.enums a.unit) ty = some (c, al) →
       ty.quals.volatile = true → m.Initialise c al (.blk b off .whole) v b off m₁ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av →
+      VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) (some (.vol true (base + off) av))
         (.stmt .null k a (recordEv stk (.vol true (base + off) av)) m₃)
   /-- An initialiser whose value cannot be stored is undefined (the
@@ -2361,7 +2361,7 @@ inductive Step : State → Option Event → State → Prop
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target (L.enums a.unit) ty = some (c, al) → ty.quals.volatile = true →
       ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
-        VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av) →
+        VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av) →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- ... except that initialising a volatile complex object with an
   indeterminate value is undefined, as storing one by assignment is
