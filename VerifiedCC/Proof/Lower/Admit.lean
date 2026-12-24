@@ -59,9 +59,11 @@ structure Admit (p : Program) : Prop where
   paths : ∀ (L : C.Linked) (u : Nat), L.units[u]? = some p → ∀ d ∈ p.functions.toList, ∀ b,
     d.body = some b → ∀ e ∈ stmtMems b.body, MemberTyped L u e
   /-- The member operands of a body rooted at one of its parameters or
-  automatic objects have a root of no volatile part (`LocalMembersOK`),
-  and no lvalue conversion of a body is an entry read of a volatile
-  parameter (`LocalNoEntryRead`; c-2a-iii-2d-2b-2). -/
+  automatic objects have a root whose declared type passes
+  `C.hasVolatile v.type = false` (`LocalMembersOK`, the shallow
+  qualifier-and-array test; the slice's own facts exclude volatile
+  members), and no lvalue conversion of a body is an entry read of a
+  volatile parameter (`LocalNoEntryRead`; c-2a-iii-2d-2b-2). -/
   localPaths : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b →
     (∀ e ∈ stmtMems b.body, LocalMembersOK b e) ∧ ∀ e ∈ stmtReads b.body, LocalNoEntryRead b e
 

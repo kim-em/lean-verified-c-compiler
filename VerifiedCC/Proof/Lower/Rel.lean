@@ -212,18 +212,23 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   gave it (`GlobalTys`). -/
   globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
   /-- Every block with a volatile bit is a symbol's, of a declared type
-  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
-  settled item 30), for `VolAccAt`'s aggregate fallback
-  (`Block.VolAggAt`). -/
+  whose size covers the block, or an automatic volatile object's block
+  (`AutoVolBlk`, of an `AutoVolTy` declared type whose size is the
+  block's extent) (`VolSyms`, `DesigSyms.lean`; c-2a-ii settled item 30),
+  for `VolAccAt`'s aggregate fallback (`Block.VolAggAt`). -/
   volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
   /-- D2: the full expression being evaluated and the suspended ones of
   the call stack keep their named operands at their roots' blocks
   (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
   desig : StateDesig (srcL ps) s
   /-- `PathTyped`: every source expression of the state has its member
-  operands typed where the root is volatile, and names only globals its
-  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
-  c-2a-ii settled item 26). -/
+  operands typed where the root is volatile, names only globals its
+  unit uses, has no member operand rooted at a local whose declared type
+  has `C.hasVolatile` (`LocalMembersOK`), and no lvalue conversion that
+  is a volatile parameter's entry read (`LocalNoEntryRead`); the two
+  body clauses are indexed by the active activation's body, and by each
+  suspended activation's for its frame (`StatePT`, `PathTypedState.lean`;
+  kept by `statePT_step`; c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
   /-- The linked source is well formed (`Linked.WF`), a constant of the
   run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for

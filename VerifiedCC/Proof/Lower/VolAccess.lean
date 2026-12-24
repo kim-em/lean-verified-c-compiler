@@ -51,7 +51,9 @@ non-volatile lvalue (`Red.loadAgg`, `Red.assignAgg`), either operand
 of `__builtin_memcpy`, and the structure `va_start` stores. Each
 constructor restates the premises of the `RedUB` rule for that access
 (`RedUB.volObj`, `RedUB.volAgg`, `RedUB.volCopy`, `RedUB.volVa`) other
-than the touch itself.
+than the touch itself; like `RedUB.volObj`, a scalar access excludes the
+entry read of a volatile parameter (`C.EntryRead`, the C model's silent
+load of parameter binding, which is defined).
 
 The obligation this states, for volatile part (c), c-2a-ii (once the
 units may define volatile objects of static storage duration): in a

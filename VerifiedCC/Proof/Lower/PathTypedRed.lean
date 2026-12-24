@@ -43,7 +43,8 @@ theorem SrcPT.mono {ms ms' : List Ast.Expr} {rs rs' : List String} {cs cs' : Lis
 
 theorem SrcPT.nil : SrcPT L u B [] [] [] := ⟨by simp, by simp, by simp⟩
 
-/-- `e`'s member operands and globals are among those of the node `n`. -/
+/-- `e`'s member operands, globals and lvalue-conversion operands are
+among those of the node `n`. -/
 def Sub (e : Ast.Expr) (n : ExprNode) : Prop :=
   exprMems e ⊆ nodeMems n ∧ exprRefs e ⊆ nodeRefs n ∧ exprReads e ⊆ nodeReads n
 

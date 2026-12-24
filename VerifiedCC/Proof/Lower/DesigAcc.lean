@@ -26,11 +26,20 @@ lemma `namedObj_ninv`), and so does a local root's
 (`local_root_vol`). A block an activation names is storage of its
 object's declared type, which has `TyNoVol` or is `AutoVolTy`
 (`LocalBinds`, from `InvAt.localTys` and `ObjsVolOK`, `LocalTys.localVar`).
-A hit in an `AutoVolTy` object is in a volatile-qualified scalar, and
-the lvalue names it whole (a member operand rooted at a volatile local is
-refused, `LocalMembersOK`), so the access is volatile, or is the entry
-read of a volatile parameter (`C.EntryRead`), which `OrdAccess.scalar`
-excludes and the state's sources never hold (`LocalNoEntryRead`).
+So a named in-range access with a hit is rooted at a variable with a
+volatile part (`namedVol`), and its redex is undefined by the rule its
+shape selects. A scalar access (`hN_scalar`, for `RedUB.volObj`) has a
+volatile designation, or a non-volatile one that is an array of volatile
+elements (a whole-array copy, say), whose one range covers the access;
+an aggregate access (`hN_agg`) is covered by its designation's ranges;
+otherwise the touch falls back to the bits (`Block.VolBits`,
+`Block.VolAggAt`). A cast-away-`volatile` load is an ordinary access of
+this kind, undefined at a hit. A member operand rooted at a local with a
+volatile part is refused (`LocalMembersOK`), so the member typing is
+vacuous there. The entry read of a volatile parameter (`C.EntryRead`),
+the C model's silent load for parameter binding, is not an ordinary
+access (`OrdAccess.scalar` excludes it), and the state's sources never
+hold one (`LocalNoEntryRead`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -289,9 +298,10 @@ volatile part, sized in its unit** (c-2a-iii-2d-2b-2): the block is of
 its object's declared type (`LocalBinds`), which has a volatile bit, so
 it is not `TyNoVol` and is an automatic volatile object (`AutoVolTy`),
 with a volatile part; its size is the block's declared type's
-(`VolSyms`), which is its `objSize` (`AutoVolTy.typedSize_eq`). The
-member operands rooted there have a root of no volatile part
-(`LocalMembersOK`), so the root lemma's member typing holds vacuously. -/
+(`VolSyms`), which is its `objSize` (`AutoVolTy.typedSize_eq`). A
+member operand rooted there would need `C.hasVolatile lv.type = false`
+(`LocalMembersOK`), against the volatile automatic type of this branch,
+so the root lemma's member typing (`MemsC`) holds vacuously. -/
 theorem local_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {x : String} {b : C.BlockId}
     {blk : C.Block} {j k : Nat} {cs : List Ast.Expr} (hA : LocalBinds L m a) (hS : VolSyms L m)
     (hb : a.locals x = some b) (hblk : m.blocks b = some blk) (hv : blk.VolatileAt j k)
@@ -858,8 +868,9 @@ theorem SEForm.rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} 
 /-- **`VolAccAt` from the designation invariant** (c-2a-ii): at a full
 expression with D2 (`DesigOK`), `PathTyped`, the typing facts or a
 statement expression's form, in a memory with D1, `GlobalTys`,
-`VolSyms` and the activation's locals free of volatile bits, of a
-well-formed link. The facts hold at each redex C reaches
+`VolSyms` and the activation's locals bound to storage of their declared
+types, each `TyNoVol` or `AutoVolTy` (`LocalBinds`), of a well-formed
+link. The facts hold at each redex C reaches
 (`desig_redex`, `pt_rstar`, `RStar.tr`, `TyKeep.rstar`); a statement
 expression's redexes access nothing (`SEOk`). -/
 theorem volAccAt_of {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}

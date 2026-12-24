@@ -14,8 +14,12 @@ steps by `pt_red` in their contexts; the statement steps because every
 statement, expression and initialisation step a state takes up is a
 part of one it held (a statement's parts, a path's frames to a jump's
 target, `seek`, `keptPart`, `Enter`); a call's body by `BodiesPT`; a
-return to the frame's own unit. The progress invariant is used only for
-the `asm` contexts and frames, outside the slice.
+return to the frame's own unit and body (the suspended activation's).
+The progress invariant is used for the active definition at a `goto`,
+to exclude temporary contexts and the `asm` contexts and frames, outside
+the slice, and to exclude `internalMemVol` (`no_internalMem`). The
+transitional `AutoNoVol` of the units dismisses the three other volatile
+entries (labels 17–19).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -81,7 +85,9 @@ theorem exprPT_stmtExpr {xs body v ty c l} (h : ExprPT L u B ⟨.stmtExpr xs bod
   simp only [nodeMems, nodeRefs, nodeReads, SrcPT.append_iff] at h
   exact ⟨stmtArr_pt.1 h.1, h.2⟩
 
-/-- The body a function with volatile parameters runs on entry. -/
+/-- **`StmtPT` of the entry statement `volEntry body`** of a definition
+with no volatile parameter (`hasVolParam = false`): its generated prefix
+is empty, so it is the body in a block. -/
 theorem stmtPT_volEntry {body : FunctionBody} (h : StmtPT L u B body.body) (hv : hasVolParam body = false) :
     StmtPT L u B (volEntry body) := by
   simp only [volEntry]
@@ -348,7 +354,7 @@ theorem framePT_foldl {stk : List C.Frame} (h : ∀ f ∈ stk, FramePT L f) (evs
 
 /-- A temporary added to an expression context keeps its `CPT`. -/
 theorem cpt_addTmp {u : Nat} {B : FunctionBody} {b : C.BlockId} {c : C.ExprCont} (h : CPT L u B c) : CPT L u B (c.addTmp b) := by
-  cases c <;> simpa [C.ExprCont.addTmp, CPT] using h
+  cases c <;> simp_all [C.ExprCont.addTmp, CPT]
 
 /-- A block added to a continuation's base keeps its `KPT`. -/
 theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h : KPT L u B k) : KPT L u B (k.addBase b) := by

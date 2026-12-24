@@ -12,20 +12,23 @@ the root-volatility lemma needs at every member access `.member e c i`
 whose operand is rooted at a global with a volatile part: `namedObj`
 gives `e` a structure or union type (`MemberTyped`). The trusted typing
 does not give it (`Typed.lvalue`'s member case checks only `memberOk`,
-#1208). Only members rooted at a used global whose declaration in the
-unit has a volatile part are constrained: with a root of no volatile
-part `NInv` needs no member typing. A member operand rooted at a local
-of the body is constrained to a local with no volatile part
-(`LocalMembersOK`, vacuous today: no parameter or automatic object has
-one, `Admit.objs`; the third flip needs `checkVolMembers` for locals, per
+#1208). Among global roots, only members rooted at a used global whose
+declaration in the unit has a volatile part are constrained: with a
+root of no volatile part `NInv` needs no member typing. A member operand
+rooted at a local of the body is constrained separately: the local's
+declared type passes `C.hasVolatile = false` (`LocalMembersOK`, vacuous
+today: no parameter or automatic object has a volatile part,
+`Admit.objs`; the third flip needs `checkVolMembers` for locals, per
 function).
 
 `exprReads` lists the operands of the lvalue conversions, with the same
 traversal; none is the entry read of a volatile parameter of the body
-(`LocalNoEntryRead`, `C.EntryRead`). This is vacuous today, since no
-parameter has a volatile part (`Admit.objs`); only `C.volEntry`'s
-`paramRead` is an entry read, and at the third flip it gets an
-entry-only marker that the typing refuses in source.
+(`LocalNoEntryRead`, `C.EntryRead`). `C.EntryRead` recognises a shape,
+which a raw AST could supply on its own; `C.volEntry`'s `paramRead`
+generates it, and today's intake excludes it from function bodies (no
+parameter has a volatile part, `Admit.objs`). At the third flip
+`paramRead` gets an entry-only marker that the typing refuses in
+source.
 
 `exprMems` and its companions list the operands of the member accesses
 of an expression or statement, with the traversal of `exprRefs`
@@ -52,8 +55,9 @@ def MemberTyped (L : C.Linked) (u : Nat) (e : Ast.Expr) : Prop :=
 
 mutual
 /-- The operands of the lvalue conversions of an expression, with the
-traversal of `exprMems` (c-2a-iii-2d-2b-2): where a source names a
-variable by an lvalue conversion (`LocalNoEntryRead`). -/
+traversal of `exprMems` (c-2a-iii-2d-2b-2): every lvalue a conversion
+reads (a variable, a dereference, a member access, any other lvalue).
+`LocalNoEntryRead` tests the variable shape among them. -/
 def exprReads : Ast.Expr → List Ast.Expr
   | .mk n _ _ _ => nodeReads n
 
@@ -121,10 +125,12 @@ def stmtListReads : List Stmt → List Ast.Expr
   | st :: ss => stmtReads st ++ stmtListReads ss
 end
 
-/-- **A member operand rooted at a local has no volatile root**
+/-- **A member operand rooted at a local has a non-volatile root**
 (c-2a-iii-2d-2b-2): for `e` rooted at the parameter or automatic object
-`x` of the body `b`, `x`'s declared type has no volatile part, so the
-root lemma needs no member typing there (`MemsC` is vacuous). Syntactic,
+`x` of the body `b`, `x`'s declared type passes `C.hasVolatile = false`
+(the shallow qualifier-and-array test), so where the root's block has a
+volatile bit (an `AutoVolTy` object, with `C.hasVolatile`) no such `e`
+exists, and the root lemma's member typing (`MemsC`) is vacuous. Syntactic,
 per body; the third flip makes it hold by `checkVolMembers` for
 locals. -/
 def LocalMembersOK (b : FunctionBody) (e : Ast.Expr) : Prop :=
