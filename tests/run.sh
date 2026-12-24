@@ -2811,9 +2811,10 @@ printf 'int f(int a) {\n  switch (a) { default: return a + 3; }\n}\nint main(voi
 fn_f() {  # FILE.s OUT: f's lines (from its label to main's) into OUT, which must not be empty
   awk '/^f:/{p=1;next} /^main:/{p=0} p' "$1" > "$2" && [ -s "$2" ]
 }
-#     cmp_then FILE CMOV: some cmpl is followed, as the next instruction, by CMOV
+#     cmp_then FILE CMOV: some cmpl is followed, as the next instruction, by
+#     CMOV (an extended regular expression for the whole mnemonic)
 cmp_then() {
-  awk -v c="$2" '$1 == "cmpl" {k=1; next} k && $1 == c {f=1} {k=0} END {exit !f}' "$1"
+  awk -v c="^($2)\$" '$1 == "cmpl" {k=1; next} k && $1 ~ c {f=1} {k=0} END {exit !f}' "$1"
 }
 if "$cc" -O0 -S "$lv/cb.c" -o "$lv/cb0.s" && "$cc" -O1 -S "$lv/cb.c" -o "$lv/cb1.s" \
    && fn_f "$lv/cb0.s" "$lv/cb0.f" && fn_f "$lv/cb1.s" "$lv/cb1.f" \
@@ -2823,6 +2824,19 @@ if "$cc" -O0 -S "$lv/cb.c" -o "$lv/cb0.s" && "$cc" -O1 -S "$lv/cb.c" -o "$lv/cb1
    && "$cc" -O1 "$lv/cb.c" -o "$lv/cb1" && timeout --kill-after=10 60 "$lv/cb1"; then
   pass "level: a branch on a comparison is a sete, a compare with 0 and a cmove at -O0, and at -O1 the compare and a cmovne on its condition with no setcc; both run"
 else fail "level: compare-and-branch at -O1 (or the -O0 baseline) of a branch on a comparison"; fi
+#     The pass (PR 2b-ii): `if (a < b)` is lowered as `x := a < b` and a
+#     branch on x; at -O1 the comparison is substituted into the branch, so
+#     f has no setcc and its cmpl is followed by the cmov on the
+#     comparison's condition. At -O0 the setl is there. Both run.
+printf 'int f(int a, int b) {\n  if (a < b) return 1;\n  return 2;\n}\nint main(void) { return f(1, 2) == 1 && f(3, 2) == 2 ? 0 : 1; }\n' > "$lv/cbp.c"
+if "$cc" -O0 -S "$lv/cbp.c" -o "$lv/cbp0.s" && "$cc" -O1 -S "$lv/cbp.c" -o "$lv/cbp1.s" \
+   && fn_f "$lv/cbp0.s" "$lv/cbp0.f" && fn_f "$lv/cbp1.s" "$lv/cbp1.f" \
+   && grep -qE '^[[:space:]]+setl ' "$lv/cbp0.f" \
+   && ! grep -qE '^[[:space:]]+set[a-z]+ ' "$lv/cbp1.f" && cmp_then "$lv/cbp1.f" 'cmov(l|ge)' \
+   && "$cc" -O0 "$lv/cbp.c" -o "$lv/cbp0" && timeout --kill-after=10 60 "$lv/cbp0" \
+   && "$cc" -O1 "$lv/cbp.c" -o "$lv/cbp1" && timeout --kill-after=10 60 "$lv/cbp1"; then
+  pass "level: if (a < b) is a setl at -O0, and at -O1 a cmpl and a cmov on its condition with no setcc; both run"
+else fail "level: compare-and-branch of if (a < b) at -O1 (or its -O0 baseline)"; fi
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"

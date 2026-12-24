@@ -10,8 +10,9 @@ import VerifiedCC.IR.Lc.LowerTests
 # Tests of the pass framework
 
 docs/design/OPT.md, section 2.3, *Reporting*, and F6. Test passes, none
-of them in the schedule (`Opt.schedule`, constant folding only; its own
-tests are `Proof/Opt/FoldTests.lean`).
+of them in the schedule (`Opt.schedule`: constant folding, then
+compare-and-branch; their own tests are `Proof/Opt/FoldTests.lean` and
+`Proof/Opt/CmpBranchTests.lean`).
 
 * `refusing` refuses its candidate on every function (a fallback) and
   `idle` finds nothing to do: each returns its input, and `Pass.apply`
@@ -28,8 +29,12 @@ tests are `Proof/Opt/FoldTests.lean`).
   without it; `Some.apply` takes the premise of its input unit, which
   `seesSsa` (an identity pass) is given.
 * At `O0` the middle end is `middle`, and a unit carries no counts; at
-  every other level it carries one row, constant folding's, counting
-  each function once.
+  every other level it carries two rows, constant folding's then
+  compare-and-branch's, each counting each function once.
+* The schedule reaches a fixpoint in one run: on its own output, at
+  every level, no pass changes anything (folding creates no
+  compare-and-branch candidate, and compare-and-branch leaves nothing to
+  fold), on lowered C with comparisons, branches and foldable operators.
 -/
 
 namespace VerifiedCC.Proof.Opt.PassTests
@@ -99,13 +104,44 @@ def mixed : Pass where
 #guard (passesAt [refusing, idle] .O1).map (·.name) == ["refusing"]
 #guard (passesAt [refusing, idle] .O2).map (·.name) == ["refusing", "idle"]
 
--- No counts at `O0`; at every other level, constant folding's row alone,
--- counting each of the three functions once.
+-- No counts at `O0`; at every other level, constant folding's row then
+-- compare-and-branch's, each counting each of the three functions once.
 #guard (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := .O0 } unit3).2.isEmpty
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
   match (Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } unit3).2 with
-  | [("fold", c, n, 0)] => c + n == 3
+  | [("fold", c, n, 0), ("cmpbr", c', n', 0)] => c + n == 3 && c' + n' == 3
   | _ => false
+
+/-- A C source through the lowering and `middle`. -/
+def midOf (src : String) : Cfg.Unit :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => match lower p with
+    | .ok lc => middle lc
+    | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+  | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+
+/-- The schedule at level `l`, run on unit `g`, then again on its output:
+whether the second run changed nothing (`stable`), and also the first
+something (`fixpoint`). -/
+def stable (l : OptLevel) (g : Cfg.Unit) : Bool :=
+  let ps := passesAt schedule l
+  let r₁ := runPasses ps g
+  let r₂ := runPasses ps r₁.1
+  r₂.2.all (·.2.1 == 0) && reprStr r₂.1.funcs == reprStr r₁.1.funcs
+
+def fixpoint (l : OptLevel) (g : Cfg.Unit) : Bool :=
+  (runPasses (passesAt schedule l) g).2.any (·.2.1 != 0) && stable l g
+
+-- Constant folding then compare-and-branch reach a fixpoint in one run:
+-- comparisons branched on, of folded operands too, in conditions and
+-- loops, and a comparison that folds to a constant; and a unit with
+-- nothing to do stays as it is.
+#guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+  fixpoint l (midOf "int f(int a, int b) { if (a < b) return 1; return 2; }") &&
+  fixpoint l (midOf "int f(int a, int b) { if (a + 2 * 3 < b) return 1; return 2; }") &&
+  fixpoint l (midOf "int f(int a) { int s = 0; while (s < a) s = s + 1 * 2; return s; }") &&
+  fixpoint l (midOf "int f(int a, int b) { if (a < b && b < 3) return 1; if (2 < 3) return a; return 2; }") &&
+  stable l unit3
 
 /-- Moves every function's entry label to 1: a change wherever it is
 not 1 already. -/

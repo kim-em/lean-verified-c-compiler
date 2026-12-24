@@ -1627,6 +1627,48 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   running; and links of zero-filling units at mixed levels, checked
   from their records), and tests/regalloc-corpus.sh (zero-agg.c, whose
   zero-fill and loops take both outcomes, run at `-O1` too).
+  *As implemented, the pass (PR 2b-ii, 2026-12-24):* `Opt.cmpbr`
+  (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
+  (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
+  never makes an assignment and a branch on it, so no later pass of the
+  schedule makes a new candidate), at every level but `-O0`. A block
+  whose last instruction is `x := cmp op a b` (`x` of type `int`) and
+  whose terminator is a branch on the temporary `x` becomes the block
+  without the assignment and a `branch (cmp op a b)`, when `x` is read
+  exactly once in the function (`useCount`), by that branch; edge
+  arguments are never substituted into, and every other block,
+  instruction, edge and header is kept. A function counts as changed
+  when it is smaller (`funcSize`): each rewritten block loses one node.
+  The position table follows the code (`cbPos`, `IR/Pos.lean`'s rule):
+  the dropped assignment's position goes with it and the branch keeps
+  its own. The proof (`Proof/Opt/CmpBranch.lean`, `cmpbr_correct`) is
+  an `Opt.MxBSim` with no escape: the relation keeps the frames' code
+  rewritten by the same per-function choice the pass makes, and the
+  temporaries agreeing on every temporary the output function reads;
+  `x` is read nowhere in the output (a count argument,
+  `CmpBranchCode.not_read`), so the assignment the input runs and the
+  output does not changes nothing the output reads. The input's two
+  steps (the assignment, then the branch) match the output's one, a
+  stutter. *An undefined comparison* (point checked against the
+  semantics, not assumed): a comparison of indeterminate operands does
+  not evaluate (`Expr.eval` is `none`; it is undefined, never an
+  indeterminate value), so the input's assignment has no instruction
+  step and goes to `.wrong` (`Cfg.Step.opUB`, its only step), and the
+  output's branch on the same comparison has only `Cfg.Step.branchUB`,
+  also to `.wrong`; the assignment never stores an indeterminate value
+  for the branch to read (`CmpBranchTests.src_undef`, `tgt_undef`).
+  *At `-Og`:* `x` is a lowering temporary, never a source variable, and
+  `-g` emits line rows only (no `.debug_info` entry for any variable),
+  so the pass hides nothing a debugger could show; it runs at `-Og` with
+  the other nonzero levels (section 2.1's rule, one pass list for them
+  all). Tests: `Proof/Opt/CmpBranchTests.lean` (rewritten and kept
+  fixtures by hand, positions, the undefined comparison, lowered `if`,
+  `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
+  branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
+  (fold then cmpbr reach a fixpoint: a second run of the schedule
+  changes nothing), and tests/run.sh's level block (`if (a < b)`: a
+  `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on its condition, with
+  no `setcc`; both run).
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
   lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
   non-floating destination, every temporary read non-floating, no
@@ -2005,7 +2047,10 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    re-measured it on `8a10ad341`, the merge base of its measured revision `dce4b4aa9`, after #292, before
    M1's row.
 2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
-   (2b), after 1.
+   (2b), after 1. 2b lands in two parts (2026-12-24): 2b-i the
+   selection case and its mode, with the register-allocation corpus at
+   each level (#1546); 2b-ii the `Cfg` pass that substitutes the
+   comparison into its branch (section 3.3, *B3*).
 3. **SSA of the non-floating temporaries (M2)**, after 1.
 4. **Direct branches (B2)**, after its cross-repository change (section
    6).
