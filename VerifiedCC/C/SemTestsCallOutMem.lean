@@ -407,17 +407,7 @@ theorem call_mem_refused_fault {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Con
 
 /-! ### The precondition is judged first -/
 
-/-- **Where the precondition fails, no call is refused**: with a
-contract whose precondition never holds, neither refusal
-(`CallStep.placeRefused`, `CallStep.placeMemRefused`) applies, whether
-or not the temporary can be placed. -/
-theorem refused_needs_pre {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem} (hE : ∀ f std h args sv, ¬ (E.contract f).pre std h args sv) :
-    ¬ CallStep L E log e c k a stk m none .refused := by
-  intro hs
-  cases hs with
-  | placeRefused _ _ _ _ _ _ _ _ _ _ hps => obtain ⟨_, _, _, _, _, _, -, -, -, -, hp⟩ := hps; exact hE _ _ _ _ _ hp
-  | placeMemRefused _ _ _ _ _ _ _ _ _ _ hpre => exact hE _ _ _ _ _ hpre
+-- `refused_needs_pre` is in `SemTestsCallOutMemPlace`.
 
 /-- **A call whose arguments are prepared and whose precondition fails is
 undefined** (`Step.callPreUB`), its result returned in memory or not. -/

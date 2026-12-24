@@ -8,15 +8,20 @@ import VerifiedCC.C.SemTestsRetMemFixtures
 /-!
 # Tests: a call out whose result is returned in memory, on the fixture alone
 
-`SemTestsCallOutMem`'s tests of `CallStep.placeMemRefused` and of
-`Step.extRet`'s reset of `Act.outDest`, in a module that imports only
-the semantics and `SemTestsRetMemFixtures`. A mutant of those rules
-(scripts/mutation_check.py, `q5-placemem-refused`, `q5-placemem-noplace`,
-`q5-extret-reset`) then reaches these tests: from `SemTestsCallOutMem`,
-an imported module's proof that the mutant also breaks
-(`SemTestsVarargs.vaCallOut_no_ub`, `Progress/Pres.lean`) fails first.
+`SemTestsCallOutMem`'s tests of `CallStep.placeMemRefused` (`call_mem_refused`,
+`refused_needs_pre`) and of `Step.extRet`'s reset of `Act.outDest`
+(`extRet_outDest`), in a module that imports only the semantics and
+`SemTestsRetMemFixtures`, so that the mutants named against them
+(scripts/mutation_check.py) are not hidden by a proof in another test
+module that they also break. `q5-placemem-refused`, which makes the
+refusal `.wrong`, breaks `SemTestsVarargs.vaCallOut_no_ub`'s proof,
+which `SemTestsCallOutMem` imports through `SemTestsRetMem`;
+`q5-extret-reset` can break `Progress/Pres.lean`'s rewrite of the reset,
+which it imports through `Proof.Lower.DesigMem`. `q5-placemem-noplace`
+shares `call_mem_refused`, and `q5-placemem-pre` breaks
+`call_mem_refused`'s proof too, so its test is beside it here, not in a
+module that imports this one.
 -/
-
 namespace VerifiedCC.C.SemTestsCallOutMem
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTestsRetMem
@@ -85,5 +90,19 @@ theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a 
   .placeMemRefused (n := 24) (al := 8) hp hv hnc hn hb hal hk hx (by rw [hrt]; rfl) hva hpre hta hl hcl hrs
     (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) rfl
     (temp_unplaceable hw hne (by decide) _ _)
+
+/-! ### The precondition is judged first -/
+
+/-- **Where the precondition fails, no call is refused**: with a
+contract whose precondition never holds, neither refusal
+(`CallStep.placeRefused`, `CallStep.placeMemRefused`) applies, whether
+or not the temporary can be placed. -/
+theorem refused_needs_pre {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hE : ∀ f std h args sv, ¬ (E.contract f).pre std h args sv) :
+    ¬ CallStep L E log e c k a stk m none .refused := by
+  intro hs
+  cases hs with
+  | placeRefused _ _ _ _ _ _ _ _ _ _ hps => obtain ⟨_, _, _, _, _, _, -, -, -, -, hp⟩ := hps; exact hE _ _ _ _ _ hp
+  | placeMemRefused _ _ _ _ _ _ _ _ _ _ hpre => exact hE _ _ _ _ _ hpre
 
 end VerifiedCC.C.SemTestsCallOutMem

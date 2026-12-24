@@ -8,11 +8,14 @@ import VerifiedCCSpec.C.Step
 # Fixture: a structure result returned in memory (Quake Q5)
 
 `SemTestsRetMem`'s fixture, `struct t { long a, b, c; }` (24 bytes) and a
-unit with a definition `s` returning it, in a module that imports no
-other test module. `SemTestsCallOutMemPlace` builds on it alone, so a
-mutant of `VerifiedCCSpec.C.Step` reaches its tests before any proof
-elsewhere in the test tree that the mutant also breaks
-(scripts/mutation_check.py, `q5-placemem-refused`).
+unit with a definition `s` whose declared result type is `struct t` and
+whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
+`return;` there, so it is no C source), in a module that imports no
+other test module. `SemTestsCallOutMemPlace` builds on it alone, so that
+the mutants of `VerifiedCCSpec.C.Step` named against its tests are not
+hidden by a proof in another test module (scripts/mutation_check.py,
+`q5-placemem-refused`, `q5-placemem-noplace`, `q5-placemem-pre`,
+`q5-extret-reset`).
 -/
 
 namespace VerifiedCC.C.SemTestsRetMem

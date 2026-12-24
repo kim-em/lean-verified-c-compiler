@@ -6727,7 +6727,8 @@ The rules mutated here are `C.CallStep.external`,
 `C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
 not yet had a hosted run (the weekly hosted run takes them; local runs
 are recorded under PR C2-ext, below); each changes a rule one
-assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
+assertion of `VerifiedCC/C/SemTestsCallOutMem.lean`,
+`VerifiedCC/C/SemTestsCallOutMemPlace.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
 scope (*Scope*), and `ExtCallAt.of_step` does not build without it.
@@ -6767,7 +6768,7 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMemPlace `extRet_outDest` | not measured |
+| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its `Act.outDest` (the temporary's designation), not cleared | C/SemTestsCallOutMemPlace `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
 | `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
@@ -6776,7 +6777,7 @@ with the same named targets:
 | `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMemPlace `call_mem_refused` | not measured |
 | `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
-| `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+| `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMemPlace `refused_needs_pre` | not measured |
 
 ## Quake Q5 PR C2-ext: a call out's result buffer lives until the end of the full expression
 
@@ -6799,9 +6800,10 @@ That theorem's statement still holds: its hypothesis `VaCallOut` needs a
 callee defined in a unit (`.function (some u) sym`), and
 `placeMemRefused` an external one (`.function none sym`), so the new
 `.wrong` step only adds a constructor case that `cases` cannot close by
-itself. `call_mem_refused` and `extRet_outDest` (the target of
-`q5-extret-reset`, which `Progress/Pres.lean`'s rewrite of the reset
-can hide the same way) are now in
+itself. `call_mem_refused`, `refused_needs_pre` (the target of
+`q5-placemem-pre`, which breaks `call_mem_refused`'s proof too) and
+`extRet_outDest` (the target of `q5-extret-reset`, which
+`Progress/Pres.lean`'s rewrite of the reset can hide the same way) are now in
 VerifiedCC/C/SemTestsCallOutMemPlace.lean, which imports only the
 semantics and `SemTestsRetMemFixtures`.
 
