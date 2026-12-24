@@ -15063,7 +15063,7 @@ that direction are under *Restrictions of the supported domain* and
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: automatic (see `C.Step.initString`): `slice.init` (`Slice.strArrOk`); static, standalone or a member (an intake restriction): `slice.init` (`Slice.checkGlobalEnumStr`) (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
-| [Known imprecisions, *Pointer equality across union members*](#known-imprecisions-todo) (two pointers to distinct union members' subobjects at one offset, or one past one member's array where another's ends, compare equal, `Mem.PtrEq.sameBlock`, where C17 has them unequal) | 6.5.9p6 | `slice.union-addr` where an operand is a union member's address within the comparison's expression (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c); not yet kept out for such a pointer stored in an object first and compared later, passed through a call or converted back from an integer that was stored or computed on, nor for a converted pointer to the whole union ([#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506); *Not yet kept out*) |
+| [Known imprecisions, *Pointer equality across union members*](#c17-1594-1) (two pointers to distinct union members' subobjects at one offset, or one past one member's array where another's ends, compare equal, `Mem.PtrEq.sameBlock`, where C17 has them unequal) | 6.5.9p6 | `slice.union-addr` where an operand is a union member's address within the comparison's expression (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c); not yet kept out for such a pointer stored in an object first and compared later, passed through a call or converted back from an integer that was stored or computed on, nor for a converted pointer to the whole union ([#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506); *Not yet kept out*) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c; `d72_union_unseq`, `d72_union_unseq_members`; 6.5p7 for the character access) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
@@ -17306,7 +17306,7 @@ profile refusal):
   fn-ptr F5 fixes it, #754's exposure rule widened to `fnWhole`.
   `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole` and
   `witness_call` pin it.
-* *Pointer equality across union members* (*Known imprecisions*;
+* *Pointer equality across union members* ([c17-1594-1](#c17-1594-1), *Known imprecisions*;
   [#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506), ledger 219 D a): since UA2′ the units take
   the addresses of a declared union's members, and the semantics
   compares two pointers into one block by their offsets
@@ -18234,7 +18234,7 @@ refusal.
   following another), so in that reading C17 has them unequal, and the
   semantics has them equal: a comparison of them can steer the program
   to an outcome C17 excludes. Telling them apart needs the pointer to
-  record the object it designates (docs/design/SUBOBJECT-PTR.md). *Less
+  record the object it designates (docs/design/SUBOBJECT-PTR.md). <a id="c17-1594-1"></a>*Less
   defined than C17 (6.5.9p6): kept out by* `slice.union-addr` where an
   operand of the comparison is a union member's address within the
   expression, moved or not, through conversions, arithmetic, `&*`, an
