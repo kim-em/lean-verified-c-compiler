@@ -176,6 +176,9 @@ def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String 
   ["internal: an initialiser of a volatile atomic object"]
 #guard accOf "void f(void) { volatile _Atomic int a[2] = {1, 2}; }" =
   ["internal: an initialiser of a volatile atomic object"]
+-- Volatile through the enclosing object (C17 6.5.2.3p3).
+#guard accOf "struct S { _Atomic int x; }; void f(void) { volatile struct S s = {3}; }" =
+  ["internal: an initialiser of a volatile atomic object"]
 -- Compare-exchange, GCC's buffer forms.
 #guard accOf "int f(_Atomic int *p) { int e = 0; return __c11_atomic_compare_exchange_strong(p, &e, 1, 5, 5); }" =
   ["internal: an expression outside the lowering's scope"]
