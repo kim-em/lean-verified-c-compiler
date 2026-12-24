@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # Progress of the source semantics for the first slice
 
-`C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
+`C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false⟩` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in

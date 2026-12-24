@@ -149,7 +149,7 @@ theorem dblUnit_retInMem : ∀ P ∈ [dblUnit], ∀ d ∈ P.functions.toList, �
 
 /-- Every C step from the waiting state of `dblUnit`, a call in from the
 environment among them (`Step.callIn`), keeps the invariant at `true`
-(`TInvAt.cstep`), for a source state with `SInvAt true`. -/
+(`TInvAt.cstep`), for a source state with `SInvAt ⟨true, vo, false⟩`. -/
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hsi : Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     TInvAt [dblUnit] true vo s' :=

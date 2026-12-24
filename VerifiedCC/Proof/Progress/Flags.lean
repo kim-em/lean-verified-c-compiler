@@ -12,10 +12,11 @@ one positional `Bool` each, so that a further flag is one more field:
 
 * `fl`: the floats slice (`Typed`'s `floats`);
 * `vo`: volatile lvalues (`Typed`'s `vol`);
-* `va`: variably modified types (`Typed`'s `vla`, milestone 9,
-  docs/design/VLA.md section 10, PR 2b-p).
+* `va`: variably modified types (`Typed`'s `vla`; milestone 9,
+  docs/design/VLA.md section 10, the PR 2 row). It is not yet read by
+  any invariant: a later step of PR 2 states the invariants at it.
 
-`{}` is the language without any of them. The trusted checker
+`{}` is the default index, with every flag `false`. The trusted checker
 (`Frontend.Typed.checkAt`) keeps its positional flags.
 -/
 
@@ -27,7 +28,7 @@ structure Flags where
   fl : Bool := false
   /-- Volatile lvalues. -/
   vo : Bool := false
-  /-- Variably modified types (not yet used: PR 2b-p). -/
+  /-- Variably modified types (not yet read by any invariant). -/
   va : Bool := false
   deriving DecidableEq, Repr, Inhabited
 

@@ -12,9 +12,9 @@ import VerifiedCC.Proof.Progress.VolEntry
 /-!
 # Every step keeps the progress invariant
 
-`SInvAt.step`: for units of the first slice (`UnitsAt fl`, at either
+`SInvAt.step`: for units of the first slice (`UnitsAt ⟨fl, vo, false⟩`, at either
 flag of the floats slice), every step of `C.Step` from a state
-satisfying `SInvAt fl` leads to one that does, and so every state
+satisfying `SInvAt ⟨fl, vo, false⟩` leads to one that does, and so every state
 reachable from a startup memory does (`SInvAt.star`, `sInv_init`).
 
 Owner: lane A.

@@ -43,9 +43,9 @@ first slice (`SInv`), from which `C.progress` follows:
 * **memory** (`C.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
-The parts with typing facts take the flag `fl` of the units' typing
-(`SInvAt fl`, `GoodSAt fl`, `GoodKAt fl`, `GoodCAt fl`, `GoodStepAt fl`,
-`UnitsAt fl`, ...; `SInv` is `SInvAt false`): at `true` they are
+The parts with typing facts take the flags `F : Flags` of the units'
+typing (`SInvAt F`, `GoodSAt F`, `GoodKAt F`, `GoodCAt F`, `GoodStepAt F`,
+`UnitsAt F`, ...; `SInv` is `SInvAt {}`): at `F.fl = true` they are
 `TypedAt true`'s, with floating expressions, controlling expressions,
 returns and initialisation stores. The expression facts (`GE`, `GR`,
 `NodeOK`) and the returning state's clause take no flag: `GE` has the
@@ -55,8 +55,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt false`. The steps keep it at either flag
-(`SInvAt.step`); for units with `UnitsAt fl`, a state with it and the
+units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
+(`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, false⟩`, a state with it and the
 jump invariant (`JInv`) is final, undefined behaviour, an environment
 violation or a trap, or has a step (`SInvAt.progress`).
 

@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.ExprFacts
 # The invariants of the overall relation, along every C step
 
 `InvAt fl ps s` (`Rel.lean`) is the C semantics' progress invariant
-(`Progress.SInvAt fl`, preserved by every step: `SInvAt.step`) and the positive
+(`Progress.SInvAt ⟨fl, vo, false⟩`, preserved by every step: `SInvAt.step`) and the positive
 sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
 step of the C semantics, given that the objects a step allocates have
 positive sizes: the automatic objects of every definition of the units

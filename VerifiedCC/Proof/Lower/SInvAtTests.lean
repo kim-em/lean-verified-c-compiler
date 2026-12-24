@@ -16,17 +16,17 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
 (`dblUnit`), whose unit has `TypedAt true` (`Typed`, since #692's S3b)
 but not `TypedAt false`:
 
-- the unit has `Progress.UnitsAt true` and not `Progress.UnitsAt false`
+- the unit has `Progress.UnitsAt ⟨true, vo, false⟩` and not `Progress.UnitsAt ⟨false, vo, false⟩`
   (`Progress.Units`);
 - it does not get stuck (`C.progress` at `true`);
-- every C step from a waiting state with `SInvAt true` keeps it
+- every C step from a waiting state with `SInvAt ⟨true, vo, false⟩` keeps it
   (`SInvAt.step`), a call in to `f` among them;
 - the start of `f`'s body has the statement facts at `true`
-  (`GoodSAt true`) and has no `SInv` at `false`; entering a function of
+  (`GoodSAt ⟨true, vo, false⟩`) and has no `SInv` at `false`; entering a function of
   the unit, and the body of any activation of it, have the facts at
   `vol := true` too (`enter_fun`, `body_good`);
 - the floating constant `1.0` has the expression facts (`GE.floatConst`),
-  and `f`'s returning state has `SInvAt true`;
+  and `f`'s returning state has `SInvAt ⟨true, vo, false⟩`;
 - a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
   `RetTyRAt true`) and not at `false`, and a pending external call with
   a `double` result is a frame at `true` (`FrameRAt.pending`); a
@@ -98,8 +98,8 @@ example {vo : Bool} (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblU
     ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
   C.progress E _ (dblUnit_unitsAt (vo := vo)) (Progress.InitMemUpTo.of_initMem h₀) tr
 
-/-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
-call in to `f` among them, keeps `SInvAt true`, at either `vol`. -/
+/-- Every C step from a waiting state of `dblUnit` with `SInvAt ⟨true, vo, false⟩`, a
+call in to `f` among them, keeps `SInvAt ⟨true, vo, false⟩`, at either `vol`. -/
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
     (hs : Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
     Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) s' :=
@@ -196,7 +196,7 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
     FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist ((some (.flt fm)).map (abiOf dblTy.ty)) dst K a') :=
   .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩)
 
-/-- **The returning state of `f`** has `SInvAt true` with its memory's
+/-- **The returning state of `f`** has `SInvAt ⟨true, vo, false⟩` with its memory's
 facts: its result type `double` passes the return clause. -/
 example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt ⟨true, vo, false⟩ (srcL [dblUnit]) m [] []) :
     Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
