@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.Asm
 
 /-!
 # Opaque accesses only remove conflicts (`C.TouchKind.opaque`)
@@ -255,5 +255,22 @@ theorem memberFp_base (f : Footprint) {N o n : Nat} (hN : o + n ≤ N) :
     have he := aggSrc_some h
     simp only [Footprint.base, List.map_append, List.map_take, List.map_drop] at he ⊢
     rw [he, aggTouches_slice _ _ hN]
+
+/-! ### `asm` operands (`asmKindAt`)
+
+The touches the block's entry makes for a register output (`AsmArgs.outW`,
+`AsmArgs.outRW`) are `plain` once opacity is taken off, as they were
+before `AsmItem.rooted`; a rooted operand's are `plain` outright. -/
+
+theorem asmKindAt_base (m : Mem) (b : BlockId) (off n : Nat) (r : Bool) :
+    (asmKindAt m b off n r).base = .plain := by
+  unfold asmKindAt; split <;> rfl
+
+theorem asmKindAt_of_rooted (m : Mem) (b : BlockId) (off n : Nat) : asmKindAt m b off n true = .plain := by
+  simp [asmKindAt]
+
+theorem asmKindAt_of_not_shared {m b off n} (r : Bool) (h : SharedBytes m b off n = false) :
+    asmKindAt m b off n r = .plain := by
+  simp [asmKindAt, h]
 
 end VerifiedCC.C

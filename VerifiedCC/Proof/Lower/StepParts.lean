@@ -64,15 +64,29 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
+/-- An instruction the target takes to `.wrong`: it has no step
+(`Lc.Step.instrUB`), or it is a `va_arg` with no step once some
+addresses not yet revealed are fixed (`Lc.Step.vaArgPlacedUB`). -/
+def InstrStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (i : Instr) (m : C.Mem) : Prop :=
+  (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') ∨
+    (i.isVaArg = true ∧ ∃ m₁, C.Mem.RevealMore m m₁ ∧ ¬ ∃ ρ' m', InstrStep G ρ i m₁ ρ' m')
+
+/-- An instruction other than a `va_arg` is stuck only with no step. -/
+theorem InstrStuck.of_not_va {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : C.Mem} (h : InstrStuck G ρ i m)
+    (hv : i.isVaArg = false) : ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m' := by
+  rcases h with h | ⟨h, -⟩
+  · exact h
+  · rw [hv] at h; cases h
+
 /-- A statement of an operand's lowered code with no `CodeStep`: an
 instruction that is no call and has no `InstrStep` (a volatile access,
 which has a `VolInstrStep` instead, included), or an `ite` whose
 condition has no truth value. For a non-volatile head (`CodeHead`),
 `lcStep_code` gives the target's outcome: it goes wrong
-(`Lc.Step.instrUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
 (`Lc.Step.exposeRefused`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
-  | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
+  | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
   | _ => False
 
@@ -104,6 +118,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   no volatile byte where the redex is not undefined (`InvAt.volAcc`),
   for `Lc`'s accesses (`NoVolHit`). -/
   volAcc : VolAccAt L a k m
+  /-- Every exposed block has an address (`InvAt.expAddr`). -/
+  expAddr : ExpAddr m
 
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
@@ -329,6 +345,10 @@ inductive VaHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
       VaHeadAt (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaStart p)] none n₁
   | end_ {e ty k n p n₁ nm fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaEnd p)] none n₁
+  | arg {e ty k n p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+      MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
+      VaHeadAt (.op (.vaArg e) ty [k]) n [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))]
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
 
 end
 

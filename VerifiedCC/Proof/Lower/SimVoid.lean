@@ -161,6 +161,8 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
   | _, _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, _, .unreachable, _, _ => rfl
   | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ => rfl
+  | fl, _, _, _, _, _, .vaArg hs _ _, _, hv => by
+    simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf?] at hs
   | _, _, _, _, _, _, .trap, _, _ => rfl
   | _, _, _, _, _, _, .assignAgg .., _, _ => rfl
   | _, _, _, _, _, _, .assign .., ht, hv => by

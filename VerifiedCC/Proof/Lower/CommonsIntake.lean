@@ -86,7 +86,7 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
     calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
     rewriteProg_functions, *])
-  case case73 =>
+  next =>
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
@@ -519,6 +519,9 @@ theorem checkGlobalEnumStr_rewriteCommon (cs : Array Composite) (es : Array Enum
 theorem checkCovered_rewriteProg (N : List String) (P : Program) :
     checkCovered (rewriteProg N P) = checkCovered P := rfl
 
+theorem retMemDefOk_rewriteProg (N : List String) (P : Program) :
+    retMemDefOk (rewriteProg N P) = retMemDefOk P := rfl
+
 theorem checkVaUses_rewriteProg (N : List String) (P : Program) :
     checkVaUses (rewriteProg N P) = checkVaUses P := rfl
 
@@ -570,14 +573,15 @@ theorem defsCheck_rewriteProg (N : List String) (fl : Bool) (P : Program)
         else acc ++ checkGlobal P.enums (C.rewriteCommon N g) fl ++ checkGlobalEnumStr P.composites P.enums (C.rewriteCommon N g)) ok := by
     simp only [rewriteProg, Array.toList_map, List.foldl_map]
   unfold defsCheck at h ⊢
-  simp only [rewriteProg_functions, rewriteProg_enums, rewriteProg_composites, checkCovered_rewriteProg, checkVaUses_rewriteProg, usedSyms_rewriteProg] at h ⊢
+  simp only [rewriteProg_functions, rewriteProg_enums, rewriteProg_composites, checkCovered_rewriteProg, checkVaUses_rewriteProg,
+    retMemDefOk_rewriteProg, usedSyms_rewriteProg] at h ⊢
   rw [hg]
   generalize P.globals.toList.foldl (fun acc g => if (C.rewriteCommon N g).status == .declaration then acc
     else acc ++ checkGlobal P.enums (C.rewriteCommon N g) fl ++ checkGlobalEnumStr P.composites P.enums (C.rewriteCommon N g)) ok = A' at hA1 hA2 ⊢
   generalize P.globals.toList.foldl (fun acc g => if g.status == .declaration then acc
     else acc ++ checkGlobal P.enums g fl ++ checkGlobalEnumStr P.composites P.enums g) ok = A at hA1 hA2 h ⊢
   generalize P.functions.toList.foldl (fun acc f => if (f.body.isSome || f.definition != .none) = true then
-    acc ++ checkFunction P.enums f fl ++ checkCovered P f ++ checkVaUses P f else acc) ok = B at h ⊢
+    acc ++ checkFunction P.enums f fl (retMemDefOk P f) ++ checkCovered P f ++ checkVaUses P f else acc) ok = B at h ⊢
   have hsd := appStep_app (checkStaticDecl (C.usedSyms P ++ (A ++ B).refs.toList))
   have hsd' := appStep_app (checkStaticDecl (C.usedSyms P ++ (A' ++ B).refs.toList))
   have hu : ∀ s ∈ C.usedSyms P ++ (A' ++ B).refs.toList, s ∈ C.usedSyms P ++ (A ++ B).refs.toList := by

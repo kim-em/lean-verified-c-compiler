@@ -158,7 +158,7 @@ theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr}
     (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') (hnv : LocalNoVol m b) :
     ZeroRun G ρ mL [.instr (.init addr v al)] m' := by
   obtain ⟨hI', hm'⟩ := initialise_memEq hm hI
-  refine .step rfl ⟨_, _, .init ha hv hI' hsb ((hnv.of_blocks hm.blocks.symm).hit _ _)⟩ fun ρ' mL' hs => ?_
+  refine .step rfl rfl ⟨_, _, .init ha hv hI' hsb ((hnv.of_blocks hm.blocks.symm).hit _ _)⟩ fun ρ' mL' hs => ?_
   cases hs with
   | init ha' hv' hI'' _ _ =>
     rw [ha] at ha'; cases ha'
@@ -181,7 +181,7 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : 
     have hsm := off_small hw hI
     have hpa' : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
       simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hm hI).1
-    refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ fun ρ' mL' hst => ?_
+    refine .step rfl rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ fun ρ' mL' hst => ?_
     cases hst with
     | ptrAdd hs' hk' _ hpa'' =>
       rw [hs] at hs'; cases hs'

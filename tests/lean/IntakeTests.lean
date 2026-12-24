@@ -5129,16 +5129,17 @@ private def pn : String := packedS ++ "int f(struct S *p) { return p->n; }"
   fun e => #[.vlaAlloc "a" e 16]).any fun p => idsOf (check p) == ["slice.vla"]
 
 -- The confinement the passes forward (`conf`): the address of a union's
--- member passed to an external `peek` only in a declarator's bound, a
--- `vlaExit` return or an allocation's size is `slice.union-addr`; to a
--- static `peek` that only reads through it, it is not.
-private def uS : String := "union U { int i; short s; } u; "
+-- member reached through a pointer (`up->i`, not `C.rootedLv`), passed to
+-- an external `peek` only in a declarator's bound, a `vlaExit` return or
+-- an allocation's size, is `slice.union-addr`; to a static `peek` that
+-- only reads through it, it is not.
+private def uS : String := "union U { int i; short s; } u, *up = &u; "
 private def extPeek : String := uS ++ "int peek(int *p); "
 private def stPeek : String := uS ++ "static int peek(int *p) { return *p; } "
-private def boundPeek : String := "int f(void) { int a[peek(&u.i) + 1]; a[0] = 0; return a[0]; }"
-private def exitPeek : String := "int f(int n) { int a[n]; a[0] = 1; return peek(&u.i); }"
+private def boundPeek : String := "int f(void) { int a[peek(&up->i) + 1]; a[0] = 0; return a[0]; }"
+private def exitPeek : String := "int f(int n) { int a[n]; a[0] = 1; return peek(&up->i); }"
 private def allocPeek (pre : String) : Option Program :=
-  graft (pre ++ "int f(void) { return peek(&u.i) + 1; }") fun e => #[.vlaAlloc "a" e 16]
+  graft (pre ++ "int f(void) { return peek(&up->i) + 1; }") fun e => #[.vlaAlloc "a" e 16]
 #guard (ids? (extPeek ++ boundPeek)).any (·.contains "slice.union-addr")
 #guard (ids? (stPeek ++ boundPeek)).any fun r => r.contains "slice.vla" && !r.contains "slice.union-addr"
 #guard (ids? (extPeek ++ exitPeek)).any (·.contains "slice.union-addr")
@@ -6334,8 +6335,9 @@ theorem ei_typed_vla_enum_refused : True := by
 an enumerated one compatible with them, for a hidden bound or stride
 (`qIsSizeT`: here a `vmPtrAdd`'s stride of an enumerated type compatible
 with `unsigned long`) and for a `vmPtrDiff`'s result (one compatible
-with `long`), as `C.Red.vlaBoundL` and `C.Red.vmPtrDiff` match `.int`;
-the integer controls are typed. -/
+with `long`). `C.Red.vlaBoundL` matches a hidden bound object's raw type
+and `C.Red.vmPtrDiff` its result's; a stride or canonical size of raw
+`size_t` is a typing invariant. The integer controls are typed. -/
 private def withPK (k : IntKind) (ss : Array Stmt) : Program := { withP ss with enums := esK k }
 theorem ei_typed_vla_raw_int :
     (VerifiedCC.Frontend.Typed.checkAt true (withPK .ulong #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) false) ipQ)]) true true,
@@ -6353,6 +6355,173 @@ theorem ei_static_enum_wstr_member_message : True := by
   run_tac expectEqI (anyMsg? "enum E { A = 0 }; struct S { enum E m[3]; int x; }; struct S s = { U\"ab\", 1 };"
     "which holds an array of an enumerated type ('array of enum E')") (some true)
   run_tac expectEqI (anyMsg? "enum E { A = 0 }; enum E a[] = U\"ab\";" "of type 'array of enum E', which holds an array of an enumerated type") (some true)
+  trivial
+
+/-! ### Results returned in memory (Quake Q5 PR 4)
+
+`Slice.retMemDefOk` admits a definition whose structure result is
+returned in memory (`C.retInMem`: the slice's structures of over 16
+bytes) when the result is a structure the slice assigns (`copyOk`), its
+type has a prototype (possibly from a compatible earlier declaration,
+C17 6.2.7) and no ellipsis; `checkStmt` admits its `return x;` of a
+non-volatile local (`retMemOperand`), only in such a definition
+(`memRes`). A call in the units of a function with such a result is
+refused at the call's structure value (`checkExpr`), and a declaration
+of one without a body where the unit uses it (`checkFunType`), until PR
+C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md, *Refused:
+results returned in memory*. -/
+
+/-- The struct of three `long`s, 24 bytes. -/
+private def s24 : String := "struct S { long a, b, c; }; "
+
+open Lean Elab Tactic in
+/-- A check of a named test (the mutation tests name declarations). -/
+private def chk (what : String) (ok : Bool) : TacticM Unit :=
+  unless ok do throwError "failed: {what}"
+
+/-- Whether `check` refuses the result of the function `fn` at its
+declaration (`checkFunType`'s `slice.type`, at `fn`'s location), whatever
+else it refuses: a refusal of the return operand or of a local does not
+count. -/
+private def resultRefused? (src : String) (fn : String := "f") : Option Bool :=
+  (elab? src).map fun p =>
+    let loc := (p.functions.toList.find? (·.name == fn)).map (·.loc)
+    (check p).toList.any fun r =>
+      r.id == "slice.type" && r.message.startsWith s!"the result of '{fn}'" && r.loc == loc
+
+/-- Whether `check` gives a refusal `id` whose message starts with `pre`. -/
+private def refusedWith? (src id pre : String) : Option Bool :=
+  (elab? src).map fun p => (check p).toList.any fun r => r.id == id && r.message.startsWith pre
+
+-- Admitted: the definition and its `return x;`, also through `_Generic`;
+-- a `const` written on the result (the frontend records the unqualified
+-- type, C17 6.7.6.3p5); the trace_t shape with `unsigned` flags.
+theorem retmem_admission : True := by
+  run_tac chk "a 24-byte result admitted" ((ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []))
+  -- An enumerated member of a kind of the slice: a member since
+  -- docs/design/ENUMS.md E3-i, copied since E4 (`copyTyOk`), so
+  -- `retMemDefOk` admits the result.
+  run_tac chk "an enumerated member: admitted (Enums E4)" ((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { }" ==
+    some []))
+  run_tac chk "a volatile member: the result refused (copyOk)" ((ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { }" == some ["slice.type"]))
+  run_tac chk "no local: admitted" ((ids? (s24 ++ "struct S f(long x) { }") == some []))
+  trivial
+#guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return _Generic(x, long: s); }") == some []
+#guard ids? (s24 ++ "const struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []
+#guard ids? "typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } mplane_t; typedef struct { unsigned allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; mplane_t plane; void *ent; } trace_t; trace_t g(int k) { trace_t t; t.allsolid = k; t.fraction = 1.0f; t.ent = 0; return t; }" == some []
+-- Falling off the end (`C.Step.retOutMemMissing`) is admitted.
+#guard ids? (s24 ++ "struct S f(long x) { if (x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } }") == some []
+
+/-- A definition written with `()` whose type has a prototype from a
+compatible declaration (C17 6.2.7), before or after it: admitted, and
+its type is the prototyped one of `f(void)`. -/
+private def emptyBefore : String := s24 ++ "struct S f(void); struct S f() { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; }"
+private def emptyAfter : String := s24 ++ "struct S f() { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; } struct S f(void);"
+private def protoOf? (src : String) : Option (Bool × Nat) :=
+  (elab? src).bind fun p => (p.functions.toList.find? (·.name == "f")).map fun f => (f.type.prototyped, f.type.params.length)
+#guard [emptyBefore, emptyAfter].map ids? == [some [], some []]
+#guard [emptyBefore, emptyAfter].map protoOf? == [some (true, 0), some (true, 0)]
+#guard protoOf? (s24 ++ "struct S f(void) { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; }") == some (true, 0)
+
+/-- `f` of an elaborated program with the result's recorded qualifiers
+`q`: the frontend strips ordinary top-level qualifiers, so only such a
+program has them. -/
+private def withRetQuals (p : Ast.Program) (q : Quals) : Ast.Program :=
+  { p with functions := p.functions.map fun f =>
+      if f.name == "f" then
+        match f.type with
+        | .mk (.mk t _ w) ps v pr => { f with type := .mk (.mk t q w) ps v pr }
+      else f }
+
+-- **The qualifier guard** (`f.type.ret.quals == {}`, #1396): an otherwise
+-- admitted definition with a recorded `const` or `volatile` on its result
+-- is refused at the result.
+theorem retmem_quals : True := by
+  run_tac chk "unqualified: admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    p.functions.toList.map (retMemDefOk p)) == some [true])
+  run_tac chk "a recorded const: not admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    let p' := withRetQuals p { const := true }; p'.functions.toList.map (retMemDefOk p')) == some [false])
+  run_tac chk "a recorded volatile: not admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    let p' := withRetQuals p { volatile := true }; p'.functions.toList.map (retMemDefOk p')) == some [false])
+  run_tac chk "a recorded const: the result refused" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    (check (withRetQuals p { const := true })).toList.any fun r => r.id == "slice.type" && r.message.startsWith "the result of 'f'") == some true)
+  trivial
+
+-- **The guard of `return x;`** (`memRes`): in a definition `retMemDefOk`
+-- refuses (a 16-byte structure, returned in registers), the result is
+-- refused and the ordinary value-expression checks (`checkExpr`) refuse
+-- the return's lvalue conversion of the structure; with the guard dropped
+-- the return would be admitted. The statement check itself admits the
+-- return only with `memRes`. With `memRes`, a return inside a statement
+-- expression stays refused (`seStmtsOk`).
+theorem retmem_return_guard : True := by
+  run_tac chk "a 16-byte result and its return refused" ((ids? "struct T { long a, b; }; struct T f(long x) { struct T s; s.a = x; s.b = x; return s; }" ==
+    some ["slice.type", "slice.type", "slice.abi"]))
+  run_tac chk "return x; admitted with memRes only" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (fun p =>
+    p.functions.toList.map fun f => match f.body with
+      | some b => (idsOf (checkStmt p.enums f.loc b.body).rejections,
+          idsOf (checkStmt p.enums f.loc b.body false true).rejections)
+      | none => ([], [])) == some [(["slice.type"], [])]))
+  run_tac chk "({ return s; }) refused in a memory-result definition" ((ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; ({ return s; }); }") ==
+    some ["slice.stmt-expr"]))
+  trivial
+
+-- **Refused** (docs/COMPLETENESS.md, *Refused: results returned in
+-- memory*), each asserted at the result's declaration (`resultRefused?`),
+-- not by a refusal of the body:
+-- a union result (`retInMem` is false; it is also outside the ABI domain);
+#guard resultRefused? "union U { long a[3]; double d; }; union U f(long x) { union U u; u.a[0] = x; return u; }" == some true
+-- (an enumerated member of a kind of the slice is admitted since Enums
+-- E4: `copyTyOk`; see the admitted controls below);
+-- a volatile member: C17 defines the return, `C.Red.loadAgg` has no rule;
+#guard resultRefused? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }" == some true
+-- a flexible array member, a complex member, a `long double` member;
+#guard resultRefused? "struct S { long a, b, c; long d[]; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
+#guard resultRefused? "struct S { long a, b; _Complex double z; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
+#guard resultRefused? "struct S { long a, b; long double z; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
+-- a structure of more than `maxCopySize` bytes;
+#guard resultRefused? "struct S { long a[513]; }; struct S f(long x) { struct S s; s.a[0] = x; return s; }" == some true
+-- a K&R definition (no prototype) and a variadic one;
+#guard resultRefused? (s24 ++ "struct S f(x) short x; { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
+#guard resultRefused? (s24 ++ "struct S f(long x, ...) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
+-- the admitted controls: no result refusal, also with an enumerated
+-- member (Enums E4) and Quake's `trace_t` with `qboolean` flags.
+#guard resultRefused? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }" == some false
+#guard ids? "typedef enum { qfalse, qtrue } qboolean; typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } mplane_t; typedef struct { qboolean allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; mplane_t plane; void *ent; } trace_t; trace_t g(int k) { trace_t t; t.allsolid = qtrue; t.fraction = 1.0f; t.ent = 0; return t; }" == some []
+#guard resultRefused? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some false
+-- a volatile parameter (`slice.volatile`, the parameter's own refusal);
+#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")) == some ["slice.volatile"]
+-- a return of another expression (#1359), refused at the operand: a
+-- global, a volatile local, a call;
+#guard ids? (s24 ++ "struct S g; struct S f(long x) { return g; }") == some ["slice.type"]
+#guard refusedWith? (s24 ++ "struct S f(long x) { volatile struct S s; return s; }") "slice.type" "the lvalue conversion has type" == some true
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } struct S g(long x) { return f(x); }") "slice.type" "a call has type" == some true
+-- a call in the units of a function with a structure result, direct or
+-- through a pointer, at the call's structure value (`checkExpr`), and a
+-- used declaration without a body at its result (an unused one passes).
+#guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }") == some ["slice.type"]
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }") "slice.type" "a call has type" == some true
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { return ((struct S (*)(long))f)(x).a; }") "slice.type" "a call has type" == some true
+#guard resultRefused? (s24 ++ "struct S h(long x); void *p = (void *)h;") "h" == some true
+#guard ids? (s24 ++ "struct S h(long x); long k(long x) { return x; }") == some []
+
+/-- `Bounds` counts the result's address as an INTEGER parameter: 21
+other INTEGER parameters are admitted, with up to 8 SSE ones; 22 INTEGER
+(or 21 and 9 SSE) are refused (`bounds.params`). A scalar result with 22
+INTEGER is admitted. The message names the address only when it counts. -/
+private def params (n : Nat) (ty : String := "long") (pre : String := "a") : String :=
+  ", ".intercalate ((List.range n).map fun i => s!"{ty} {pre}{i}")
+private def boundsMsgs (p : Program) : List String := (VerifiedCC.Frontend.Bounds.check p).toList.map (·.message)
+theorem retmem_bounds_hidden : True := by
+  run_tac chk "21 INTEGER parameters and the address admitted" (((elab? (s24 ++ s!"struct S f({params 21}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []))
+  run_tac chk "22 INTEGER parameters and the address refused" (((elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]))
+  run_tac chk "a scalar result with 22 INTEGER admitted" (((elab? s!"long f({params 22}) \{ return a0; }").map boundsOf == some []))
+  run_tac chk "21 INTEGER and 8 SSE admitted" (((elab? (s24 ++ s!"struct S f({params 21}, {params 8 "double" "d"}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []))
+  run_tac chk "21 INTEGER and 9 SSE refused" (((elab? (s24 ++ s!"struct S f({params 21}, {params 9 "double" "d"}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]))
+  run_tac chk "the memory result's message" (((elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsMsgs ==
+    some ["the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE; the slice passes at most 22 (six in registers and the rest on the stack) and 8 (all in registers)"]))
+  run_tac chk "the scalar message" (((elab? s!"long f({params 23}) \{ return a0; }").map boundsMsgs ==
+    some ["the function 'f' has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22 (six in registers and the rest on the stack) and 8 (all in registers)"]))
   trivial
 
 private def rdS : String := "struct S { unsigned char c; unsigned char a[4]; int n; }; struct S g; void *p = &g; int *q; struct S h; "
@@ -6486,4 +6655,63 @@ theorem pun_read_premise : True := by
     for (src, want) in cases do
       let got := ids? src
       unless got == want do throwError m!"{src}: got {repr got}, want {repr want}"
+  trivial
+
+/-! Codex round 2 on E3-i, P3: the implicit pointer conversion at depth,
+and enumerated types in function-pointer conversions and variadic
+arguments. Each verdict is the intake's ids with `Typed.check`. -/
+
+/-- The intake's ids and `Typed.check`'s verdict. -/
+private def slTy? (src : String) : Option (List String × Bool) :=
+  (elab? src).map fun p => ((check p).toList.map (·.id), VerifiedCC.Frontend.Typed.check p)
+
+/-- `Slice.enumPtrCompat` below the first pointer (P3.1): `enum E **`
+against `unsigned **`, `enum E (*)[3]` against `unsigned (*)[3]`, and
+`unsigned *` initialising a `const enum E *` are refused implicitly
+(`slice.conv`) by the intake and by `Typed`; a cast of a pointer to an
+aligned object is in. Under a dereference, `*(k ? p : q)` with `p` and
+`q` pointing to the same aligned `enum E` object (the conditional read in
+place, `checkExpr`'s `rd` path) is refused the same way, and with the arm
+cast it is in. -/
+theorem ei_enum_ptr_compat_deep : True := by
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E *x = 0; enum E **p = &x; unsigned *y = 0; unsigned **q = &y; return p == q; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E *x = 0; enum E **p = &x; unsigned *y = 0; unsigned **q = &y; return p == (enum E **)q; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E a[3]; enum E (*p)[3] = &a; unsigned b[3]; unsigned (*q)[3] = &b; return p == q; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { enum E a[3]; enum E (*p)[3] = &a; unsigned b[3]; unsigned (*q)[3] = &b; return p == (enum E (*)[3])q; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { unsigned u = 0; unsigned *q = &u; const enum E *c = q; return c != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(void) { unsigned u = 0; unsigned *q = &u; const enum E *c = (const enum E *)q; return c != 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int k) { enum E x = A; enum E *p = &x; unsigned *q = (unsigned *)&x; return *(k ? p : q); }") (some (["slice.conv"], false))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int k) { enum E x = A; enum E *p = &x; unsigned *q = (unsigned *)&x; return *(k ? (unsigned *)p : q); }") (some ([], true))
+  trivial
+
+/-- Function pointers (P3.2): a cast of a function taking an `enum E` to
+`void (*)(unsigned)`, then a call through it; one returning `enum E` to
+`unsigned (*)(void)`; and an enumerated signature inside an outer
+function signature, on either side of the cast. Each is refused: the
+conversion between the function pointer types as `slice.conv` (one side's
+signature holds an enumerated type, `sigPart?`), and the decay of the
+function with that signature as `slice.type`; the `unsigned` controls
+are in. -/
+theorem ei_fnptr_enum_conv_refused : True := by
+  run_tac expectEqI (slTy? "enum E { A }; void h(enum E e); int f(void) { void (*fp)(unsigned) = (void (*)(unsigned))h; fp(1); return 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "void h(unsigned e); int f(void) { void (*fp)(unsigned) = h; fp(1); return 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; enum E h(void); int f(void) { unsigned (*fp)(void) = (unsigned (*)(void))h; return fp(); }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "unsigned h(void); int f(void) { unsigned (*fp)(void) = h; return fp(); }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; void h(void (*cb)(enum E)); int f(void) { void (*fp)(void (*)(unsigned)) = (void (*)(void (*)(unsigned)))h; fp(0); return 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTy? "void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(unsigned)) = h; fp(0); return 0; }") (some ([], true))
+  run_tac expectEqI ((slTy? "enum E { A }; void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(enum E)) = (void (*)(void (*)(enum E)))h; fp(0); return 0; }").map
+    fun r => (r.1.contains "slice.type", r.2)) (some (true, false))
+  trivial
+
+/-- A variadic argument holding an enumerated type without a promotion
+(P3.3): `&x` of an `enum E` object passed after `g`'s fixed parameter,
+directly and through a pointer to `int (int, ...)`, is refused
+(`checkVaArgs`: a pointer is not promoted, C17 6.5.2.2p7, so the
+enumerated type reaches the variadic class); `&x` of an `unsigned` is
+in. -/
+theorem ei_enum_vararg_ptr_refused : True := by
+  run_tac expectEqI (slTy? "enum E { A }; int g(int n, ...); int f(void) { enum E x = A; return g(1, &x); }") (some (["slice.type"], false))
+  run_tac expectEqI (slTy? "int g(int n, ...); int f(void) { unsigned x = 0; return g(1, &x); }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int f(int (*gp)(int, ...)) { enum E x = A; return gp(1, &x); }") (some (["slice.type"], false))
+  run_tac expectEqI (slTy? "int f(int (*gp)(int, ...)) { unsigned x = 0; return gp(1, &x); }") (some ([], true))
   trivial

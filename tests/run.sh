@@ -4446,8 +4446,10 @@ for f in "$root"/tests/intake/accept/*.c; do
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
   # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
-  # whose indirect calls are variadic (fn-ptr F3d).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env)
+  # whose indirect calls are variadic (fn-ptr F3d), and va-arg-sum.c,
+  # whose va_arg reads INTEGER, SSE and function-pointer arguments
+  # (varargs-defs PR 2).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5773,7 +5775,8 @@ done
 # va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
 # copy of a started list, and through a va_list * in another function,
 # reads the first trailing argument, 5, as the model's does, at -O0 and
-# -O2. (lean-cc refuses va_arg, Slice.checkExpr, so only gcc runs these.)
+# -O2. (Only gcc runs these; lean-cc's own va_arg, since varargs-defs
+# PR 2, is checked against gcc's by the accept fixtures va-arg-*.c.)
 vs="$out/va-state"; mkdir -p "$vs"
 cat > "$vs/memcpy.c" <<'VAEOF'
 #include <stdarg.h>
@@ -5966,24 +5969,53 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit gives. variadic.c's definition is in the slice (varargs-defs PR
-# 1a), and so are its va_start and va_end (PR 1b): it is refused at its
-# va_arg, line 10, and not at the definition, line 7. From the loop's run.
+# unit gives. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
          "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
-         "variadic:10:slice.expr:va_arg is outside the slice"; do
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
-if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ]; then
-  pass "intake: variadic.c's only refusal is its va_arg's (line 10): its definition, va_start and va_end are not refused"
-else fail "intake: variadic.c: a refusal other than the va_arg's: $(grep -v -F -- "$f:10:" "$e" 2>/dev/null | head -3)"; fi
+# The refusals of va_arg (varargs-defs PR 2; Slice.vaArgAt): each
+# fixture is refused at its va_arg (a list that escapes, at its
+# declaration: Slice.checkVaUses), with the message of its own case
+# (docs/C-SEMANTICS.md, Variadic functions, *The compiler*). From the
+# loop's run.
+for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice" \
+         "va-arg-float:10:slice.expr:a va_arg of type float is outside the slice" \
+         "va-arg-short:11:slice.expr:a va_arg of type _Bool, char or short is outside the slice" \
+         "va-arg-wide:9:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
+         "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
+         "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
+         "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
+         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln ($id), with its case's message"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# The other refusals of two of those fixtures, each pinned at its own
+# site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
+# parameter's type (slice.va-list-ptr, Slice.typeReject), and
+# va-arg-operand.c's pointer to a volatile list (slice.va-list-ptr at the
+# declaration, slice.volatile at the operand). From the loop's run.
+for t in "va-arg-list-addr:11:slice.va-list-ptr:'&' has type 'pointer to array of a structure or union type'" \
+         "va-arg-list-addr:7:slice.va-list-ptr:a parameter of 'vfoo' has type" \
+         "va-arg-operand:10:slice.va-list-ptr:'q' in 'first' has type" \
+         "va-arg-operand:11:slice.volatile:an operand with a volatile part, or a pointer to an object with one, is outside the slice here"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is also refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # Fixtures with two refusals of one ID, each its own witness (#908's
 # '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
 # function type outside the slice, Slice.checkFunType and the parameter
@@ -6003,6 +6035,26 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# The memory-result fixtures (Quake Q5 PR 4): each refusal asserted at
+# its line and column, the result's declaration (`Slice.checkFunType`, as
+# `retMemDefOk` fails) or the definition (`Bounds`), the operand, the
+# call or the parameter, so that a refusal of the body cannot stand in
+# for it. From the loop's run.
+rr="the result of 'f' has type"
+for t in "retmem-complex:5:10:slice.type:$rr" \
+         "retmem-flex:5:10:slice.type:$rr" "retmem-knr:5:10:slice.type:$rr" \
+         "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
+         "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
+         "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
+         "retmem-call:6:21:slice.type:a call has type" \
+         "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; col=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:$col: error: $msg" "$e" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at $ln:$col: $msg ($id)"
+  else fail "intake: $n.c: expected at $ln:$col: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
 # fixture at the expression or object its type refuses. From the loop's

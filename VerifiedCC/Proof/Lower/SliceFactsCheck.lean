@@ -87,9 +87,9 @@ theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String
 
 /-- A `vlaExit` statement is refused (`slice.vla`), its jump's checks beside
 the refusal. -/
-theorem vlaExit_ne {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) :
-    (checkStmt es loc (.vlaExit names j) fl).rejections.isEmpty = false := by
-  cases h : (checkStmt es loc (.vlaExit names j) fl).rejections.isEmpty
+theorem vlaExit_ne {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool)
+    {mr : Bool} : (checkStmt es loc (.vlaExit names j) fl mr).rejections.isEmpty = false := by
+  cases h : (checkStmt es loc (.vlaExit names j) fl mr).rejections.isEmpty
   · rfl
   · simp only [checkStmt] at h
     rw [rej_append, isEmpty_append] at h
@@ -144,18 +144,30 @@ theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEm
 /-- `check_function'` at the flag `fl` of the floats slice. -/
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
-    (checkFunction p.enums f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
+    (checkFunction p.enums f fl (retMemDefOk p f)).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-    (checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+    (checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
     (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
   simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
   exact ⟨h₁.1.1, h₁.1.2⟩
 
+/-- `checkVaUses` of a definition, at the flag `fl` of the floats slice. -/
+theorem check_vaUsesAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkVaUses p f).rejections.isEmpty = true := by
+  simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
+    (checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+    (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
+  exact h₁.2
+
 /-- `check_function` at the flag `fl` of the floats slice. -/
 theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction p.enums f fl).rejections.isEmpty = true :=
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
+    (checkFunction p.enums f fl (retMemDefOk p f)).rejections.isEmpty = true :=
   (check_functionAt' h hf hb).1
 
 /-- A fold appending each element's result, from `acc`, has `acc`'s
@@ -203,8 +215,8 @@ theorem checkTy_notComp {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : Q
   rw [h1] at h
   cases fl <;> simp [h2, h3, typeReject_ne, reject] at h
 
-/-- A function type the intake checks (`checkFunType`) has a result that
-is no structure or union. -/
+/-- A function type the intake checks (`checkFunType`) without `memRes`
+has a result that is no structure or union. -/
 theorem checkFunType_notComp {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType} {fl : Bool}
     (h : (checkFunType es loc name f fl).rejections.isEmpty = true) : ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
@@ -216,17 +228,53 @@ theorem checkFunType_notComp {es : Array EnumInfo} {loc : SrcPos} {name : String
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
   exact checkTy_notComp h.1 c hc
 
-/-- A function the intake checks returns no structure or union. -/
+/-- A function the intake checks without `memRes` returns no structure or
+union. -/
 theorem checkFunction_notComp {es : Array EnumInfo} {f : FunctionDecl} {fl : Bool} (h : (checkFunction es f fl).rejections.isEmpty = true) :
     ∀ c, f.type.ret.ty ≠ .composite c := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
   exact checkFunType_notComp h.1.1.1.1.1.1
 
-/-- **The intake admits no definition whose result is returned in
-memory** (`C.NoSret`; until Quake Q5 PR C1b-ii-b's fourth PR). -/
-theorem noSret_of_check {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) : C.NoSret p :=
-  fun _ hd _ hb => C.retInMem_of_notComp (checkFunction_notComp (check_functionAt h hd (by simp [hb])))
+/-- **A definition the intake admits returns no structure or union, or
+passes the admission of a result returned in memory** (`retMemDefOk`). -/
+theorem check_retAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
+    (∀ c, f.type.ret.ty ≠ .composite c) ∨ retMemDefOk p f = true := by
+  cases hm : retMemDefOk p f
+  · have := check_functionAt h hf hb
+    rw [hm] at this
+    exact .inl (checkFunction_notComp this)
+  · exact .inr rfl
+
+/-- A definition whose result is no structure or union is not one
+`retMemDefOk` admits. -/
+theorem retMemDefOk_of_notComp {p : Program} {f : FunctionDecl} (h : ∀ c, f.type.ret.ty ≠ .composite c) :
+    retMemDefOk p f = false := by
+  unfold retMemDefOk
+  cases ht : f.type.ret.ty with
+  | composite c => exact absurd ht (h c)
+  | _ => simp
+
+/-- What `retMemDefOk` asks of the result: a structure or union that
+`copyOk` admits. -/
+theorem retMemDefOk_copyOk {p : Program} {f : FunctionDecl} (h : retMemDefOk p f = true) :
+    ∃ c, f.type.ret.ty = .composite c ∧ copyOk p.composites p.enums c = true ∧ f.type.ret.quals.volatile = false ∧
+      f.type.prototyped = true ∧ f.type.variadic = false ∧
+      VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty = true := by
+  unfold retMemDefOk at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨-, hp⟩, hv⟩, hq⟩, hc⟩ := h
+  have hq' : f.type.ret.quals.volatile = false := by
+    revert hq; generalize f.type.ret.quals = q; intro hq
+    obtain ⟨a, v, r, n, m⟩ := q
+    cases v
+    · rfl
+    · cases a <;> exact absurd hq (by simp [BEq.beq, instBEqQuals.beq])
+  split at hc
+  · rename_i c hc'
+    exact ⟨c, hc', (Bool.and_eq_true _ _ ▸ hc).2, hq', hp, hv, hc' ▸ (Bool.and_eq_true _ _ ▸ hc).1⟩
+  · cases hc
 
 /-- `check_covered` at the flag `fl` of the floats slice. -/
 theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
@@ -266,12 +314,14 @@ theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpt
 and `checkCovered` (`check_functionAt'` at `false`). -/
 theorem check_function' {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
-    (checkFunction p.enums f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true :=
+    (checkFunction p.enums f false (retMemDefOk p f)).rejections.isEmpty = true ∧
+      (checkCovered p f).rejections.isEmpty = true :=
   check_functionAt' h hf hb
 
 /-- The definitions of a unit accepted without floats pass `checkFunction`. -/
 theorem check_function {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction p.enums f).rejections.isEmpty = true :=
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
+    (checkFunction p.enums f false (retMemDefOk p f)).rejections.isEmpty = true :=
   check_functionAt h hf hb
 
 /-- The definitions of a unit accepted without floats are in the ABI
@@ -284,8 +334,8 @@ theorem check_covered {p : Program} (h : (checkAt false p).isEmpty = true) {f : 
 /-- **The facts of a definition's parameters** that `checkFunction`
 checks, at the flag `fl`: with `floats`, a parameter's received type has
 also the declared type's floating type. -/
-theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction es f fl).rejections.isEmpty = true) :
+theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     ∀ p ∈ b.params.toList, (checkLocal es f.name p.var fl).rejections.isEmpty = true ∧
       QualType.slice? es p.incoming = QualType.slice? es p.var.type ∧
       (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
@@ -316,8 +366,8 @@ theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Boo
 /-- **A parameter's received type is its declared type up to typedef
 names and qualifiers** (`CType.erase`), at the flag `fl`: the passing
 check of `checkFunction`. -/
-theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction es f fl).rejections.isEmpty = true) :
+theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
   obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h

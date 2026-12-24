@@ -27,10 +27,13 @@ is sound (`wfCheck L = true → L.WF`). It is not complete: a union's
 correspondence of members is found greedily (`membersCorrB`), which can
 miss one. This file is the driver's, not part
 of the trusted base: what the theorem assumes is `C.Linked.WF` itself.
-Its one check beyond it, `enumOK`, is the gate's: it refuses members of
-enumerated types outside the slice, and complex and atomic members, in the structures and unions a linked
-symbol's declarations reach, as the intake does of the symbols a unit
-defines or uses (`Slice.checkLinkReach`).
+Its two checks beyond it are the gate's. `enumOK` (`enumUnitsOK`)
+refuses members of enumerated types outside the slice, and complex and
+atomic members, in the structures and unions a linked symbol's
+declarations reach, as the intake does of the symbols a unit defines or
+uses (`Slice.checkLinkReach`). `twinUnitsOK` refuses a function type
+naming composites of two units that the link check does not find
+compatible (`slice.fnptr-twin`; docs/TRUST.md section 4).
 -/
 
 namespace Driver.CLinkCheck
@@ -1279,7 +1282,8 @@ def twinProblem (L : Linked) : String :=
   | none => "the link check fails"
 
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
-with the member-type guard (`enumUnitsOK`), so that `problem`, which has computed
+with the member-type guard (`enumUnitsOK`) and the twin guard
+(`twinUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
   core && enumUnitsOK L && twinUnitsOK L
@@ -1290,7 +1294,9 @@ of C units, and the tests): `C.Linked.WF` (`wfCore`), and the slice's
 restriction that no declaration of a linked symbol reaches a member of
 an enumerated type outside the slice, or a complex or atomic member
 (`enumUnitsOK`, `enumOK`), as the intake refuses of the symbols a unit
-defines or uses.
+defines or uses; and that no function type names composites of two
+units that the link check does not find compatible (`twinUnitsOK`,
+`slice.fnptr-twin`).
 
 Enumerated types elsewhere in a declaration's type are compared by
 their definitions (C17 6.2.7p1), and this does not refuse them (issue
@@ -1472,7 +1478,8 @@ def linkedOf (units : List (Profile × Program)) : Linked :=
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated member
 outside the slice (`Slice.memberEnumOk`), or a complex or atomic member
-(`enumOK`); the message names the
+(`enumOK`), or a function type names two units' composites the link
+check does not find compatible (`twinUnitsOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
 initialised object and the thread-local one; units at different levels

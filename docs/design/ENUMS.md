@@ -392,16 +392,21 @@ These pin both checks after the lowering has erased the distinction.
 ## 4. `Typed` and `Slice`
 
 - `CType.slice? es` (and `QualType.slice?`, `elem?`, `sliceParams?`)
-  maps a complete `.enum e` to `Ty.int k` when `intKindOk k` holds. So an
-  enum is in the slice exactly where its compatible type is: scalars,
-  arrays of fixed length, pointees, parameters and results. Not yet, in
-  E3:
+  maps a complete `.enum e` to `Ty.int k` when `enumSliceKind?` gives a
+  kind (a multi-byte, not bit-precise, not 128-bit, not GNU-wide
+  enumeration). So, since E3-i, such an enum is in the slice where its
+  compatible type is as an object: scalars, arrays of fixed length,
+  pointees and members (`memberEnumOk`). Parameters, results and calls
+  holding one stay out until E3-ii, at any depth of a signature
+  (`CType.enumHeld`: `enumSigReject`, `sigPart?`, `Typed.sigTyOk`).
+  Not yet, in E3:
   - arrays of enums initialised by a wide string (`enum E a[] = U"ab";`
     for an `E` compatible with `char32_t`, allowed by 6.7.9p15):
-    `Slice.strArrOk`, its diagnostic and `Step.initString` require a raw
-    integer element type, so `c17-139`'s refusal stays, for automatic
-    and static arrays and static members alike, until a PR lifts the
-    raw-kind checks with the rule; an ordinary string literal still
+    `Step.initString` requires a raw integer element type, so
+    `c17-139`'s refusal stays until a PR lifts the raw-kind checks with
+    the rule: for automatic arrays the semantic restriction is
+    `Slice.strArrOk`'s, and for static arrays and static members the
+    intake's own (`checkGlobalEnumStr`); an ordinary string literal still
     needs a character element type (6.7.9p14);
   - designated initialisers need the enum stride to find their
     destination (`enum E a[2] = { [1] = A };`, `Subobject.lean`), so E3
@@ -413,10 +418,10 @@ These pin both checks after the lowering has erased the distinction.
   after `layoutSize`, `PadStore` and `LaidOut` take the table. E3-i narrows
   their enum condition only: they also keep out complex and atomic
   members (`extern struct S { _Atomic int x; } g;`), and enum
-  bit-fields until E5, which stay. `CType.boolHeld`'s exclusion of
-  `_Bool` members applies to an `enum B : bool` member too, so E3-i keeps
-  it for the compatible kind `_Bool` (a union of such an enum and an
-  `unsigned char` is the test). `memberAlign` and `unionFull` get the
+  bit-fields until E5, which stay. An `enum B : bool` member stays out
+  through the width gate (`memberEnumOk`, `enumSliceKind?`: a one-byte
+  enumeration has no kind), not through `CType.boolHeld` (a union of
+  such an enum and an `unsigned char` is the test). `memberAlign` and `unionFull` get the
   same audit, with a full-width union holding an enum member as a test.
   E3-i pins the used and unused declaration paths.
 - Diagnostics: `CType.show` has only the index, and index 0 names
@@ -611,9 +616,9 @@ session through the coordinator.
 | **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events at the compatible type's width (`VolAbi.enum`, chosen over their exclusion); an enum load reaching the wide-pick rule `Mem.LoadV.wide` (question 4, #574 landed); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
 | **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1b (parallel with E2a) |
 | **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to enumerated parameters with no chunk (atomic, one-byte, bit-precise, incomplete); `DefCovered` for callbacks; colliding-index test | E2a, E2b (parallel with E3-i, ruling 7) |
-| **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? es T`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `memberOk` (Slice and Typed), and `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` (both through `linkFree`) narrowed from every enumerated member to the ones outside the slice (`memberEnumOk`: one-byte, `bool`-backed, bit-precise, 128-bit, incomplete and GNU-wide enums, enum bit-fields, and enumerated types in a member's function type stay refused there, with complex and atomic members, `CType.unmodelled`); Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused, at any depth of the signature (`CType.enumHeld` through pointers, arrays and atomic types: `sigPart?`, `enumSigReject`, `Typed.sigTyOk`) | E2a; E2b for the conversions it admits |
-| **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these | E2c, E3-i |
-| **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned, and, with Quake PR 4a (`Slice.retMemDefOk`, which asks `copyOk`), those its definition gate and the ABI return in memory (`retInMem`: more than 16 bytes) are returned (Quake's `trace_t` with `qboolean`; structure parameters stay outside the slice); the copy and result proofs over such members (`CopyFacts`' enumerated cases; `RetMemTests.unitQ_memRes`, a predicate fixture) | E3-i |
+| **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? es T`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `Slice.memberOk` (through `memberEnumOk`), and `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` (both through `linkFree`) narrowed from every enumerated member to the ones outside the slice (`memberEnumOk`: one-byte, `bool`-backed, bit-precise, 128-bit, incomplete and GNU-wide enums, enum bit-fields, and enumerated types in a member's function type stay refused there, with complex and atomic members, `CType.unmodelled`); Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused, at any depth of the signature (`CType.enumHeld` through pointers, arrays and atomic types: `sigPart?`, `enumSigReject`, `Typed.sigTyOk`) | E2a; E2b for the conversions it admits |
+| **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these; carry /var/tmp/q5-pr4-e2c-fixtures.patch (retmem-enum-param accept/reject), header changed to E3-ii (the patch is in E3-ii's follow-up issue) | E2c, E3-i |
+| **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned (C17 6.5.16.1p2), and, with Quake PR 4a (`Slice.retMemDefOk`, which asks `copyOk`), those its definition gate and the ABI return in memory (`retInMem`: more than 16 bytes) are returned (6.8.6.4p3; Quake's `trace_t` with `qboolean`; structure parameters stay outside the slice); the copy and result proofs over such members (`CopyFacts`' enumerated cases; `RetMemTests.unitQ_memRes`, a predicate fixture) | E3-i |
 | **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii |
 | **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
 
@@ -752,4 +757,6 @@ Ruling on the remaining stages (23 Dec 2026, the coordinator):
    (Coordinator, 2026-12-24.) Aggregate copies with enum members
    (`copyTyOk`) are not in E3-i: they are a new E4, after E3-i, so
    that a structure with an enumerated member is accessed member by
-   member from E3-i and assigned whole from E4.
+   member from E3-i and assigned whole from E4. E4 depends on E3-i
+   alone, so it lands before or beside E3-ii and before E3b (ruling 6's
+   order otherwise stands).

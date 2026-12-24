@@ -82,10 +82,12 @@ theorem succ_initI {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo
   · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
     exact succ_emitI _
 
-theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠ .fnPtr) : volOk t k = true := by
+theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠ .fnPtr) (he : k ≠ .entry) :
+    volOk t k = true := by
   unfold volOk; split
   · exact absurd rfl (ht _)
   · exact absurd rfl hk
+  · exact absurd rfl he
   · rfl
 
 /-- A read through an lvalue whose chunk is not a function pointer's
@@ -129,12 +131,12 @@ theorem volOk_sliceAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT :
       simp only [Slice.sliceQualsAt, hv, Bool.not_true, Bool.or_false, Bool.and_eq_true] at hq
       exact hq.1.1
     obtain ⟨t', qs', w', he, ⟨k, -, hk', rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> cases he
-    · refine volOk_of (fun f h => ?_) (readKind_ne_fnPtr ?_)
+    · refine volOk_of (fun f h => ?_) (readKind_ne_fnPtr ?_) (readKind_ne_entry _ _ _)
       · cases k <;> simp [sty] at h
       · rcases hk' with rfl | ⟨e, rfl, -⟩
         · cases k <;> simp [C.chunkOf, QualType.ty]
         · exact chunkOf_enum_ne_fnPtr
-    · refine volOk_of (fun f h => by simp [sty] at h) (readKind_ne_fnPtr ?_)
+    · refine volOk_of (fun f h => by simp [sty] at h) (readKind_ne_fnPtr ?_) (readKind_ne_entry _ _ _)
       obtain ⟨u, uq, uw⟩ := q'
       cases u <;> simp_all [Slice.volOkTy, C.chunkOf, QualType.ty]
 
@@ -409,6 +411,30 @@ theorem node_va {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e f
     rw [rvalueNode]
     exact Succ.bindValAt (ih he) hτ fun v hv' => Succ.bind (succ_asTy hv') fun _ _ =>
       Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOkAt_none (sliceAt_void hv))
+
+/-- The slice's `va_arg` types are the lowering's. -/
+theorem vaArgTyOk_of_slice {t : CType} (h : Slice.vaArgTyOk t = true) : vaArgTyOk t = true := by
+  simp only [Slice.vaArgTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  have h1 := h.1
+  revert h1
+  unfold Slice.vaArgTyMsg? vaArgTyOk
+  split <;> simp_all
+
+/-- `va_arg(ap, T)` (varargs PR 2): the pointer, a fresh temporary of
+`T`'s IR type, the instruction. -/
+theorem node_vaArg (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl vo)
+    (h : Typed.node' Y ty (.vaArg e) fl false vo = true) : Succ (rvalueNode X ty (.vaArg e) fl) (ValOkAt Y.P.enums vo ty) := by
+  simp only [Typed.node', Bool.and_eq_true] at h
+  obtain ⟨⟨⟨he, hp⟩, hs⟩, hok⟩ := h
+  obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := Option.isSome_iff_exists.mp (by cases vo <;> exact hs)
+  obtain ⟨τp, hτp⟩ := ptrAt_of hp
+  rw [rvalueNode]
+  refine Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
+  subst ht
+  rw [if_pos (vaArgTyOk_of_slice hok)]
+  exact Succ.bindValAt (ih he) hτp fun v hv' => Succ.bind (succ_asTy hv') fun _ _ =>
+    Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
+      Succ.pure (valOkAt_some fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl)
 
 theorem node_builtin {nm : String} {fe : Bool} {ty : QualType} {b e} (ih : IH X Y e fl vo)
     (h : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true) : Succ (rvalueNode X ty (.builtin b ⟨[e]⟩ nm fe) fl) (ValOkAt Y.P.enums vo ty) := by

@@ -61,7 +61,7 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The functions and objects the unit uses pass the slice's checks
   (`Slice.check`, `SliceRefs.used_refs`). -/
   funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
-    (Slice.checkFunction X.P.enums d true).rejections.isEmpty = true
+    (Slice.checkFunction X.P.enums d true (Slice.retMemDefOk X.P d)).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
     (Slice.checkGlobal X.P.enums g true).rejections.isEmpty = true
   /-- The unit's string literals are as the compiler emits them
@@ -69,6 +69,50 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   strs : Slice.stringsOk X.P = true
   /-- No linked forward entry (`NoLinked`). -/
   noLinked : NoLinked X.P
+
+/-- The checks of `va_start`, `va_end` and `va_arg` (`Slice.vaExpr`) find
+nothing in the expression, at the root or not (varargs PR 2: `va_arg`'s
+type, `Slice.vaArgAt`, is checked there, not by `checkExpr`). -/
+def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites r e).rejections.isEmpty = true
+
+/-- `VaOk` of an operand from its node's: `Slice.vaNode` checks each
+operand, not at the root. -/
+macro "va_sub " h:term : tactic => `(tactic| (
+  obtain ⟨_, hva⟩ := ($h : VaOk _ _)
+  exact ⟨false, by
+    simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, Slice.vaList, Slice.vaOpt, rej_append,
+      isEmpty_append] at hva
+    simp [hva]⟩))
+
+/-- `va_sub` from an `SOk`. -/
+macro "va_kid " h:term : tactic => `(tactic| va_sub ($h).va)
+
+/-- `VaOk` of a list's member. -/
+theorem vaList_mem {cs : Array Composite} : ∀ {es : List Expr} {a : Expr},
+    (Slice.vaList cs es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs false a).rejections.isEmpty = true
+  | e :: es, a, h, hm => by
+    simp only [Slice.vaList, rej_append, isEmpty_append] at h
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact h.1
+    · exact vaList_mem h.2 hm
+
+/-- `VaOk` of a call's argument. -/
+theorem VaOk.callArg {X : Typed.Ctx} {f : Expr} {args : Array Expr} {g : FunType} {gen : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos} (h : VaOk X (.mk (.call f args g gen) ty c loc)) {a : Expr} (ha : a ∈ args.toList) :
+    VaOk X a := by
+  obtain ⟨r, h⟩ := h
+  obtain ⟨es⟩ := args
+  simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, rej_append, isEmpty_append] at h
+  exact ⟨false, vaList_mem h.2.2 ha⟩
+
+/-- `VaOk` of a builtin's argument. -/
+theorem VaOk.builtinArg {X : Typed.Ctx} {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos} (h : VaOk X (.mk (.builtin b args nm fe) ty c loc)) {a : Expr} (ha : a ∈ args.toList) :
+    VaOk X a := by
+  obtain ⟨r, h⟩ := h
+  obtain ⟨es⟩ := args
+  simp only [Slice.vaExpr, Slice.vaNode, Slice.vaArgs, rej_append, isEmpty_append] at h
+  exact ⟨false, vaList_mem h.2.2 ha⟩
 
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
@@ -81,12 +125,15 @@ structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
+  /-- The checks of `va_start`, `va_end` and `va_arg` find nothing in it
+  (`VaOk`): it is part of a definition's body (`Slice.checkVaUses`). -/
+  va : VaOk X e
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
-theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' rd' : Bool} (hs : SOk X e d)
+theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' rd' : Bool} (hs : SOk X e d) (hva : VaOk X x)
     (hc : (checkExpr X.P.enums x d' true rd').rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.enums X.P.functions x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
-  ⟨⟨rd', hc⟩, hm, fun s h => hs.refs s (hsub s h)⟩
+  ⟨⟨rd', hc⟩, hm, fun s h => hs.refs s (hsub s h), hva⟩
 
 /-- A read-in-place flag at which `e`'s check succeeds (`SOk.checkRd`; a chosen witness, not necessarily the flag the enclosing check passed). -/
 noncomputable def SOk.rd {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) : Bool :=
@@ -100,8 +147,8 @@ theorem SOk.check {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) :
 /-- `SOk` from the checks of a full expression (`rd` false). -/
 theorem SOk.of {X : Typed.Ctx} {e : Expr} {d : Bool} (hc : (checkExpr X.P.enums e d true).rejections.isEmpty = true)
     (hm : (compExpr X.P.composites X.P.enums X.P.functions e).rejections.isEmpty = true)
-    (hr : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P) : SOk X e d :=
-  ⟨⟨false, hc⟩, hm, hr⟩
+    (hr : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P) (hva : VaOk X e) : SOk X e d :=
+  ⟨⟨false, hc⟩, hm, hr, hva⟩
 
 /-- The composite pass of an expression has no rejections only if that of
 its node has none (`Slice.compExpr`). -/
@@ -723,7 +770,7 @@ assignment whose value is discarded are its checks. -/
 theorem SOk.undisc {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
     (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false := by rfl) :
     SOk X (.mk n ty c loc) :=
-  ⟨⟨hs.rd, checkExpr_disc d hn ha ▸ hs.check⟩, hs.comp, hs.refs⟩
+  ⟨⟨hs.rd, checkExpr_disc d hn ha ▸ hs.check⟩, hs.comp, hs.refs, hs.va⟩
 
 /-- The slice admits `__builtin_memcpy` only where its value is discarded. -/
 theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
@@ -849,6 +896,9 @@ theorem ValTy.slice {es : Array EnumInfo} {q : QualType} (h : ValTy es q) (hv : 
   · rw [hf] at h; cases h
 
 theorem erase_eq_void {t : CType} (h : t.erase = .void) : t = .void := by
+  cases t <;> simp_all [CType.erase]
+
+theorem erase_eq_comp {t : CType} {c : Nat} (h : t.erase = .composite c) : t = .composite c := by
   cases t <;> simp_all [CType.erase]
 
 theorem isPointerTy_erase (t : CType) : Check.isPointerTy t.erase = Check.isPointerTy t := by

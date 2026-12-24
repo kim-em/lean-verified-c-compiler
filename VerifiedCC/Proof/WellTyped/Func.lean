@@ -465,9 +465,13 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     Typed.func Target.x86_64_linux p f b true false true = true := by
   have hFW := (hw.functions f hf).body b hb
   have hcf := (Lower.SliceCheck.check_functionAt' (fl := true) hs hf (by simp [hb])).1
+  -- `mr`: a definition whose structure result is returned in memory
+  -- (`Slice.retMemDefOk`), whose result type `checkFunType` does not check.
+  generalize hmr : Slice.retMemDefOk p f = mr at hcf
   have hcf₀ := hcf
-  have hft := funType_parts (funType_of_checkFunction hcf)
-  have hfP := checkFunType_sigP (funType_of_checkFunction hcf)
+  have hftm := funType_of_checkFunction hcf
+  have hsp := checkFunType_params hftm
+  have hspP := checkFunType_paramsP hftm
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
   obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨⟨hknr, -⟩, hunp⟩, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
@@ -504,7 +508,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked (fl := true) hs hd hu,
       fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
       Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)⟩
-  have hO : Objs X f.type.ret :=
+  have hO : Objs X f.type.ret mr :=
     { target := rfl
       nodup := hFW.namesUnique
       good := fun v hv => (hok v hv).2.1
@@ -513,12 +517,16 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       size := fun v hv => by
         have := (hok v hv).2.2.1
         cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty <;> simp_all
-      ret := hfP.2 }
+      ret := fun h0 => by
+        subst h0
+        exact (checkFunType_sigP hftm).2
+      mem := fun h1 => by
+        subst h1
+        obtain ⟨c, hc, -, -, -, -, hr⟩ := Lower.SliceCheck.retMemDefOk_copyOk hmr
+        exact ⟨hr, c, hc⟩ }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
     List.mem_append_left _ (List.mem_flatMap.2 ⟨f, hf, by simp [hb, hx]⟩)
   have hpar := hFW.params
-  have hsig := hft
-  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
   -- The type the definition is entered at (`Slice.defType`): its own,
   -- or, without a prototype, its parameters' declared types.
   have hdef : b.params.toList.map (fun pa => Slice.QualType.sliceV? p.enums pa.var.type) =
@@ -544,7 +552,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
         have he : x.1.incoming.ty.erase = x.1.var.type.ty.erase := by
           have := (hpar.2 x.1 hpa.1).2; rw [hk] at this; exact this.1
         have ho := hok x.1.var (List.mem_append_left _ (List.mem_map_of_mem hpa.1))
-        exact param_ok (hcompat x hx) (hfP.1 x.2 hpa.2) he ho.1 ho.2.1.1 (hz₀ x hx)
+        exact param_ok (hcompat x hx) (hspP x.2 hpa.2) he ho.1 ho.2.1.1 (hz₀ x hx)
       have hmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.sliceV? p.enums pa.var.type)
         (g := Slice.QualType.sliceV? p.enums) (by simpa using hlen) fun x hx => (hz x hx).1
       have hfmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.flt? pa.var.type)
@@ -553,7 +561,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
         have := hpa pa hpa'
         simp only [rej_append, isEmpty_append] at this
         exact enumSigReject_ok (by simpa [hpro] using this.1.1.1.2)
-      exact ⟨hmap, hfmap, parTy_of_maps hmap hfmap hsig.1 hne, hsig.1⟩
+      exact ⟨hmap, hfmap, parTy_of_maps hmap hfmap hsp hne, hsp⟩
     · have hd : Slice.defType f b = .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true := by
         simp [Slice.defType, hpro]
       rw [hd]
@@ -597,13 +605,23 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp only [Option.any_some, decide_eq_true_eq] at hsz
       simp [hpos, hdvd, hsz]
   · first | exact hfmap | (rw [hfmap]; exact beq_self_eq_true _)
-  · refine ⟨Bool.or_eq_true_iff.2 (.inl ?_), variadicProto_of_checkFunction hb hcf₀⟩
-    simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.namedType_variadic,
-      Slice.namedType_prototyped, Slice.namedType_params, Slice.namedType_ret, Slice.defType_prototyped,
-      Slice.defType_ret]
-    exact ⟨⟨⟨rfl, trivial⟩, fun q hq => Bool.or_eq_true_iff.1 (hdpar q hq)⟩,
-      by simpa only [Bool.or_eq_true] using hsig.2⟩
-  · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
+  · cases mr
+    · have hsig := funType_parts hftm
+      simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
+      refine ⟨Bool.or_eq_true_iff.2 (.inl ?_), variadicProto_of_checkFunction hb hcf₀⟩
+      simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.namedType_variadic,
+        Slice.namedType_prototyped, Slice.namedType_params, Slice.namedType_ret, Slice.defType_prototyped,
+        Slice.defType_ret]
+      exact ⟨⟨⟨rfl, trivial⟩, fun q hq => Bool.or_eq_true_iff.1 (hdpar q hq)⟩,
+        by simpa only [Bool.or_eq_true] using hsig.2⟩
+    · -- A structure result returned in memory (`Typed.defRetMemOk`).
+      obtain ⟨-, -, -, -, hp, hv, hr⟩ := Lower.SliceCheck.retMemDefOk_copyOk hmr
+      refine ⟨Bool.or_eq_true_iff.2 (.inr ?_), variadicProto_of_checkFunction hb hcf₀⟩
+      simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, hr, hp, hv, Bool.not_false]
+      exact ⟨⟨⟨trivial, trivial⟩, trivial⟩, fun q hq => hdpar q hq⟩
+  · have hva := Lower.SliceCheck.check_vaUsesAt (fl := true) hs hf (by simp [hb])
+    simp only [Slice.checkVaUses, hb] at hva
+    exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs (isEmpty_append.1 (rej_append _ _ ▸ hva)).1
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body

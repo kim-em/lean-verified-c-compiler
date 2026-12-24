@@ -251,7 +251,7 @@ theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty
       | [a, b, k] => exact memcpy_rc (ptr_rc loc a) (ptr_rc loc b)
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
     all_goals exact RC.skip (list_rc args)
-  | .vaArg _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vaArg e, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by cases fl <;> exact expr_rc e
   | .labelAddr .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .compoundLit _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
   | .stmtExpr _ _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
@@ -336,8 +336,16 @@ theorem steps_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) {fl : Bo
   have := RC.foldl (checkInitStep es loc · fl) stepRefs (step_rc loc) l ok [] (RC.nil _)
   simpa [C.stepArrRefs, stepListRefs_eq] using this
 
+/-- The operand of a `return x;` of a result returned in memory
+(`retMemOperand`) refers to no symbol. -/
+theorem retMemOperand_refs {e : Expr} (h : retMemOperand e = true) : C.exprRefs e = [] := by
+  unfold retMemOperand at h
+  split at h
+  · simp [C.exprRefs, C.nodeRefs]
+  · cases h
+
 mutual
-theorem stmt_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt es loc st fl) (C.stmtRefs st)
+theorem stmt_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt es loc st fl mr) (C.stmtRefs st)
   | _, .expr e => by
     rw [checkStmt]
     split
@@ -348,7 +356,14 @@ theorem stmt_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc :
   | loc, .block _ body => by rw [checkStmt]; exact stmts_rc loc body
   | _, .ite c t e => by rw [checkStmt]; exact RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => by rw [checkStmt]; exact RC.app (expr_rc c) (stmt_rc _ b)
-  | _, .ret (some e) => by rw [checkStmt]; exact RC.skip (expr_rc e)
+  | _, .ret (some e) => by
+    rw [checkStmt]
+    split
+    · rename_i h
+      intro _ s hs
+      rw [C.stmtRefs, C.optRefs, retMemOperand_refs (Bool.and_eq_true _ _ ▸ h).2] at hs
+      exact nomatch hs
+    · exact RC.skip (expr_rc e)
   | _, .ret none => by rw [checkStmt]; exact RC.nil _
   | _, .null => by rw [checkStmt]; exact RC.nil _
   | _, .doWhile b c => by rw [checkStmt]; exact RC.app (stmt_rc _ b) (expr_rc c)
@@ -369,11 +384,11 @@ theorem stmt_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc :
   termination_by _ st => sizeOf st
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
-theorem stmts_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (ss : Array Stmt), RC (checkStmts es loc ss fl) (C.stmtArrRefs ss)
+theorem stmts_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} : ∀ (loc : SrcPos) (ss : Array Stmt), RC (checkStmts es loc ss fl mr) (C.stmtArrRefs ss)
   | loc, ⟨ss⟩ => by rw [checkStmts]; exact stmtList_rc loc ss
   termination_by _ ss => sizeOf ss
 
-theorem stmtList_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList es loc ss fl) (C.stmtListRefs ss)
+theorem stmtList_rc {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList es loc ss fl mr) (C.stmtListRefs ss)
   | _, [] => by rw [checkStmtList]; exact RC.nil _
   | loc, st :: ss => by rw [checkStmtList]; exact RC.app (stmt_rc _ st) (stmtList_rc _ ss)
   termination_by _ ss => sizeOf ss
@@ -429,7 +444,7 @@ theorem usedSyms_eq (p : Program) :
     | none => rfl
     | some i => exact congrArg (· ++ C.staticInitRefs i.typed) (filterMap_addr _)
 
-theorem function_rc {es : Array LeanCFrontend.Ast.EnumInfo} (f : FunctionDecl) {fl : Bool} : RC (checkFunction es f fl) (bodyRefs f) := by
+theorem function_rc {es : Array LeanCFrontend.Ast.EnumInfo} (f : FunctionDecl) {fl mr : Bool} : RC (checkFunction es f fl mr) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
@@ -481,7 +496,8 @@ declarations'. -/
 def defs₀Of (fl : Bool) (p : Program) : Result :=
   p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) ok ++
   p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++
+        checkVaUses p f else acc) ok
 
 /-- The definitions' part of `Slice.checkAt fl`. -/
 def defsOf (fl : Bool) (p : Program) : Result :=
@@ -516,7 +532,7 @@ theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.u
     (fun g => checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) initRefs
     (fun g hc => RC.skipR (global_rc g (by simpa using hc))) p.globals.toList ok [] (RC.nil _)
   have hf := RC.foldlIf (fun f : FunctionDecl => f.body.isSome || f.definition != .none)
-    (fun f => checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f) bodyRefs
+    (fun f => checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f) bodyRefs
     (fun f _ => RC.skipR (RC.skipR (function_rc f))) p.functions.toList ok [] (RC.nil _)
   have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else
         acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) ok)
@@ -528,7 +544,7 @@ theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.u
       funext acc g; cases g.status == .declaration <;> simp [result_append_assoc]
     rw [e]; simpa using hg
   have hf' : RC (p.functions.toList.foldl (fun acc f => if f.body.isSome || f.definition != .none then
-        acc ++ checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f else acc) ok)
+        acc ++ checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok)
       ((p.functions.toList.filter fun f : FunctionDecl => f.body.isSome || f.definition != .none).flatMap bodyRefs) := by
     simpa [result_append_assoc] using hf
   have hall := RC.skipR (b := p.functions.toList.foldl (fun acc f =>
@@ -557,14 +573,15 @@ open VerifiedCC.Proof.Lower.SliceCheck (foldl_empty)
 status, otherwise by the declarations' part, since the definitions refer
 to it (`used_refs`). -/
 theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hu : f.symbol ∈ C.usedSyms p) : (checkFunction p.enums f fl).rejections.isEmpty = true := by
+    (hf : f ∈ p.functions.toList) (hu : f.symbol ∈ C.usedSyms p) :
+    (checkFunction p.enums f fl (retMemDefOk p f)).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   by_cases hc : (f.body.isSome || f.definition != .none) = true
   · unfold defsOf defs₀Of at hd
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
     have hfs := hd.1.2
     have := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-      (checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+      (checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
       (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
     simp only [hc, if_true, rej_append, isEmpty_append] at this
     exact this.1.1
@@ -579,9 +596,13 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
       obtain ⟨h1, h2⟩ := hc
       simp only [Bool.and_eq_true, List.contains_iff_mem, Array.mem_toList_iff]
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
-    rw [if_pos hc'] at this; exact this
+    rw [ite_eq_left hc'] at this
+    have hm : retMemDefOk p f = false := by
+      simp only [Bool.and_eq_true] at hc'
+      simp [retMemDefOk, Option.isNone_iff_eq_none.1 hc'.1.1]
+    rw [hm]; exact this
 
-theorem checkFunction_prototyped {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {fl : Bool} (h : (checkFunction es f fl).rejections.isEmpty = true) :
+theorem checkFunction_prototyped {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {fl mr : Bool} (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     f.type.prototyped = true ∨ f.body.isSome = true ∨ unprotoDeclOk f.type = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
