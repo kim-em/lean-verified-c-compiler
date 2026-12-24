@@ -41,8 +41,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.IR VerifiedC
 
 mutual
 /-- A slice type has no variable length: C's snapshot keeps it. -/
-theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
-    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.slice? t = some τ → C.snapLens a m t = t
+theorem snapLens_cslice {es : Array EnumInfo} (a : C.Act) (m : C.Mem) :
+    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.slice? es t = some τ → C.snapLens a m t = t
   | .int _, _, _ => rfl
   | .pointer (.mk t q w), τ, h => by
     have ht : C.snapLens a m t = t := by
@@ -55,7 +55,7 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
         -- which have no variable length.
         obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
         have hr : C.snapLens a m r = r := by
-          cases hrs : Slice.CType.slice? r with
+          cases hrs : Slice.CType.slice? es r with
           | some t => exact snapLens_cslice a m r hrs
           | none =>
             cases r with
@@ -69,7 +69,7 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
         exact snapLens_elem a m _ hτ'
     simp only [C.snapLens, ht]
   | .void, _, h => by simp [Slice.CType.slice?] at h
-  | .enum _, _, h => by simp [Slice.CType.slice?] at h
+  | .enum _, _, _ => rfl
   | .float _, _, h => by simp [Slice.CType.slice?] at h
   | .complex _, _, h => by simp [Slice.CType.slice?] at h
   | .array _ _, _, h => by simp [Slice.CType.slice?] at h
@@ -79,8 +79,8 @@ theorem snapLens_cslice (a : C.Act) (m : C.Mem) :
   | .atomic _ _ _, _, h => by simp [Slice.CType.slice?] at h
 
 /-- Nor has an element type of the slice. -/
-theorem snapLens_elem (a : C.Act) (m : C.Mem) :
-    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elem? q = some τ → C.snapLens a m q.ty = q.ty
+theorem snapLens_elem {es : Array EnumInfo} (a : C.Act) (m : C.Mem) :
+    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elem? es q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
     rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
     · simp [C.snapLens, QualType.ty]
@@ -103,7 +103,7 @@ theorem snapLens_elem (a : C.Act) (m : C.Mem) :
     · exact snapLens_cslice a m (.pointer p) h
     · cases h
   | .mk .void _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
-  | .mk (.enum _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.enum _) _ _, _, _ => rfl
   | .mk (.complex _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
   | .mk (.function _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
   | .mk (.composite _) _ _, _, h => by simp [Slice.QualType.elem?, Slice.CType.slice?] at h
@@ -114,8 +114,8 @@ end
 mutual
 /-- A slice type of `sliceV?` has no variable length: C's snapshot keeps
 it (`snapLens_cslice` at `vol := true`). -/
-theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
-    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.sliceV? t = some τ → C.snapLens a m t = t
+theorem snapLens_csliceV {es : Array EnumInfo} (a : C.Act) (m : C.Mem) :
+    ∀ (t : CType) {τ : Slice.Ty}, Slice.CType.sliceV? es t = some τ → C.snapLens a m t = t
   | .int _, _, _ => rfl
   | .pointer (.mk t q w), τ, h => by
     have ht : C.snapLens a m t = t := by
@@ -127,10 +127,10 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
         -- (`Slice.CType.sliceV?`, `Slice.fnRet?`, `Slice.sigPart?`).
         obtain ⟨⟨r, rq, rw⟩, ps, v, pr⟩ := f
         have hr : C.snapLens a m r = r := by
-          cases hrv : Slice.CType.sliceV? r with
+          cases hrv : Slice.CType.sliceV? es r with
           | some t => exact snapLens_csliceV a m r hrv
           | none =>
-            cases hrs : Slice.CType.slice? r with
+            cases hrs : Slice.CType.slice? es r with
             | some t => exact snapLens_cslice a m r hrs
             | none =>
               cases r with
@@ -144,7 +144,7 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
         exact snapLens_elemV a m _ hτ'
     simp only [C.snapLens, ht]
   | .void, _, h => by simp [Slice.CType.sliceV?] at h
-  | .enum _, _, h => by simp [Slice.CType.sliceV?] at h
+  | .enum _, _, _ => rfl
   | .float _, _, h => by simp [Slice.CType.sliceV?] at h
   | .complex _, _, h => by simp [Slice.CType.sliceV?] at h
   | .array _ _, _, h => by simp [Slice.CType.sliceV?] at h
@@ -154,8 +154,8 @@ theorem snapLens_csliceV (a : C.Act) (m : C.Mem) :
   | .atomic _ _ _, _, h => by simp [Slice.CType.sliceV?] at h
 
 /-- Nor has an element type of `elemV?`. -/
-theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
-    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? q = some τ → C.snapLens a m q.ty = q.ty
+theorem snapLens_elemV {es : Array EnumInfo} (a : C.Act) (m : C.Mem) :
+    ∀ (q : QualType) {τ : Slice.Ty}, Slice.QualType.elemV? es q = some τ → C.snapLens a m q.ty = q.ty
   | .mk (.array e (.fixed n)) q w, τ, h => by
     rcases Slice.notComp_or e with ⟨c, q', w', rfl⟩ | hnc
     · simp [C.snapLens, QualType.ty]
@@ -178,7 +178,7 @@ theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
     · exact snapLens_csliceV a m (.pointer p) h
     · cases h
   | .mk .void _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
-  | .mk (.enum _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
+  | .mk (.enum _) _ _, _, _ => rfl
   | .mk (.complex _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
   | .mk (.function _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
   | .mk (.composite _) _ _, _, h => by simp [Slice.QualType.elemV?, Slice.CType.sliceV?] at h
@@ -187,8 +187,8 @@ theorem snapLens_elemV (a : C.Act) (m : C.Mem) :
 end
 
 /-- A slice type at the flag `vol` has no variable length. -/
-theorem snapLens_sliceAtQ (a : C.Act) (m : C.Mem) {vo : Bool} {q : QualType}
-    (h : (Slice.QualType.sliceAt? vo q).isSome = true) : C.snapLens a m q.ty = q.ty := by
+theorem snapLens_sliceAtQ {es : Array EnumInfo} (a : C.Act) (m : C.Mem) {vo : Bool} {q : QualType}
+    (h : (Slice.QualType.sliceAt? es vo q).isSome = true) : C.snapLens a m q.ty = q.ty := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, ht⟩ := sliceV_ty (sliceV_of_sliceAt hτ)
   exact snapLens_csliceV a m t ht
@@ -210,17 +210,17 @@ theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · have hs : (Typed.tyOf x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
+    · have hs : (Typed.tyOf X.P.enums x vo).isSome = true := by rw [h.1.1.2]; exact h.1.2
       rw [tyOf_eq] at hs
       exact snapLens_sliceAtQ a m hs
     · exact argList_snap a m h.2 x hx
   | true, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
+    · obtain ⟨⟨⟨⟨-, -⟩, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Progress.optFk_beq] at hsv
       rcases hq with hq | hq
-      · refine snapLens_sliceAtQ (vo := vo) a m ?_
+      · refine snapLens_sliceAtQ (es := X.P.enums) (vo := vo) a m ?_
         have e1 := hsv.1; cases vo <;> (simp only [Slice.QualType.sliceAt?] at e1 ⊢; rw [e1]; exact hq)
       · exact snapLens_fltQ a m (by rw [hsv.2]; exact hq)
     · exact argList_snap a m h.2 x hx
@@ -293,9 +293,9 @@ theorem mapM_append_some {α β : Type} {f : α → Option β} :
 parameters start another's, with its result, has a signature whose
 parameters and marks start the other's, with its result
 (`IR.SigFits`). -/
-theorem sigOf?_prefix {T : Target} {fl : Bool} {r : QualType} {ps qs : List QualType} {v v' p p' : Bool} {s' : Sig}
-    (h : sigOf? T (.mk r (ps ++ qs) v' p') fl = some s') :
-    ∃ s, sigOf? T (.mk r ps v p) fl = some s ∧ s.params <+: s'.params ∧ s.ret = s'.ret ∧
+theorem sigOf?_prefix {es : Array EnumInfo} {T : Target} {fl : Bool} {r : QualType} {ps qs : List QualType} {v v' p p' : Bool} {s' : Sig}
+    (h : sigOf? es T (.mk r (ps ++ qs) v' p') fl = some s') :
+    ∃ s, sigOf? es T (.mk r ps v p) fl = some s ∧ s.params <+: s'.params ∧ s.ret = s'.ret ∧
       s.fnParams = s'.fnParams.take s.params.length ∧ s.fnRet = s'.fnRet := by
   simp only [sigOf?, FunType.params, FunType.ret, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
   obtain ⟨zs, hzs, h⟩ := h
@@ -325,10 +325,12 @@ theorem mapM_append_split {α β : Type} {f : α → Option β} :
 /-- **A type the lowering takes fits as a trailing argument's**
 (`IR.VaTyFits`): where C lays it out, its class and chunk are those of
 its lowered IR type. -/
-theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+theorem vaTyFits_of_styOf? {es : Array EnumInfo} {c : CType} {fl : Bool} {t : Sty} (h : styOf? es Target.x86_64_linux c fl = some t) :
     VaTyFits c t := by
   intro k ch hk hch
-  cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
+  by_cases he : ∃ e, c = .enum e
+  · obtain ⟨e, rfl⟩ := he; simp [C.vaClass, C.vaWords] at hk
+  cases fl <;> cases c <;> (try (exact absurd ⟨_, rfl⟩ he)) <;> simp only [styOf?] at h <;> (try (cases h; done))
   case false.pointer | true.pointer =>
     cases h
     simp only [C.vaClass, C.vaWords, C.scalarSize] at hk
@@ -352,9 +354,12 @@ theorem vaTyFits_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.
 /-- **A type the lowering takes has its lowered IR type's class**
 (`IR.vaClassOfSty`), the class `C.vaFixed` places a named parameter of it
 at. -/
-theorem vaClass_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x86_64_linux c fl = some t) :
+theorem vaClass_of_styOf? {es : Array EnumInfo} {c : CType} {fl : Bool} {t : Sty} (h : styOf? es Target.x86_64_linux c fl = some t)
+    (hne : ∀ e, c ≠ .enum e) :
     C.vaClass Target.x86_64_linux c = some (vaClassOfSty t) := by
-  cases fl <;> cases c <;> simp only [styOf?] at h <;> (try (cases h; done))
+  by_cases he : ∃ e, c = .enum e
+  · obtain ⟨e, rfl⟩ := he; exact absurd rfl (hne e)
+  cases fl <;> cases c <;> (try (exact absurd ⟨_, rfl⟩ he)) <;> simp only [styOf?] at h <;> (try (cases h; done))
   case false.pointer | true.pointer =>
     cases h; rfl
   case true.float fk =>
@@ -368,15 +373,18 @@ theorem vaClass_of_styOf? {c : CType} {fl : Bool} {t : Sty} (h : styOf? Target.x
 /-- A named parameter's received type has its declared type's class
 (`Slice.checkFunction`: the two are the same up to typedef names, the
 declared one of a slice type at the flag `vo`, or of one floating type). -/
-theorem vaClass_incoming {q q' : QualType} {fl vo : Bool}
+theorem vaClass_incoming {es : Array EnumInfo} {q q' : QualType} {fl vo : Bool}
     (he : q.ty.erase = q'.ty.erase)
     (hf : fl = true → Slice.QualType.flt? q = Slice.QualType.flt? q')
-    (hp : (Slice.QualType.sliceAt? vo q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true)) :
+    (hp : (Slice.QualType.sliceAt? es vo q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true)) :
     C.vaClass Target.x86_64_linux q.ty.nonAtomic = C.vaClass Target.x86_64_linux q'.ty := by
   rcases hp with h | ⟨rfl, h⟩
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨t, qs, w⟩ := q
-    obtain ⟨t', qs', w', rfl, ⟨k, -, rfl, -⟩ | ⟨p', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    obtain ⟨t', qs', w', rfl, ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨p', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    · change t.erase = _ at he
+      cases t <;> simp [CType.erase, QualType.ty] at he
+      subst he; rfl
     · change t.erase = _ at he
       cases t <;> simp [CType.erase, QualType.ty] at he
       subst he; rfl
@@ -399,8 +407,8 @@ theorem vaFixed_fvaFix : ∀ {cs : List CType} {ts : List Sty} {gp fp o : Nat} {
     simp only [fvaFix]; exact vaFixed_fvaFix hr h
 
 /-- The trailing types of a call fit the IR types they are passed at. -/
-theorem forall₂_vaTyFits {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
-    qs.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs
+theorem forall₂_vaTyFits {es : Array EnumInfo} {fl : Bool} : ∀ {qs : List QualType} {zs : List Sty},
+    qs.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some zs → VaTysFit (qs.map (·.ty)) zs
   | [], zs, h => by simp at h; subst h; exact .nil
   | q :: qs, zs, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
@@ -418,7 +426,7 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
@@ -441,10 +449,10 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   rw [hva]
   simp only [SigFits, Option.isSome_some, ↓reduceIte]
   refine ⟨hp, hr, hm, hfr, ?_, hvb'⟩
-  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? Target.x86_64_linux q.ty fl) =
+  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? P.enums Target.x86_64_linux q.ty fl) =
       some sig.params := sigOf?_params hsig
   obtain ⟨zs₁, zs₂, h₁, h₂, he⟩ := mapM_append_split hq
-  have hs₁ : ps.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
+  have hs₁ : ps.mapM (fun q => styOf? P.enums Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
   rw [h₁] at hs₁; cases hs₁
   rw [he, List.drop_left, hvt]
   have h3 := forall₂_vaTyFits h₂
@@ -482,7 +490,7 @@ theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : F
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
-    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm

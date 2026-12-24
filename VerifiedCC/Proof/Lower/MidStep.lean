@@ -87,7 +87,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn)
           ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
-              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
+              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
             (VolKeep.loadV hl)))
   | @incDec _ _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
     have har := incEr_arithR inc n₁ wc sc
@@ -108,7 +108,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       exact compStage_stuck (f₁ := _) (f₂ := []) har (readsBelow_const _ _) (constOf_one _ _) ha hra hst rfl
         (instrStuck_memEq hm hn) ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
-              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
+              hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
             (VolKeep.loadV hl))
   | ptrCompound hv hacc hnc hl ha hra hn₀ hst hm hend hxr hn₃ =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩

@@ -2019,9 +2019,19 @@ assumes of the other code in the process:
   activation (`C.Act.resDest`), which only the return reads
   (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-1504-1)).
   No automatic object holds it, so it costs no address space and adds no
-  placement case to `C.Step.callInUB`. The intake admits the supported
+  placement case to `C.Step.callInUB`. An internal call of such a
+  definition records the result object it allocates for the callee in
+  the same way (`C.CallStep.internalMem`; docs/C-SEMANTICS.md,
+  [c17-C2-1](C-SEMANTICS.md#c17-C2-1)), an object of the caller that
+  lives until the end of the containing full expression (or, if a jump
+  abandons that full expression, until the caller returns). The return
+  into the caller is chosen by the returning function's result type,
+  as the call is: `C.Step.retInternalMem` stores a result returned in
+  memory into that object (`C.Step.retInternalMemMissing`, for a
+  definition that reached its closing brace without a value, stores
+  nothing), and `C.Step.retInternal` returns any other directly. The intake admits the supported
   memory-result structure definitions for calls in from the environment
-  only (docs/C-SEMANTICS.md, [c17-PR4-1](C-SEMANTICS.md#c17-PR4-1)). The
+  only (docs/C-SEMANTICS.md, [c17-1526-1](C-SEMANTICS.md#c17-1526-1)). The
   slice refuses every call with a structure or union result in the
   units, direct or through a pointer, so the units' own callers of one
   (Quake's `trace_t` callers among them) need PR C2.
@@ -2502,7 +2512,7 @@ assumes of the other code in the process:
   in one unit is one sized declaration) has no size there (`C.objSize`
   is `none`: for example an array of unknown length, or an object of a
   structure or union type incomplete in that unit, C17 6.2.5p22, or a
-  complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
+  complete type the model gives no size; a complete enumerated type has its compatible integer type's size since docs/design/ENUMS.md E1b), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
   and `declsFit` (d) checks each one's alignment. Such an entry's
   declaration is unused in its unit: a used declaration has a size
@@ -5248,9 +5258,14 @@ also share their compatible integer type (docs/C-SEMANTICS.md,
 accesses of complex and atomic scalar types (`C.chunkOf`) and ABI values
 of complete enumerated types (`C.ToAbi.enum`), so neither the comparison
 nor those values is what this keeps out: as a restriction of the slice,
-which admits no members of these types, the gate refuses any
-declaration of a linked symbol, used or not, whose type reaches a
-structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
+which admits no complex or atomic members, and of enumerated members
+only those of its multi-byte enumerated types (`Slice.memberEnumOk`:
+not one-byte, bit-precise, 128-bit or incomplete ones, GNU ones with a
+constant outside `int` and no fixed underlying type (`Slice.gnuWideEnum`,
+which have an access), enumerated bit-fields, or enumerated types inside
+function types), the gate
+refuses any declaration of a linked symbol, used or not, whose type
+reaches a structure or union with a member it does not admit (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
 intake refuses those of the symbols a unit defines or uses). As a
 restriction of the slice too (decision 72, `slice.fnptr-twin`), the gate

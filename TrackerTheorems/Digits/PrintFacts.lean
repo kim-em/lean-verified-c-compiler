@@ -205,7 +205,7 @@ theorem pu_callsInternal (hL : DLink L E u bB bL bP bc bn bp) (hb : DBlocks u bp
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_ulong", puDecl, puBody, hk₀, hL.defPu, rfl, rfl⟩
+  exact ⟨u, "print_ulong", puDecl, puBody, hk₀, hL.defPu, rfl, rfl, rfl⟩
 
 /-- **The call of `print_ulong`** enters its body. -/
 theorem pu_callStep (hL : DLink L E u bB bL bP bc bn bp) (hu : a.unit = u) (hok : MemOK m)
@@ -219,7 +219,7 @@ theorem pu_callStep (hL : DLink L E u bB bL bP bc bn bp) (hu : a.unit = u) (hok 
     (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defPu rfl
-    (hu ▸ hL.compatPu) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
+    (hu ▸ hL.compatPu) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl rfl
     (bindParams_pu hL.target h0 h1 hok₁.minv.consistent)
   rw [hu]
   simp only [List.map, he]

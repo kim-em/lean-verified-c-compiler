@@ -218,7 +218,7 @@ theorem Rest.base_le {E : ECtx} {M : DataMem} :
     | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
       have := Rest.base_le hr
       have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
-      have : c.sp ≤ c.base := Nat.sub_le _ _
+      have : c.sp ≤ c.base := by rw [hr.frameOK.sp]; exact Nat.sub_le _ _
       show a.base ≤ chainTop c.base stk
       omega
     | env _ _ hni => exact absurd rfl (hni _ _ _ _ _)
@@ -238,6 +238,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   obtain ⟨hpc0, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
   have hin := hok.frameIn
+  have hspS := hok.sp
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hrw : retWidthOk a.fn (.ret v) = true := by
     rw [← hterm]; exact hP.retsOk _ _ _ hu hfm _ (block_mem hb)
@@ -308,7 +309,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hvv : ∀ w r, v = some (w, r) → r ∈ a.fn.vregs := by
     intro w r hv; exact vreg_of_term hbm (by rw [hterm, hv]; simp [Mx.Term.vregs])
   have hbase8 : 8 ≤ a.base := by have := hin.2.1; omega
-  have hspb : a.sp + a.frame.size = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
+  have hspb : a.sp + a.frame.size = a.base := by have := hin.2.1; omega
   let J : MachineState → Prop := fun t => ∃ d, d.dmem = s.data.dmem ∧ d.df = s.data.df ∧
     (∀ r ∈ allocatable, d.regs.get64 r = callerView E a s.data.regs.get64 s.data.dmem r) ∧
     d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size ∧
@@ -346,10 +347,10 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
       have L := ofFunc_layout a.fn (E.al a.fn)
       have := L.edgeEnd; rw [L.edgeBase] at this
       have haddr : (s.data.regs.get64 .rsp).toNat + c.fr.rspOff o = a.base - o := by
-        rw [hsp, hcfr']; unfold Frame.rspOff; rw [← hsz]; unfold Mx.Act.sp; have := hin.2.1; omega
+        rw [hsp, hcfr']; unfold Frame.rspOff; rw [← hsz]; have := hin.2.1; omega
       rw [haddr]
       have hlo : E.I.base.stackLo ≤ a.base - o := by
-        have := hin.1; have := hin.2.1; unfold Mx.Act.sp at *; omega
+        have := hin.1; have := hin.2.1; omega
       have hhi : a.base - o + 8 ≤ E.I.base.top := by have := hin.2.2.1; omega
       have hsome : (load64 s.data.dmem (a.base - o)).isSome := by
         rw [load64_cat8]
@@ -400,9 +401,9 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     have hcsz : c'.frame.size % 16 = 0 := by rw [hcok.2.1, frameOf_size]; exact size_mod16 _ _
     have hc8 := hcok.size8
     have hcsp : Bridge.Flat.frameBase c'.sp = c'.sp := by
-      unfold Bridge.Flat.frameBase Mx.Act.sp; have := hcin.2.1; omega
+      unfold Bridge.Flat.frameBase; rw [hcok.sp]; have := hcin.2.1; omega
     have hlt : a.base < 2 ^ 64 := by
-      rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
+      rw [hbase, hcsp, hcok.sp]; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
     refine Or.inr (ev_of_seqJumpA (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
     rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs

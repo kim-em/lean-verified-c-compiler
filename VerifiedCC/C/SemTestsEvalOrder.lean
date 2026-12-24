@@ -892,7 +892,7 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
     (fps := [[], [], []])
     (.kid (i := 1) (k := callE) rfl .here) rfl ?_ rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
-    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
+    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
       (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))
     (by simp [RExpr.rmwOpen, rmwOpenList, heldRead, hr, callE]), rfl⟩
@@ -925,7 +925,7 @@ theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame
     (fps := [[], [], []])
     (.pend (.kid (i := 1) (k := callE) rfl .here)) rfl ?_ rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
-    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
+    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
       (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))
     (by simp [RExpr.rmwOpen, rmwOpenList, heldRead, hr, hst, callE]), rfl⟩
@@ -953,12 +953,12 @@ theorem order_call_reads_old (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List
   enter_add log E c k stk _ (xB_ok 0) _ (pend_no_op _ _ _) rfl
 
 /-- **...and the store is made after the return**: `add`'s value `v`
-fills the hole with the pending store kept (`Step.retInternal`: the
-pending store is in the suspended expression, which the callee cannot
+fills the hole with the pending store kept (`Step.retInternal`, from an
+function whose result is not returned in memory: the pending store is in the suspended expression, which the callee cannot
 touch), and `Red.pendFire` then makes `x` 1, here after the call left
 it 7. -/
 theorem order_call_resume (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (a' : Act) (v : Val)
-    (m : Mem) (hv : Passable m v) :
+    (m : Mem) (hrm : retInMem L2.target (L2.comps a'.unit) (L2.enums a'.unit) a'.fn.type.ret.ty = false) (hv : Passable m v) :
     Step L2 E log (.ret v .stop a' (.internal (.op plusNode intTy [.pend stXa (.val (.int 1) wX), .hole []]) c k actA ::
         stk) m) none
       (.expr (.op plusNode intTy [.pend stXa (.val (.int 1) wX), .val v (Footprint.settleCall [])]) c k actA stk
@@ -966,7 +966,7 @@ theorem order_call_resume (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fr
     Red X (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])) (mXA (xB 7))
       (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])
       (mXA (Mem.setBytes (xB 7) 0 stXa.bytes)) :=
-  ⟨.retInternal hv (.kid (i := 1) rfl .here), by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
+  ⟨.retInternal hrm hv (.kid (i := 1) rfl .here), by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
 
 /-- **...also once the pending store is lifted past the `+`**
 (`Red.pendLift`): the call then sits under the pending store, and
@@ -974,7 +974,7 @@ returns through it (`PlugRet.pend`), the store kept, then made by
 `Red.pendFire`. A read of `x` in the callee would see the memory it was
 entered with, `x` still 0 (`order_call_reads_old`). -/
 theorem order_call_resume_lifted (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (a' : Act)
-    (v : Val) (m : Mem) (hv : Passable m v) :
+    (v : Val) (m : Mem) (hrm : retInMem L2.target (L2.comps a'.unit) (L2.enums a'.unit) a'.fn.type.ret.ty = false) (hv : Passable m v) :
     Red X (.op plusNode intTy [.pend stXa (.val (.int 1) wX), callE]) (mXA (xB 0))
       (.pend stXa (.op plusNode intTy [.val (.int 1) wX, callE])) (mXA (xB 0)) ∧
     Step L2 E log (.ret v .stop a'
@@ -984,7 +984,7 @@ theorem order_call_resume_lifted (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
     Red X (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])) (mXA (xB 7))
       (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])
       (mXA (Mem.setBytes (xB 7) 0 stXa.bytes)) :=
-  ⟨.pendLift (i := 0) rfl rfl, .retInternal hv (.pend (.kid (i := 1) rfl .here)),
+  ⟨.pendLift (i := 0) rfl rfl, .retInternal hrm hv (.pend (.kid (i := 1) rfl .here)),
     by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
 
 /-- **...and `add` is entered under the lifted store** (`Step.call`,

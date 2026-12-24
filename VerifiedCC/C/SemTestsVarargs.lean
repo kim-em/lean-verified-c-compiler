@@ -1718,19 +1718,16 @@ def mEnvEmpty : Mem :=
     ((bytesOfInt 4 48).map .int ++ (bytesOfInt 4 vaGpEnd).map .int)
 
 /-- **`va_copy` of an environment's empty `va_list` steps**, though
-neither pointer is written: `va_copy` asks only bytes that read as a
-`va_list`. -/
+neither pointer is written: `va_copy` decodes no member. -/
 theorem va_copy_env_empty : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) mEnvEmpty (.val .void []) m' :=
-  ⟨_, .vaCopy (m := mEnvEmpty) (m₁ := mEnvEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-      (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
-      (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+  ⟨_, .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
 
 /-- `mEnvEmpty` once `va_copy(ap2, ap)` copied the environment's list
 into the units' second `va_list` (3). -/
 def mEC : Mem :=
-  ((mEnvEmpty.commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvEmpty 0 0 vaListSize)).setLive 3 0 true
+  (((mEnvEmpty.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvEmpty 0 0 vaListSize)).setLive 3 0 true
 
 theorem mEC_b3 : mEC.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvEmpty 0 0 vaListSize)) := rfl
 
@@ -1739,30 +1736,22 @@ initialised), in the units' storage, with neither pointer written. -/
 theorem va_copy_env_twice :
     Red X (copyR (.blk 3 0 .whole) ap) mEnvEmpty (.val .void []) mEC ∧
       ∃ m', Red X (copyR ap (.blk 3 0 .whole)) mEC (.val .void []) m' :=
-  ⟨.vaCopy (m := mEnvEmpty) (m₁ := mEnvEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-      (by decide) (by rw [show bytesAt mEnvEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
-      (by rw [show bytesAt mEnvEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl,
-   _, .vaCopy (m := mEC) (m₁ := mEC) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
-    (.mk (m₁ := mEC) (m₂ := mEC) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
-      (by
-        rw [getBytes_at mEC_b3, show bytesAt mEC 3 0 4 = (bytesOfInt 4 48).map .int by decide]
-        exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
-      (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
-      (by rw [getBytes_at mEC_b3, show bytesAt mEC 3 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl,
+   _, .vaCopy (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
 
 /-- **But `va_copy` from it steps** (a refinement: C11 7.16.1.2p2 asks
 `src` initialised, but its bytes do not tell it from a `static va_list`
 an external variadic function with no variadic argument started, leaving
 the null pointers, which C defines and the semantics has no record of):
-`va_copy` asks only bytes that read as a `va_list`, and copies them, as
-GCC's does. -/
+`va_copy` decodes no member, and copies the bytes, as GCC's does. -/
 theorem va_copy_null_copies : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) apNull (.val .void []) m' :=
-  ⟨_, .vaCopy (m := apNull) (m₁ := apNull) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_of (bytesOfInt 4 0) 0 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide)) rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+  ⟨_, .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
 
 /-- A `va_list` of the environment's (block 0) with both pointers null:
 one never started, or one it started and then zeroed. -/
@@ -1773,7 +1762,7 @@ def mEnvZero : Mem :=
 /-- `mEnvZero` once `va_copy(ap2, ap)` copied it into the units' second
 `va_list` (3). -/
 def mEZ : Mem :=
-  ((mEnvZero.commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvZero 0 0 vaListSize)).setLive 3 0 true
+  (((mEnvZero.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvZero 0 0 vaListSize)).setLive 3 0 true
 
 theorem mEZ_b3 : mEZ.blocks 3 = some (Mem.setBytes (blkOf vaListTy 24 8 48) 0 (bytesAt mEnvZero 0 0 vaListSize)) := rfl
 
@@ -1783,18 +1772,54 @@ storage, with the same null pointers. -/
 theorem va_copy_env_zero_twice :
     Red X (copyR (.blk 3 0 .whole) ap) mEnvZero (.val .void []) mEZ ∧
       ∃ m', Red X (copyR ap (.blk 3 0 .whole)) mEZ (.val .void []) m' :=
-  ⟨.vaCopy (m := mEnvZero) (m₁ := mEnvZero) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-      (by decide) (field_of (by decide)) (field_of (by decide)))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl,
-   _, .vaCopy (m := mEZ) (m₁ := mEZ) (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
-    (.mk (m₁ := mEZ) (m₂ := mEZ) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) rfl
-      (by
-        rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 0 4 = (bytesOfInt 4 48).map .int by decide]
-        exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
-      (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 8 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl)
-      (by rw [getBytes_at mEZ_b3, show bytesAt mEZ 3 16 8 = ptrFrags (.addr 0) by decide]; exact field_of rfl))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl,
+   _, .vaCopy (bs := 3) (os := 0) (bd := 0) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+
+/-- An environment's `va_list` (block 0) with `gp_offset` unwritten, as
+one that only `double` arguments follow may leave it (an SSE `va_arg`
+does not read it, `VaListGetFp`), and `fp_offset` 48 (bytes 4 to 7):
+no `VaListGet`. -/
+def mEnvGpIndet : Mem :=
+  (mVa.update 0 { blkOf .unknown 24 8 16 with owner := .envHeap }).setAt 0 4 ((bytesOfInt 4 48).map .int)
+
+/-- **`va_copy` of a list whose `gp_offset` is indeterminate steps**
+(#975, closed by varargs-defs PR 3: of `src`'s state C17 7.16.1.2p2 asks
+only that it be initialised, and GCC's `va_copy` copies the
+representation without interpreting the cursor fields), and the copy
+holds the source's bytes: `gp_offset` indeterminate, `fp_offset` 48. -/
+theorem va_copy_env_gp_indet :
+    Red X (copyR (.blk 3 0 .whole) ap) mEnvGpIndet (.val .void [])
+      ((((mEnvGpIndet.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnvGpIndet 0 0 vaListSize)).setLive 3 0 true)
+      ∧ (bytesAt mEnvGpIndet 0 0 vaListSize).take 8 = List.replicate 4 .undef ++ (bytesOfInt 4 48).map .int :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
+
+/-- The list has no reading as a `va_list`: its `gp_offset` bytes are
+indeterminate. -/
+theorem mEnvGpIndet_no_get {b off m₁ gp ovf reg} : ¬ VaListGet mEnvGpIndet ap b off m₁ gp ovf reg :=
+  get_undef (by decide)
+
+/-- **`va_copy` of a list never written at all steps too** (a
+refinement: C makes it undefined, 7.16.1.2p2), as GCC's copies its
+bytes. -/
+theorem va_copy_uninit : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) (mVa.update 0 (blkOf vaListTy 24 8 16)) (.val .void []) m' := by
+  -- Each premise by whichever of these proves it, so that a premise added
+  -- or strengthened without effect on this list still steps here (the
+  -- `va-copy-decodes` mutant must fail on the indeterminate bytes).
+  exact ⟨_, by
+    unfold copyR
+    apply Red.vaCopy (f₁ := []) (f₂ := []) (bs := 0) (os := 0) (bd := 3) (od := 0) <;>
+      first
+        | exact noConflict_nil2
+        | exact resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
+        | rfl
+        | writable_bytes
+        | decide⟩
 
 /-- `mEnvEmpty`'s bytes in a `va_list` of the units' (block 0 their
 object): an external variadic function with no variadic argument
@@ -1806,11 +1831,9 @@ def mUnitEmpty : Mem :=
 /-- **`va_copy` of that list steps too** (C11 7.16.1.2 does not ask who
 owns `src`). -/
 theorem va_copy_unit_empty : ∃ m', Red X (copyR (.blk 3 0 .whole) ap) mUnitEmpty (.val .void []) m' :=
-  ⟨_, .vaCopy (m := mUnitEmpty) (m₁ := mUnitEmpty) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_fields (bytesOfInt 4 48) 48 (.addr 0) (.addr 0) rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
-      (by decide) (by rw [show bytesAt mUnitEmpty 0 8 8 = List.replicate 8 .undef by decide]; exact field_undef)
-      (by rw [show bytesAt mUnitEmpty 0 16 8 = List.replicate 8 .undef by decide]; exact field_undef))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
+  ⟨_, .vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl⟩
 
 /-- **`va_end` keeps `ap`'s bytes** (#1378, docs/C-SEMANTICS.md, anchor
 `c17-1378-1`): its step clears only the mark (`Mem.vaLive`), as GCC's
@@ -1859,10 +1882,11 @@ refinement, C17 7.16.1.2p2 and 7.16.1.3p2 make it undefined): from `va_end_step`
 result, `aq` (block 3) gets `ap`'s 24 bytes and the mark. -/
 theorem va_copy_after_end :
     Red X (copyR (.blk 3 0 .whole) ap) mEnded (.val .void [])
-      (((mEnded.commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 8 0)).setLive 3 0 true) :=
-  .vaCopy (m := mEnded) (m₁ := mEnded) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+      ((((mEnded.commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt mEnded 0 0 vaListSize)).setLive 3 0 true)
+      ∧ bytesAt mEnded 0 0 vaListSize = apBytes 8 0 :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
 
 /-- **A second `va_end` on the ended list steps** (a refinement: C17
 7.16.1.3p2 makes it undefined): the mark is clear, but the kept bytes
@@ -1904,13 +1928,14 @@ theorem va_end_clears_mark (r' : RExpr) (m' : Mem) : ¬ Red X (endR ap) mNullEnd
 one on**: here `gp_offset` 16 (C11 7.16.1.2). -/
 theorem va_copy_same :
     Red X (copyR (.blk 3 0 .whole) ap) (apAt 16 0) (.val .void [])
-      ((((apAt 16 0).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) :=
-  .vaCopy (m := apAt 16 0) (m₁ := apAt 16 0) (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
-    (get_ap 16 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-    rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl
+      (((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (bytesAt (apAt 16 0) 0 0 vaListSize)).setLive 3 0 true)
+      ∧ bytesAt (apAt 16 0) 0 0 vaListSize = apBytes 16 0 :=
+  ⟨.vaCopy (bs := 0) (os := 0) (bd := 3) (od := 0) noConflict_nil2
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+    (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl, by decide⟩
 
 theorem va_copy_reads :
-    ∃ b off m₁, VaListGet ((((apAt 16 0).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0 .whole) b off m₁ 16
+    ∃ b off m₁, VaListGet (((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true) (.blk 3 0 .whole) b off m₁ 16
       (.blk 2 0 .whole) (.blk 1 0 .whole) :=
   ⟨3, 0, _, .mk (m₁ := _) (m₂ := _) (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
     (.int (ints := bytesOfInt 4 16) (noFrags _ _ (by decide)) (by decide)) (.dec (.ptrWhole (by decide)))
@@ -1930,7 +1955,7 @@ theorem get_of_at {M : Mem} {blk : Block} (b : BlockId) (l : List (BitVec 8)) (g
   · rw [getBytes_at hb]; exact field_of hr
 
 /-- The memory after `va_copy(ap2, ap)` (`va_copy_same`). -/
-def mCopy : Mem := (((apAt 16 0).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true
+def mCopy : Mem := ((((apAt 16 0).commit ap true).commit (.blk 3 0 .whole) true).setAt 3 0 (apBytes 16 0)).setLive 3 0 true
 
 /-- **Advancing a copy does not advance its source** (C11 7.16.1.2:
 `va_copy` makes a copy of the state): `va_arg(ap2, long)` reads the
@@ -2028,6 +2053,9 @@ theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' 
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     exact .inl ⟨by rw [hb.1]; simp only [Act.start]; assumption, by rw [hb.2.2]; rfl⟩
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    exact .inl ⟨by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption, by rw [hb.2.2]; rfl⟩
   case internalVa =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     refine .inr ⟨by dsimp only; rw [hb.1]; simp only [Act.start]; assumption, _, rfl, ?_, by simp, by simp⟩
@@ -2050,6 +2078,10 @@ theorem call_va_no_struct_ret {L' : Linked} {E : EnvSpec} {log e c k a stk m s b
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.start]; assumption
+    rw [this] at hv; cases hv
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption
     rw [this] at hv; cases hv
   case internalVa =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
@@ -2260,7 +2292,7 @@ Not as an operand of an `asm` block. As `fltCallOut_no_ub`
 (SemTestsFloat) for `FltCallOut`; `call_va_long_double_no_ub` is an
 instance. -/
 theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
-    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target (L.enums a.unit) r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target (L.enums a.unit) r)
     (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids)
@@ -2291,6 +2323,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictTmpsUB hx => cases hs; exact hac _ hx
   | allocaUB hi hp _ _ _ => cases hs; exact hal _ _ _ _ _ _ _ _ hp hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
@@ -2314,7 +2347,7 @@ theorem call_va_long_double_no_ub (E : EnvSpec) (log : List Event) (k : Cont) (s
       none .wrong := by
   have hk : ∀ k ∈ [RExpr.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []],
       ∃ v fp, k = .val v fp := by simp
-  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) (fun _ h => h) ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · intro r r' e' hp
     rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
     · refine ⟨fun h => h.2, fun h => ?_, fun h => h⟩
@@ -2518,6 +2551,10 @@ theorem call_va_sysv {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' s
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.start]; assumption
+    rw [this] at hv; cases hv
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption
     rw [this] at hv; cases hv
   case internalVa => assumption
 

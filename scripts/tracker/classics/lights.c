@@ -5,10 +5,12 @@
  * state machine over an enumerated type, run for a day of ticks (software
  * tracker, docs/TRACKER.md).
  *
- * The enums-abi demo: its only construct outside lean-cc's intake is
- * objects of an enumerated type (C17 6.7.2.2) and the conversions from
- * them; no function takes or returns one (that would be abi-domain too),
- * so it needs no other unblocker. It prints with putchar.
+ * The enums-abi demo: its only construct outside lean-cc's intake is a
+ * parameter of an enumerated type (C17 6.7.2.2; `duration`), refused
+ * until docs/design/ENUMS.md E3-ii. Objects of the type, and the
+ * conversions from them, are in since E3-i. The type is multi-byte and
+ * complete, so the parameter has an access and is not abi-domain. It
+ * prints with putchar.
  */
 #include <stdio.h>
 
@@ -19,12 +21,12 @@ static const char names[] = "RYGA";
 static int timer = 0;
 
 /* How long each light shows, in ticks. */
-static int duration(int l) {
+static int duration(enum light l) {
   return l == RED ? 30 : l == RED_AMBER ? 3 : l == GREEN ? 25 : 4;
 }
 
 static void tick(void) {
-  if (++timer < duration((int)state))
+  if (++timer < duration(state))
     return;
   timer = 0;
   switch (state) {

@@ -126,7 +126,7 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
-  | internalVa hp hv _ hn hb' _ hk =>
+  | internalVa hp hv _ hn hb' _ hk | internalMem hp hv _ hn hb' _ hk | internalMemVol hp hv _ hn hb' _ hk =>
     rcases readyV_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
@@ -254,7 +254,7 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
-  | internalVa hp hv _ hn hb' _ hk =>
+  | internalVa hp hv _ hn hb' _ hk | internalMem hp hv _ hn hb' _ hk | internalMemVol hp hv _ hn hb' _ hk =>
     rcases readyN_plug hav hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
     simp [valsOf, hvk] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk

@@ -626,6 +626,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hV := hP.valid.of hok'
   have hok := hrest.frameOK
   have hin := hok.frameIn
+  have hspS := hok.sp
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
@@ -633,7 +634,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
   have h16 := size_ge16 a.fn (E.al a.fn)
   generalize hS0 : (Frame.ofFunc a.fn (E.al a.fn)).size = S at hsz h16
-  have hspS : a.sp + S = a.base := by unfold Mx.Act.sp; have := hin.2.1; omega
+  have hspS : a.sp + S = a.base := by rw [hspS]; have := hin.2.1; omega
   have hfS : (fctx E a).fr.size = S := hS0
   have h176 : C.vaRegSaveSize = 176 := rfl
   have hvaS : ∀ r, (fctx E a).fr.va = some r → r ≤ S ∧ 184 ≤ r := by
@@ -1044,6 +1045,7 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
     · exact ⟨bb, hbb, his, htt, .inr (.inr hc)⟩
   have hok := hrest.frameOK
   have hin := hok.frameIn
+  have hspS := hok.sp
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
@@ -1057,7 +1059,7 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hfr]; rfl
   have hspS : a.sp + (fctx E a).fr.size = a.base := by
     show a.sp + (Frame.ofFunc a.fn (E.al a.fn)).size = a.base
-    unfold Mx.Act.sp; have := hin.2.1; omega
+    rw [hspS]; have := hin.2.1; omega
   have hbase : a.base ≤ 2 ^ 64 := Nat.le_trans hin.2.2.1 hin.2.2.2
   -- the code after the call
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hbb henv k'

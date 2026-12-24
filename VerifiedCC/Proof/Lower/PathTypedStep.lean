@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.PathTypedRed
 import VerifiedCC.Proof.Progress.Inv
+import VerifiedCC.Proof.Lower.SEStep
 
 /-!
 # `PathTyped` along every C step
@@ -345,20 +346,31 @@ theorem framePT_foldl {stk : List C.Frame} (h : ∀ f ∈ stk, FramePT L f) (evs
 
 /-! ### Calls -/
 
+/-- A temporary added to an expression context keeps its `CPT`. -/
+theorem cpt_addTmp {u : Nat} {B : FunctionBody} {b : C.BlockId} {c : C.ExprCont} (h : CPT L u B c) : CPT L u B (c.addTmp b) := by
+  cases c <;> simpa [C.ExprCont.addTmp, CPT] using h
+
+/-- A block added to a continuation's base keeps its `KPT`. -/
+theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h : KPT L u B k) : KPT L u B (k.addBase b) := by
+  induction k with
+  | endBlock bs k ih => cases k <;> simp_all [C.Cont.addBase, KPT]
+  | _ => simp_all [C.Cont.addBase, KPT]
+
 /-- A call suspends its caller with a hole at the call's position, and
 enters a body that has `StmtPT` (`BodiesPT`). -/
-theorem pt_call {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
-    (hB : BodiesPT L) (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
+theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
+    (hB : BodiesPT L) (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P)
+    (hi : Progress.SInvAt fl vo L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
-  | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
+  | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
     refine ⟨?_, trivial, ?_⟩
     · rw [hu, hb]; exact hB _ _ _ _ hdef
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
-  | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
+  | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
     refine ⟨?_, trivial, ?_⟩
@@ -366,6 +378,15 @@ theorem pt_call {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c 
     · rw [hu, hb]; exact stmtPT_volEntry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
+  | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hbp =>
+    have hu := bindParams_unit hbp
+    have hb := bindParams_body hbp
+    refine ⟨?_, trivial, ?_⟩
+    · rw [hu, hb]; exact hB _ _ _ _ hdef
+    · simp only [List.mem_cons, forall_eq_or_imp]
+      exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
+  -- No slice state calls a function whose result is in memory internally (`no_internalMem`).
+  | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr => exact (no_internalMem hi hp hcmp hr).elim
   | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
@@ -532,7 +553,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case exprStep hp hr => exact ⟨pt_plugRed hp (pt_red hr) hs.1, hs.2⟩
   case alloca hp _ =>
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.1, hs.2.1, hs.2.2.1.addBase, hs.2.2.2⟩
-  case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hAN hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
+  case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hAN hi hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
   case vol hp hv => exact ⟨pt_plug hp (fun _ => pt_volStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
   case atomic hp _ ha _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
   case atomicVol hp hv _ =>
@@ -554,7 +575,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
       | exact ⟨pt_plug hp (fun _ => rpt_loc) hs.2.2.1.2.2.1, hs.2.2.1.2.2.2.1, hs.2.2.1.2.2.2.2, hs.2.2.2⟩
       | exact ⟨pt_plug hp (fun _ => rpt_val) hs.2.1.2.2.1, hs.2.1.2.2.2.1, hs.2.1.2.2.2.2, hs.2.2⟩
   -- Returns.
-  case retInternal =>
+  case retInternal | retInternalMem | retInternalMemMissing =>
     have hp := ‹PlugRet _ _ _ _›
     simp only [StatePT, FramePT, List.mem_cons, forall_eq_or_imp] at hs ⊢
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.2.1.1, hs.2.1.2.1, hs.2.1.2.2, hs.2.2⟩
@@ -595,6 +616,10 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨trivial, framePT_recordEv hs.2.2 _⟩
   case asmRet | asmStep =>
     exact (hi.2.2 _ (List.mem_cons_self ..)).elim
+  -- No slice state has temporaries (`GoodCAt`).
+  case tmpsEnd =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hi
+    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
   all_goals first
     | trivial
     | exact hs

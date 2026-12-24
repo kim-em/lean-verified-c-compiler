@@ -414,10 +414,21 @@ outgoing area. For a direct call (`.call`) the emission proof gets this
 from `Mx.Step.callVaBad`, the added `.wrong` outcome it may choose for
 a caller without `Mx.Func.callsVa` (which `callInt` would not
 exclude); an indirect call (`.callInd`) gives the caller an outgoing
-area whatever its mark (`Frame.callsOut`). -/
+area whatever its mark (`Frame.callsOut`). The activation has no live
+dynamic entry and its stack pointer is its static frame's floor
+(`Mx.Act.SpStatic`): `emit` refuses every dynamic-stack instruction
+(`Emit.NoDynForms`, through `Placed.noDyn`; docs/design/VLA.md section 10,
+rows 4a and 5), so none runs in the emitted units. -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a
+    a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn ∧ a.SpStatic) ∧ FrameIn E a
+
+/-- The stack pointer of an activation of the emitted units is its static
+frame's floor. -/
+theorem FrameOK.sp {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : a.sp = a.base - a.frame.size := h.2.2.1.2.2.1
+
+/-- An activation of the emitted units has no live dynamic entry. -/
+theorem FrameOK.dyn {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : a.dyn = [] := h.2.2.1.2.2.2
 
 /-- The context's assignment is valid (`Assignment.Valid`) for every
 function of its units. -/

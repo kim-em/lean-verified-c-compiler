@@ -89,10 +89,11 @@ volatile parameter (what `CallsInternal` asks of a call of it). -/
 theorem BlendBlock.internal {L : Linked} {u bb N : Nat} (hL : Link L u bb N) {m : Mem} (hfb : BlendBlock u bb m)
     {blk : Block} (hb : m.blocks bb = some blk) :
     ∃ u' sym d body, blk.kind = .function (some u') sym ∧ L.funDefIn u' sym = some (d, body) ∧
-      d.type.variadic = false ∧ hasVolParam body = false := by
+      d.type.variadic = false ∧ hasVolParam body = false ∧
+      retInMem L.target (L.comps u') (L.enums u') d.type.ret.ty = false := by
   obtain ⟨blk', hb', -, hkd⟩ := hfb
   rw [hb] at hb'; cases hb'
-  exact ⟨u, "blend", blendDecl, blendBody, hkd, hL.defn, blendDecl_variadic, blendBody_hasVolParam⟩
+  exact ⟨u, "blend", blendDecl, blendBody, hkd, hL.defn, blendDecl_variadic, blendBody_hasVolParam, rfl⟩
 
 /-- The arguments `r1, g1, b1, r2, g2, b2, alpha`, as `unsigned` values. -/
 abbrev bArgs (r1 g1 b1 r2 g2 b2 alpha : Nat) : List Int :=
@@ -303,7 +304,7 @@ theorem callStep_blend (hL : Link L u bb N) {E : EnvSpec} {log : List Event} {a 
   obtain ⟨blk, hblk, hal, hkd⟩ := hfb
   have hc : L.CompatTy a.unit u (.int .uint) (.int .uint) := by rw [ha]; exact hL.argCompat
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hL.defn blendDecl_variadic
-    (by rw [ha, blendDecl_type]; exact hL.compat) ?_ ?_ blendBody_hasVolParam (bindParams_blend hL.target hlt hs)⟩
+    (by rw [ha, blendDecl_type]; exact hL.compat) ?_ ?_ blendBody_hasVolParam rfl (bindParams_blend hL.target hlt hs)⟩
   · rw [hty, blendBody_incoming]
     exact .cons (.inl hc) (.cons (.inl hc) (.cons (.inl hc) (.cons (.inl hc) (.cons (.inl hc) (.cons (.inl hc)
       (.cons (.inl hc) .nil))))))
@@ -334,7 +335,7 @@ theorem exec_blendRet (hL : Link L u bb N) {E : EnvSpec} {log : List Event} {Q :
   refine (body_spec (u := u) hL.target E log hlt _ hs).bind ?_
   rintro s ⟨m₂, rfl, hk₂, pl₂, hc₂, hag₂⟩
   have hnr : ¬ L.NoreturnFn (bodyAct u m.next).fn := by simpa [Act.start] using blendDecl_noreturn L
-  exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex
+  exact exec_retInternal rfl (by simp [Passable, Val.Indet]) hnr hex
     fun fp e' hpr => hk _ fp e' hk₂ ⟨pl₂, hc₂, hag₂⟩ hpr
 end
 

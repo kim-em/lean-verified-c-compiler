@@ -23,7 +23,9 @@ semantics) and the source of emission's (against the X64 lifting).
 Kraken's data memory, shared with the flat `Cfg` semantics). An activation of a function
 has its frame base `B` (the spike's `frameBase` of the caller's stack
 pointer, or the environment's stack pointer at a call in), its frame
-(`FL.frame`, the slot offsets), its stack pointer `B - size`, and a file
+(`FL.frame`, the slot offsets), its stack pointer `sp` (`B - size` at
+entry, and while no dynamic allocation is live), its live dynamic
+entries (`dyn`, docs/design/VLA.md section 4.5), and a file
 of virtual registers holding 64-bit values. Flags are not state (D4).
 
 **Widths.** An instruction at width `w` reads the low `w` bits of its
@@ -54,8 +56,13 @@ to an integer type other than `_Bool` whose truncated value is out of
 the type's range, or
 of a NaN or an infinity (`ftoi`: undefined in C, C17 6.3.1.4p1,
 so the flat source has no value there and reaches undefined behaviour,
-keeping the trace up to it), and a call
-whose argument widths are not the callee's. Every other instruction is
+keeping the trace up to it), a call
+whose argument widths are not the callee's, a dynamic allocation
+(`dynAlloc`, `alloca`) outside the size domain `16 + vlaBytes n ≤
+addrBound`, and a `release` whose value is no live VLA mark with only VLA
+entries above it (`relSplit`). A dynamic allocation in the size domain
+that the stack cannot hold is the resource fault (`Step.dynFault`), not
+`wrong`. Every other instruction is
 defined, so `Mx` is
 more defined than the flat `Cfg` semantics wherever selection's tiles
 compute a defined result from a defined source.
@@ -125,7 +132,21 @@ def ofBytes (bs : List (BitVec 8)) : BitVec 64 := Flat.ofBytes 64 bs
 
 /-! ### Activations, frames and states -/
 
-/-- An activation of a function of unit `unit`. -/
+/-- A live entry of an activation's dynamic stack (docs/design/VLA.md
+sections 4.4 and 4.5): a block's exact extent `[addr, addr + size)`, and,
+for a VLA entry (`dynAlloc`), its mark, the stack pointer before its
+allocation, which `release` restores; an `alloca` entry has no mark. -/
+structure Dyn where
+  addr : Nat
+  size : Nat
+  mark : Option Nat
+  deriving DecidableEq, Repr
+
+/-- An activation of a function of unit `unit`: its current stack
+pointer `sp` and its live dynamic entries `dyn`, newest first
+(docs/design/VLA.md section 4.4). Entry (`enter`) sets `sp` to `base -
+frame.size` and `dyn` to `[]` (`Act.SpStatic`); only `dynAlloc`, `alloca`
+and `release` change them. -/
 structure Act where
   unit : Nat
   fn : Func
@@ -145,9 +166,18 @@ structure Act where
   is suspended at, at the bottom of its outgoing area (as
   `Cfg.FAct.vaOut`); 0 otherwise. -/
   vaOut : Nat := 0
+  /-- The stack pointer during the body. -/
+  sp : Nat
+  /-- The live dynamic entries, newest first. -/
+  dyn : List Dyn := []
 
-/-- The stack pointer during the body. -/
-def Act.sp (a : Act) : Nat := a.base - a.frame.size
+/-- The activation has no live dynamic entry, and its stack pointer is
+the static frame's floor (as `Cfg.FAct.SpStatic`). -/
+def Act.SpStatic (a : Act) : Prop := a.sp = a.base - a.frame.size ∧ a.dyn = []
+
+/-- The byte `x` is in the extent of one of the activation's live dynamic
+entries. -/
+def Act.inDyn (a : Act) (x : Nat) : Bool := a.dyn.any fun e => decide (e.addr ≤ x ∧ x < e.addr + e.size)
 
 /-- The byte `x` is in one of the activation's slots. -/
 def Act.inSlot (a : Act) (x : Nat) : Bool :=
@@ -167,11 +197,48 @@ activation is suspended at (as `Cfg.FAct.inOut`). -/
 def Act.inOut (a : Act) (x : Nat) : Bool := decide (frameBase a.sp ≤ x ∧ x < frameBase a.sp + a.vaOut)
 
 /-- The bytes of the activation's frame that are not slots: the code
-generator's own (return address, spill slots, saved registers), but for
-the register save area and the overflow area of the variadic call the
-activation is suspended at (varargs-defs 1a-ii). -/
+generator's own (return address, spill slots, saved registers, and the
+dynamic rounding padding and outgoing areas), but for the extents of the
+live dynamic entries, the register save area and the overflow area of
+the variadic call the activation is suspended at (varargs-defs 1a-ii). -/
 def Act.reserved (a : Act) (x : Nat) : Bool :=
-  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x
+  decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inDyn x && !a.inVa x && !a.inOut x
+
+theorem Act.reserved_static {a : Act} (h : a.dyn = []) (x : Nat) :
+    a.reserved x = (decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x) := by
+  simp [Act.reserved, Act.inDyn, h]
+
+/-- **The release of mark value `v`** (docs/design/VLA.md section 4.5):
+from the top of the dynamic stack, every entry down to the first whose
+mark is `v` must be a VLA entry; the entries below that one remain. None
+if an `alloca` entry comes first or no entry has the mark `v`. -/
+def relSplit (v : Nat) : List Dyn → Option (List Dyn)
+  | [] => none
+  | e :: rest => match e.mark with
+    | none => none
+    | some k => if k = v then some rest else relSplit v rest
+
+/-- A dynamic allocation's rounded object reservation `N` for `n` bytes:
+`n` rounded up to 16 (as the flat `Cfg.dynRound`). The stack pointer
+decreases by `N + O`, `O` the frame's outgoing area (`Act.push`). -/
+abbrev dynRound (n : Nat) : Nat := Cfg.dynRound n
+
+/-- The bytes of the block a dynamic allocation with size register `n`
+makes (`C.vlaBytes`: at least one). -/
+def dynBytes (a : Act) (n : VReg) : Nat := C.vlaBytes (a.regs n).toNat
+
+/-- The activation after reserving a dynamic block of `bytes` bytes with
+mark `mk` (docs/design/VLA.md section 4.4): the block's extent starts at
+`sp - N`, `N` the reservation rounded up to 16, and the stack pointer
+becomes `sp - N - O`, below the outgoing area `O` of the frame. -/
+def Act.push (a : Act) (bytes : Nat) (mk : Option Nat) : Act :=
+  { a with sp := a.sp - dynRound bytes - a.frame.outArea, dyn := ⟨a.sp - dynRound bytes, bytes, mk⟩ :: a.dyn }
+
+/-- The size register of a dynamic allocation (`dynAlloc`, `alloca`);
+none for any other instruction. -/
+def Instr.dynSizeReg : Instr → Option VReg
+  | .dynAlloc _ _ n | .alloca _ n => some n
+  | _ => none
 
 /-- A suspended activation. -/
 inductive Frame where
@@ -534,8 +601,10 @@ def fget (f : C.FFmt) (v : BitVec 64) : BitVec f.bits := v.setWidth f.bits
 binary32 value's upper half is zero, docs/design/FLOATS.md, section 9). -/
 def fput {f : C.FFmt} (x : BitVec f.bits) : BitVec 64 := x.setWidth 64
 
-/-- One instruction other than a call or a volatile access (`vexec`), in activation `a` with the
-reserved bytes `R`: the new registers and memory. -/
+/-- One instruction other than a call, a volatile access (`vexec`) or a
+dynamic-stack instruction (`Step.dynAlloc` and the rules after it), in
+activation `a` with the reserved bytes `R`: the new registers and
+memory. -/
 def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .mov w dst src => do
       let v ← readOp FL R a m w src
@@ -595,7 +664,7 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .ftest f dst x => do
       let c ← Res.ofOption (C.fltTruth (fltVal f (fget f (a.regs x))))
       pure (a.regs.setW .b32 dst (boolBits c), m)
-  | .call .. | .callInd .. | .vload .. | .vstore .. => .stuck
+  | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => .stuck
 
 /-- **A volatile access** (volatile part (c)), in activation `a` with
 the reserved bytes `R` of the volatile access itself and `Ro` of an
@@ -682,7 +751,7 @@ def findByAddr (fa : Nat) : Option (Nat × Func) :=
 /-- A new activation of `fn` of unit `u` with frame base `B`, entering
 its entry block. -/
 def enter (u : Nat) (fn : Func) (fr : FrameLayout) (B outSP : Nat) (ρ : Regs) (h : Heap) : Act :=
-  { unit := u, fn, base := B, frame := fr, outSP, regs := ρ, heap := h }
+  { unit := u, fn, base := B, frame := fr, outSP, regs := ρ, heap := h, sp := B - fr.size, dyn := [] }
 
 /-- The environment's operations at a wait state (call stack `stk`, stack
 pointer `sp`, live allocations `h`): its unlisted changes to the free
@@ -727,7 +796,8 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
-  /-- An instruction other than a call. -/
+  /-- An instruction other than a call, a volatile access or a
+  dynamic-stack instruction (each has its own rules below). -/
   | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
   | execWrong {a i is t stk m} : exec P FL (ordReserved FL a stk) a m i = .wrong →
@@ -817,6 +887,52 @@ inductive Step : State → Option C.Event → State → Prop
         ∃ sym, symAt P FL (a.regs g).toNat = some sym ∧ findDef P sym = none ∧ sym.unit = none ∧
           declFits P sym.name args ret = false) →
       Step (.run a (.callInd g args ret :: is) t stk m) none .wrong
+  /-- **A VLA instance** (docs/design/VLA.md sections 4.4 and 4.5): with
+  `n` the size register's value, `N` the reservation `vlaBytes n` rounded
+  up to 16 and `O` the frame's outgoing area, the block is `[sp - N, sp -
+  N + vlaBytes n)`, `mark` receives the old stack pointer and then `dst`
+  the block's address, and the stack pointer becomes `sp - N - O`. The
+  size is read before either write. -/
+  | dynAlloc {a dst mk n is t stk m} :
+      16 + dynBytes a n ≤ C.Mem.addrBound → FL.stackLo + dynRound (dynBytes a n) + a.frame.outArea ≤ a.sp →
+      Step (.run a (.dynAlloc dst mk n :: is) t stk m) none
+        (.run { a.push (dynBytes a n) (some a.sp) with
+          regs := (a.regs.set mk (BitVec.ofNat 64 a.sp)).set dst (BitVec.ofNat 64 (a.sp - dynRound (dynBytes a n))) }
+          is t stk m)
+  /-- `dst := __builtin_alloca(size)`: as `dynAlloc`, with no mark. -/
+  | alloca {a dst n is t stk m} :
+      16 + dynBytes a n ≤ C.Mem.addrBound → FL.stackLo + dynRound (dynBytes a n) + a.frame.outArea ≤ a.sp →
+      Step (.run a (.alloca dst n :: is) t stk m) none
+        (.run { a.push (dynBytes a n) none with regs := a.regs.set dst (BitVec.ofNat 64 (a.sp - dynRound (dynBytes a n))) }
+          is t stk m)
+  /-- A dynamic allocation in the size domain that the stack cannot hold:
+  the resource fault (docs/design/RESOURCE-FAULT.md), decided here by the
+  arithmetic bound, as for a call's frame; its machine witness (the
+  probes reaching the guard, docs/design/VLA.md section 5.3) belongs to
+  the dynamic frame's emission. -/
+  | dynFault {a i is t stk m n} : i.dynSizeReg = some n →
+      16 + dynBytes a n ≤ C.Mem.addrBound → a.sp < FL.stackLo + dynRound (dynBytes a n) + a.frame.outArea →
+      Step (.run a (i :: is) t stk m) none .fault
+  /-- A dynamic allocation outside the size domain, `16 + vlaBytes n ≤
+  addrBound`, where no block can be placed (the source's `vlaAllocUB`,
+  `allocaUB`): undefined. -/
+  | dynWrong {a i is t stk m n} : i.dynSizeReg = some n →
+      C.Mem.addrBound < 16 + dynBytes a n →
+      Step (.run a (i :: is) t stk m) none .wrong
+  /-- **A release** (docs/design/VLA.md section 4.5): `mark`'s value is
+  the mark of a live VLA entry with only VLA entries above it
+  (`relSplit`); the stack pointer becomes that value, those entries end,
+  and the reclaimed bytes `[sp, mark)` may hold anything afterwards, their
+  mapping unchanged (`FrameMem`, as at a return). -/
+  | release {a mk is t stk m rest m'} : relSplit (a.regs mk).toNat a.dyn = some rest →
+      FrameMem a.sp (a.regs mk).toNat m m' →
+      Step (.run a (.release mk :: is) t stk m) none
+        (.run { a with sp := (a.regs mk).toNat, dyn := rest } is t stk m')
+  /-- A release whose value is no live mark, or that would cross a live
+  `alloca` entry: undefined, so an `alloca` block lives to the return in
+  every defined execution. -/
+  | releaseWrong {a mk is t stk m} : relSplit (a.regs mk).toNat a.dyn = none →
+      Step (.run a (.release mk :: is) t stk m) none .wrong
   -- Terminators.
   | jmp {a e stk m ρ b} : takeEdge a e = some (ρ, b) →
       Step (.run a [] (.jmp e) stk m) none (.run { a with regs := ρ } b.body b.term stk m)

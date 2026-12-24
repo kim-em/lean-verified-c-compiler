@@ -42,7 +42,7 @@ the code `cs` still to run of its own, its lowered result `r₀` and the
 end `n₀'` of its temporaries. -/
 inductive MidHAt (es : Array EnumInfo) : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St → Option AExpr → Nat → Prop
   | compound {fl op ak lv rv ct tc fc fe ty p f₁ y f₂ n₀ a al n₂ wl sl wc sc kl kc vr er b off m₁ x cs ρ mL} :
-      CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →
+      CompTy Target.x86_64_linux es ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux es lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
       C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) lv⟩ f₂ →
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
@@ -51,7 +51,7 @@ inductive MidHAt (es : Array EnumInfo) : Bool → C.RExpr → Nat → Cfg.Temps 
       CompStage G ρ₀ n₂ a al er x (wl := wl) (sl := sl) cs ρ → MemEq m₁ mL →
       MidHAt es fl (compRedex op ak lv rv ct tc fc fe ty p f₁ y f₂) n₀ ρ mL cs (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | incDec {fl pre inc lv ak ct fe ty p fp n₀ a al n₁ wl sl wc sc kl kc b off m₁ x cs ρ mL} :
-      IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc → lv.ty.quals.volatile = false →
+      IncTy Target.x86_64_linux es ak lv ct wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux es lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
       a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →

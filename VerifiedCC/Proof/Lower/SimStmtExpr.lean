@@ -35,7 +35,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 def CallHAt (fl vo : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m →
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl EM ps us E log dst f sig args K a' m' e c k a stk m →
     Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t' →
     ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t'
 

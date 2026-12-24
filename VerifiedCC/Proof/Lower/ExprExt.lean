@@ -216,6 +216,9 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
     · exact .inl h5
     · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
+  | vaCopy h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    rw [setLive_withExt, setAt_withExt, commit_ext, commit_ext]
+    exact .vaCopy h1 h2 (h3.ext d) h4 (h5.ext d) h6 h7 h8 h9
   | vaArgReg h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
     rw [setAt_withExt]
     have h5' := h5.ext d; rw [commitAdd_ext] at h5'

@@ -135,7 +135,7 @@ theorem rc_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualT
                     · simp [reject] at hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
-theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
+theorem memcpyLen_refs {es : Array EnumInfo} {k : Expr} {v : Int} (h : memcpyLen? es k = some v) : C.exprRefs k = [] := by
   obtain ⟨nd, ty, c, l⟩ := k
   rcases (memcpyLen_shape h).2 with rfl | ⟨t, n, e, rfl, -⟩ | ⟨k, ity, ic, il, cf, fe, rp, rfl, -⟩ <;>
     simp [C.exprRefs, C.nodeRefs]
@@ -144,12 +144,12 @@ theorem memcpy_rc {es : Array LeanCFrontend.Ast.EnumInfo} {nm : String} {fe fl :
     (ha : RC (checkMemcpyPtr es loc a fl) (C.exprRefs a)) (hb : RC (checkMemcpyPtr es loc b fl) (C.exprRefs b)) {rd : Bool} :
     RC (checkNode es loc ty rd (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
-  have hl : RC (if (memcpyLen? k).isSome = true then ok else
+  have hl : RC (if (memcpyLen? es k).isSome = true then ok else
       if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
         reject "slice.vla" k.loc
           "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
       else reject "slice.expr" loc
-        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice (an enumerated one of the slice included), not volatile; other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk
@@ -281,9 +281,9 @@ theorem calleeDirect_inv {fn : Expr} (h : calleeDirect fn = true) :
   · exact ⟨_, _, _, _, _, _, _, _, _, _, _, rfl⟩
   · cases h
 
-theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) {fl : Bool}
+theorem callee_rc {es : Array EnumInfo} (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) {fl : Bool}
     (hd : calleeDirect fn = true) :
-    RC (checkCallee loc fn fty args fl) (C.exprRefs fn) := by
+    RC (checkCallee es loc fn fty args fl) (C.exprRefs fn) := by
   obtain ⟨f, x, t, c, l, cf, fe, rp, t', c', l', rfl⟩ := calleeDirect_inv hd
   cases x with
   | none => unfold checkCallee; exact RC.skipR (RC.skipR (RC.skipR (RC.refer _)))
@@ -494,7 +494,7 @@ theorem global_rc {es : Array LeanCFrontend.Ast.EnumInfo} (g : GlobalVar) {fl : 
 /-- The definitions' own checks in `Slice.checkAt fl`, before the static
 declarations'. -/
 def defs₀Of (fl : Bool) (p : Program) : Result :=
-  p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) ok ++
+  p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) ok ++
   p.functions.toList.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++
         checkVaUses p f else acc) ok
@@ -514,7 +514,7 @@ theorem covered_rc (p : Program) (f : FunctionDecl) : RC (checkCovered p f) [] :
 /-- The declarations' part of `Slice.checkAt fl`. -/
 def declsOf (fl : Bool) (p : Program) : Result :=
   p.globals.toList.foldl (fun acc g =>
-    if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol then acc ++ checkGlobal p.enums g fl else acc) ok ++
+    if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol then acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g else acc) ok ++
   p.functions.toList.foldl (fun acc f =>
     if f.body.isNone && f.definition == .none && (defsOf fl p).refs.toList.contains f.symbol then acc ++ checkFunction p.enums f fl
     else acc) ok
@@ -528,16 +528,20 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
   have hd := (check_parts h).1
-  have hg := RC.foldlIf (fun g : GlobalVar => !(g.status == .declaration)) (checkGlobal p.enums · fl) initRefs
-    (fun g hc => global_rc g (by simpa using hc)) p.globals.toList ok [] (RC.nil _)
+  have hg := RC.foldlIf (fun g : GlobalVar => !(g.status == .declaration))
+    (fun g => checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) initRefs
+    (fun g hc => RC.skipR (global_rc g (by simpa using hc))) p.globals.toList ok [] (RC.nil _)
   have hf := RC.foldlIf (fun f : FunctionDecl => f.body.isSome || f.definition != .none)
     (fun f => checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f) bodyRefs
     (fun f _ => RC.skipR (RC.skipR (function_rc f))) p.functions.toList ok [] (RC.nil _)
-  have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) ok)
+  have hg' : RC (p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else
+        acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) ok)
       ((p.globals.toList.filter fun g : GlobalVar => !(g.status == .declaration)).flatMap initRefs) := by
-    have e : (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g fl) =
-        (fun acc (g : GlobalVar) => if !(g.status == .declaration) then acc ++ checkGlobal p.enums g fl else acc) := by
-      funext acc g; cases g.status == .declaration <;> rfl
+    have e : (fun acc g => if g.status == .declaration then acc else
+          acc ++ checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) =
+        (fun acc (g : GlobalVar) => if !(g.status == .declaration) then
+          acc ++ (checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g) else acc) := by
+      funext acc g; cases g.status == .declaration <;> simp [result_append_assoc]
     rw [e]; simpa using hg
   have hf' : RC (p.functions.toList.foldl (fun acc f => if f.body.isSome || f.definition != .none then
         acc ++ checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok)
@@ -652,11 +656,13 @@ theorem slice_noConstCommon {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : 
   unfold defs₀Of at hdf
   rw [rej_append, isEmpty_append] at hdf
   have hgs := hdf.1
-  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g fl).rejections)
-    (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+  have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else
+      (checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g).rejections)
+    (fun acc g => by split <;> simp [rej_append, Array.append_assoc]) _ _ hgs).2 g hg
   have hd' : (g.status == .declaration) = false := by
     revert hd; cases g.status <;> decide
-  simp only [hd', Bool.false_eq_true, ite_false] at this
+  simp only [hd', Bool.false_eq_true, ite_false, rej_append, isEmpty_append] at this
+  replace this := this.1
   unfold checkGlobal at this
   simp only [rej_append, isEmpty_append] at this
   cases hc : (g.isCommonDef && VerifiedCC.C.constObj g.type)

@@ -153,7 +153,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log 
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
       (.expr e c k a stk m))
     (hinv : InvAt true vo ps (.expr e c k a stk m)) :
-    CallReadyAt true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    CallReadyAt ((srcL ps).enums a.unit) true (exprMatchAt true us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt true (exprMatchAt true us) ps us E i (.expr e c k a stk m, log)
         (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call hS hms hinv
@@ -211,13 +211,13 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.
 def dblQ : QualType := .mk (.float .double) {} none
 
 /-- **A `double`'s type lowers at the flag only**, to binary64. -/
-example : styOf? Target.x86_64_linux dblQ.ty true = some (.flt .f64) ∧
-    styOf? Target.x86_64_linux dblQ.ty false = none := by decide
+example {es : Array EnumInfo} : styOf? es Target.x86_64_linux dblQ.ty true = some (.flt .f64) ∧
+    styOf? es Target.x86_64_linux dblQ.ty false = none := ⟨rfl, rfl⟩
 
 /-- **A `double` subobject is one an initialiser's step matches at the
 flag**, and it is not a structure or union. -/
-example : initTy true dblQ = true ∧ ∀ c, dblQ.ty ≠ .composite c :=
-  have h : initTy true dblQ = true := by decide
+example {es : Array EnumInfo} : initTy es true dblQ = true ∧ ∀ c, dblQ.ty ≠ .composite c :=
+  have h : initTy es true dblQ = true := by simp [initTy, dblQ, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.sliceQuals]
   ⟨h, initTy_notComp h⟩
 
 /-- An initialiser's step at `true` takes the `styOf?` at `true` of the
@@ -239,28 +239,28 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (hinv : InvAt true vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
-  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
+  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; rfl) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
 
 /-! ### A ready call at `true` -/
 
 /-- **A ready call at `true` relates its arguments at `true` and takes its
 signature from `sigOf?` at `true`** (its trailing arguments' C types
 aside, `Sig.vaTys`). -/
-example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
+example {es : Array EnumInfo} {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
       e c k a stk m}
-    (h : CallReadyAt true EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (h : CallReadyAt es true EM ps us E log dst f sig args K a' m' e c k a stk m)
     (hb : ¬ SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log)) :
     ∃ (tys : List CType) (fty : FunType) (cargs : Array Ast.Expr),
-      Pw (AbiTyRAt true Target.x86_64_linux) tys (args.map (·.1)) ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some { sig with vaTys := [], va := false } := by
+      Pw (AbiTyRAt es true Target.x86_64_linux) tys (args.map (·.1)) ∧
+      sigOf? es Target.x86_64_linux (Frontend.Slice.callType fty cargs) true = some { sig with vaTys := [], va := false } := by
   rcases h with h | ⟨-, -, -, cargs, fty, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpw, -, hsig, -⟩
   · exact absurd h hb
   · exact ⟨_, fty, cargs, hpw, hsig⟩
 
 /-- A `double` argument is related at `true` only. -/
-example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
-    ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
-  exact ⟨⟨by decide, by decide⟩, fun h => absurd h.1 (by decide)⟩
+example {es : Array EnumInfo} : AbiTyRAt es true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
+    ¬ AbiTyRAt es false Target.x86_64_linux dblQ.ty (.flt .f64) := by
+  exact ⟨⟨rfl, by decide⟩, fun h => nomatch h.1⟩
 
 /-! ### A call's floating argument and result -/
 
@@ -277,11 +277,11 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v w : C.Val
       Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as) ∧
     (Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as →
       C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as) := by
-  have hf : AbiTyRAt true Target.x86_64_linux fltQ.ty (.flt .f32) := by
-    exact ⟨by decide, by decide⟩
-  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
-    exact ⟨by decide, by decide⟩
-  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [fltQ.ty, dblQ.ty] [.flt .f32, .flt .f64] := .cons hf (.cons hd .nil)
+  have hf : AbiTyRAt te true Target.x86_64_linux fltQ.ty (.flt .f32) := by
+    exact ⟨rfl, by decide⟩
+  have hd : AbiTyRAt te true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    exact ⟨rfl, by decide⟩
+  have hab : Pw (AbiTyRAt te true Target.x86_64_linux) [fltQ.ty, dblQ.ty] [.flt .f32, .flt .f64] := .cons hf (.cons hd .nil)
   exact ⟨fun h => toAbiList_c (vs := [v, w]) hab h, fun h => toAbiList_lc (vs := [v, w]) hab h⟩
 
 /-- A `float` is not compatible with a `double` (C17 6.2.7p1), so
@@ -292,11 +292,11 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
 /-- **Compatible prototyped function types have one signature at
 `true`** (`Common.sigOf?_compatIn`): here `double (double)` with
 itself, across units. -/
-example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
-    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
+example {es : Array EnumInfo} {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+    ∀ {s : Sig}, sigOf? es Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
   have hc : C.funCompatIn R E dblFn dblFn = true := by
     simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
-  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs (by decide)⟩
+  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs ((sigOf?_tbl (es' := #[])).trans (by decide))⟩
 
 /-- Prototypes that differ in a parameter's or in the result's floating
 kind are not compatible (C17 6.7.6.3p15). -/
@@ -310,16 +310,16 @@ target** at `true`, both ways. -/
 example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} {as : List C.AbiVal} :
     (C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as → Cfg.ToAbiList m [(.flt .f64, v)] m' as) ∧
       (Cfg.ToAbiList m [(.flt .f64, v)] m' as → C.ToAbiList Target.x86_64_linux tb te m [(dblQ.ty, v)] m' as) := by
-  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
-    exact ⟨by decide, by decide⟩
-  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
+  have hd : AbiTyRAt te true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    exact ⟨rfl, by decide⟩
+  have hab : Pw (AbiTyRAt te true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
   exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
 
 /-- **`double (double)` passes `Typed.funTypeOk` at `true` only**, and
 `sigOf?` lowers it at `true` only, to a binary64 parameter and result. -/
-example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
-    sigOf? Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
-    sigOf? Target.x86_64_linux dblFn false = none := by decide
+example : Typed.funTypeOk #[] dblFn true = true ∧ Typed.funTypeOk #[] dblFn false = false ∧
+    sigOf? #[] Target.x86_64_linux dblFn true = some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? #[] Target.x86_64_linux dblFn false = none := by decide
 
 /-- `const double (const float)`: a prototype whose AST keeps the
 qualifiers of its result and parameter. The pinned frontend strips a
@@ -333,26 +333,26 @@ as the unqualified ones** (#870; Codex #1016 round 5): `Typed.funTypeOk`
 at `true` only, the call's unqualified `double` result matches
 (`retMatches`), and `sigOf?` gives the SSE signature of `double (float)`,
 whose result is related at `true` (`retTyR_of_sig`). -/
-example : Typed.funTypeOk cdFn true = true ∧ Typed.funTypeOk cdFn false = false ∧
-    Typed.retMatches cdFn dblQ true = true ∧
-    sigOf? Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
-    sigOf? Target.x86_64_linux cdFn false = none := by decide
+example : Typed.funTypeOk #[] cdFn true = true ∧ Typed.funTypeOk #[] cdFn false = false ∧
+    Typed.retMatches #[] cdFn dblQ true = true ∧
+    sigOf? #[] Target.x86_64_linux cdFn true = some { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] } ∧
+    sigOf? #[] Target.x86_64_linux cdFn false = none := by decide
 
-example : RetTyRAt true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
+example : RetTyRAt #[] true Target.x86_64_linux cdFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (vo := false) (sig := { params := [.flt .f32], ret := some (.flt .f64), fnParams := [false] }) (by decide)
     (by decide)
 
 /-- **Its result is related at `true`** (`retTyR_of_sig`): a call's
 `double` result to the signature's binary64. -/
-example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
+example : RetTyRAt #[] true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (vo := false) (sig := { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] }) (by decide)
     (by decide)
 
 /-- And not at `false`: `styOf?` has no floating type there. -/
-example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
+example {es : Array EnumInfo} : ¬ RetTyRAt es false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
   rintro (⟨h, -⟩ | ⟨t, ht, h, -⟩)
   · cases h
-  · cases ht; exact absurd h (by decide)
+  · cases ht; exact nomatch h
 
 /-- **`EntryId` at a parameter received and declared as `double`**:
 `C.entryVal` is the identity there. -/
@@ -377,8 +377,8 @@ def mixAbiTy : List AbiTy := [⟨.int .b32 true, false⟩, ⟨.flt .f32, false�
 
 theorem mix_abiOfs : abiOfs (mixC.map (·.1)) (mixLc.map (·.1)) = mixAbiTy := rfl
 
-theorem mix_abiTy : Pw (AbiTyRAt true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) :=
-  .cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ (.cons ⟨by decide, by decide⟩ .nil))
+theorem mix_abiTy {es : Array EnumInfo} : Pw (AbiTyRAt es true Target.x86_64_linux) (mixC.map (·.1)) (mixLc.map (·.1)) :=
+  .cons ⟨rfl, by decide⟩ (.cons ⟨rfl, by decide⟩ (.cons ⟨rfl, by decide⟩ .nil))
 
 /-- **A mixed `int`, binary32 `-0.0`, binary64 NaN argument list** becomes
 the same ordered ABI list in C and in the target at `true`, the floating
@@ -424,7 +424,7 @@ example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array Enu
     C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) ∧
       Cfg.ToAbiRet m (some (.flt .f32)) (.f32 negZero32) m (some (.sse 32 negZero32)) := by
   have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) := .val (.f32 rfl)
-  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, by decide⟩) hc⟩
+  exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, rfl, by decide⟩) hc⟩
 
 /-- **The ABI encoding of a `float` function's missing result** (the
 `.void` its closing brace returns, a result the caller must not use,
@@ -439,7 +439,7 @@ example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array Enu
       ¬ C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.mk 32 a)) := by
   have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) :=
     .missingFlt (k := .float) (f := .f32) rfl
-  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, by decide⟩) hc,
+  refine ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, rfl, by decide⟩) hc,
     fun h => ?_, fun h => ?_⟩
   · cases h with
     | val h => cases h
@@ -532,9 +532,9 @@ place of the prototyped `float` parameter they are not compatible
 (6.7.6.3p15). -/
 example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
     C.funCompatIn R E mixFn mixFnC = true ∧
-      sigOf? Target.x86_64_linux mixFn true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
-      sigOf? Target.x86_64_linux mixFnC true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
-      (∀ {s s' : Sig}, sigOf? Target.x86_64_linux mixFn true = some s → sigOf? Target.x86_64_linux mixFnC true = some s' →
+      sigOf? #[] Target.x86_64_linux mixFn true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
+      sigOf? #[] Target.x86_64_linux mixFnC true = some { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } ∧
+      (∀ {s s' : Sig}, sigOf? #[] Target.x86_64_linux mixFn true = some s → sigOf? #[] Target.x86_64_linux mixFnC true = some s' →
         s = s') ∧
       C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
   have hc : C.funCompatIn R E mixFn mixFnC = true := by
@@ -553,7 +553,7 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? #[] Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
     (fun _ => rfl) (fun _ => rfl) decls hd

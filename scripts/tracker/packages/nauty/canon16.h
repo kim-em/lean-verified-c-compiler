@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright (c) 2026 Lean FRO, LLC.
+   scripts/tracker/packages/nauty/canon16.h: the graphs of canon16.c, written
+   by canon16.py beside it from dreadnaut-dense.dre (which says what they
+   are); do not edit. Row i is a setword (WORDSIZE 64, m = 1) with vertex j
+   at bit 63 - j. Written for this repository; no code was copied. */
+static graph rook[16] = {
+    0x7888000000000000ul, 0xb444000000000000ul, 0xd222000000000000ul, 0xe111000000000000ul,
+    0x8788000000000000ul, 0x4b44000000000000ul, 0x2d22000000000000ul, 0x1e11000000000000ul,
+    0x8878000000000000ul, 0x44b4000000000000ul, 0x22d2000000000000ul, 0x11e1000000000000ul,
+    0x8887000000000000ul, 0x444b000000000000ul, 0x222d000000000000ul, 0x111e000000000000ul
+};
+static graph shrikhande[16] = {
+    0x5c09000000000000ul, 0xa60c000000000000ul, 0x5306000000000000ul, 0xa903000000000000ul,
+    0x95c0000000000000ul, 0xca60000000000000ul, 0x6530000000000000ul, 0x3a90000000000000ul,
+    0x095c000000000000ul, 0x0ca6000000000000ul, 0x0653000000000000ul, 0x03a9000000000000ul,
+    0xc095000000000000ul, 0x60ca000000000000ul, 0x3065000000000000ul, 0x903a000000000000ul
+};

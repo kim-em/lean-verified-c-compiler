@@ -116,7 +116,7 @@ theorem step_to_emit {s t : State} {evs : List Event} {l : Option Event} (h : St
   | volRMW _ _ hv => cases ht; exact .inr (.inr ⟨volRMW_plain hv, trivial⟩)
   | volRMWReadConflictUB _ _ hv =>
     cases ht; exact .inr (.inr ⟨fun ev he => volRMW_plain hv ev (List.mem_of_mem_take he), trivial⟩)
-  | asmVolRMWConflictUB _ _ hv =>
+  | asmVolRMWConflictUB _ _ hv | asmVolRMWConflictTmpsUB _ _ hv =>
     cases ht; exact .inr (.inr ⟨fun ev he => volRMW_plain hv ev (List.mem_of_mem_take he), trivial⟩)
   | volRMWUB _ _ _ _ hr => cases ht; exact .inr (.inr ⟨volRMWReadEvs_plain hr, trivial⟩)
   | _ => first | cases ht | (split at ht <;> cases ht)

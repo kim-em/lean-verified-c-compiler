@@ -403,7 +403,7 @@ theorem crCallee (hL : CLink L E u I) (log : List Event) (ha : a.unit = u) {bp :
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "crc32", crcDecl, crcBody, hkd, hL.defnCr, crcDecl_variadic, crcBody_hasVolParam⟩
+    exact ⟨u, "crc32", crcDecl, crcBody, hkd, hL.defnCr, crcDecl_variadic, crcBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -413,7 +413,7 @@ theorem crCallee (hL : CLink L E u I) (log : List Event) (ha : a.unit = u) {bp :
     have hc₂ : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argUL
     refine ⟨_, .internal hp' (show valsOf _ = some (Val.ptr (.blk I.cr 0 .whole) :: [Val.ptr (.blk bp 0 .whole), .int (bs.length : Int)],
       [] :: fps) by simp [valsOf, hv]) (noConflict_reads ?_) rfl hblk hal hkd hL.defnCr crcDecl_variadic
-      (by rw [ha, crcDecl_type]; exact hL.compatCr) ?_ ?_ crcBody_hasVolParam (bindParams_cr hL.target hn hs)⟩
+      (by rw [ha, crcDecl_type]; exact hL.compatCr) ?_ ?_ crcBody_hasVolParam rfl (bindParams_cr hL.target hn hs)⟩
     · intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -434,7 +434,7 @@ theorem crCallee (hL : CLink L E u I) (log : List Event) (ha : a.unit = u) {bp :
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_cr_inv hL.target hn hbind
     refine cr_body hL hok hA htb hD hn fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact crcDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
 
 end TrackerTheorems.Crc32
