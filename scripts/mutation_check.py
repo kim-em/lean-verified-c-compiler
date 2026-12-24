@@ -8704,7 +8704,8 @@ def env_recheck(scratch, m, reps):
 # env_errors does not see. EVAL_EXEMPT lists the ones that only check and
 # throw: (file, the line's exact text) and why. An entry names no line
 # number, so lines added above it do not move it; it must match exactly
-# one line of its file (none, or two or more, is an error). `run_tac` is outside this
+# one line of its file holding an EVAL_WORDS substring (none, or two or
+# more, is an error). `run_tac` is outside this
 # invariant (used throughout the tests; the guard on a test module's own
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
