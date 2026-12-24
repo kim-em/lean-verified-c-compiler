@@ -1698,14 +1698,24 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
   Which slots (M3-b, done: `Compile/Opt/Promote.lean`, `promotable`,
   with `Proof/Opt/PromoteCheck.lean`'s `promotable_spec`): a static,
-  non-dynamic, non-parameter slot of a writable, non-volatile,
-  non-atomic integer, enumeration or pointer type, every mention of
-  which is the address of a `plain` or `char` load, a store or an
-  initialisation at one scalar type of its full size; every other use of
-  its address refuses it, an atomic one (#1554) and any future `asm`
-  operand included. The temporary's value at entry is the slot's
-  initial, indeterminate contents, read as the memory semantics reads
-  them at each load's kind, not an assumed undefined value.
+  non-dynamic slot that is not a parameter's (parameter slots are the
+  prologue's, above), of a writable, non-volatile, non-atomic integer,
+  enumeration or pointer type, every `Expr.slot` occurrence of which is
+  the address of a `plain` or `char` load, a store or an initialisation
+  at one scalar type of its full size and a positive alignment dividing
+  the slot's; every other use of its address refuses it, an atomic one
+  (#1554) and any future `asm` operand included. Its loads are of one
+  kind, and a forward must-analysis checks that on every path each load
+  follows a store into the live instance since that instance's `alloc`,
+  and each `free` frees a live instance: each `alloc` gives a new
+  instance indeterminate contents (C17 6.2.4p6), which a load may pick
+  and keep (`Mem.LoadV`), so no promoted load reads them. Left to M3-c:
+  a stored value may itself be indeterminate, which a load would pick
+  once where a temporary holding it may be observed as two values (a
+  determinacy argument or an explicit choice, the design for the
+  coordinator); write-back only into a live instance; and one walk of
+  the function collecting every slot's facts, for the linear budget of
+  section 5 (the checker now walks the function once per slot).
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

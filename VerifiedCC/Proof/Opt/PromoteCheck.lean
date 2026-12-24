@@ -10,13 +10,25 @@ import VerifiedCC.Compile.Opt.Promote
 docs/design/OPT.md, section 8 (M3). `promotable_spec`: a slot the
 checker accepts (`Compile/Opt/Promote.lean`) is a static, non-dynamic,
 non-parameter slot of a writable, non-volatile, non-atomic integer or
-pointer type (`promotableType`), and every instruction and terminator
-of the function either does not mention it or is one access of it
-(`access`: a `plain` or `char` load, a store or an initialisation at the
-slot's address, the stored value not mentioning it), all at one scalar
-type of the slot's size (`accessTy`), at an alignment dividing the
-slot's. `access_spec` spells an access out. This is the form slot
-promotion's proof (M3-c) consumes.
+pointer type (`promotableType`), and
+
+* no terminator has an `Expr.slot s` occurrence, and every instruction
+  either has none or is one access of `s` (`access`: a `plain` or `char`
+  load, a store or an initialisation at the slot's address, the stored
+  value not mentioning it), all at one scalar type of the slot's size
+  (`accessTy`), at a positive alignment dividing the slot's. Lifetime
+  operations (`alloc`, `free`, a return's frees) name `s` by its
+  identifier, which is not an address occurrence;
+* its loads are all of one `LoadKind` (`oneKind_spec`);
+* the lifetime analysis's invariant holds (`flowOk_spec`): there are
+  start states of the blocks, the entry's holding at the function's entry
+  (no instance), through which every body meets `stepInst`'s
+  requirements (each load of `s` on every path after a store into a live
+  instance since its `alloc`; each `free` of `s` of a live instance) and
+  ends in a state giving each successor's.
+
+`access_spec` spells an access out. This is the form slot promotion's
+proof (M3-c) consumes.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -118,6 +130,41 @@ theorem accesses_foldr_spec {s : SlotId} :
           obtain ⟨c, hc, hcm⟩ := h2 i hi
           exact ⟨c, hc, fun a ha => List.mem_append_right _ (hcm a ha)⟩
 
+/-- The loads of `s` are of one kind. -/
+theorem oneKind_spec {f : Func} {s : SlotId} (h : oneKind f s = true) :
+    ∃ k, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, ∀ k', instKind s i = some k' → k' = k := by
+  have hmem : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, ∀ k', instKind s i = some k' → k' ∈ kinds f s :=
+    fun lb hlb i hi k' hk => List.mem_flatMap.mpr ⟨lb, hlb, List.mem_filterMap.mpr ⟨i, hi, hk⟩⟩
+  unfold oneKind at h
+  cases hks : kinds f s with
+  | nil =>
+    refine ⟨.plain, fun lb hlb i hi k' hk => ?_⟩
+    have := hmem lb hlb i hi k' hk
+    rw [hks] at this
+    cases this
+  | cons k ks =>
+    rw [hks] at h
+    simp only [List.all_eq_true, beq_iff_eq] at h
+    refine ⟨k, fun lb hlb i hi k' hk => ?_⟩
+    have := hmem lb hlb i hi k' hk
+    rw [hks] at this
+    rcases List.mem_cons.mp this with rfl | hm
+    · rfl
+    · exact h k' hm
+
+/-- The analysis's invariant, spelled out. -/
+theorem flowOk_spec {f : Func} {s : SlotId} {ins : Label → PState} (h : flowOk f s ins = true) :
+    PState.entry.imp (ins f.entry) = true ∧
+      ∀ lb ∈ f.blocks, ∃ o, stepBody s (ins lb.1) lb.2.body = some o ∧
+        ∀ l' ∈ succLabels lb.2.term, o.imp (ins l') = true := by
+  unfold flowOk at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  refine ⟨h.1, fun lb hlb => ?_⟩
+  have := h.2 lb hlb
+  split at this
+  · cases this
+  · next o ho => exact ⟨o, ho, by simpa using this⟩
+
 /-- **What the checker guarantees.** A slot it accepts is a static slot
 (`slotDecl`), not dynamic, not a parameter's, of a type it may keep in
 a temporary (`promotableType`); no terminator mentions it, and every
@@ -125,25 +172,32 @@ instruction either does not mention it or is an access of it at one
 type `t` of the slot's size (`accessTy`), at an alignment dividing the
 slot's.
 
-Nothing here says what a load of the slot reads. Slot promotion (M3-c)
-must give the slot's temporary, as its value at the function's entry,
-the slot's initial contents: indeterminate bytes, which an access may
-read before any store (`PromoteTests.readFirst`). A promoted load must
-then match what the memory semantics gives that load at its kind
-(`plain` or `char`, `LoadKind`) on those bytes, not an assumed undefined
-value. -/
+Every load of `s` then reads bytes a store or initialisation wrote into
+the live instance since its `alloc` (C17 6.2.4p2, p6; 6.7.9p10): the
+initial, indeterminate contents an `alloc` gives each instance are never
+read. Nothing here says the stored value is determinate: a store of an
+indeterminate value writes indeterminate bytes, which a later load may
+pick (`Mem.LoadV`, at that load's kind and memory state), so slot
+promotion (M3-c) must account for such values (a determinacy argument or
+an explicit choice), and write the temporary back only into a live
+instance. -/
 theorem promotable_spec {f : Func} {s : SlotId} (h : promotable f s = true) :
     ∃ d t, f.slotDecl s = some d ∧ s ∉ f.dynIds ∧ s ∉ f.params.map (·.1) ∧ promotableType d.type = true ∧
-      ∀ lb ∈ f.blocks, termCount s lb.2.term = 0 ∧ ∀ i ∈ lb.2.body,
+      (∀ lb ∈ f.blocks, termCount s lb.2.term = 0 ∧ ∀ i ∈ lb.2.body,
         instCount s i = 0 ∨ ∃ ins al, i = .op ins ∧ access s ins = some (t, al) ∧ accessTy d t = true ∧
-          al ≠ 0 ∧ d.align % al = 0 := by
+          al ≠ 0 ∧ d.align % al = 0) ∧
+      (∃ k, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, ∀ k', instKind s i = some k' → k' = k) ∧
+      (∃ ins : Label → PState, PState.entry.imp (ins f.entry) = true ∧
+        ∀ lb ∈ f.blocks, ∃ o, stepBody s (ins lb.1) lb.2.body = some o ∧
+          ∀ l' ∈ succLabels lb.2.term, o.imp (ins l') = true) := by
   unfold promotable at h
   cases hd : f.slotDecl s with
   | none => rw [hd] at h; cases h
   | some d =>
     rw [hd] at h
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+    obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, hk⟩, hfl⟩ := h
+    have hK := oneKind_spec hk
     have hdyn : s ∉ f.dynIds := by simpa using h1
     have hpar : s ∉ f.params.map (·.1) := by simpa using h2
     cases ha : accesses f s with
@@ -156,7 +210,7 @@ theorem promotable_spec {f : Func} {s : SlotId} (h : promotable f s = true) :
       cases hh : as.head? with
       | none =>
         have has : as = [] := List.head?_eq_none_iff.mp hh
-        refine ⟨d, .ptr, rfl, hdyn, hpar, h3, fun lb hlb => ⟨(hsp lb hlb).1, fun i hi => ?_⟩⟩
+        refine ⟨d, .ptr, rfl, hdyn, hpar, h3, fun lb hlb => ⟨(hsp lb hlb).1, fun i hi => ?_⟩, hK, ⟨flowIns f s, flowOk_spec hfl⟩⟩
         obtain ⟨bs, hbs, hm⟩ := (hsp lb hlb).2 i hi
         rcases instAccess_spec hbs with ⟨-, hc⟩ | ⟨ins, a, -, -, rfl⟩
         · exact .inl hc
@@ -167,7 +221,7 @@ theorem promotable_spec {f : Func} {s : SlotId} (h : promotable f s = true) :
         dsimp only at h4
         simp only [Bool.and_eq_true, List.all_eq_true] at h4
         obtain ⟨hty, hall⟩ := h4
-        refine ⟨d, t, rfl, hdyn, hpar, h3, fun lb hlb => ⟨(hsp lb hlb).1, fun i hi => ?_⟩⟩
+        refine ⟨d, t, rfl, hdyn, hpar, h3, fun lb hlb => ⟨(hsp lb hlb).1, fun i hi => ?_⟩, hK, ⟨flowIns f s, flowOk_spec hfl⟩⟩
         obtain ⟨bs, hbs, hm⟩ := (hsp lb hlb).2 i hi
         rcases instAccess_spec hbs with ⟨-, hc⟩ | ⟨ins, ⟨t', al⟩, rfl, hacc, rfl⟩
         · exact .inl hc

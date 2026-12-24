@@ -17,32 +17,41 @@ becoming a read of the temporary and every store a write of it.
 A slot is promotable when
 
 * it is a static slot of `f` (`Func.slotDecl`), not dynamic
-  (`Func.dynIds`) and not a parameter's (`Func.params`);
+  (`Func.dynIds`) and not a parameter's (`Func.params`; M3-d promotes
+  those);
 * its declared type is writable, not volatile and not atomic, each
   checked explicitly: not `const`, not `volatile`, and not
   `CType.atomic`;
 * its declared type is an integer (`_Bool` and enumerations included)
   or a pointer: no floating, complex, array, composite or function
   type;
-* every mention of `.slot s` in `f` is exactly the address operand of a
-  load (`plain` or `char`, `LoadKind`), store or initialisation at
+* every `Expr.slot s` occurrence in `f` is exactly the address operand
+  of a load (`plain` or `char`, `LoadKind`), store or initialisation at
   offset 0 (`access`), whose stored value does not mention `s`, and
   all its accesses are at one scalar type of the slot's full size, not
-  floating, at an alignment dividing the slot's.
+  floating, at a positive alignment dividing the slot's;
+* its loads are all of one kind (`oneKind`);
+* on every path, each load of it follows a store into a live instance
+  since that instance's `alloc`, and each `free` of it frees a live
+  instance (`flowOk`, a forward must-analysis).
 
 So the checker refuses every other use of the slot's address: pointer
 arithmetic and comparison, a copy, a call's callee or argument, an edge
-argument, a returned value or a branch condition, a conversion to an
-integer, an exposure, `x := &s`, a store of `&s` itself, a volatile or
-atomic access (an atomic assignment's destination included, #1554), a
-`va_list` operation, and a function-pointer or volatile-entry load. A
-mention is counted in every operand of every instruction and
-terminator (`instrCount`, `instCount`, `termCount`); the match on
+argument, a returned value, a conversion to an integer, an exposure,
+`x := &s`, a store of `&s` itself, a volatile or atomic access (an
+atomic assignment's destination included, #1554), a `va_list`
+operation, and a function-pointer or volatile-entry load. The counts
+(`instrCount`, `instCount`, `termCount`) are of `Expr.slot s`
+occurrences in every operand of every instruction and terminator; the
+lifetime operations (`alloc`, `free`, `dynAlloc`'s slot, a return's
+frees) name slots by identifier and are not counted. The match on
 `Instr` is exhaustive, so a new instruction cannot be left uncounted.
 `asm` statements are refused by the lowering (`Compile/Lower.lean`)
-and reach no `Cfg` code; if they are ever lowered to an instruction,
+and reach no `Cfg` code. If they are ever lowered to an instruction,
 its operands must be counted here, so that a slot whose address reaches
-an `asm` operand is not promotable.
+an `asm` operand is not promotable; and since an `asm` contract's
+precondition sees private bytes (`Mem.envView`) even without a memory
+clobber, the pass must write a promoted slot back before one.
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -128,13 +137,123 @@ def instAccess (s : SlotId) : Inst → Option (List (Sty × Nat))
     | none => if instrCount s i = 0 then some [] else none
   | i => if instCount s i = 0 then some [] else none
 
-/-- The accesses of `s` in `f`'s code, if every mention is one. -/
+/-- The accesses of `s` in `f`'s code, if every `Expr.slot s`
+occurrence is one (`alloc` and `free` name `s` by identifier, which is
+not such an occurrence). -/
 def accesses (f : Func) (s : SlotId) : Option (List (Sty × Nat)) :=
   f.blocks.foldr (fun lb acc => do
     let as ← acc
     if termCount s lb.2.term ≠ 0 then none
     let bs ← lb.2.body.mapM (instAccess s)
     pure (bs.flatten ++ as)) (some [])
+
+/-! ### The load kind
+
+All the loads of a promoted slot are of one kind (`LoadKind`): a `plain`
+and a `char` load of the same indeterminate bytes read them differently
+(`Mem.LoadV`), which one temporary cannot. -/
+
+/-- The kind of a load of `s`. -/
+def instKind (s : SlotId) : Inst → Option LoadKind
+  | .op (.load _ (.slot s') _ k) => if s' = s then some k else none
+  | _ => none
+
+/-- The kinds of the loads of `s` in `f`. -/
+def kinds (f : Func) (s : SlotId) : List LoadKind :=
+  f.blocks.flatMap fun lb => lb.2.body.filterMap (instKind s)
+
+/-- The loads of `s` in `f` are all of one kind. -/
+def oneKind (f : Func) (s : SlotId) : Bool :=
+  match kinds f s with
+  | [] => true
+  | k :: ks => ks.all (· == k)
+
+/-! ### Lifetime and initialisation
+
+A forward must-analysis of the slot `s` over `f`'s blocks (C17 6.2.4p2,
+p6; 6.7.9p10). A load of `s` is replaced by a read of the temporary, so
+it must read what a store put there: on every path to it, the slot has a
+live instance, stored into since that instance's `alloc`. A read of
+indeterminate bytes may pick (`Mem.LoadChar.pick`, `Mem.LoadV.wide`: a
+value chosen and then kept in memory) or go `wrong`, which no read of a
+temporary reproduces, and a read with no live instance goes `wrong`.
+Every `free` of `s` frees a live instance on every path, so that the
+pass may write the temporary back before it. `alloc` starts a new
+instance with indeterminate contents and `free` ends one: both reset the
+state. -/
+
+/-- What holds of `s` at a point on every path to it: `live`, it has a
+live instance; `set`, that instance has been stored into since its
+`alloc` (`set` only when `live`). -/
+structure PState where
+  live : Bool
+  set : Bool
+  deriving DecidableEq, Repr
+
+/-- No path yet: the start of the analysis. -/
+def PState.top : PState := ⟨true, true⟩
+/-- At the function's entry: no instance (a promotable slot is not a
+parameter's). -/
+def PState.entry : PState := ⟨false, false⟩
+def PState.meet (a b : PState) : PState := ⟨a.live && b.live, a.set && b.set⟩
+/-- `a` says at least what `b` does. -/
+def PState.imp (a b : PState) : Bool := (!b.live || a.live) && (!b.set || a.set)
+
+/-- The state after an instruction, or `none` where the instruction
+needs more than the state says: a load of `s` before a store into its
+live instance, or a `free` of `s` with no live instance. -/
+def stepInst (s : SlotId) (st : PState) : Inst → Option PState
+  | .alloc ss => if ss.contains s then some ⟨true, false⟩ else some st
+  | .free ss => if ss.contains s then (if st.live then some ⟨false, false⟩ else none) else some st
+  | .op (.load _ (.slot s') _ _) => if s' = s then (if st.set then some st else none) else some st
+  | .op (.store (.slot s') _ _) => if s' = s then some ⟨st.live, st.live⟩ else some st
+  | .op (.init (.slot s') _ _) => if s' = s then some ⟨st.live, st.live⟩ else some st
+  | _ => some st
+
+/-- The state after a block's body. -/
+def stepBody (s : SlotId) : PState → List Inst → Option PState
+  | st, [] => some st
+  | st, i :: is => (stepInst s st i).bind (stepBody s · is)
+
+/-- The targets of a terminator's edges. -/
+def succLabels (t : Term) : List Label := t.edges.map (·.target)
+
+/-- **The analysis's invariant**, checked of the states `ins` at the
+blocks' starts: the entry's state holds at the function's entry, each
+block's body has every requirement of `stepInst`, and its final state
+gives what each successor's start state says. -/
+def flowOk (f : Func) (s : SlotId) (ins : Label → PState) : Bool :=
+  PState.entry.imp (ins f.entry) &&
+    f.blocks.all fun lb =>
+      match stepBody s (ins lb.1) lb.2.body with
+      | none => false
+      | some o => (succLabels lb.2.term).all fun l' => o.imp (ins l')
+
+/-- One round of the analysis: each block's start state, the meet of its
+predecessors' final states (and of the entry's state at the entry). A
+body whose requirement fails counts as `top` here; `flowOk` refuses it. -/
+def flowRound (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.HashMap Label PState :=
+  f.blocks.foldl (fun acc lb =>
+    let o := (stepBody s (ins.getD lb.1 .top) lb.2.body).getD .top
+    (succLabels lb.2.term).foldl (fun acc l' => acc.insert l' ((acc.getD l' .top).meet o)) acc)
+    (({} : Std.HashMap Label PState).insert f.entry .entry)
+
+/-- The analysis, iterated from `top` until the blocks' states are
+stable or the fuel runs out (each state falls at most twice, so
+`2 * |blocks| + 2` rounds suffice); `flowOk` checks the result, so the
+iteration needs no proof. -/
+def flowSolve (f : Func) (s : SlotId) : Nat → Std.HashMap Label PState → Std.HashMap Label PState
+  | 0, ins => ins
+  | n + 1, ins =>
+    let ins' := flowRound f s ins
+    if f.blocks.all (fun lb => ins'.getD lb.1 .top == ins.getD lb.1 .top) && ins'.getD f.entry .top == ins.getD f.entry .top
+    then ins' else flowSolve f s n ins'
+
+/-- The analysis's start states. -/
+def flowIns (f : Func) (s : SlotId) (l : Label) : PState :=
+  (flowSolve f s (2 * f.blocks.length + 2) {}).getD l .top
+
+/-! ### The declared type -/
 
 /-- A declared type that promotion may keep in a temporary: not `const`,
 `volatile` or atomic (each checked explicitly), and an integer,
@@ -155,19 +274,22 @@ def accessTy (d : SlotDecl) : Sty → Bool
 
 /-- **The checker** (the module's overview): `s` is a static,
 non-dynamic, non-parameter slot of `f` of a writable, non-volatile,
-non-atomic integer or pointer type, every mention of which is an access
-at one scalar type of its full size. -/
+non-atomic integer or pointer type, every `Expr.slot s` occurrence of
+which is an access at one scalar type of its full size and a positive
+alignment dividing its own, whose loads are of one kind, each after a
+store into its live instance on every path. -/
 def promotable (f : Func) (s : SlotId) : Bool :=
   match f.slotDecl s with
   | none => false
   | some d =>
     !(f.dynIds.contains s) && !((f.params.map (·.1)).contains s) && promotableType d.type &&
-      match accesses f s with
+      (match accesses f s with
       | none => false
       | some as =>
         match as.head? with
         | none => true
-        | some (t, _) => accessTy d t && as.all fun a => a.1 == t && a.2 != 0 && d.align % a.2 == 0
+        | some (t, _) => accessTy d t && as.all fun a => a.1 == t && a.2 != 0 && d.align % a.2 == 0) &&
+      oneKind f s && flowOk f s (flowIns f s)
 
 /-- The promotable slots of `f`. -/
 def promotableSlots (f : Func) : List SlotId := (f.slots.map (·.id)).filter (promotable f)
