@@ -65,23 +65,6 @@ theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :
   obtain ⟨_, blk, -, hb, -⟩ := h.bound x b hx
   exact hw.lt_next hb
 
-/-- Binding fresh blocks to names (`AllocFacts`) keeps the result slot
-bound by no name (`SlotBlock`): every block of the live scopes `cur`
-that is `SlotBlock` stays so. It does not identify such a block with
-the slot `BindRes` allocated. -/
-theorem slot_af {a a' : Act} {m m' : Mem} {names : List String} {bs cur : List BlockId}
-    (af : CStep.AllocFacts L a m names a' m' bs) (hw : MInv m) (hsc : ScopesOK m cur) :
-    ∀ b ∈ cur, SlotBlock a b → SlotBlock a' b := by
-  intro b hb ⟨hr, hn⟩
-  refine ⟨by rw [af.resDest]; exact hr, fun x hx => ?_⟩
-  obtain ⟨blk, hblk, -⟩ := hsc.2 b hb
-  have hlt := hw.lt_next hblk
-  by_cases hxn : x ∈ names
-  · obtain ⟨b', hb', he⟩ := af.bound x hxn
-    rw [hx] at he; cases he
-    exact absurd (af.fresh b hb') (Nat.not_le.2 hlt)
-  · exact hn x (by rw [← af.other x hxn]; exact hx)
-
 theorem SuspOKAt.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOKAt fl vo L m e c k a)
     (hk : SizeKeep m m') : SuspOKAt fl vo L m' e c k a := ⟨h.1.sk hk, h.2⟩
 

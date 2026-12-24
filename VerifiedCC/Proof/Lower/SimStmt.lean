@@ -88,48 +88,13 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
           Lc.Step us' E log (.stmt S K a stk m') l (.stmt S' K' { a with temps := ρ' } stk mL') →
           ZeroRunS (a'.ctx us) tgt m N S' K' ρ' mL')
     (hN : N + 1 ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hr : ActRes a'.fn a'.temps S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hr : ActRes a'.fn S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     l = none ∧ ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   subst htgt
   obtain ⟨rfl, S', K', ρ', mL', rfl⟩ := hform us E log a' stk' rfl rfl _ _ h
   have hz := hnext us E log a' stk' rfl rfl _ _ _ _ _ h
   exact ⟨rfl, reach_stay (.stmt (hA.temps ρ' (hA.stepStk_resTemp hr h)) hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
     (by omega)⟩
-
-/-- **The steps of the entry of a definition whose result is returned in
-memory** (`MSAt.entry`) are matched by no C step: the sequence leads to
-the load (with `.seq bd Kb` as continuation), and the load, which reads
-the result object's address into `resTemp` and keeps the memory, to
-`.skip` in `.seq bd Kb`, already in the body's relation (`MSAt.stmt`),
-each at a smaller index. -/
-theorem entry_reach {i S K a' stk' m' s k a stk m log l t' P X p sl al bd Kb}
-    (hp : a.resDest = some p) (hA : ActRAt fl ps us P a { a' with temps := a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) })
-    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hst : StRAt fl (a'.ctx us) (a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p)) X (meas .skip (.seq bd Kb)) s k m .skip (.seq bd Kb) m')
-    (hb : a'.fn.body = .seq (.instr (.load resTemp (.slot sl) al .plain)) bd)
-    (hS : (S = a'.fn.body ∧ K = Kb) ∨ (S = .instr (.load resTemp (.slot sl) al .plain) ∧ K = .seq bd Kb))
-    (hex : ∃ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'')
-    (huq : ∀ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'' →
-      ρ' = a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) ∧ m'' = m')
-    (hi : meas S K ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    l = none ∧ ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t' := by
-  rcases hS with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · rw [hb] at h hi
-    cases h with
-    | seq =>
-      refine ⟨rfl, reach_stay (.entry hp hA hX hV hst hb (.inr ⟨rfl, rfl⟩) hex huq (Nat.le_refl _) hstk hd) ?_⟩
-      simp only [meas, stSize, kSize] at hi ⊢; omega
-  · cases h with
-    | instr hl =>
-      obtain ⟨rfl, rfl⟩ := huq _ _ hl
-      refine ⟨rfl, reach_stay (.stmt hA hX hV hst (Nat.le_refl _) hstk hd) ?_⟩
-      simp only [meas, stSize, kSize] at hi ⊢; omega
-    | instrUB _ _ hno => exact absurd hex hno
-    | vol hv => cases hv
-    | volUB hv => cases hv
-    | call hc => cases hc
-    | callUB hc => cases hc
 
 /-- A stuttering step of the target. -/
 def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
@@ -143,7 +108,6 @@ theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
     l = none ∧ ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t' := by
   have hsc := stutter_cfg h hs
   cases hms with
-  | entry hp hA hX hV hst hb hS hex huq hi hstk hd => exact entry_reach hp hA hX hV hst hb hS hex huq hi hstk hd h
   | stmt hA hX hV hst hi hstk hd =>
     cases hst with
     | zeroS hb his hk hz hN =>

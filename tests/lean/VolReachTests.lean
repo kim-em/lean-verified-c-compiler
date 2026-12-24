@@ -238,8 +238,8 @@ theorem reach_step {m₀ : C.Mem} (hm : C.InitMem S m₀) :
     | objEnv hd => rw [odf] at hd; cases hd
   have hcall : C.Step S C.EnvSpec.any [] (.wait [] m₀) (some (.callIn fa [] [] 0 0))
       (.stmt rBody.body kF aF [] m₀) :=
-    C.Step.callIn (u := 0) (d := rF) (body := rBody) (dest := none) (rs := []) (bs := []) trivial ⟨1, blk₁, "f", hb₁, hal₁, hsh₁, hfa, hk₁, rfl, rfl⟩
-      (by decide +kernel) .nil (.scalar (by decide +kernel) .nil) .none rfl .nil
+    C.Step.callIn (u := 0) (d := rF) (body := rBody) (dest := none) (bs := []) trivial ⟨1, blk₁, "f", hb₁, hal₁, hsh₁, hfa, hk₁, rfl, rfl⟩
+      (by decide +kernel) .nil (.scalar (by decide +kernel) .nil) rfl .nil
       (fun ⟨_, _, _, _, _, _, _, _, h, _⟩ => by omega)
   obtain ⟨blk₀, hb₀, hi₀, hal₀, -, -⟩ := hm.blocks 0 sv sv_get
   obtain ⟨-, a₀, ha₀⟩ := shared_of hm sv_get rfl hb₀

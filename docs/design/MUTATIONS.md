@@ -6509,6 +6509,7 @@ withdrawn.
 | `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
 | `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
+| `q5-callin-noslot` | C/Step | Step.callIn: a call in allocates a hidden block before it binds the parameters, as the removed result slot did | C/SemTestsRetMem `good_callIn` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |

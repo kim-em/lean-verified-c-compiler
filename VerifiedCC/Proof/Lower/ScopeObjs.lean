@@ -548,18 +548,6 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
       · exact (hnew.back ih.1) _ (List.mem_singleton_self _)
       · exact ih.2 b hb⟩
 
-/-- **Binding the result slot**: its block is an object. -/
-theorem bindRes_objs {L : Linked} {a : Act} {m m' : Mem} {p : Option Ptr} {rs}
-    (h : BindRes L a m p m' rs) : FunBack m m' ∧ ScopeObjs m' rs := by
-  cases h with
-  | none => exact ⟨.refl _, fun _ h => by cases h⟩
-  | some _ _ _ hin =>
-    have hk₂ := funBack_initialise hin
-    refine ⟨(funBack_alloc _ _ _ _ _ _ _).trans hk₂, ScopeObjs.back ?_ hk₂⟩
-    intro b hb blk hblk
-    simp only [List.mem_singleton, alloc_snd] at hb; subst hb
-    rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
-
 /-- **Binding parameters**: their blocks are objects. -/
 theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
     (h : BindParams L a m ps vs a' m' bs) : FunBack m m' ∧ ScopeObjs m' bs := by
@@ -785,12 +773,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact (ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))).back (FunBack.refl _)
-  | callIn _ _ _ hops hv hr _ hb | callInVol _ _ _ hops hv hr _ hb =>
-    obtain ⟨hk₀, hn₀⟩ := bindRes_objs hr
+  | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
-    have := (hn₀.back hk).append (hn.append (ScopeObjs.back hs
-      ((((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk₀).trans hk)))
-    simpa [StateObjs, Cont.scopes, recordEv_scopes, List.append_assoc] using this
+    have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk))
+    simpa [StateObjs, Cont.scopes, recordEv_scopes] using this
   | envStep _ hops =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_envOps hops)

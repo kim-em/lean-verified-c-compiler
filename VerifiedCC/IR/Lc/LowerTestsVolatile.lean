@@ -938,12 +938,12 @@ def slotVol (src : String) : List (List (Nat × Bool × Bool)) := match parse sr
 -- accesses are (`volOk`); `Typed` refuses it at every flag (below).
 #guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
   ["internal: a volatile initialisation outside the lowering's scalar types"]
--- A function whose result is in memory: the hidden result pointer's load
--- at entry (temporary 0, kept for the `return`), then the volatile
--- object's `vstore`, then the result object's initialisation (a whole
--- zero, then its members).
+-- A function whose result is in memory: the result pointer is the entry
+-- temporary 0 (kept for the `return`), with no load at entry, then the
+-- volatile object's `vstore`, then the result object's initialisation (a
+-- whole zero, then its members).
 #guard accBoth "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
-  ["t0 := load ptr @&slot2 al8", "scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
+  ["scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
    "if (t1 < 24:i64)", "else", "exit 0", "end", "t2 := ptrAdd &slot1 t1 x1 whole none", "init u8 @t2 0:u8 al1",
    "t1 := (t1 + 1:i64)", "end", "t3 := i64(1:i32)", "init i64 @&slot1 t3 al8", "t4 := i64(2:i32)",
    "t5 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t5 t4 al8", "t6 := i64(3:i32)",
