@@ -611,8 +611,9 @@ session through the coordinator.
 | **E2a** | yes | `chunkOf`/`accessOf` arms; loads and stores of multi-byte enums (one-byte ones stay refused, ruling 5); volatile enum events at the compatible type's width (`VolAbi.enum`, chosen over their exclusion); an enum load reaching the wide-pick rule `Mem.LoadV.wide` (question 4, #574 landed); `incDec` and the other `= .int k` sites; site table and SemTests | E1b |
 | **E2b** | yes | `Conv` and `ConvInSlice` through `intKindIn`, `toBool`'s domain, the `bool`-backed destination, pointer/enum casts; delete EnumFloat.lean and `convEnumFlt`/`RedUB.enumFlt`; SemTests | E1b (parallel with E2a) |
 | **E2c** | yes | `BindParams` and `entryVal` for enumerated parameters (K&R too); narrow `EnumParams`/`IntEnumCall` to enumerated parameters with no chunk (atomic, one-byte, bit-precise, incomplete); `DefCovered` for callbacks; colliding-index test | E2a, E2b (parallel with E3-i, ruling 7) |
-| **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `memberOk` (Slice and Typed), `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, one-byte enum and enum bit-field members stay refused); aggregate copies with enum members; Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused | E2a |
+| **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? T es`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `memberOk` (Slice and Typed), `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` narrowed to their non-enum conditions (complex, atomic, `_Bool`-held, one-byte enum and enum bit-field members stay refused); Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused | E2a |
 | **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these | E2c, E3-i |
+| **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned, returned and passed (Quake's `trace_t` with `qboolean`); the copy and result proofs over such members | E3-i |
 | **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii |
 | **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
 
@@ -748,3 +749,7 @@ Ruling on the remaining stages (23 Dec 2026, the coordinator):
    then E3-i and E2c in parallel, E3-ii, E3b; E5 as before. The
    semantic tests deferred to E4 (`struct e`'s layout, `PadStore` and
    argument views) move to E2a, which they exercise.
+   (Coordinator, 2026-12-24.) Aggregate copies with enum members
+   (`copyTyOk`) are not in E3-i: they are a new E4, after E3-i, so
+   that a structure with an enumerated member is accessed member by
+   member from E3-i and copied whole from E4.
