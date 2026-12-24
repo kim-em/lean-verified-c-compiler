@@ -1422,9 +1422,181 @@ theorem va_vol_long_double_not_ub :
   cases h with
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
+  | volVaArg _ _ _ _ hs => cases hs.2.2.1
+  | vaArgBad _ _ _ hs => cases hs.2.2.1
   | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _ _›) <;>
-    simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
+    simp_all [NullptrRedex, accessed, SemTestsVarargs.argR]
+
+/-- `static volatile long g`'s type. -/
+def vgDeclTy : DeclTy :=
+  .declared { target := T, unit := 0, comps := #[], enums := #[], type := .mk (.int .long) { volatile := true } none }
+
+/-- An ordinary `va_list` (block 0) whose structure is `apBytes gp 0`,
+with `reg_save_area` and `overflow_arg_area` at the starts of blocks 1
+and 2, each a `volatile long`. -/
+def vgMem (gp : Nat) : Mem :=
+  Mem.setAt
+    { blocks := fun b => if b = 0 then some (SemTestsVarargs.blkOf SemTestsVarargs.vaListTy 24 8 16) else
+        if b = 1 ∨ b = 2 then some (SemTestsVarargs.blkOf vgDeclTy 8 8 (64 + 16 * b)) else none,
+      next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id,
+      vaLive := fun _ _ => false }
+    0 0 (SemTestsVarargs.apBytes gp 0)
+
+theorem vg_vol (gp b : Nat) (hb : b = 1 ∨ b = 2) :
+    ∃ blk, (vgMem gp).blocks b = some blk ∧ VolTouch SemTestsVarargs.X none blk 0 8 (fun _ => 255) := by
+  rcases hb with rfl | rfl <;>
+    exact ⟨_, rfl, Block.volBits_255 0 (Nat.le_refl _) (by decide) (by decide +kernel)⟩
+
+/-- The argument load of `va_arg(ap, long)` at block `b`'s start, the
+bytes being indeterminate. -/
+theorem vg_load : (∃ v, (vgMem 0).Load (.int 8 true) 8 (.blk 1 0 .whole) 1 0 (vgMem 0) v) ∧
+    ∃ v, (vgMem 48).Load (.int 8 true) 8 (.blk 2 0 .whole) 2 0 (vgMem 48) v :=
+  ⟨⟨_, .mk (SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+      (.indet (by decide) (by decide) (SemTestsVarargs.noFrags _ _ (by decide)) (by decide))⟩,
+   ⟨_, .mk (SemTestsVarargs.resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl
+      (.indet (by decide) (by decide) (SemTestsVarargs.noFrags _ _ (by decide)) (by decide))⟩⟩
+
+/-- **`va_arg` reading a volatile object as its argument is undefined**
+(`RedUB.volVaArg`: only bytes written into the list reach it, which C17 gives no meaning), on both paths: from the
+register save area, which the list points at `g` (`gp_offset` 0), and
+from the overflow area, which it points at another `volatile long`
+(`gp_offset` 48, the registers used up). The list itself is an ordinary
+object, so `RedUB.volVa` does not apply. -/
+theorem va_arg_vol_arg_ub :
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.longTy SemTestsVarargs.ap) (vgMem 0) ∧
+    RedUB SemTestsVarargs.X (SemTestsVarargs.argR SemTestsVarargs.longTy SemTestsVarargs.ap) (vgMem 48) := by
+  constructor
+  · obtain ⟨blk, hb, hv⟩ := vg_vol 0 1 (.inl rfl)
+    obtain ⟨v, hl⟩ := vg_load.1
+    refine .volVaArg .refl (.reg (w := 1) (v := v) rfl rfl
+      (SemTestsVarargs.get_ap 0 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+      (by decide) (SemTestsVarargs.ptrAdd_of 0 rfl ⟨rfl, rfl⟩ (by decide)) ?_) hb hv (by vinslice)
+    rw [SemTestsVarargs.commitAdd_blk]; exact hl
+  · obtain ⟨blk, hb, hv⟩ := vg_vol 48 2 (.inr rfl)
+    obtain ⟨v, hl⟩ := vg_load.2
+    exact .volVaArg .refl (.ovf (w := 1) (v := v) rfl rfl
+      (SemTestsVarargs.get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
+      (by decide) (.blk rfl) rfl (by simp) rfl hl) hb hv (by vinslice)
+
+/-- **`VaArgLoad` is the rules' read** (a guard on its copied premises):
+each `va_arg` step (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
+`vaArgSseOvf`) makes the read `VaArgLoad` describes, at the same chunk,
+block, offset and memory after the load, `m₂`, which the step's result
+then stores the moved cursor into, after revealing the overflow area's
+address when the cursor goes past its end (`VaOvfNext`). -/
+theorem vaArgLoad_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m'}
+    (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m') :
+    ∃ c bq oq m₂ v, VaArgLoad X m p ty c bq oq m₂ ∧ r = .val v fp ∧
+      ∃ m₃ b off bs, (m₃ = m₂ ∨ ∃ bo o np, VaOvfNext m₂ bo o m₃ np) ∧ m' = m₃.setAt b off bs := by
+  cases h with
+  | vaArgReg h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .reg h1 h2 h3 h4 h5 h6, rfl, _, _, _, _, .inl rfl, rfl⟩
+  | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 _ _ _ _ _ hn =>
+    exact ⟨_, _, _, _, _, .ovf h1 h2 h3 h4 h5 h6 h7 h8 h9, rfl, _, _, _, _, .inr ⟨_, _, _, hn⟩, rfl⟩
+  | vaArgSse h1 h2 h3 h4 h5 h6 => exact ⟨_, _, _, _, _, .sse h1 h2 h3 h4 h5 h6, rfl, _, _, _, _, .inl rfl, rfl⟩
+  | vaArgSseOvf h1 h2 h3 h4 h5 h6 _ _ _ _ hn =>
+    exact ⟨_, _, _, _, _, .sseOvf h1 h2 h3 h4 h5 h6, rfl, _, _, _, _, .inr ⟨_, _, _, hn⟩, rfl⟩
+  | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
+
+/-- **`VaArgLoad` chooses the bank as the rules do** (the other direction
+of the guard on its copied premises): with `gp_offset` 48 (the registers
+used up) an `int`'s read is the overflow area's (block 2), never the
+register save area's, so weakening `VaArgLoad.reg`'s cutoff (or another
+bank-selection premise) fails here. -/
+theorem vaArgLoad_ovf_at_48 {c bq oq m₂}
+    (h : VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apAt 48 0) SemTestsVarargs.ap SemTestsVarargs.intTy c bq oq m₂) :
+    bq = 2 := by
+  have hn : ∀ {b off m₁ gp ovf reg}, VaListGet (SemTestsVarargs.apAt 48 0) SemTestsVarargs.ap b off m₁ gp ovf reg →
+      gp = 48 ∧ ovf = .blk 2 0 .whole := by
+    intro b off m₁ gp ovf reg h
+    cases h with
+    | mk hR hb hd hf₂ _ =>
+      cases hR
+      rw [SemTestsVarargs.getBytes_at hb,
+        show SemTestsVarargs.bytesAt (SemTestsVarargs.apAt 48 0) 0 0 4 = (bytesOfInt 4 48).map .int by decide] at hd
+      rw [SemTestsVarargs.getBytes_at hb,
+        show SemTestsVarargs.bytesAt (SemTestsVarargs.apAt 48 0) 0 8 8 = ptrFrags (.blk 2 0 .whole) by decide] at hf₂
+      obtain ⟨-, hv⟩ := SemTestsVarargs.decode_ints hd
+      cases hv
+      exact ⟨by decide, SemTestsVarargs.field_frags hf₂⟩
+  cases h with
+  | reg hw _ hg hle =>
+    obtain ⟨rfl, -⟩ := hn hg
+    cases hw
+    exact absurd hle (by decide)
+  | ovf _ _ hg _ hc _ _ _ hl =>
+    obtain ⟨-, rfl⟩ := hn hg
+    obtain ⟨rfl, rfl⟩ := SemTestsVarargs.cursor_blk hc
+    exact (SemTestsVarargs.load_at rfl hl).1
+  | sse hcl => exact absurd hcl (by decide)
+  | sseOvf hcl => exact absurd hcl (by decide)
+
+/-- **`VaArgLoad`'s bank choice at the other cutoffs**: with `gp_offset`
+40 an `int` is read from the register save area (block 1), never the
+overflow area, so weakening `VaArgLoad.ovf`'s cutoff fails here; with
+`fp_offset` 160 a `double` is read from the register save area, and at
+176 from the overflow area (block 2), so weakening either SSE cutoff
+fails here. -/
+theorem vaArgLoad_banks :
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apAt 40 0) SemTestsVarargs.ap
+      SemTestsVarargs.intTy c bq oq m₂ → bq = 1) ∧
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apF 48 160 0 SemTestsVarargs.mVa)
+      SemTestsVarargs.ap SemTestsVarargs.dTy c bq oq m₂ → bq = 1) ∧
+    (∀ {c bq oq m₂}, VaArgLoad SemTestsVarargs.X (SemTestsVarargs.apF 48 176 0 SemTestsVarargs.mVa)
+      SemTestsVarargs.ap SemTestsVarargs.dTy c bq oq m₂ → bq = 2) := by
+  open SemTestsVarargs in
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | reg _ _ hg _ hpa hl =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := get_inv (l := bytesOfInt 4 40) (g := 40) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hpa
+      rw [commitAdd_blk] at hl
+      exact (load_at rfl hl).1
+    | ovf hw _ hg hlt =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := get_inv (l := bytesOfInt 4 40) (g := 40) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hw
+      exact absurd hlt (by decide)
+    | sse hcl => exact absurd hcl (by decide)
+    | sseOvf hcl => exact absurd hcl (by decide)
+  · cases h with
+    | reg hw => cases hw
+    | ovf hw => cases hw
+    | sse _ _ hg _ hpa hl =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := getFp_inv (l := bytesOfInt 4 160) (f := 160) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      cases hpa
+      rw [commitAdd_blk] at hl
+      exact (load_at rfl hl).1
+    | sseOvf _ _ hg hlt =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := getFp_inv (l := bytesOfInt 4 160) (f := 160) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      exact absurd hlt (by decide)
+  · cases h with
+    | reg hw => cases hw
+    | ovf hw => cases hw
+    | sse _ _ hg hle =>
+      obtain ⟨-, -, -, rfl, -, -⟩ := getFp_inv (l := bytesOfInt 4 176) (f := 176) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      exact absurd hle (by decide)
+    | sseOvf _ _ hg _ hc hl =>
+      obtain ⟨-, -, -, -, rfl, -⟩ := getFp_inv (l := bytesOfInt 4 176) (f := 176) (po := .blk 2 0 .whole) (pr := .blk 1 0 .whole) (by decide) (by decide) (by decide)
+        (by decide) hg
+      obtain ⟨rfl, rfl⟩ := cursor_blk hc
+      exact (load_at rfl hl).1
+
+/-- **A `va_arg` step whose argument read touches a volatile object is
+undefined at its own placement** (`RedUB.volVaArg` at `Mem.RevealMore.refl`,
+through `vaArgLoad_of_red`). -/
+theorem volVaArg_of_red {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m'}
+    (h : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m')
+    (hv : ∀ c bq oq m₂, VaArgLoad X m p ty c bq oq m₂ → ∃ blk, m₂.blocks bq = some blk ∧ VolTouch X none blk oq c.size (fun _ => 255))
+    (hs : RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp])) :
+    RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m := by
+  obtain ⟨c, bq, oq, m₂, _, hl, -⟩ := vaArgLoad_of_red h
+  obtain ⟨blk, hb, ht⟩ := hv c bq oq m₂ hl
+  exact .volVaArg .refl hl hb ht hs
 
 /-! ### Whole structures and unions -/
 

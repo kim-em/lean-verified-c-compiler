@@ -37,7 +37,7 @@ theorem unitsAt_of_intake {units : List (Opts × Ast.Program)} (foreign : List L
     Proof.Progress.UnitsAt true true (srcAt .x86_64_linux units foreign) :=
   Proof.Lower.unitsAt_srcAt units foreign (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2)
     (fun u hu => Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1)
-    (fun u hu => Proof.Lower.SliceCheck.noSret_of_check (hin u hu).1)
+    (fun u hu => Proof.Lower.SliceCheck.memRes_of_check (hin u hu).1)
     (fun u hu => Proof.Lower.autoNoVol_of_inSlice (hin u hu).1)
 
 /-- A startup memory is `EnvClosed`, and so is its pinned memory: the

@@ -556,6 +556,56 @@ def vaStartRule : FixedRule .vaStart where
 /-- `va_end` has no code: the flat `va_end` changes nothing. -/
 def vaEndRule : FixedRule .vaEnd := { name := "vaEnd", lower := fun _ _ k => ([], k) }
 
+/-- The code of `va_arg` (psABI §3.5.7, one eightbyte) of type `t` for
+the `va_list` object at `a`, into register `d`, with scratch registers
+`k` to `k + 14`, each written once: branch-free, as `Cfg.fvaArgStep`
+spells the step. `sse` (a floating `t`) picks the offset member
+(`fp_offset` at 4, else `gp_offset` at 0), its limit (`176 - 16`, else
+`48 - 8`) and its step (16, else 8).
+
+* Load the offset `g` (32 bits, zero-extended), `overflow_arg_area` `o`
+  and `reg_save_area` `r`.
+* `c := g ≤ lim` (0 or 1, unsigned), and the mask `mk := -c`.
+* The source `s := ((r + g - o) & mk) + o`: `r + g` in a register,
+  else `o`; load the argument from it at `t`'s width into `v`.
+* Store the offset `g + (c << sh)` (32 bits), then
+  `o + ((c ^ 1) << 3)` (64 bits): each field moved past the argument or
+  rewritten with its own value, the flat step's two stores in order.
+* Copy `v` to `d` last, so that a destination register the address
+  reads is written only after both stores (`Select.vaArg_flat`). -/
+def vaArgCode (t : Sty) (d : Mx.VReg) (a : Mx.Addr) (k : Nat) : List Mx.Instr :=
+  let sse := t.isFlt
+  let offA : Mx.Addr := { a with disp := a.disp + (if sse then 4 else 0) }
+  let lim : BitVec 64 := if sse then 160 else 40
+  let sh : BitVec 64 := if sse then 4 else 3
+  [.mov .b32 (tmpReg k) (.mem offA),
+   .mov .b64 (tmpReg (k + 1)) (.mem { a with disp := a.disp + 8 }),
+   .mov .b64 (tmpReg (k + 2)) (.mem { a with disp := a.disp + 16 }),
+   .setcc .b64 .be (tmpReg (k + 3)) (tmpReg k) (.imm lim),
+   .neg .b64 (tmpReg (k + 4)) (tmpReg (k + 3)),
+   .alu .add .b64 (tmpReg (k + 5)) (tmpReg (k + 2)) (.reg (tmpReg k)),
+   .alu .sub .b64 (tmpReg (k + 6)) (tmpReg (k + 5)) (.reg (tmpReg (k + 1))),
+   .alu .and .b64 (tmpReg (k + 7)) (tmpReg (k + 6)) (.reg (tmpReg (k + 4))),
+   .alu .add .b64 (tmpReg (k + 8)) (tmpReg (k + 7)) (.reg (tmpReg (k + 1))),
+   .mov (Mx.width t) (tmpReg (k + 9)) (.mem { base := .reg (tmpReg (k + 8)) }),
+   .shift .shl .b64 (tmpReg (k + 10)) (tmpReg (k + 3)) (.imm sh),
+   .alu .add .b32 (tmpReg (k + 11)) (tmpReg k) (.reg (tmpReg (k + 10))),
+   .store .b32 offA (.reg (tmpReg (k + 11))),
+   .alu .xor .b64 (tmpReg (k + 12)) (tmpReg (k + 3)) (.imm 1),
+   .shift .shl .b64 (tmpReg (k + 13)) (tmpReg (k + 12)) (.imm 3),
+   .alu .add .b64 (tmpReg (k + 14)) (tmpReg (k + 1)) (.reg (tmpReg (k + 13))),
+   .store .b64 { a with disp := a.disp + 8 } (.reg (tmpReg (k + 14))),
+   .mov (Mx.width t) d (.reg (tmpReg (k + 9)))]
+
+/-- `va_arg` (varargs-defs PR 2-ii): its pointer as an address
+(`selAddr`, as `load`'s `?a` hole is tiled), then `vaArgCode` into the
+destination's register. -/
+def vaArgRule (t : Sty) : FixedRule (.vaArg t) where
+  name := "vaArg"
+  lower := fun T (x, p) k =>
+    let (ia, a, k₁) := selAddr T p k
+    (ia ++ vaArgCode t (tempReg x) a k₁, k₁ + 15)
+
 /-- The refusal of milestone 9's dynamic forms and the atomic operations
 (`FSig.dyn`): no code.
 `ShapeExtra` refuses every unit with one (`Select.instExtra`), so no
@@ -581,6 +631,7 @@ def fixedFor : (s : FSig) → FixedRule s
   | .vstore t => vstoreRule t
   | .vaStart => vaStartRule
   | .vaEnd => vaEndRule
+  | .vaArg t => vaArgRule t
   | .dyn => dynRule
   | .expose => exposeRule
 

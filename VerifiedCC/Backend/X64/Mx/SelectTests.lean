@@ -491,6 +491,64 @@ theorem vaStart_temp : selInstr Rules.opt (some (8, 48, 0)) (.vaStart (.temp pt)
 theorem va_empty : selInstr Rules.opt none (.vaStart (.slot 0)) 2 = ([], 2) ∧
     selInstr Rules.opt (some (16, 64, 32)) (.vaEnd (.slot 0)) 2 = ([], 2) := by decide +kernel
 
+/-! ### `va_arg` (varargs PR 2-ii)
+
+`va_arg` is selected by its fixed rule (`Rules.vaArgRule`): the
+pointer's address, then `vaArgCode`'s branch-free sequence, with 15
+scratch registers from the next free index. It loads the offset member
+(32 bits, zero-extended), `overflow_arg_area` and `reg_save_area`;
+compares the offset with its limit (unsigned) and makes the mask; selects
+the source `((reg + off - ovf) & mask) + ovf` and loads the argument
+from it; stores the offset moved by `c << sh` and `overflow_arg_area`
+moved by `(c ^ 1) << 3`; and copies the argument to the destination
+last. -/
+
+/-- An `int` read from a `va_list` slot: `gp_offset` at 0, its limit 40,
+its step 8 (`c << 3`); a 32-bit argument load and copy. -/
+theorem vaArg_int : selInstr Rules.opt none (.vaArg (ti 0) (.slot 0) false) 0 =
+    ([.mov .b32 (tmpReg 0) (.mem { base := .slot 0 }),
+      .mov .b64 (tmpReg 1) (.mem { base := .slot 0, disp := 8 }),
+      .mov .b64 (tmpReg 2) (.mem { base := .slot 0, disp := 16 }),
+      .setcc .b64 .be (tmpReg 3) (tmpReg 0) (.imm 40),
+      .neg .b64 (tmpReg 4) (tmpReg 3),
+      .alu .add .b64 (tmpReg 5) (tmpReg 2) (.reg (tmpReg 0)),
+      .alu .sub .b64 (tmpReg 6) (tmpReg 5) (.reg (tmpReg 1)),
+      .alu .and .b64 (tmpReg 7) (tmpReg 6) (.reg (tmpReg 4)),
+      .alu .add .b64 (tmpReg 8) (tmpReg 7) (.reg (tmpReg 1)),
+      .mov .b32 (tmpReg 9) (.mem { base := .reg (tmpReg 8) }),
+      .shift .shl .b64 (tmpReg 10) (tmpReg 3) (.imm 3),
+      .alu .add .b32 (tmpReg 11) (tmpReg 0) (.reg (tmpReg 10)),
+      .store .b32 { base := .slot 0 } (.reg (tmpReg 11)),
+      .alu .xor .b64 (tmpReg 12) (tmpReg 3) (.imm 1),
+      .shift .shl .b64 (tmpReg 13) (tmpReg 12) (.imm 3),
+      .alu .add .b64 (tmpReg 14) (tmpReg 1) (.reg (tmpReg 13)),
+      .store .b64 { base := .slot 0, disp := 8 } (.reg (tmpReg 14)),
+      .mov .b32 (tempReg (ti 0)) (.reg (tmpReg 9))], 15) := by decide +kernel
+
+/-- A `double` read through a pointer temporary, from scratch index 3:
+`fp_offset` at 4, its limit 160, its step 16 (`c << 4`); a 64-bit
+argument load and copy; the next free index is 18. -/
+theorem vaArg_double :
+    selInstr Rules.opt none (.vaArg (t := .flt .f64) ⟨0⟩ (.temp pt) false) 3 =
+    ([.mov .b32 (tmpReg 3) (.mem { base := .reg (tempReg pt), disp := 4 }),
+      .mov .b64 (tmpReg 4) (.mem { base := .reg (tempReg pt), disp := 8 }),
+      .mov .b64 (tmpReg 5) (.mem { base := .reg (tempReg pt), disp := 16 }),
+      .setcc .b64 .be (tmpReg 6) (tmpReg 3) (.imm 160),
+      .neg .b64 (tmpReg 7) (tmpReg 6),
+      .alu .add .b64 (tmpReg 8) (tmpReg 5) (.reg (tmpReg 3)),
+      .alu .sub .b64 (tmpReg 9) (tmpReg 8) (.reg (tmpReg 4)),
+      .alu .and .b64 (tmpReg 10) (tmpReg 9) (.reg (tmpReg 7)),
+      .alu .add .b64 (tmpReg 11) (tmpReg 10) (.reg (tmpReg 4)),
+      .mov .b64 (tmpReg 12) (.mem { base := .reg (tmpReg 11) }),
+      .shift .shl .b64 (tmpReg 13) (tmpReg 6) (.imm 4),
+      .alu .add .b32 (tmpReg 14) (tmpReg 3) (.reg (tmpReg 13)),
+      .store .b32 { base := .reg (tempReg pt), disp := 4 } (.reg (tmpReg 14)),
+      .alu .xor .b64 (tmpReg 15) (tmpReg 6) (.imm 1),
+      .shift .shl .b64 (tmpReg 16) (tmpReg 15) (.imm 3),
+      .alu .add .b64 (tmpReg 17) (tmpReg 4) (.reg (tmpReg 16)),
+      .store .b64 { base := .reg (tempReg pt), disp := 8 } (.reg (tmpReg 17)),
+      .mov .b64 (tempReg (t := .flt .f64) ⟨0⟩) (.reg (tmpReg 12))], 18) := by decide +kernel
+
 /-! ### Volatile accesses (volatile part (c), c-1b-ii)
 
 A volatile access is selected by its fixed rule: its operands' code,

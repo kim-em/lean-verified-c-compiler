@@ -142,6 +142,10 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | exact InstrStep.afence
       | (apply InstrStep.vaStart <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.vaEnd <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.vaArgReg <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.vaArgOvf <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.vaArgSse <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.vaArgSseOvf <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
 
 theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
@@ -156,6 +160,9 @@ theorem isCall_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isCall (m
   cases i <;> rfl
 
 theorem isVol_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isVol (mapInstr k i) = isVol i := by
+  cases i <;> rfl
+
+theorem isVaArg_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : (mapInstr k i).isVaArg = i.isVaArg := by
   cases i <;> rfl
 
 theorem volEv_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) (ev : C.Event) :
@@ -632,6 +639,8 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | opUB hc hv hn hf =>
     exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩)
       fun he => hf ((hK.exposeFails _ _ _).mp he)
+  | vaArgPlacedUB hva hrm hn =>
+    exact .vaArgPlacedUB (by rwa [isVaArg_map]) hrm fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
   | @exposeRefused p n _ _ a _ m hf => exact .exposeRefused ((hK.exposeFails a m (.exposeFrags p n)).mpr hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
@@ -778,6 +787,10 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           rw [isVol_map] at hv
           exact ⟨_, .opUB hc hv (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩)
             (fun he => hf ((hK.exposeFails _ _ _).mpr he)), rfl⟩
+        | vaArgPlacedUB hva hrm hn =>
+          subst hi
+          rw [isVaArg_map] at hva
+          exact ⟨_, .vaArgPlacedUB hva hrm fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
         | exposeRefused hf =>
           cases i <;> simp only [mapInstr] at hi <;> cases hi
           exact ⟨_, .exposeRefused ((hK.exposeFails _ _ (.exposeFrags _ _)).mp hf), rfl⟩
