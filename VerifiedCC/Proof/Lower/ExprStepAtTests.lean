@@ -217,16 +217,16 @@ flag only**, and a `float` one too, `const` or not (since #870); a
 alignment (`flt?` takes floating types with the slice's qualifiers,
 `sliceQuals`, of default alignment), and without the flag neither a
 `double` nor a `float` is, `const` or not. -/
-example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
-    initTy true (.mk (.float .float) {} none) = true ∧
-    initTy true (.mk (.float .double) { const := true } none) = true ∧
-    initTy true (.mk (.float .double) { volatile := true } none) = false ∧
-    initTy false (.mk (.float .float) {} none) = false ∧
-    initTy true (.mk (.float .float) { const := true } none) = true ∧
-    initTy true (.mk (.float .float) { volatile := true } none) = false ∧
-    initTy true (.mk (.float .double) { align := 16 } none) = false ∧
-    initTy false (.mk (.float .double) { const := true } none) = false ∧
-    initTy false (.mk (.float .float) { const := true } none) = false := by decide
+example : initTy #[] true dblTy = true ∧ initTy #[] false dblTy = false ∧
+    initTy #[] true (.mk (.float .float) {} none) = true ∧
+    initTy #[] true (.mk (.float .double) { const := true } none) = true ∧
+    initTy #[] true (.mk (.float .double) { volatile := true } none) = false ∧
+    initTy #[] false (.mk (.float .float) {} none) = false ∧
+    initTy #[] true (.mk (.float .float) { const := true } none) = true ∧
+    initTy #[] true (.mk (.float .float) { volatile := true } none) = false ∧
+    initTy #[] true (.mk (.float .double) { align := 16 } none) = false ∧
+    initTy #[] false (.mk (.float .double) { const := true } none) = false ∧
+    initTy #[] false (.mk (.float .float) { const := true } none) = false := by decide
 
 /-- The concrete accesses: a `double`'s is the binary64 chunk at
 alignment `8`, a `float`'s the binary32 chunk at alignment `4`, the
@@ -234,11 +234,11 @@ chunks of their lowered types (`Cfg.chunkOf`). -/
 example : C.accessOf Target.x86_64_linux #[] dblTy = some (.flt .f64, 8) ∧
     C.accessOf Target.x86_64_linux #[] (.mk (.float .float) {} none) = some (.flt .f32, 4) ∧
     Cfg.chunkOf (.flt .f64) = .flt .f64 ∧ Cfg.chunkOf (.flt .f32) = .flt .f32 ∧
-    styOf? Target.x86_64_linux dblTy.ty true = some (.flt .f64) ∧
-    styOf? Target.x86_64_linux (.float .float) true = some (.flt .f32) := by decide
+    styOf? #[] Target.x86_64_linux dblTy.ty true = some (.flt .f64) ∧
+    styOf? #[] Target.x86_64_linux (.float .float) true = some (.flt .f32) := by decide
 
 /-- Its access is its format's chunk. -/
-example {t : Sty} {al : Nat} (ht : styOf? Target.x86_64_linux dblTy.ty true = some t)
+example {t : Sty} {al : Nat} (ht : styOf? #[] Target.x86_64_linux dblTy.ty true = some t)
     (ha : C.alignOf Target.x86_64_linux #[] dblTy.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux #[] dblTy = some (c, al) ∧ ChunkR c t :=
   accessOf_initTy rfl ht ha

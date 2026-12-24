@@ -142,8 +142,8 @@ theorem run_sub {x : LM α} {s st a s'} (h : (sub x).run s = .ok ((st, a), s')) 
   | error e => simp [hx] at h; cases h
   | ok p => simp [hx] at h; cases h; exact ⟨p.2, rfl, rfl, rfl, rfl⟩
 
-theorem run_styOf {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf T q fl).run s = .ok (t, s')) :
-    styOf? T q.ty fl = some t ∧ s' = s := by
+theorem run_styOf {es : Array LeanCFrontend.Ast.EnumInfo} {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf es T q fl).run s = .ok (t, s')) :
+    styOf? es T q.ty fl = some t ∧ s' = s := by
   unfold styOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
@@ -154,8 +154,8 @@ theorem run_alignOfQ {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
 
-theorem run_sigOf {T : Target} {f : FunType} {fl : Bool} {s sig s'} (h : (sigOf T f fl).run s = .ok (sig, s')) :
-    sigOf? T f fl = some sig ∧ s' = s := by
+theorem run_sigOf {es : Array LeanCFrontend.Ast.EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s sig s'} (h : (sigOf es T f fl).run s = .ok (sig, s')) :
+    sigOf? es T f fl = some sig ∧ s' = s := by
   unfold sigOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h

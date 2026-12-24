@@ -8835,9 +8835,54 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
       and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      # docs/design/ENUMS.md E3-i: the intake spells an enumerated type by
+      # its tag, or as anonymous; tagged, anonymous and nested forms.
+      and ca_("slice.init", SUBINIT_.format("enum light")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("array of an anonymous enumerated type")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'volatile enum light', outside the slice") == ["volatile", "enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'array of array of enum light', outside the slice") == ["enums-abi", "aggregates"]
+      and ca_("slice.type", "'x' in 'main' has type 'pointer to an anonymous enumerated type', outside the slice") == ["enums-abi"]
+      and ca_("slice.conv", "a integer promotion from 'enum light' to 'int' is outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum light' values outside the supported integer and pointer comparisons") == ["enums-abi"]
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# docs/design/ENUMS.md E3-i, Codex round 1: the enum-specific refusals
+# (lean-cc's messages, from source, IntakeTests `ei_*`) are enums-abi's.
+# A call without a prototype through a pointer with an argument holding an
+# enumerated type (`Slice.checkUnprotoCall`), ahead of fn-ptr's rule, whose
+# own message stays fn-ptr's; the implicit conversion between pointers
+# differing through an enumerated type (`Slice.enumPtrCompat`); a string
+# initialiser of a structure holding an enum array (`Slice.checkGlobalEnumStr`);
+# and tags the frontend accepts beyond ASCII letters (`enum É`, from a
+# universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
+UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
+                 "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
+                 "at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call "
+                 "checks compare function types without the enum table)")
+VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
+                "enumerated type to a variadic function or a function without a prototype)")
+check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",
+      ca_("slice.call", UNPROTO_ENUM_.format("pointer to enum e")) == ["enums-abi"]
+      and gen.classify("slice.call", UNPROTO_ENUM_.format("pointer to enum e"), rules) == "enums-abi"
+      and gen.classify("slice.call", "a call without a prototype through a pointer to a function type is in the slice "
+                       "only with at most 22 arguments, each a pointer to an object type or to void (not to one holding "
+                       "an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is "
+                       "outside the slice", rules) == "fn-ptr"
+      and ca_("slice.conv", "an implicit conversion from 'pointer to enum E' to 'pointer to unsigned int', pointers to "
+              "compatible types that differ through an enumerated type, is outside the slice until "
+              "docs/design/ENUMS.md E3-ii") == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum $t")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum _$9")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'enum \u00c9', outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum $t' values outside the supported integer and pointer comparisons")
+      == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.init", "a string initialiser of the global 's', of type 'a structure or union type', which "
+              "holds an array of an enumerated type ('array of enum E'), is outside the slice (only arrays of a "
+              "known length of a non-enumerated integer type)") == ["enums-abi"])
 # #1034 (Codex #1016 round 4): floats is credited for a refused floating
 # type, not for a float or double beside a volatile pointee, an array
 # shape, or the words listing what the slice takes. Some messages are

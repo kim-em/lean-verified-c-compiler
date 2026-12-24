@@ -95,23 +95,40 @@ def accepted (src : String) : Bool :=
   some []
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
   some []
--- An enumerated member reached only through a pointer member, by a pointer.
+-- An enumerated member of the slice reached only through a pointer
+-- member, by a pointer, is in (docs/design/ENUMS.md E3-i); one outside
+-- the slice (a one-byte `packed` enumeration) is refused.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
+  some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some ["slice.type"]
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }" ==
   some ["slice.type"]
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); void h(void) { f(0); }" ==
   some ["slice.type"]
 -- An unused declaration reaching one is the link check's (`CLinkCheck.enumOK`), not the unit's.
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
-#guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q);" == some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g; void f(struct out *q);" ==
   some ["slice.type"]
 -- A volatile member, even if never stored to.
 #guard ids? "struct s { volatile int v; int x; } g = { 1, 2 };" == some ["slice.type"]
 
--- a member of an enumerated type (no values of the type in the semantics)
-#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+-- a member of a multi-byte enumerated type is in (docs/design/ENUMS.md
+-- E3-i: `Slice.memberEnumOk`), loaded, stored and initialised; a
+-- one-byte (`packed`) one, an enumerated bit-field and an enumerated
+-- parameter of a member's function type stay out
+#guard ids? "enum e { A, B }; struct s { enum e k; int x; } g;" == some []
+#guard ids? "enum e { A, B }; struct s { enum e k; int x; }; int f(void) { struct s v = { B, 1 }; v.k = A; return v.k + v.x; }" ==
+  some []
+#guard ids? "enum __attribute__((packed)) e { A }; struct s { enum e k; int x; } g;" == some ["slice.type", "slice.type"]
+#guard ids? "enum e { A, B }; struct s { enum e k : 3; int x; } g;" == some ["slice.type", "slice.type"]
 #guard ids? "enum e { A }; struct s { void (*f)(enum e); int x; } g;" == some ["slice.type", "slice.type"]
+-- a union of an enumerated member and an `unsigned` of its size covers
+-- all of it (`Slice.unionFull`), so it needs no initialiser
+#guard ids? "enum e { A }; union u { enum e k; unsigned v; }; int f(void) { union u x; x.v = 1; return x.v; }" == some []
+-- a static structure holding an enumerated array initialised from a wide
+-- string (`Slice.checkGlobalEnumStr`; c17-139)
+#guard ids? "enum E { A = 0 }; struct S { enum E m[3]; int x; }; struct S s = { U\"ab\", 1 };" == some ["slice.init"]
 -- a volatile member (and an initialiser of it: no store of the slice)
 #guard ids? "struct s { volatile int v; int x; }; int f(void) { struct s v = { 1, 2 }; return v.x; }" ==
   some ["slice.type", "slice.init", "slice.member"]
@@ -374,12 +391,40 @@ def fpEnum : QualType :=
   .mk (.pointer (.mk (.function (.mk intTy [.mk (.enum 0) {} none] false true)) {} none)) {} none
 
 /-- A member aligned beyond its type's alignment (`_Alignas(8) int`, at a
-divisible offset) is outside the slice; a member of an enumerated type
-or a pointer to a function taking one too. -/
+divisible offset) is outside the slice; a member of a complete
+multi-byte enumerated type is in it (docs/design/ENUMS.md E3-i), one
+whose entry is missing (the empty table, no entry 0) not, and a pointer
+to a function taking one is not (an entry that is present but
+incomplete, `complete := false`: `comp_member_enum_entries`). -/
 theorem comp_member_align_enum :
     Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] #[] 0 = false ∧
-      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = false ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = true ∧
+      Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
       Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] esE 0 = false := by
+  decide +kernel
+
+/-- `esE` with its entry's compatible kind `k`, complete or not. -/
+def esEK (k : IntKind) (complete : Bool := true) : Array EnumInfo :=
+  #[{ tag := some "E", compatible := k, fixedUnderlying := false, enumerators := #[("A", 0)], complete := complete }]
+
+/-- One `enum E` member of size `sz` (entry 0 of the composite table). -/
+def enumMemComp (sz : Nat) : Array Composite :=
+  #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := sz }] sz sz]
+
+/-- The enumerated members `Slice.memberEnumOk` takes, by the table's
+entry rather than its absence (`comp_member_align_enum`'s empty table):
+a present but incomplete entry (`complete := false`) is refused; a
+two-byte one (a packed enumeration with an enumerator of 256, compatible
+with `unsigned short` in GCC's layout) is in, a one-byte one not; and
+entries of a bit-precise or 128-bit kind stay out (`intKindOk`). -/
+theorem comp_member_enum_entries :
+    Slice.compOk (enumMemComp 4) (esEK .uint false) 0 = false ∧
+      Slice.compOk (enumMemComp 4) (esEK .uint) 0 = true ∧
+      Slice.compOk (enumMemComp 2) (esEK .ushort) 0 = true ∧
+      Slice.compOk (enumMemComp 1) (esEK .uchar) 0 = false ∧
+      Slice.compOk (enumMemComp 8) (esEK (.bits false 64)) 0 = false ∧
+      Slice.compOk (enumMemComp 16) (esEK .int128) 0 = false ∧
+      Slice.compOk (enumMemComp 16) (esEK .uint128) 0 = false := by
   decide +kernel
 
 /-- Entry `i` of `chain`: 0 a structure of one `int`, and each further
@@ -395,7 +440,7 @@ def chain (n : Nat) : Array Composite :=
 /-- The deep check visits each entry once (`Slice.deepAllGo`), so a
 table of shared entries, with `2 ^ 39` paths to its first entry, is
 checked in time linear in its size. -/
-theorem comp_shared_linear : Slice.compOk (chain 40) #[] 39 = true ∧ Slice.reachAll (chain 40) Slice.linkFree [39] = true ∧
+theorem comp_shared_linear : Slice.compOk (chain 40) #[] 39 = true ∧ Slice.reachAll (chain 40) (Slice.linkFree #[]) [39] = true ∧
     Slice.reachAll (chain 40) (fun d => !d.isUnion) [39] = false := by
   decide +kernel
 
@@ -407,8 +452,8 @@ def enumCs : Array Composite :=
 
 /-- `Slice.reachAll` follows pointer members (2 reaches the enumerated
 member of 1 through a pointer; 3 reaches only `int`s). -/
-theorem enum_reach : Slice.reachAll enumCs Slice.linkFree [2] = false ∧
-    Slice.reachAll enumCs Slice.linkFree [3, 0] = true ∧ Slice.reachAll enumCs Slice.linkFree [0, 2] = false := by
+theorem enum_reach : Slice.reachAll enumCs (Slice.linkFree #[]) [2] = false ∧
+    Slice.reachAll enumCs (Slice.linkFree #[]) [3, 0] = true ∧ Slice.reachAll enumCs (Slice.linkFree #[]) [0, 2] = false := by
   decide +kernel
 
 /-- A `volatile` member, or an array of `volatile` elements, puts its
@@ -679,6 +724,28 @@ open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
+/-- `chain`'s shape from source (Codex round 2 on docs/design/ENUMS.md
+E3-i, P2.1): `union U0 { unsigned x; }` and each `union Ui { union U(i-1)
+a, b; }` to `U39`, all four bytes, `2 ^ 39` paths to `U0`; then a static
+structure holding `U39` and an array of `enum E` (compatible with
+`unsigned int`, so with `char32_t`, and the wide string valid, C17
+6.7.9p15) initialised from `U"ab"`. -/
+def chainEnumWstrSrc : String :=
+  "union U0 { unsigned x; }; " ++
+    String.join ((List.range 39).map fun i => s!"union U{i + 1} {"{"} union U{i} a, b; {"}"}; ") ++
+    "enum E { A }; struct S { union U39 pad; enum E text[3]; }; struct S s = { .text = U\"ab\" };"
+
+/-- The static wide-string refusal (`Slice.checkGlobalEnumStr`) finds the
+enumerated array through `chainEnumWstrSrc`'s shared unions in time
+linear in the table (`Slice.enumArrIn?` descends only into the first
+member holding one, by the visited-entry walk `enumArrHeld`), and its
+message names the array type, as `comp_shared_linear`'s walks do. -/
+theorem comp_shared_linear_enum_wstr : True := by
+  run_tac expectEq (ids? chainEnumWstrSrc) (some ["slice.init"])
+  run_tac expectEq ((elab? chainEnumWstrSrc).map fun p =>
+    (Slice.check p).toList.any fun r => (r.message.splitOn "('array of enum E')").length > 1) (some true)
+  trivial
+
 /-- A structure with a packed, misaligned member `i` (`slice.member` on
 access) and a function of `p` and `k` with the body `body`; with
 `packed := false`, the member is aligned and the access in the slice. -/
@@ -729,7 +796,8 @@ def enumP (c : Nat) : Program := { P with composites := enumCs, globals := #[enu
 
 /-- The unit-level check (`Slice.checkLinkReach`) refuses a global the
 unit uses whose type reaches an enumerated member (2 through a pointer
-member), accepts one that reaches none (3), and leaves an unused one to
+member; its enumerated index has no entry in the unit's empty enum
+table, so it is outside the slice, `Slice.memberEnumOk`), accepts one that reaches none (3), and leaves an unused one to
 the link check (`CLinkCheck.enumOK`). -/
 theorem enum_reach_unit :
     (Slice.checkLinkReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧
@@ -750,11 +818,14 @@ def knrRootSrc (m : String) (proto : Bool := false) : String :=
 /-- **A definition's parameters are roots of the walk** at the type it
 is entered at (`Slice.funRoots`, `Slice.defType`), from source (Codex on
 PR #907): a K&R definition whose only mention of a structure with an
-enumerated member is its parameter's type is refused, as the prototype
-form is; with an `int` member, both are accepted. -/
+atomic member is its parameter's type is refused, as the prototype
+form is; with an `int` member, or (since docs/design/ENUMS.md E3-i) an
+enumerated one, both are accepted. -/
 theorem enum_reach_knr : True := by
-  run_tac expectEq (ids? (knrRootSrc "enum E")) (some ["slice.type"])
-  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "_Atomic int")) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "_Atomic int" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "enum E")) (some [])
+  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some [])
   run_tac expectEq (ids? (knrRootSrc "int")) (some [])
   run_tac expectEq (ids? (knrRootSrc "int" (proto := true))) (some [])
   trivial
@@ -769,7 +840,7 @@ def unmodCs : Array Composite :=
     comp #[mem 0, { name := some "p", type := .mk (.pointer (compTy 0)) {} none, offset := 8, align := 8 }] 16 8]
 
 theorem unmodelled_reach :
-    Slice.compOk unmodCs #[] 1 = true ∧ Slice.reachAll unmodCs Slice.linkFree [1] = false ∧
+    Slice.compOk unmodCs #[] 1 = true ∧ Slice.reachAll unmodCs (Slice.linkFree #[]) [1] = false ∧
       (Slice.checkLinkReach { P with composites := unmodCs, globals := #[enumG 1] } (· == "g")).rejections.isEmpty
         = false := by
   decide +kernel
@@ -807,8 +878,8 @@ theorem comp_arr1_align :
 /-- `Slice.checkAlign` (of every global and local): a structure or union
 object has an alignment of at most 16. -/
 theorem comp_align_le_16 :
-    (Slice.checkAlign pos0 "x" sQ 16).rejections.isEmpty = true ∧
-      (Slice.checkAlign pos0 "x" sQ 32).rejections.isEmpty = false := by
+    (Slice.checkAlign #[] pos0 "x" sQ 16).rejections.isEmpty = true ∧
+      (Slice.checkAlign #[] pos0 "x" sQ 32).rejections.isEmpty = false := by
   decide
 
 /-! ### Linking: the sizes of an object's declarations agree -/

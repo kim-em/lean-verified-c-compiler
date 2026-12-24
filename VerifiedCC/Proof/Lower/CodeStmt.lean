@@ -88,7 +88,7 @@ inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat →
 /-- `initStep X s ty i`. -/
 inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → Nat → St → Nat → Prop
   | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
-      styOf? X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
+      styOf? X.E.P.enums X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
       LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       (sty.quals.volatile = true → volOk t (readKind X.E.T X.E.P.enums sty) = true) →
       LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)])) n₂
@@ -142,9 +142,9 @@ volatile initialisation can meet both this guard and `LowIAt.store`
 with a `vstore`. Only the simulation (`done_init`) takes the object to
 be non-volatile, from the current intake's `AutoNoVol`, not from this
 type. -/
-def initTy : Bool → QualType → Bool
-  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
-  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
+def initTy (es : Array EnumInfo) : Bool → QualType → Bool
+  | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome
+  | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
 
 /-- `condStmt X c`: the condition's code and the integer it branches on. -/
 inductive CondSAt (fl : Bool) (X : SCtx) : Ast.Expr → Nat → St → ((w : Bits) × (s : Bool) × Expr (.int w s)) → Nat → Prop

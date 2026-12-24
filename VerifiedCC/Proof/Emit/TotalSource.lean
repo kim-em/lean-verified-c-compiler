@@ -251,12 +251,12 @@ arguments' types), which is a function type of `Typed`
 parameters of class INTEGER and `Slice.maxSseArgs` of class SSE, the
 trailing arguments' C types and the variadic mark aside (`Sig.vaTys`,
 `Sig.va`). -/
-def IndKey (sig : Sig) : Prop :=
-  ∃ fty args, Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true =
+def IndKey (es : Array LeanCFrontend.Ast.EnumInfo) (sig : Sig) : Prop :=
+  ∃ fty args, Lower.sigOf? es LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true =
       some { sig with vaTys := [], va := false } ∧
     Frontend.Slice.intCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxCallArgs ∧
     Frontend.Slice.sseCount (Frontend.Slice.callType fty args).params ≤ Frontend.Slice.maxSseArgs ∧
-    Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
+    Frontend.Typed.funTypeOk es (Frontend.Slice.callType fty args) true true = true
 
 open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
@@ -279,12 +279,12 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
       Frontend.Slice.CallDefOK d fty args ∧
-      Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
+      Lower.sigOf? P.enums LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt ∧
-      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
-  | .callInd _ rs ret => ∃ sig, IndKey sig ∧
+      Frontend.Typed.funTypeOk P.enums (Frontend.Slice.callType fty args) true true = true
+  | .callInd _ rs ret => ∃ sig, IndKey P.enums sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
   | .dynAlloc .. | .alloca .. | .release .. => False
@@ -335,27 +335,28 @@ def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop 
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
-      sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
-    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true true = true
+      sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
+    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk P.enums (Frontend.Slice.callType fty args) true true = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes, or
 indirect, of a signature `IndKey` takes. -/
 def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
   | .call _ (.direct f) sig _ => CallKey P S f sig
-  | .call _ (.indirect _) sig _ => IndKey sig
+  | .call _ (.indirect _) sig _ => IndKey P.enums sig
   | _ => True
 
 /-- A signature type of the slice is one of the volatile slice: the
 `vol := true` check admits every type the `vol := false` one does. -/
-theorem sigTyOk_volTrue {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk q vol = true) :
-    Frontend.Typed.sigTyOk q true = true := by
+theorem sigTyOk_volTrue {es : Array EnumInfo} {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk es q vol = true) :
+    Frontend.Typed.sigTyOk es q true = true := by
   cases vol
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
-    exact Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩
+  · simp only [Frontend.Typed.sigTyOk, Bool.and_eq_true] at h ⊢
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h.2
+    exact ⟨h.1, Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩⟩
   · exact h
 
-theorem funTypeOk_volTrue {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk f true vol = true) :
-    Frontend.Typed.funTypeOk f true true = true := by
+theorem funTypeOk_volTrue {es : Array EnumInfo} {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk es f true vol = true) :
+    Frontend.Typed.funTypeOk es f true true = true := by
   simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h ⊢
   exact ⟨⟨h.1.1, fun q hq => (h.1.2 q hq).imp_left sigTyOk_volTrue⟩,
     h.2.imp_left (·.imp_left sigTyOk_volTrue)⟩
@@ -602,7 +603,7 @@ nothing. -/
 def KeyGood (p : Ast.Program) : RefKey → Prop
   | .sym r => SymGood p (C.usedSyms p) r
   | .call (some f) sig => CallKey p (C.usedSyms p) f sig
-  | .call none sig => IndKey sig
+  | .call none sig => IndKey p.enums sig
   | .slot _ _ => True
 
 theorem esyms_iff_refs (fn : SymRef) : ∀ {t : Sty} (e : Expr t),
@@ -658,7 +659,7 @@ theorem bi_of_refs (fn : SymRef) {i : IR.Instr} (hr : ∀ k ∈ instrRefs fn i, 
     obtain ⟨hargs, hdst⟩ := hc
     cases f with
     | indirect q =>
-      have hk : IndKey sig := hr (.call none sig) (by simp [instrRefs])
+      have hk : IndKey p.enums sig := hr (.call none sig) (by simp [instrRefs])
       have hq := (esyms_iff_refs fn q).2 fun k hk => hr k (by
         simp only [instrRefs, List.mem_cons, List.mem_append]; exact .inl (.inr hk))
       have ha := (args_iff_refs fn args).2 fun k hk => hr k (by

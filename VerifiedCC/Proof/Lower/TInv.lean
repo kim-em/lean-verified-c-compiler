@@ -53,9 +53,9 @@ def actY (P : Program) (a : C.Act) : Typed.Ctx :=
 types (`isScalar`), or with `floats` also unqualified `float` and `double`
 (`isFlt`). All are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2); a
 `switch` takes an integer one (6.8.4.2p1). -/
-def condTy : Bool → Ast.Expr → (vol : Bool := false) → Bool
-  | false, c, vo => Typed.isScalar c vo
-  | true, c, vo => Typed.isScalar c vo || Typed.isFlt c
+def condTy (es : Array EnumInfo) : Bool → Ast.Expr → (vol : Bool := false) → Bool
+  | false, c, vo => Typed.isScalar es c vo
+  | true, c, vo => Typed.isScalar es c vo || Typed.isFlt c
 
 /-- The step of an initialisation slot (`C.InitSlot`): a held value's is
 its store. -/
@@ -71,7 +71,7 @@ def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : C.Cont �
   | .seq rest k => Typed.stmtList Y ret rest fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .endBlock _ k => TypedKAt Y ret fl vo k
   | .loopWhile c body k =>
-      Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true ∧ TypedKAt Y ret fl vo k
+      Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) fl false vo = true ∧ TypedKAt Y ret fl vo k
   | .endSwitch k => TypedKAt Y ret fl vo k
@@ -94,7 +94,7 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
   | .discard | .init .. | .initBF .. => True
   | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) fl false vo = true
   | .ite t e => Typed.stmt Y ret t fl false vo = true ∧ Typed.stmt Y ret e fl false vo = true
-  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true
+  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true
   | .doCond body c => Typed.stmt Y ret (.doWhile body c) fl false vo = true
   | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) fl false vo = true
   | .switchCond body => Typed.stmt Y ret body fl false vo = true
@@ -185,12 +185,12 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
     (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
-  have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
+  have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
-  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? e.ty | true => Slice.QualType.sliceV? e.ty) =
-      Slice.QualType.sliceAt? v e.ty := by intro v; cases v <;> rfl
+  have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? Y.P.enums e.ty | true => Slice.QualType.sliceV? Y.P.enums e.ty) =
+      Slice.QualType.sliceAt? Y.P.enums v e.ty := by intro v; cases v <;> rfl
   cases fl <;> cases vl <;> cases vo <;>
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
       Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>

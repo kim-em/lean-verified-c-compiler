@@ -100,10 +100,10 @@ spelling in one and not the other. The rules read and write at the
 lvalue's type only (`VolStep`). -/
 def VolOK (T : Target) (es : Array EnumInfo) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, ty =>
-      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? e.ty = some τ) ∧
+      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es e.ty = some τ) ∧
         (accessOf T es e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .assign l _, ty =>
-      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? l.ty = some τ) ∧
+      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es l.ty = some τ) ∧
         (accessOf T es l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _, _ => False
 
@@ -333,7 +333,7 @@ def stepRefs : InitStep → List String
 the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
 floats slice at `true`). -/
 def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -349,7 +349,7 @@ def SEAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (e : 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
 def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt false false
@@ -554,7 +554,7 @@ typedef names and qualifiers (`CType.erase`; `Slice.checkFunction` at
 `true`). -/
 def IncomingOK (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+    Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
       p.incoming.ty.erase = p.var.type.ty.erase
 
@@ -603,7 +603,7 @@ structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   too). With the typing's parameter types, a variadic definition's named
   parameters then have a `va_list` layout (`vaFixed`). -/
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+    Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
   /-- The result facts of the definitions returning their result in
   memory (`MemResOK`). From the intake, whose admission of them

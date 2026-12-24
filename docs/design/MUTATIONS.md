@@ -2544,7 +2544,7 @@ aligned members; `m4s-r1-comp-deep`: `deepAll` became the walk
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-r2-member-enum` | Frontend/Slice | memberOk: a member of an enumerated type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-member-enum` | Frontend/Slice | memberOk: a member of an enumerated type outside the slice (`memberEnumOk` dropped; before docs/design/ENUMS.md E3-i, any enumerated member) | tests/lean/StructsTests `comp_member_align_enum` | not measured |
 | `m4s-r2-member-explicit-align` | Frontend/Slice | memberOk: a member aligned beyond its type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
 | `m4s-r2-deep-seen` | Frontend/Slice | deepAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
 | `m4s-r2-init-dest` | Frontend/Slice | compInitStep: a store into a `volatile` subobject | tests/lean/StructsTests `init_dest` | not measured |
@@ -6101,6 +6101,52 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | `ea-rmw-redex` | C/VolRMW | VolRMWRedex: a volatile enumerated lvalue's `++` is no read-modify-write | C/SemTestsEnumAccess `vol_enum_rmw_redex` | not measured |
 | `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
 | `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
+
+## Enums E3-i: intake of enumerated objects
+
+Mutations of the intake's admission of enumerated objects
+(docs/design/ENUMS.md E3-i; `Slice.enumSliceKind?`, the enumerated arms
+of `CType.slice?` and `sliceV?`, `memberEnumOk`, `checkGlobalEnumStr`)
+and of the refusals that stay until E3-ii, E3b or E5 (`CType.enumHeld`,
+`sigPart?`, `enumSigReject`, `checkConv`'s variadic promotion,
+`unprotoPtrArg`, the pointer subtraction's integer type, `Typed.sigTyOk`,
+`argList` and the computation types of `node'`), and of the link gate's
+member walk (`CLinkCheck.enumWalk`, the one-walk form of `enumOK` that
+`enumUnitsOK` runs). Each is killed by a named test of
+tests/lean/IntakeTests.lean (the `ei_*` theorems) or, for the link gate,
+tests/lean/DriverTests.lean. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test. The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
+| `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
+| `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
+| `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
+| `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none | IntakeTests `ei_enum_ptr_param_refused` | not measured |
+| `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none | IntakeTests `ei_enum_arr_ptr_param_refused` | not measured |
+| `ei-sigpart` | Frontend/Slice | sigPart?: an enumerated parameter of a function type is a part of the slice | IntakeTests `ei_fnptr_enum_refused` | not measured |
+| `ei-typed-sigty` | Frontend/Typed | sigTyOk: an enumerated parameter or result type is typed | IntakeTests `ei_typed_enum_param_refused` | not measured |
+| `ei-typed-arg` | Frontend/Typed | argList (first arm): an argument of enumerated type is typed | IntakeTests `ei_typed_enum_arg_refused` | not measured |
+| `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
+| `ei-sig-reject` | Frontend/Slice | enumSigReject: never refuses | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-param-object` | Frontend/Slice | checkFunction: a prototyped definition's enumerated parameter object is not refused | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
+| `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
+| `ei-unproto-ptr` | Frontend/Slice | unprotoPtrArg: a pointer to an enumerated type is passed by a call without a prototype through a pointer | IntakeTests `ei_unproto_enum_ptr_arg_refused` | not measured |
+| `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-link-enumok` | Driver/CLinkCheck | enumWalk (enumUnitsOK): no linked declaration is refused for an enumerated member outside the slice | DriverTests `link_enum_unused` | not measured |
+| `ei-ptrcompat-slice` | Frontend/Slice | checkNode (`.conv`): an implicit pointer conversion between pointers to types compatible only through an enumerated type (`enumPtrCompat`) is in | IntakeTests `ei_enum_ptr_compat_refused` | not measured |
+| `ei-ptrcompat-typed` | Frontend/Typed | node' (ordinary `pointerToPointer` arm): that implicit conversion is typed | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
+| `ei-ptrcompat-typed-vla` | Frontend/Typed | node' (variably modified `pointerToPointer` arm): that implicit conversion is typed at `vla := true` | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
+| `ei-cHasInt-enum` | Driver/BoolInit | cHasInt: an enumerated object is not scanned for an erased initialiser reference | DriverTests `bool_init_enum_objects` | not measured |
+| `ei-funtypeokv` | Frontend/Typed | funTypeOkV: a signature holding an enumerated type is typed on the variably modified path | IntakeTests `ei_typed_vla_enum_refused` | not measured |
+
+Re-anchor note (E3-i): E3-i passes the enum table (`es`) through the intake, adds `CType.slice?`'s enumerated arm and replaces the members' `hasEnum` test by `memberEnumOk`, so these earlier mutants were re-anchored to the current text, with the same condition dropped or flipped at the same site: `agg-b-typed-node`, `aos2-decay-row`, `c2-pun2-byte`, `c2c-fnptr-paramv-plain`, `c2c-proto-params-strict`, `c2c-slice-access-size-vol`, `c2c-slice-voidarith-strict`, `c2c-slice-volrest-global`, `c2c-slice-volrest-local`, `c2c-typed-addrof`, `c2c-typed-ptrint`, `c2c-typed-ptrptr-vla-void`, `cfr-link-unmodelled-reach`, `cfr-slice-identity-cast`, `cfr-slice-identity-cast-compat`, `cfr-slice-identity-cast-kind`, `cfr-slice-identity-cast-ptr`, `cfr-slice-identity-cast-same`, `fnptr-addr-type`, `fnptr-callee-va`, `fnptr-param-plain`, `fnptr-va-part`, `knr-param-erase`, `m4-bi-scoped1-builtin`, `m4-bi-slice1-args`, `m4-dowhile-body`, `m4-dowhile-body-flt`, `m4-dowhile-scalar`, `m4-dowhile-scalar-flt`, `m4-for-scalar`, `m4-for-scalar-flt`, `m4-mc-slice-len`, `m4-ovf-typed-target`, `m4-scoped1-case-body`, `m4-scoped1-dowhile-body`, `m4-scoped1-dowhile-cond`, `m4-scoped1-for-cond`, `m4-scoped1-label-body`, `m4-scoped1-switch-cond`, `m4-typed1-case-fits`, `m4-typed1-switch-int`, `m440b-tcin-inttoptr`, `m4a-cmp-int`, `m4a-const-range`, `m4a-ptradd-size`, `m4a-ptrconv-ints`, `m4a-right-operand`, `m4b-boolparam`, `m4b-compound-bool`, `m4b-incdec-bool`, `m4b-tobool-any`, `m4b-typed-tobool`, `m4s-r2-init-dest`, `m4s-r2-init-dest-obj`, `m4s-r2-member-enum`, `m4s-r3-enum-reach-unit`, `m72-union-addr-confined-addrlocals`, `m72-union-addr-confined-write`, `m72-union-unseq-root`, `mdc-decay-any`, `mdc-elem-quals`, `mdc-elem-zero`, `mdc-object-count`, `mdc-object-depth`, `mdc-ptr-target`, `p361-widechunk-off`, `proto-params-exempt-all`, `proto-params-unchecked`, `ptrdiff-void-refused`, `s1-memcpy-erased-vm`, `slice-notbool-vol`, `slice-sliceV-fnptr`, `typed-addrof-fn`, `typed-fcompound-int-control`, `typed-fnptr-callee`, `typed-isptr-fn`, `typed-ptrdiff-positive`, `typed-ptrdiff-result`, `typed-ptrptr-fn`, `typed-vol-compound-rmw`, `typed-vol-fcompound-strict`, `typed-vol-incdec-rmw`, `typed-vol-ptrincdec-rmw`, `typed1-compound-conv`, `typed1-funtype-proto`, `typed1-null-void`, `typed1-used-decl-slice`, `typed1-void-comma`, `typed1-void-cond`, `va-call-double-flag`, `va-def-unproto-typed`, `vp-align-restored`, `vp-condarms-addrderef`, `vp-condarms-arrmode`, `vp-condarms-convin`, `vp-condarms-convin-identity`, `vp-condarms-convin-null`, `vp-condarms-deep`, `vp-condarms-lvmember`, `vp-condarms-memberaddr`, `vp-condarms-memberdecay`, `vp-condarms-mixedaddrderef`, `vp-condarms-mixedaddzero`, `vp-condarms-nested`, `vp-condarms-off`, `vp-condarms-paststart`, `vp-condarms-toplevel`, `vp-pun-off`, `vp-starttc-chain`, `vp-starttc-identity`, `vp-tcin-arith`, `vp-tcin-void`, `vp-void-const`, `vp-void-out`, `vp-void-qual`, `wt-slice1-bswap-ty`, `wt-slice1-memcpy-size-ty`. One re-anchor changes a mutant's scope: `m4s-r2-member-enum` dropped `!QualType.hasEnum m.type`, which refused every enumerated member, and now drops `memberEnumOk es m`, whose checks cover the entry's completeness and width, GNU-wide constants, enumerated bit-fields and enumerated types in a member's function type, so it admits only the enumerated members outside the slice; `comp_member_align_enum` kills it by the missing entry (the empty table). After Codex round 1 on E3-i, `unproto-indirect-msg` (the general message now in the arm for an argument holding no enumerated type) and `vp-align-restored` (the size refusal ahead of the `.conv` arm's `checkConv`, after its `enumPtrCompat` refusal) were re-anchored too.
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 
