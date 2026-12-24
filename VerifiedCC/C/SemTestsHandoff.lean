@@ -65,8 +65,8 @@ theorem external_pushes {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k
   cases h with
   | external _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs =>
     simp [hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiList hta]
-  | externalMem _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs _ _ _ hal hto hcl' =>
-    simp [hv_exposeClosure hcl', hv_toAbi hto, hv_allocEq hal, hv_revealShared hrs, hv_exposeClosure hcl,
+  | externalMem _ _ _ _ _ _ _ _ _ _ _ hta _ hcl hrs _ _ _ hal hr _ =>
+    simp [Mem.update, hv_reveal hr, hv_allocEq hal, hv_revealShared hrs, hv_exposeClosure hcl,
       hv_toAbiList hta]
 
 /-- **The external call's return pops the view its call pushed.** -/

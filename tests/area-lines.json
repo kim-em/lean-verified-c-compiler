@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "17c7a29d3f15f203678def1c7b3827b05f78eeb4be45cbb882ae1344fdf06fce",
+  "digest": "ef4cbae16521804dcd1d969400211ddab0d9f2e77c2b23a3c29420f746a6dd42",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -47,7 +47,8 @@
    "[[ \"$k\" == bench || \"$k\" == tool ]] || die \"tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'\"",
    "[[ -n \"${kind_of[$w]:-}\" ]] || die \"no record [$w] in tests/MANIFEST\"",
    "# (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file",
-   "echo \"fetch.sh: all checksums verified\""
+   "echo \"fetch.sh: all checksums verified\"",
+   "wait \"$!\" || die \"$name: find could not list the record directory $dir (its error is above), so a file not in tests/MANIFEST may be hidden in it\""
   ]
  },
  "bench/micro/measure.py": {
@@ -491,7 +492,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "f48008a2ab64a765a106821e4ce9d62e2f24be036ff2fee8a99a596404bc4ccc",
+  "digest": "a7b9f27c37e7c4ba7ef093fabbaf74924b224ab1c141ce3906d6f95035724ebd",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -743,7 +744,12 @@
    "else fail \"fetch.sh symlinked record: wrong diagnostic: $(tail -2 \"$t/reclink-fetch.log\")\"; fi",
    "bench/fetch.sh --verify-only sqlite > /dev/null 2>&1 \\\n&& fail \"fetch.sh: unlisted file in a symlinked record directory accepted\" \\\n|| pass \"fetch.sh: unlisted file in a symlinked record directory refused\"",
    "# ownership against, and have fetch.sh verify, the same directory: a",
-   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1"
+   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1",
+   "bench/fetch.sh --verify-only demo > /dev/null 2>&1 && pass \"fetch.sh --verify-only after the failing find (the cache unchanged)\" \\\n|| fail \"fetch.sh --verify-only after the failing find\"",
+   "else fail \"fetch.sh ${vo:-(fetch)}, failing find: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, failing find: the stand-in could not be made\"; fi",
+   "if PATH=\"$t/findfail:$PATH\" bench/fetch.sh $vo demo > \"$t/v.log\" 2>&1; then fail \"fetch.sh ${vo:-(fetch)} must refuse a record whose scan's find fails\"",
+   "pass \"fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -2271,7 +2277,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "bd88d93590c261a22266d8e36f62f2331252b705fb4a1842e9f6b7c1805eb5fc",
+  "digest": "3744e2ed39df17ba44e353c4b3969472d301cbd67f990be70bfc0ea9d1b85e04",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2551,7 +2557,6 @@
    "lake_bg \"$lk/pkg/.lake/build/bin/lakefx\" > \"$lk/got.txt\"; run_rc=$?",
    "pass \"lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes\"",
    "else fail \"lake: the package (exit $run_rc; stdout $(od -c \"$lk/got.txt\" | head -2 | tr -s ' \\n' ' '); lean-cc got: $(tr '\\0' ' ' < \"$ccl.args\" 2>&1))\"; fi",
-   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
    "if [ \"$r\" -eq 0 ]; then pass \"lake: an unchanged package is up to date (lake --no-build build)\"",
    "else fail \"lake: an unchanged package is not up to date (exit $r): $(tail -2 \"$lk/b2.log\" | tr '\\n' ' ')\"; fi",
    "pass \"lake: the traced compiler file with other bytes (same size and time) recompiles the C file\"",
@@ -2669,7 +2674,6 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
-   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "# (Driver/Main.lean). With a shared library's function's address it is",
    "# by the check (docs/COMPLETENESS.md).",
    "\"${fcc[@]}\" \"$root/tests/freestanding/putchar.c\" -o \"$out/putchar.o\" && as \"$root/tests/link-image/start.s\" -o \"$out/start.o\" \\\n|| fail \"compile the freestanding foreign components\"",
@@ -2688,11 +2692,11 @@
    "# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is",
    "# whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,",
    "cat > \"$vs/memcpy.c\" <<'VAEOF'",
-   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
+   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone, exit 1 (exit $(cat \"$e.st\" 2>/dev/null)); $(head -3 \"$e\" 2>/dev/null)\"; fi",
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
-   "if [ -f \"$e\" ] && [ \"$(grep -c -- ': error: ' \"$e\")\" = 1 ] \\\n&& has -F -- \"memcpy-volatile-dst.c:12:\" < \"$e\" \\\n&& grep -F -- \"memcpy-volatile-dst.c:12:\" \"$e\" | grep -F -- \"a __builtin_memcpy operand\" | has -E -- '\\[slice\\.volatile\\]$'; then",
-   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\""
+   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2822,7 +2826,9 @@
    "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then",
    "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
    "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
-   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then"
+   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then",
+   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.SliceV
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.VlaViews
 
 /-!
@@ -99,6 +100,14 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim
@@ -582,6 +591,14 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r ∧ FltOk Y.P.enums ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim

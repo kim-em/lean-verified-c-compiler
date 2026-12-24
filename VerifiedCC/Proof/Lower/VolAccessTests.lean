@@ -181,7 +181,7 @@ example {tgt : List St × Lc.Cont} {mC : C.Mem} {F : Nat} (L' : List St) (B : Lc
 
 /-- `*(int *)&v[1]` is an ordinary access of block 0's bytes `[4, 8)`. -/
 theorem nload_ord (a : Act) : OrdAccess ⟨L, a⟩ nload (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) rfl rfl (by simp [C.EntryRead, nload, lv]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 /-- It hits a volatile byte. -/
 theorem nload_hits : ¬ IR.NoVolHit (mem 8 seven vI2) 0 4 4 :=
@@ -222,7 +222,7 @@ example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : RedUB ⟨L, a�
 `RedUB` arm. -/
 example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : Wrongs L a nload (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
-    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck hva
+    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
 
 /-- `*(int *)p`, `p` evaluated to `&v[1]`: a designator operand still to
 step to its location (`Red.deref`). -/
@@ -237,7 +237,7 @@ example (a : Act)
     Wrongs L a (.op (.conv .lvalue (lv intTy) false false [.usualArith]) intTy [derefK]) (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
-    lc_nload_stuck hva
+    lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
 
 /-- `*(int *)p = 1`, `p` evaluated to `&v[1]`: the store through a
 non-volatile lvalue, its designator still to step (`derefK`). -/
@@ -295,7 +295,7 @@ def ovfR : RExpr :=
     [.val (.int 1) [], .val (.int 2) [], .val (.ptr (.blk 0 4 .whole)) []]
 
 theorem ovfR_ord (a : Act) : OrdAccess ⟨L, a⟩ ovfR (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) (e := none) rfl rfl (by simp [C.EntryRead, ovfR]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 theorem red_ovfR (a : Act) : ∃ r m', Red ⟨L, a⟩ ovfR (mem 8 seven vI2) r m' :=
   ⟨_, _, .overflow rfl rfl rfl noConflict_nil3 (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)⟩
@@ -788,7 +788,7 @@ theorem store_stuck : CodeStuck Gp ρw (mem 8 seven vI2)
 
 /-- C's store is the ordinary access of `v[1]`'s bytes ... -/
 theorem ord (a : Act) : OrdAccess ⟨L, a⟩ red (mem 8 seven vI2) 0 4 4 :=
-  .scalar (c := .int 4 true) (al := 4) rfl rfl rfl (resolve4 (Nat.le_refl _)) (by vslice)
+  .scalar (c := .int 4 true) (al := 4) rfl rfl (by simp [C.EntryRead, red]) rfl (resolve4 (Nat.le_refl _)) (by vslice)
 
 /-- ... which hits a volatile byte, and the redex is undefined. -/
 theorem ub (a : Act) : RedUB ⟨L, a⟩ red (mem 8 seven vI2) :=
@@ -818,8 +818,9 @@ end Ovf
 `volAccAt_of` (DesigAcc.lean, c-2a-ii) proves `VolAccAt` of a concrete
 state, with no `VolAccAt` hypothesis: the link of no units (`srcL []`,
 well formed: every field is about its symbols, and it has none), the
-memory `memN` (block 0 plain `int`s, so D1, `VolSyms` and the locals'
-fact hold), and a statement expression's `void` result (`SEForm`). -/
+memory `memN` (block 0 plain `int`s, so D1 and `VolSyms` hold), an
+activation with no local bindings (`ha`, which gives `LocalBinds`), and
+a statement expression's `void` result (`SEForm`). -/
 
 instance : Profiles ([] : List Program) := { profile := fun _ => Profile.base }
 
@@ -836,9 +837,194 @@ theorem syms_nil : (srcL ([] : List Program)).syms = [] := by decide
 theorem wf_nil : (srcL ([] : List Program)).WF := by
   constructor <;> first | (simp [syms_nil]; done) | decide
 
-example (a : Act) : VolAccAt (srcL []) a (.val .void []) memN :=
+example (a : Act) (ha : ∀ x, a.locals x = none) : VolAccAt (srcL []) a (.val .void []) memN :=
   volAccAt_of (fl := false) (vo := false) wf_nil (fun b blk _ hb _ => .inl (memN_noVol b blk hb))
     (fun b s h => by simp [syms_nil] at h) (fun b blk hb ⟨j, k, hv⟩ => absurd hv (memN_noVol b blk hb j k))
-    (fun _ b _ blk hb j k => memN_noVol b blk hb j k) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
+    (fun x b h => by simp [ha] at h) trivial trivial (.inr (.inr (.inr ⟨[], rfl⟩)))
+
+/-! ### Local roots and entry reads (c-2a-iii-2d-2b-2)
+
+Activation-backed fixtures for the local branch of the designation
+invariant: a named volatile scalar local, a whole-array copy and a
+named aggregate access to an automatic array, each with a plain or
+zero-length control; `LocalMembersOK` across two bodies; `stmtReads`
+finding an entry-shaped read; and `OrdAccess.scalar`'s exclusion of the
+entry read, beside a cast-away-`volatile` read of the same bytes. -/
+
+namespace LocalRoots
+
+open VerifiedCC.C.SemTestsVolatile (vintTy vBlk vMem pVol bodyV actV entryRd entry_read aligned0)
+
+abbrev LN : C.Linked := srcL ([] : List Program)
+def lvar (t : QualType) : LocalVar := { name := "v", type := t, align := 4, loc := default }
+def body (t : QualType) : FunctionBody := { params := #[], locals := #[lvar t], body := .block #[] #[] }
+def act (t : QualType) : Act := { unit := 0, fn := default, body := body t, locals := fun x => if x = "v" then some 0 else none, va := none }
+def eV (t : QualType) : Ast.Expr := .mk (.var (.local "v")) t .lvalue default
+
+theorem autoVol_vint : AutoVolTy vintTy := by
+  simp [AutoVolTy, vintTy, VerifiedCC.Frontend.Slice.sliceQualsAt, VerifiedCC.Frontend.Slice.intKindOk]
+
+theorem binds (t : QualType) (h : TyNoVol (LN.comps 0) t ∨ AutoVolTy t) :
+    LocalBinds LN (vMem t) (act t) := by
+  intro x b hx
+  simp only [act] at hx; split at hx <;> cases hx
+  subst_vars
+  exact ⟨_, lvar t, rfl, by simp [Act.localVar, act, body, lvar], rfl, h⟩
+
+theorem syms_v : VolSyms LN (vMem vintTy) := by
+  intro b blk hb _
+  simp only [vMem] at hb; split at hb <;> cases hb
+  exact ⟨.inr ⟨_, rfl, autoVol_vint, 4, rfl, Nat.le_refl _⟩, _, rfl, 4, rfl, Nat.le_refl _⟩
+
+theorem decl_v : VolDeclOK (vMem vintTy) := by
+  intro b blk O hb hO
+  simp only [vMem] at hb; split at hb <;> cases hb
+  cases hO; exact .inr (by decide)
+
+theorem gtys (m : Mem) : GlobalTys LN m := fun b s h => by simp [syms_nil] at h
+
+theorem pt_v (t : QualType) (B : FunctionBody) : SrcPT LN 0 B (exprMems (eV t)) (exprRefs (eV t)) [] :=
+  ⟨by simp [eV, exprMems, nodeMems], by simp [eV, exprRefs, nodeRefs], by simp⟩
+
+theorem root_v (t : QualType) : ∀ o, namedObj ⟨LN, act t⟩ (eV t) = some o →
+    ∃ r, rootL (eV t) = some r ∧ varBlock LN (act t) r = some 0 :=
+  fun _ _ => ⟨.local "v", rfl, rfl⟩
+
+theorem hit_v : (vBlk vintTy).VolBits 0 4 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
+
+/-- **A named scalar local root** (`volatile int v`, an automatic
+object, bound to block 0 of its declared type): a hit makes `namedVol`'s
+local case (`local_root_vol`) give the root a volatile type, from
+`LocalBinds` and `VolSyms` alone. -/
+example : ∃ T, NInv ⟨LN, act vintTy⟩ T (vintTy, true, false, fun _ => some (0, some 4)) ∧ hasVolatile T = true ∧
+    (typeSize LN.target (LN.comps 0) (LN.enums 0) T).isSome = true :=
+  namedVol wf_nil (gtys _) decl_v syms_v (binds _ (.inr autoVol_vint)) rfl hit_v (pt_v intTy _) (root_v _) rfl
+
+/-- Its plain control (`int v`): the binding holds by `TyNoVol`, and the
+block has no volatile bit, so no access to it hits. -/
+example : LocalBinds LN (vMem intTy) (act intTy) ∧ ∀ off n, ¬ (vBlk intTy).VolBits off n (fun _ => 255) :=
+  ⟨binds _ (.inl (VolFree.tyNoVol_noComp (by decide) (by decide))), fun _ _ => Block.not_volBits_of_volFree (by decide) _ _ _⟩
+
+def vArr : QualType := SemTests.fxArr vintTy 2
+def iArr : QualType := SemTests.fxArr intTy 2
+def actA (t : QualType) : Act := act t
+
+theorem autoVol_vArr : AutoVolTy vArr := by
+  simp [AutoVolTy, vArr, SemTests.fxArr, vintTy, VerifiedCC.Frontend.Slice.sliceQualsAt, VerifiedCC.Frontend.Slice.intKindOk]
+
+theorem bindsA (t : QualType) (h : TyNoVol (LN.comps 0) t ∨ AutoVolTy t) :
+    LocalBinds LN (mem 8 seven (SemTests.fixTy t)) (act t) := by
+  intro x b hx
+  simp only [act] at hx; split at hx <;> cases hx
+  subst_vars
+  exact ⟨_, lvar t, rfl, by simp [Act.localVar, act, body, lvar], rfl, h⟩
+
+theorem symsA : VolSyms LN (mem 8 seven vI2) := by
+  intro b blk hb _
+  simp only [mem] at hb; split at hb <;> cases hb
+  exact ⟨.inr ⟨_, rfl, autoVol_vArr, 8, rfl, Nat.le_refl _⟩, _, rfl, 8, rfl, Nat.le_refl _⟩
+
+theorem declA : VolDeclOK (mem 8 seven vI2) := by
+  intro b blk O hb hO
+  simp only [mem] at hb; split at hb <;> cases hb
+  cases hO; exact .inr (by decide)
+
+theorem hitA : (blk 8 seven vI2).VolBits 0 8 (fun _ => 255) :=
+  Block.volBits_255 _ (Nat.le_refl _) (by decide) (by decide +kernel)
+
+/-- **A whole-array copy** of `volatile int v[2]` (8 bytes at offset 0,
+named by `v`, whose designation is not itself volatile: the qualifier is
+on the elements, C17 6.7.3p10): `hN_scalar` gives the range branch, the
+array's one volatile range covering the copy. -/
+example : ∃ r ∈ volRanges LN.target (LN.comps 0) (LN.enums 0) (8 - 0) vArr,
+    (blk 8 seven vI2).VolBits (max (r.1 + 0) 0) (min (r.2 + 0) (0 + 8) - max (r.1 + 0) 0) (fun _ => 255) :=
+  (hN_scalar (by decide) wf_nil (gtys _) declA symsA (bindsA _ (.inr autoVol_vArr)) rfl hitA (pt_v vArr _) (root_v _)
+    vArr false false (fun _ => some (0, some 8)) 0 (some 8) rfl rfl (Nat.le_refl _) (by simp [blk]) (by decide)).resolve_left
+    (fun h => nomatch h.1)
+
+/-- Its zero-length control: a copy of no bytes has no hit, so
+`hN_scalar` (which takes `0 < n` and a hit) has nothing to show. -/
+example : ¬ (blk 8 seven vI2).VolBits 0 0 (fun _ => 255) := fun ⟨_, _, h1, h2, _⟩ => by omega
+
+/-- **A named aggregate access to an automatic array** (`hN_agg`): the
+designation's flag is false and the array's element qualifier
+(`arrayQuals`) is volatile. -/
+example : (arrayQuals vArr).volatile = true :=
+  (hN_agg wf_nil (gtys _) declA symsA (bindsA _ (.inr autoVol_vArr)) rfl hitA (pt_v vArr _) (root_v _)
+    vArr false false (fun _ => some (0, some 8)) 0 (some 8) rfl rfl (Nat.le_refl _) (by simp [blk]) (by decide)).resolve_left
+    Bool.false_ne_true
+
+/-- Its plain control (`int v[2]`): the element qualifier is not
+volatile, the binding holds by `TyNoVol`, and no access hits. -/
+example : (arrayQuals iArr).volatile = false ∧ LocalBinds LN (mem 8 seven (SemTests.fixTy iArr)) (act iArr) ∧
+    ∀ off n, ¬ (blk 8 seven (SemTests.fixTy iArr)).VolBits off n (fun _ => 255) :=
+  ⟨by decide, bindsA _ (.inl (VolFree.tyNoVol_noComp (by decide) (by decide))), fun _ _ => Block.not_volBits_of_volFree (by decide) _ _ _⟩
+def xVar (t : QualType) : LocalVar := { name := "x", type := t, align := 4, loc := default }
+def yVar (t : QualType) : LocalVar := { name := "y", type := t, align := 4, loc := default }
+def bodyX (tx ty : QualType) : FunctionBody := { params := #[], locals := #[xVar tx, yVar ty], body := .block #[] #[] }
+def sTy : QualType := .mk (.composite 0) {} none
+def opX : Ast.Expr := .mk (.var (.local "x")) sTy .lvalue default
+def memX : Ast.Expr := .mk (.member opX 0 0) intTy .lvalue default
+
+/-- `x.f`'s member operand is `x`. -/
+example : exprMems memX = [opX] := by simp [memX, opX, exprMems, nodeMems]
+/-- **`LocalMembersOK` is per body**: the operand `x` fails it in a body
+declaring `volatile int x` ... -/
+example : ¬ LocalMembersOK (bodyX vintTy intTy) opX := fun h =>
+  absurd (h "x" rfl (xVar vintTy) (by simp [bodyX]) rfl) (by decide)
+/-- ... and holds in one declaring a plain `x`, whatever its other locals
+(the control `volatile int y`). -/
+example : LocalMembersOK (bodyX intTy vintTy) opX := by
+  intro x hx v hv hn
+  simp only [opX, rootL, Option.some.injEq, VarRef.local.injEq] at hx
+  subst hx
+  simp [bodyX] at hv
+  rcases hv with rfl | rfl
+  · decide
+  · simp [yVar] at hn
+
+/-- **`stmtReads` finds an entry-shaped read**: `volEntry`'s own
+initialisation of the volatile parameter `b` (`paramRead`) reads `b` at
+its type without `volatile`, so a body holding it fails `StmtPT`
+(`LocalNoEntryRead`); a read at `b`'s declared type is the control. -/
+def sEntry : Stmt := .init "b" #[.store #[] (paramRead pVol)]
+def sDecl : Stmt := .init "b" #[.store #[] (.mk (.conv .lvalue (.mk (.var (.local "b")) vintTy .lvalue default) false false []) intTy .rvalue default)]
+def eRd : Ast.Expr := .mk (.var (.local "b")) (.mk vintTy.ty { vintTy.quals with volatile := false } vintTy.written) .lvalue pVol.var.loc
+example : eRd ∈ stmtReads sEntry ∧ ¬ LocalNoEntryRead bodyV eRd :=
+  ⟨by simp [sEntry, eRd, stmtReads, stepArrReads, stepListReads, paramRead, exprReads, nodeReads, pVol],
+   fun h => h _ _ _ _ rfl pVol (by simp [bodyV]) rfl rfl rfl⟩
+example : ¬ StmtPT LN 0 bodyV sEntry := fun h =>
+  h.2.2 eRd (by simp [sEntry, eRd, stmtReads, stepArrReads, stepListReads, paramRead, exprReads, nodeReads, pVol]) _ _ _ _ rfl pVol
+    (by simp [bodyV]) rfl rfl rfl
+example : StmtPT LN 0 bodyV sDecl := by
+  refine ⟨by simp [sDecl, stmtMems, stepArrMems, stepListMems, exprMems, nodeMems],
+    by simp [sDecl, stmtRefs, stepArrRefs, stepListRefs, exprRefs, nodeRefs], ?_⟩
+  intro e he x t c l hx p hp hn hv ht
+  simp [sDecl, stmtReads, stepArrReads, stepListReads, exprReads, nodeReads] at he
+  subst he; cases hx
+  simp [bodyV] at hp; rcases hp with rfl | rfl
+  · revert hn; decide
+  · have := congrArg (fun q : QualType => q.quals.volatile) ht; revert this; decide
+
+/-- **`OrdAccess.scalar` excludes the entry read**: no `OrdAccess` is the
+entry read of the volatile parameter `b` (`entryRd`), which C performs
+silently (`entry_read_not_volObj`) ... -/
+example : ∀ b off n, ¬ OrdAccess ⟨L, actV⟩ entryRd (mem 8 seven vI2) b off n := by
+  intro b off n h
+  cases h with
+  | scalar _ _ hne => exact hne entry_read
+  | agg ha _ _ hk => simp [C.accessed, entryRd] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hk
+  | copy hr => cases hr
+  | va hr => cases hr
+  | vaCopy hr => cases hr
+  | vaArg hr => cases hr
+/-- ... while a cast-away-`volatile` read of the same bytes is one. -/
+def castRd : RExpr := .op (.conv .lvalue (lv intTy) false false []) intTy [.loc (.blk 0 0 .whole) []]
+example : OrdAccess ⟨L, actV⟩ castRd (mem 8 seven vI2) 0 0 4 :=
+  .scalar (c := .int 4 true) (al := 4) rfl rfl (by simp [C.EntryRead, castRd, lv]) rfl
+    (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) (by vslice)
+
+end LocalRoots
 
 end VerifiedCC.Proof.Lower.VolAccessTests

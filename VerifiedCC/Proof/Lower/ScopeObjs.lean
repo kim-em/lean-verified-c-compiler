@@ -420,19 +420,19 @@ theorem funBack_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) : Fu
 theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') :
     FunBack m m' := by
   cases h with
-  | load _ _ hl => exact funBack_load hl
+  | load _ _ hl => exact funBack_loadV hl
   | store _ _ _ hs => exact funBack_store hs
-  | exchange _ _ h => exact (funBack_load h.1).trans (funBack_store h.2)
-  | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
+  | exchange _ _ h => exact (funBack_loadV h.1).trans (funBack_store h.2)
+  | rmw _ _ hn h => exact (funBack_loadV h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
   | casOk _ _ _ _ _ hl' he h =>
-    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+    exact (funBack_loadV h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
   | casOkWB _ _ _ _ _ hl' he hw h =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hw
-    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+    exact (funBack_loadV h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
       ((funBack_update_of hb (by rfl)).trans (funBack_store h.2))))
   | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hs
-    exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+    exact (funBack_loadV hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
       (funBack_update_of hb (by rfl))))
   | fence => exact .refl _
   | signalFence => exact .refl _
@@ -465,8 +465,8 @@ theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet
 theorem funBack_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a rt r m' v) : FunBack m m' := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, hb, rfl, -⟩ := h
-    exact (funBack_loadAgg hl).trans (funBack_free hb)
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact funBack_loadAgg hl
   · exact funBack_ofAbiRet h
 
 theorem funBack_allocEq {m m' : Mem} {n al ty w o rl b} (h : m.alloc n al ty (.object w) o rl = (m', b)) :
@@ -802,11 +802,20 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
         (funBack_revealShared hrs))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
-    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hx' =>
-      have := ScopeObjs.back hs (((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
-        (funBack_revealShared hrs)).trans (funBack_allocEq hal)).trans ((funBack_toAbi hr).trans (funBack_exposeClosure hx')))
+    | @externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hbt =>
+      simp only [StateObjs] at hs
+      have h0 := hs.back ((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_revealShared hrs)).trans (funBack_allocEq hal))
+      have h1 := (h0.append (alloc_objs_eq hal)).back
+        ((funBack_reveal hr).trans (funBack_update_of (blk := { blkT with shared := true }) hbt rfl))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
-      exact this
+      intro x hx blk hblk
+      refine h1 x ?_ blk hblk
+      rcases List.mem_append.1 hx with hx | hx
+      · rcases mem_scopes_addBase hx with hx | rfl
+        · exact List.mem_append_left _ (List.mem_append_left _ hx)
+        · exact List.mem_append_right _ (List.mem_singleton_self _)
+      · exact List.mem_append_left _ (List.mem_append_right _ hx)
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
   | initNullptr _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
   | initIndet _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))

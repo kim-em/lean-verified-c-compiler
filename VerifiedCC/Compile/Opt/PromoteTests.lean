@@ -288,7 +288,7 @@ def structF := oneSlot (decl (qt (.composite 0)))
 
 /- The slot's address as an atomic update's or atomic store's destination
 (#1554). -/
-def armwF : Func := oneSlot (decl (qt intTy)) (more := [.armw .add yi (.slot 0) one 4 .seqCst false])
+def armwF : Func := oneSlot (decl (qt intTy)) (more := [.armw .add yi (.slot 0) one 4 .seqCst .plain])
 def atomStoreIntF : Func := oneSlot (decl (qt intTy)) (more := [.astore (.slot 0) one 4 .seqCst])
 #guard !promotable armwF 0
 #guard !promotable atomStoreIntF 0
@@ -386,7 +386,7 @@ def opnds : List IR.Instr :=
    .exposeFrags s 4, .call none (.direct ⟨"g", false⟩) gSig [⟨.ptr, .temp pp⟩, ⟨.ptr, s⟩],
    .vload yi s 4 .plain, .vstore s one 4, .vstore (.temp pp) s 8,
    .ptrAddDyn xp s zOff false zSize, .ptrDiffDyn xo s .null zSize, .ptrDiffDyn xo .null s zSize,
-   .aload yi s 4 .seqCst false, .astore (.temp pp) s 8 .seqCst, .armw .xchg xp (.temp pp) s 8 .seqCst false,
+   .aload yi s 4 .seqCst .plain, .astore (.temp pp) s 8 .seqCst, .armw .xchg xp (.temp pp) s 8 .seqCst .plain,
    .vaStart s, .vaEnd s, .vaArg yi s false]
 def opndF (i : IR.Instr) : Func := oneSlot (decl (qt intTy)) (more := [i])
 #guard opnds.length == 27

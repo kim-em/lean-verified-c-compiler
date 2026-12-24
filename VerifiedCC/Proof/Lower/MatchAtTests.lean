@@ -211,13 +211,16 @@ example {n code n₁} {x : Expr (.flt .f64)} (hl : LowRAt dblX.E true oneD n cod
 
 /-! ### The expression match at the flag -/
 
-/-- `exprMatchAt true` is the match of `FullMAt true` and `MidMAt true`,
-before and after a call, and resumes after a call. -/
+/-- `exprMatchAt true`'s current match is one of its three cases:
+`FullMAt true` with `MemEq`, `MidMAt true`, or `InitVolMAt true`. -/
 example {us : List Lc.Unit} {X : SCtx} {e c k a m mL code B a'} :
     (exprMatchAt true us).cur X e c k a m mL code B a' ↔
-      (FullMAt true us X e c k m code B a' ∧ C.Mem.MemEq m mL) ∨ MidMAt true us X e c k m mL code B a' :=
+      (FullMAt true us X e c k m code B a' ∧ C.Mem.MemEq m mL) ∨ MidMAt true us X e c k m mL code B a' ∨
+        InitVolMAt true us X e c k m mL code B a' :=
   Iff.rfl
 
+/-- Its suspended match after a call: whatever value fits the
+destination fills the call's hole, and the result is `FullMAt true`. -/
 example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
     (exprMatchAt true us).susp X e c k a dst code B a' ↔
       ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →

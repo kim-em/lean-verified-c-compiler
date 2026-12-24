@@ -781,9 +781,6 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
 
 /-! ### The activations of a state -/
 
-/-- Every block the activation `a` names has no volatile bit. -/
-def ActNoVol (m : C.Mem) (a : C.Act) : Prop := ∀ x b, a.locals x = some b → LocalNoVol m b
-
 /-- A suspended frame's activation. -/
 def frameAct : C.Frame → C.Act
   | .internal _ _ _ a | .pending _ _ _ _ _ _ _ a | .asm _ _ _ _ _ _ a => a
