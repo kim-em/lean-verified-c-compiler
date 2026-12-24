@@ -123,10 +123,10 @@ example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
 /-- **The constructor and dispatch of the last window of a return of a
 result in memory** (`MSAt.retMem` at `RetWin.ret`): `msAt_reach` takes
 the window's data to `retMemWin_reach`. This checks the constructor's
-and the dispatcher's shapes only: under `UnitsAt` (whose `noSret`
-excludes a result in memory today) and `InvAt`, `a.resDest = some p` is
-contradictory, so the example exercises no transition. The transition
-itself, with satisfiable premises, is `SimRetMemTests`. -/
+and the dispatcher's shapes only, and exercises no transition. The
+transition itself, with satisfiable premises, is `SimRetMemTests`; under
+`UnitsAt` and `InvAt`, with an admitted unit, Quake Q5 PR 4b's
+whole-invariant tests. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
     (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
@@ -594,6 +594,7 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   desig := by simp [StateDesig]
   paths := by simp [StatePT]
   wf := hwf
+  expAddr := by simp [memOf]
   resDests := by simp [memOf]
   intRes := trivial
 

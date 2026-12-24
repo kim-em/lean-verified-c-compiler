@@ -171,6 +171,14 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
         simp only [Mx.Instr.refSyms, Mx.Opnd.refSyms, e, List.append_nil] at hg <;>
         first | exact ha.2.2 g hg | simp [Mx.Addr.refSyms] at hg
     | vaEnd p => rw [selInstr_vaEnd]; exact MxSyms.nil
+    | vaArg x p fn =>
+      rw [selInstr_vaArg]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      intro y hy
+      obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
+      refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
@@ -353,6 +361,25 @@ theorem stmtRefs_used {f : FunctionDecl} {b : FunctionBody} (hf : f ∈ p.functi
   unfold C.usedSyms
   exact List.mem_append.2 (.inl (List.mem_flatMap.2 ⟨f, hf, by rw [hb]; exact hx⟩))
 
+/-- `C.volEntry`'s initialisations read locals only: its references are
+the body's. -/
+theorem stmtRefs_volEntry (b : FunctionBody) : ∀ x ∈ C.stmtRefs (C.volEntry b), x ∈ C.stmtRefs b.body := by
+  have key : ∀ xs : List Ast.Stmt, (∀ y ∈ xs, C.stmtRefs y = []) →
+      C.stmtListRefs (xs ++ [b.body]) = C.stmtRefs b.body := by
+    intro xs hxs
+    induction xs with
+    | nil => simp [C.stmtListRefs]
+    | cons y ys ih => simp [C.stmtListRefs, hxs y (by simp), ih (fun z hz => hxs z (by simp [hz]))]
+  rw [volEntry_stmts]
+  simp only [C.stmtRefs, C.stmtArrRefs]
+  rw [key]
+  · exact fun _ h => h
+  · intro y hy
+    simp only [entryInits, List.mem_filterMap] at hy
+    obtain ⟨p, -, hp⟩ := hy
+    split at hp <;> cases hp
+    rfl
+
 /-- **The body of a lowered `Typed` function** names only the unit's
 symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
@@ -363,11 +390,23 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
   have htf := typed_func' ht hf hb
   simp only [Frontend.Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)) := by
-    have hbody : ∀ n bd n', LowSAt true (funcCtx Target.x86_64_linux p b) b.body n bd n' →
-        bd.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)) :=
-      fun _ _ _ hl => lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
-        (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
-        rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
+    have hbody : ∀ n bd n', LowEntryAt true (funcCtx Target.x86_64_linux p b) b n bd n' →
+        bd.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)) := by
+      intro _ _ _ hl
+      rcases hl with ⟨-, hl⟩ | ⟨-, S₀, hl, rfl⟩
+      · exact lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
+          (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
+          rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
+      · -- `C.volEntry`'s lowering, marked: the predicate `IGood` (with
+        -- `CGood`, `RGood`) does not look at a load's kind, so the
+        -- marking preserves it (`markInits_congr`).
+        rw [markInits_congr (fun s => s.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)))
+          (fun _ _ _ _ => rfl) (fun a b a' b' ha hb => by simp only [Lc.Stmt.Every, ha, hb])
+          (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
+        exact lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
+          (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b }) (S := C.usedSyms p)
+          rfl rfl hl rfl rfl (volEntry_typed (typed_func' ht hf hb))
+          (fun x hx => stmtRefs_used hf hb x (stmtRefs_volEntry b x hx))
     cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       exact hbody _ _ _ hl

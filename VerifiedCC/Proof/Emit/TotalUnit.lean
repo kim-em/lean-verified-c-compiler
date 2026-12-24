@@ -270,7 +270,8 @@ theorem funTy_none {f : FunctionDecl} (h : f.body = none) : funTy f = f.type := 
 /-- What `Bounds` checks of a function. -/
 def funRej (p : Ast.Program) (f : FunctionDecl) : Array Slice.Rejection :=
   match f.body with
-  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ Bounds.checkStmt b.body
+  | some b => Bounds.tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b)
+      (if C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty then 1 else 0) ++ Bounds.checkStmt b.body
   | none => if (C.usedSyms p).contains f.symbol then Bounds.tooMany f.loc s!"the function '{f.name}'" f.type else #[]
 
 theorem bounds_parts (h : Bounds p) : (∀ f ∈ p.functions.toList, (funRej p f).isEmpty = true) ∧
@@ -300,8 +301,9 @@ theorem bounds_aligns (h : Bounds p) : Bounds.alignPow2 p = true := by
   · assumption
   · exact nomatch this
 
-theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} (h : (Bounds.tooMany loc w f).isEmpty = true) :
-    Slice.intCount f.params ≤ Bounds.maxParams ∧ Slice.sseCount f.params ≤ 8 := by
+theorem tooMany_ok {loc : SrcPos} {w : String} {f : FunType} {hidden : Nat}
+    (h : (Bounds.tooMany loc w f hidden).isEmpty = true) :
+    Slice.intCount f.params + hidden ≤ Bounds.maxParams ∧ Slice.sseCount f.params ≤ 8 := by
   unfold Bounds.tooMany at h
   split at h
   · assumption
@@ -354,6 +356,35 @@ theorem sseTy_of_styOf? {es : Array EnumInfo} {T : Target} {vo : Bool} {q : Qual
       simpa [Slice.sseTy, Sty.isFlt] using hq
     | _ => simp [Slice.QualType.flt?] at hq
 
+/-- `sseTy_of_styOf?`, or a pointer. -/
+theorem sseTy_of_styOf?' {es : Array EnumInfo} {T : Target} {vo : Bool} {q : QualType} {t : Sty}
+    (hq : ((Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∨
+      ∃ r, q.ty = .pointer r)
+    (h : styOf? es T q.ty true = some t) : Slice.sseTy q = t.isFlt := by
+  rcases hq with hq | ⟨r, hr⟩
+  · exact sseTy_of_styOf? hq h
+  · obtain ⟨ty, qs, w⟩ := q
+    simp only [QualType.ty] at hr h; subst hr
+    simp [styOf?] at h; subst h; simp [Slice.sseTy, Slice.QualType.flt?, Sty.isFlt]
+
+/-- `sigOf?_classes`, with pointer parameters too (`Lower.entryType`'s
+address of a result returned in memory). -/
+theorem sigOf?_classes' {es : Array EnumInfo} {T : Target} {vo : Bool} {f : FunType} {sig : Sig}
+    (hq : ∀ q ∈ f.params, ((Slice.QualType.sliceAt? es vo q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∨
+      ∃ r, q.ty = .pointer r)
+    (h : sigOf? es T f true = some sig) : sig.params.map Sty.isFlt = f.params.map Slice.sseTy := by
+  have hm := Proof.Lower.sigOf?_params h
+  generalize f.params = ps at hq hm
+  generalize sig.params = ts at hm
+  induction ps generalizing ts with
+  | nil => simp at hm; subst hm; rfl
+  | cons q ps ih =>
+    rw [List.mapM_cons] at hm
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨t, ht, ts', hts, rfl⟩ := hm
+    simp only [List.map_cons, sseTy_of_styOf?' (hq q (by simp)) ht,
+      ih (fun q' hq' => hq q' (by simp [hq'])) ts' hts]
+
 /-- The classes of a signature `sigOf?` gives a function type whose
 parameters are of the slice's signatures are its parameters' (`Slice.sseTy`). -/
 theorem sigOf?_classes {es : Array EnumInfo} {T : Target} {vo : Bool} {f : FunType} {sig : Sig}
@@ -402,7 +433,8 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
   | some b =>
     rw [hb] at this; simp only at this
     rw [funTy_some hb]
-    exact tooMany_ok (isEmpty_append.1 this).1
+    have := tooMany_ok (isEmpty_append.1 this).1
+    exact ⟨by omega, this.2⟩
   | none =>
     rw [hb] at this; simp only at this
     rw [funTy_none hb]
@@ -411,7 +443,18 @@ theorem bounds_fun_cls (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions
       · rw [hb] at hk; cases hk
       · exact hk
     rw [if_pos (List.contains_iff_mem.2 hu)] at this
-    exact tooMany_ok this
+    simpa using tooMany_ok (hidden := 0) this
+
+/-- **`Bounds` counts the address of a definition's result returned in
+memory** (`Lower.entryType`'s first parameter) among its INTEGER
+parameters. -/
+theorem bounds_mem (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toList) {b : FunctionBody}
+    (hb : f.body = some b) (hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty = true) :
+    Slice.intCount (Slice.defType f b).params + 1 ≤ Bounds.maxParams ∧ Slice.sseCount (Slice.defType f b).params ≤ 8 := by
+  have := (bounds_parts h).1 f hf
+  unfold funRej at this
+  rw [hb] at this; simp only [hm, ite_true] at this
+  exact tooMany_ok (isEmpty_append.1 this).1
 
 /-- **`Bounds` bounds the classes of every function the unit keeps**,
 as `sigOf?` lowers them, given parameters of the slice's signatures. -/
@@ -1028,12 +1071,40 @@ theorem funcsFit_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
-  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1
-    (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.lower_ok hq).1).1).1
-  have hsig := (Proof.Lower.func_inv hfb (Proof.Lower.SliceCheck.noSret_of_check hc fd hfd b hbd)).2.1
-  rw [← funTy_some hbd] at hsig
   have hk : fd.body.isSome = true ∨ fd.symbol ∈ C.usedSyms p := .inl (by simp [hbd])
-  simpa [Mx.Func.pflt, Select.selFunc] using bounds_fun hb hfd hk (params_ok ht hfd hk) hsig
+  cases hm : C.retInMem Target.x86_64_linux p.composites p.enums fd.type.ret.ty
+  · have hsig := (Proof.Lower.func_inv hfb hm).2.1
+    rw [← funTy_some hbd] at hsig
+    simpa [Mx.Func.pflt, Select.selFunc] using bounds_fun hb hfd hk (params_ok ht hfd hk) hsig
+  · -- A result returned in memory (`Lower.funcMem`): its address is a
+    -- first INTEGER parameter (`Lower.entryType`), which `Bounds` counts.
+    rw [Proof.Lower.func_eq_mem hm] at hfb
+    obtain ⟨-, -, sig, -, -, -, hsig, -, -, hfs, -⟩ := Proof.Lower.funcMem_inv hfb
+    have hbm := bounds_mem hb hfd hbd hm
+    have hq := params_ok ht hfd hk
+    rw [funTy_some hbd] at hq
+    simp only [Lower.entryType] at hsig
+    rw [ite_eq_left (by exact hm)] at hsig
+    generalize Slice.defType fd b = dt at hsig hbm hq
+    obtain ⟨r, ps, v, pp⟩ := dt
+    simp only [FunType.params] at hsig hbm hq
+    have hc := sigOf?_classes' (f := .mk _ (.mk (.pointer fd.type.ret) {} none :: ps) v pp) (vo := true)
+      (fun q hq' => by
+        rcases List.mem_cons.1 hq' with rfl | hq'
+        · exact .inr ⟨_, rfl⟩
+        · exact .inl (hq q hq')) hsig
+    have hcc := count_classes (.mk (.pointer fd.type.ret) {} none :: ps)
+    have hp0 : Slice.sseTy (.mk (.pointer fd.type.ret) {} none) = false := by
+      simp [Slice.sseTy, Slice.QualType.flt?]
+    have hi : Slice.intCount (.mk (.pointer fd.type.ret) {} none :: ps) = Slice.intCount ps + 1 := by
+      simp [Slice.intCount, hp0]
+    have hs : Slice.sseCount (.mk (.pointer fd.type.ret) {} none :: ps) = Slice.sseCount ps := by
+      simp [Slice.sseCount, hp0]
+    have hr : regsFit (fn.sig.params.map Sty.isFlt) = true := by
+      rw [hfs, hc]
+      exact regsFit_of_counts (by simp only [FunType.params]; rw [hcc.1, hi]; omega)
+        (by simp only [FunType.params]; rw [hcc.2, hs]; omega)
+    simpa [Mx.Func.pflt, Select.selFunc] using hr
 
 /-- **`unitChecks`: every declaration's parameters fit the banks.** -/
 theorem declsFit_of (hq : lower p = .ok q) :

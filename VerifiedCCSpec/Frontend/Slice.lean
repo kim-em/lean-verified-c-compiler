@@ -256,6 +256,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     store and read are kept apart and do not count) have more than 64
     distinct accesses or 64 such writes between them (counted before
     their sets are merged, so conservatively).
+  - `slice.va-arg-comp`: a `va_arg` type naming a structure or union
+    (`CType.namesComp`), which `C.VaArgOK` compares with the argument's
+    across units by `C.CompMatch`'s layout (`checkVaUses`);
   - `slice.fnptr-twin`: a type, of an expression (not a direct call's
     callee) or of an object, parameter or signature the unit defines or
     uses, holding a function type that names a structure or union with a
@@ -1350,9 +1353,16 @@ called (the varargs calls slice, docs/design/SLICES.md) and defined
 (varargs-defs PR 1a; the varargs builtins stay refused, `checkExpr`). It need not be prototyped: a function without a
 prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
-(`checkUnprotoCall`). -/
-def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
-  (if isVoidTy f.ret then ok else
+(`checkUnprotoCall`). With the default flag the result is checked.
+`defsCheck` passes `memRes` only for a definition `retMemDefOk` admits,
+whose structure result is returned in memory (Quake Q5 PR 4): that result
+is not checked here. A declaration without a body is checked with the
+default flag where the unit uses it (`checkAt`), so a used declaration
+of such a function stays refused and an unused one passes. A call of
+it is refused on its own, at the call's structure value (`checkExpr`),
+which refuses the structure-typed node without reaching `checkCallee`. -/
+def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) (memRes : Bool := false) : Result :=
+  (if isVoidTy f.ret || memRes then ok else
     let what := s!"the result of '{name}'"
     if CType.enumHeld f.ret.ty then enumSigReject es loc what f.ret else checkTy es loc what f.ret floats) ++
   f.params.foldl (fun acc q => acc ++
@@ -2113,8 +2123,8 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     else ExprNode.volForbidden? n
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   -- `va_start` and `va_end` are in the slice (varargs-defs PR 1b), on the
-  -- objects `checkVaUses` allows; `va_copy` is not (docs/C-SEMANTICS.md,
-  -- c17-167).
+  -- objects `checkVaUses` allows, and `va_arg` (PR 2) at the operands and
+  -- types it allows; `va_copy` is not (docs/C-SEMANTICS.md, c17-167).
   | .builtin .vaCopy .. => some ("slice.expr", "va_copy is outside the slice")
   | .builtin .vaArgPack .. | .builtin .vaArgPackLen .. =>
     some ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice")
@@ -2134,7 +2144,6 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   -- driver's profile refuses them first (`frontendProfile`).
   | .builtin (.alloca ..) .. =>
     some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
-  | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value")
   | .vlaSizeof .. => some ("slice.vla", "sizeof of a variable length array is outside the slice")
@@ -2685,6 +2694,22 @@ def aggAssignShape (ty : QualType) (l e : Expr) (rty : QualType) : Bool :=
     c == c₁ && c == c₂ && c == c₃ && !l.ty.quals.volatile && !e.ty.quals.volatile
   | _, _, _, _ => false
 
+/-- **The operand of `return x;` of a structure result returned in
+memory** (Quake Q5 PR 4; `Typed.retMem`, #1359): the lvalue conversion
+(C17 6.3.2.1p2) of the name of a local `x`, declared not volatile, of a
+structure type. `checkStmt` admits it only in the body of a definition
+`retMemDefOk` admits (`memRes`), whose result `Typed.retMem` asks to be
+of the same structure type, so this admits no other return of a
+structure. A source
+operand the frontend elaborates to this node (a `_Generic` selecting
+`x`, 6.5.1.1p3) is admitted with it. -/
+def retMemOperand : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local _)) xt _ _) _ _ _) t _ _ =>
+    match t.ty, xt.ty with
+    | .composite c, .composite c' => c == c' && !xt.quals.volatile
+    | _, _ => false
+  | _ => false
+
 /-- A structure or union assignment: an `.assign` node of a structure or
 union type (`checkExpr` admits it where its value is discarded). -/
 def isAggAssign (ty : QualType) : ExprNode → Bool
@@ -2964,10 +2989,13 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) (rd : Bool) :
   | .vmPtrAdd a b c _, fl | .vmPtrDiff a b c, fl | .vmPtrCompoundAssign a b c _, fl =>
     checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl) ++ checkExpr es c (floats := fl)
   | .vmPtrIncDec _ _ a b, fl => checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
+  -- `va_arg(e, T)`: its operand is an expression of its own
+  -- (`checkVaUses` checks its type and `T`).
+  | .vaArg e, fl => checkExpr es e (floats := fl)
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
   | .floatConst _, _ | .complexConst .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
-  | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
+  | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
   | .atomicSignalFence _, _ => ok
 
@@ -3897,22 +3925,27 @@ mutual
 before it that has one. An expression statement that is a statement
 expression at statement position (`Stmt.voidStmtExpr?`) is its
 statements, which are checked as statements (`seStmtsOk` and
-`checkStmts`), with the expression around it (`checkSEShell`). -/
-def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
-  | .expr e, fl =>
+`checkStmts`), with the expression around it (`checkSEShell`). With
+`memRes`, the body is a definition's that `retMemDefOk` admits
+(`checkFunction`), and `return x;` of its structure result is admitted
+(`retMemOperand`). Elsewhere (the default) the ordinary value-expression
+checks (`checkExpr`) refuse the structure's lvalue conversion in such a
+return. -/
+def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | .expr e, fl, mr =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body =>
       (if seStmtsOk body then ok else
         reject "slice.stmt-expr" e.loc
           "a statement expression at statement position is in the slice only if its statements are expression statements, null statements, blocks without objects, if statements and loops: not a label, a jump (goto, break, continue, return), a declaration of an object with automatic storage, a switch, an asm statement or a pragma") ++
-      checkSEShell es fl e ++ checkStmts es e.loc body fl
+      checkSEShell es fl e ++ checkStmts es e.loc body fl mr
     | none => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
-  | .init x steps, fl =>
+  | .init x steps, fl, _ =>
     steps.foldl (fun acc st => acc ++ checkInitStep es loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
-  | .block _ body, fl => checkStmts es loc body fl
-  | .ite c t e, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc t fl ++ checkStmt es c.loc e fl
-  | .while c b, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc b fl
-  | .ret (some e), fl =>
+  | .block _ body, fl, mr => checkStmts es loc body fl mr
+  | .ite c t e, fl, mr => checkExpr es c (floats := fl) ++ checkStmt es c.loc t fl mr ++ checkStmt es c.loc e fl mr
+  | .while c b, fl, mr => checkExpr es c (floats := fl) ++ checkStmt es c.loc b fl mr
+  | .ret (some e), fl, mr =>
     -- `return e` with a `void` `e` as a node (in a `void` function, C17
     -- 6.8.6.4p1 makes it a constraint violation; in a non-`void` one the
     -- frontend refuses the conversion, 6.3.2.2p1 and 6.8.6.4p3,
@@ -3924,36 +3957,39 @@ def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := 
     -- and elsewhere, in a `void` function, it refuses it
     -- (`stmt.return-value`). Its checker refuses
     -- the raw node too (`StmtWT.retSome`). The refusal here is defensive.
+    -- `return x;` of a structure returned in memory (`retMemOperand`), in
+    -- a definition `retMemDefOk` admits only (`memRes`).
+    if mr && retMemOperand e then ok else
     (match e.ty.ty with
       | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"
       | _ => ok) ++
     checkExpr es e (floats := fl)
-  | .ret none, _ | .null, _ => ok
-  | .doWhile b c, fl => checkStmt es loc b fl ++ checkExpr es c (floats := fl)
+  | .ret none, _, _ | .null, _, _ => ok
+  | .doWhile b c, fl, mr => checkStmt es loc b fl mr ++ checkExpr es c (floats := fl)
   -- The record of the first clause (`ForInit`) does not change what the
   -- loop does: the clause is the statements before it in its block.
-  | .for c st b _, fl =>
+  | .for c st b _, fl, mr =>
     (match c with
       | some c => checkExpr es c (floats := fl)
       | none => ok) ++
     (match st with
       | some e => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
-      | none => ok) ++ checkStmt es loc b fl
-  | .switch e b, fl =>
-    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl ++
+      | none => ok) ++ checkStmt es loc b fl mr
+  | .switch e b, fl, mr =>
+    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl mr ++
       (if casePastInit false b then
         reject "slice.jump-init" e.loc
           "a case or default label of this switch is past the initialisation of an object in whose scope it is (the jump would bypass the initialiser), outside the slice"
       else ok)
-  | .case _ _ s, fl | .default s, fl => checkStmt es loc s fl
-  | .label _ s, fl => checkStmt es loc s fl
-  | .goto _, _ => ok
+  | .case _ _ s, fl, mr | .default s, fl, mr => checkStmt es loc s fl mr
+  | .label _ s, fl, mr => checkStmt es loc s fl mr
+  | .goto _, _, _ => ok
   -- GNU `goto *e` (lean-c-frontend#283, docs/AST.md, *Labels as values*):
   -- the semantics has no rule for it. Its operand is not checked: the
   -- statement is refused whatever it is.
-  | .computedGoto e, _ =>
+  | .computedGoto e, _, _ =>
     reject "slice.computed-goto" e.loc "a computed goto ('goto *', a GNU extension) is outside the slice"
-  | .break, _ | .continue, _ => ok
+  | .break, _, _ | .continue, _, _ => ok
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
@@ -3964,31 +4000,31 @@ def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := 
   -- VLA statements reach (a bound, a canonical size, the jump a
   -- `vlaExit` wraps) are checked beside the refusal, as ordinary ones
   -- (docs/design/VLA.md, section 3.1, *The ordinary traversal*).
-  | st@(.vlaExit _ j), fl =>
+  | st@(.vlaExit _ j), fl, mr =>
     (if vlaExitRetStmtExpr st then
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
      else ok) ++
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
-    checkStmt es loc j fl
-  | .vlaBound _ e, fl | .vlaAlloc _ e _, fl =>
+    checkStmt es loc j fl mr
+  | .vlaBound _ e, fl, _ | .vlaAlloc _ e _, fl, _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
     checkExpr es e (floats := fl)
-  | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
+  | .vlaFree _, _, _ | .vmDecl _, _, _ | .vmStatic .., _, _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
-  | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
-  | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
+  | .asm .., _, _ => reject "slice.asm" loc "asm statements are outside the slice"
+  | .pragma d, _, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def checkStmts (es : Array EnumInfo) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
-  | ⟨ss⟩, fl => checkStmtList es loc ss fl
+def checkStmts (es : Array EnumInfo) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | ⟨ss⟩, fl, mr => checkStmtList es loc ss fl mr
   termination_by ss => sizeOf ss
 
-def checkStmtList (es : Array EnumInfo) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
-  | [], _ => ok
-  | st :: ss, fl =>
+def checkStmtList (es : Array EnumInfo) (loc : SrcPos) : List Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | [], _, _ => ok
+  | st :: ss, fl, mr =>
     let loc' := (Stmt.loc? st).getD loc
-    checkStmt es loc' st fl ++ checkStmtList es loc' ss fl
+    checkStmt es loc' st fl mr ++ checkStmtList es loc' ss fl mr
   termination_by ss => sizeOf ss
 end
 
@@ -4346,9 +4382,13 @@ def unprotoDeclOk (t : FunType) : Bool :=
     | .void | .int _ | .float _ => true
     | _ => false
 
-def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := false) : Result :=
+/-- Check a function declaration or definition. With `memRes`, its
+result is not checked (`checkFunType`) and its body's `return x;` of
+that result is admitted (`checkStmt`): `defsCheck` passes it for a
+definition `retMemDefOk` admits. -/
+def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := false) (memRes : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
-  checkFunType es f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  checkFunType es f.loc f.name f.type floats memRes ++ checkAttrs f.loc what f.attrs ++
   -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): one the
   -- unit defines, of any linkage, or one it only declares
   -- (`unprotoDeclOk`). The unit's own calls without a prototype are
@@ -4441,7 +4481,7 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
         reject "slice.fenv" p.var.loc s!"a parameter of {what} is converted at entry in the scope of #pragma STDC FENV_ACCESS ON, outside the slice"
        else ok)) ok ++
     b.locals.foldl (fun acc v => acc ++ checkLocal es f.name v floats) ok ++
-    checkStmt es f.loc b.body floats ++
+    checkStmt es f.loc b.body floats memRes ++
     checkGotos f.loc (b.locals.toList.filterMap fun v => match v.type.ty with
       | .array .. | .composite .. => some v.name
       | _ => none) b.body
@@ -4826,6 +4866,34 @@ def copyOk (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Bool :=
     | some n => decide (0 < n) && decide (n ≤ maxCopySize)
     | none => false) &&
     copyTyOk cs es (cs.size + 1) (.composite c)
+
+/-- **A definition whose structure result is returned in memory**
+(`C.retInMem`, psABI §3.2.3, class MEMORY; Quake Q5 PR 4): it has a body
+(a declaration without one stays refused where the unit uses it,
+`checkFunType` from `checkAt`; a call of such a function is refused on
+its own, at the call's structure value, `checkExpr`), its type has a
+prototype (possibly from a compatible earlier declaration, C17 6.2.7)
+and no ellipsis (`Typed.defRetMemOk` asks the same), and its result is
+unqualified (`f.type.ret.quals == {}`, #1396). The frontend strips an
+ordinary top-level qualifier (`const struct S f(...)`, C17 6.7.6.3p5),
+so for those the check is defensive. `_Atomic struct S` is an atomic type
+constructor, not a qualifier: with atomics enabled at elaboration it
+fails the `.composite` match, and the shipped profile refuses it earlier
+(`profile.atomics`). The result is of
+a structure the slice assigns (`copyOk`: of
+the slice, of 17 to `maxCopySize` bytes here, the slice's subset of
+class MEMORY, with no union, bit-field,
+flexible array member, `long double`, enumerated, complex or atomic
+member, and no volatile part, at any depth). A call in from the
+environment enters it as `C.Step.callIn` does any definition, with the
+result's address first (`C.InArgs.mem`); its `return x;` stores the
+value there (`C.Step.retOutMem`). -/
+def retMemDefOk (p : Program) (f : FunctionDecl) : Bool :=
+  f.body.isSome && f.type.prototyped && !f.type.variadic && f.type.ret.quals == {} &&
+    match f.type.ret.ty with
+    | .composite c => VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums (.composite c) &&
+        copyOk p.composites p.enums c
+    | _ => false
 
 /-- The left operand `l` of an assignment: if it is a structure or union,
 the structure is one the slice assigns (`copyOk`; the operands' shape is
@@ -5532,11 +5600,81 @@ end
 
 /-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
 array's decay, when `e` is a member of a union or a subobject of one
-(`Expr.unionPath`). -/
+(`Expr.unionPath`) and its syntax does not name it from a declared object
+(`C.rootedLv`: `&p->u.a`, `&a[i].u.b` for a pointer `a`, `&f()->u.c` are
+refused; `&u.a`,
+`&s.u.b[1]`, `u.c` decayed are not). A rooted lvalue's root is a
+variable or a compound literal, whose block has the declared layout of
+its type (`Linked.declTy`, `Step.allocLocals`, `InitBlock`). An access
+through a pointer made from the address is either rooted again
+(`*&u.a`, `(&u.a)->x`, which designate exactly as `u.a` does) or not
+rooted (below a load of the pointer, a conversion or pointer arithmetic
+other than an index into a designated array), and then, on bytes two
+members of the union share, `TouchKind.opaque`
+(`C.touchKindAt`, `C.aggKindAt`, `C.asmKindAt`), which conflicts with
+nothing (docs/C-SEMANTICS.md, `c17-1519-1`): the access is not taken for
+another member's, where C17 has distinct objects (6.2.5p20). Direct
+bit-field accesses (`bfTouch`) keep their kind, and bit-fields are
+refused (`slice.expr`). `Expr.unionPath` itself is unchanged: its uses
+by the access checks (`unionWrite`, `Expr.mayOverlap`) concern member
+accesses, not addresses. -/
 def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
-  if Expr.unionPath cs e then
+  if Expr.unionPath cs e && !VerifiedCC.C.rootedLv e then
     reject "slice.union-addr" loc
-      "the address of a member of a union, or of a subobject of one: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+      "the address of a member of a union, or of a subobject of one, reached through a pointer, a call or another lvalue whose syntax does not name a declared object: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+  else ok
+
+mutual
+/-- The pointer's value comes from the address of a union member, or of a
+subobject of one (`Expr.unionPath`), taken by `&` or an array's decay:
+directly, through any conversion but a load (`.conv .lvalue`), pointer
+arithmetic, `&*` and a member or element of what it points to (C17
+6.5.3.2p3, 6.5.2.1p2: `&*(const int *)(u.a.x + 1) + 1`, `&u.a.s[1].f`),
+or as the value of an assignment, a comma's right operand or a
+conditional's arm (6.5.16p3, 6.5.17p2, 6.5.15p4: `(q = u.a.x + 2)`).
+A pointer loaded from an object (`q` itself, later) is not followed. -/
+def Expr.unionPtrVia (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .lvalue _ _ _ _) _ _ _ => false
+  | .mk (.conv .arrayDecay e _ _ _) _ _ _ | .mk (.addrOf e) _ _ _ =>
+    Expr.unionPath cs e || Expr.unionLvVia cs e
+  | .mk (.conv _ e _ _ _) _ _ _ => Expr.unionPtrVia cs e
+  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
+  | .mk (.assign _ r) _ _ _ | .mk (.comma _ r) _ _ _ => Expr.unionPtrVia cs r
+  | .mk (.cond _ t e) _ _ _ => Expr.unionPtrVia cs t || Expr.unionPtrVia cs e
+  | _ => false
+  termination_by structural x => x
+
+/-- The lvalue is reached, through members and `__real__`/`__imag__`,
+from the dereference of a pointer that `Expr.unionPtrVia` holds of. -/
+def Expr.unionLvVia (cs : Array Composite) : Expr → Bool
+  | .mk (.member e _ _) _ _ _ | .mk (.complexPart _ e) _ _ _ => Expr.unionLvVia cs e
+  | .mk (.deref p _) _ _ _ => Expr.unionPtrVia cs p
+  | _ => false
+  termination_by structural x => x
+end
+
+/-- `[slice.union-addr]` at a pointer comparison or difference (`==`,
+`!=`, `<`, `-`) of which an operand's value comes from a union member's
+address (`Expr.unionPtrVia`: `&u.a.x == &u.b.y`, `u.a.x + 2 == u.b.y +
+1`, `&u.a.x[2] == &u.b.y[1]`). The semantics compares addresses within a
+block (`Mem.PtrEq`), so two pointers into distinct members at the same
+offset, or one past the end of one member's array where another's
+subobject starts, compare equal, where C17 has them unequal (6.5.9p6:
+distinct objects, neither at the beginning of the other, and not arrays
+one of which immediately follows the other), and the comparison could
+steer the program where C17 does not (docs/C-SEMANTICS.md, *Pointer
+equality across union members*, issue #1506). The refusal is
+conservative: it also takes in equalities C17 defines as the semantics
+does (`&u.a` and `&u.a.x` converted to `void *`, `x` at the beginning of
+`a`), relational comparisons (6.5.8p5 orders members of one union
+alike) and differences (6.5.6p9). Only pointer comparisons are checked
+(`CmpKind.pointer`; `d72Node`): an integer comparison of converted
+addresses compares integers (6.3.2.3p6). A pointer stored first and
+compared later is that recorded imprecision. -/
+def unionCmp (cs : Array Composite) (loc : SrcPos) (a b : Expr) : Result :=
+  if Expr.unionPtrVia cs a || Expr.unionPtrVia cs b then
+    reject "slice.union-addr" loc
+      "a comparison or difference of a pointer made from the address of a union member: pointers into two members at the same address compare equal in the semantics, where C17 may have them unequal (docs/C-SEMANTICS.md, decision 72, #1506)"
   else ok
 
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
@@ -6383,12 +6521,14 @@ def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPo
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs conf e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .cmp _ .pointer a b _ | .ptrDiff a b _ => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b
+  | .vmPtrDiff a b e => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b ++ d72Expr cs conf e
+  | .cmp _ _ a b _ | .arith _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
     d72Expr cs conf a ++ d72Expr cs conf b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
+  | .cond c t e | .vmPtrAdd c t e _ | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
     d72Expr cs conf c ++ d72Expr cs conf t ++ d72Expr cs conf e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
@@ -7221,6 +7361,188 @@ def vaPlaceMsg : String :=
 def vaOperandMsg : String :=
   "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice"
 
+/-- `va_arg`'s operand (varargs-defs PR 2): a pointer to the built-in
+`va_list` structure (`C.isVaListParam`: what `ap` decays to, or a
+`va_list` parameter, or `*pap` for a `va_list *pap`), neither `const`
+nor `volatile`. The semantics takes any pointer to one (`Red.vaArgReg`
+... `Red.vaArgSseOvf`); a qualified structure is a completeness limit. -/
+def vaArgOperandOk (cs : Array Composite) (e : Expr) : Bool :=
+  match e.ty.ty with
+  | .pointer el => C.isVaListParam cs (.pointer el) && !el.quals.const && !el.quals.volatile
+  | _ => false
+
+/-- `Slice.checkVaUses`'s message for `va_arg`'s operand. -/
+def vaArgOperandMsg : String :=
+  "a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice"
+
+/-- `Slice.checkVaUses`'s message for the list `va_arg` reads (code
+`slice.va-arg-list`): at a `va_arg` whose operand is not the decay of an
+automatic `va_list` object of the function named directly
+(`Expr.vaObj?`), and at the declaration of such an object that `va_arg`
+reads and that is used other than as the operand of `va_start`,
+`va_end` and `va_arg` (`Stmt.vaEsc`). Another function can then write
+the list (through its address, or after `va_copy` into a shared object,
+C17 7.16p3 and its footnote), and a list another function wrote can
+hold its addresses as integer bytes, which the semantics may read
+ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc` restricts
+the references to the named object, not its writes: a list of the
+function's own that never escapes is written only by that function (its
+declaration's initialiser, if any, which needs no escaping reference,
+its `va_start` and its `va_arg`), and no other function reaches its
+storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
+its own function (C17 7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
+def vaArgListMsg : String :=
+  "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
+
+mutual
+/-- The local `x` is used in the expression other than as the operand,
+decayed and named directly (`Expr.vaObj?`), of a `va_start`, a `va_end`
+or a `va_arg`: at any depth, in its operands, arguments, a compound
+literal's initialiser and the statements of a statement expression. -/
+def Expr.vaEsc (cs : Array Composite) (x : String) : Ast.Expr → Bool
+  | .mk n _ _ _ => ExprNode.vaEsc cs x n
+
+def ExprNode.vaEsc (cs : Array Composite) (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+  | .vaArg e => if Expr.vaObj? cs e == some x then false else Expr.vaEsc cs x e
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _
+  | .atomicLoad e _ _ => Expr.vaEsc cs x e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      Expr.vaEsc cs x a || Expr.vaEsc cs x b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      Expr.vaEsc cs x a || Expr.vaEsc cs x b || Expr.vaEsc cs x c
+  | .call g args _ _ => Expr.vaEsc cs x g || Expr.vaEscArgs cs x args
+  | .builtin b args nm fe =>
+      if ExprNode.isVaSE (.builtin b args nm fe) && (match args with
+          | ⟨[e]⟩ => Expr.vaObj? cs e == some x
+          | _ => false) then false
+      else Expr.vaEscArgs cs x args
+  | .compoundLit _ steps => Expr.vaEscSteps cs x steps
+  | .stmtExpr _ body v => Stmt.vaEscArr cs x body || Expr.vaEscOpt cs x v
+
+def Expr.vaEscArgs (cs : Array Composite) (x : String) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.vaEscList cs x es
+
+def Expr.vaEscList (cs : Array Composite) (x : String) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => Expr.vaEsc cs x e || Expr.vaEscList cs x es
+
+def Expr.vaEscOpt (cs : Array Composite) (x : String) : Option Ast.Expr → Bool
+  | none => false
+  | some e => Expr.vaEsc cs x e
+
+def Expr.vaEscSteps (cs : Array Composite) (x : String) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.vaEscStepList cs x st
+
+def Expr.vaEscStepList (cs : Array Composite) (x : String) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.vaEsc cs x e || Expr.vaEscStepList cs x st
+  | _ :: st => Expr.vaEscStepList cs x st
+
+/-- `Expr.vaEsc` in some expression of the statement. -/
+def Stmt.vaEsc (cs : Array Composite) (x : String) : Stmt → Bool
+  | .expr e => Expr.vaEsc cs x e
+  | .init _ steps => Expr.vaEscSteps cs x steps
+  | .block _ body => Stmt.vaEscArr cs x body
+  | .ite c t e => Expr.vaEsc cs x c || Stmt.vaEsc cs x t || Stmt.vaEsc cs x e
+  | .while c b | .switch c b => Expr.vaEsc cs x c || Stmt.vaEsc cs x b
+  | .doWhile b c => Stmt.vaEsc cs x b || Expr.vaEsc cs x c
+  | .for c st b _ => Expr.vaEscOpt cs x c || Expr.vaEscOpt cs x st || Stmt.vaEsc cs x b
+  | .case _ _ b | .default b | .label _ b => Stmt.vaEsc cs x b
+  | .ret e => Expr.vaEscOpt cs x e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => Expr.vaEsc cs x e
+  | .vlaExit _ j => Stmt.vaEsc cs x j
+  | .asm _ outs ins => Expr.vaEscArgs cs x outs || Expr.vaEscArgs cs x ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.vaEscArr (cs : Array Composite) (x : String) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.vaEscList cs x ss
+
+def Stmt.vaEscList (cs : Array Composite) (x : String) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.vaEsc cs x st || Stmt.vaEscList cs x ss
+end
+
+/-- `Slice.checkVaUses`'s messages for `va_arg`'s type. -/
+def vaArgFloatMsg : String :=
+  "a va_arg of type float is outside the slice (a float argument arrives promoted to double, C17 6.5.2.2p7)"
+def vaArgPromotedMsg : String :=
+  "a va_arg of type _Bool, char or short is outside the slice (such an argument arrives promoted to int, C17 6.5.2.2p7)"
+def vaArgWideMsg : String :=
+  "a va_arg of type __int128, long double or a complex type is outside the slice"
+def vaArgAggMsg : String :=
+  "a va_arg of a structure or union type is outside the slice"
+def vaArgOtherMsg : String :=
+  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice"
+
+/-- The types `va_arg` reads in the slice (varargs-defs PR 2): one
+eightbyte of the INTEGER class after the default argument promotions
+(`int`, `long`, `long long`, their unsigned types, a pointer), or
+`double` (the SSE class); otherwise the refusal's message. A completeness
+limit: the semantics reads every type `C.vaClass` classifies. -/
+def vaArgTyMsg? : CType → Option String
+  | .int .int | .int .uint | .int .long | .int .ulong | .int .llong | .int .ullong | .pointer _
+  | .float .double => none
+  | .float .float => some vaArgFloatMsg
+  | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => some vaArgPromotedMsg
+  | .int .int128 | .int .uint128 | .float .longDouble | .complex _ => some vaArgWideMsg
+  | .composite _ => some vaArgAggMsg
+  | _ => some vaArgOtherMsg
+
+mutual
+/-- The type names a structure or union: is one, or holds one through
+pointers, arrays, atomic types and function types (a member is reached
+only through its structure or union, which is named first). -/
+def CType.namesComp : CType → Bool
+  | .composite _ => true
+  | .pointer q | .array q _ => QualType.namesComp q
+  | .atomic b _ _ => CType.namesComp b
+  | .function f => FunType.namesComp f
+  | _ => false
+  termination_by structural t => t
+
+def QualType.namesComp : QualType → Bool
+  | .mk t _ _ => CType.namesComp t
+  termination_by structural q => q
+
+def FunType.namesComp : FunType → Bool
+  | .mk r ps _ _ => QualType.namesComp r || paramsNamesComp ps
+  termination_by structural f => f
+
+def paramsNamesComp : List QualType → Bool
+  | [] => false
+  | q :: qs => QualType.namesComp q || paramsNamesComp qs
+  termination_by structural qs => qs
+end
+
+/-- `Slice.checkVaUses`'s message for a `va_arg` type naming a structure
+or union. -/
+def vaArgCompMsg : String :=
+  "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice: the semantics compares such a type with the argument's across translation units by layout (C.CompMatch), which is stricter than C17's compatibility (6.2.7p1, 6.7.6.2p6: a structure ending in 'char data[]' and one ending in 'char data[1]'), so a read C17 defines could be undefined; refused as a conservative test for that possible mismatch (decision 72)"
+
+/-- A type `va_arg` reads in the slice: one `vaArgTyMsg?` admits, naming
+no structure or union (`CType.namesComp`, decision 72: `vaArgCompMsg`). -/
+def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone && !CType.namesComp t
+
+/-- The checks of a `va_arg` node of type `ty`: its operand
+(`vaArgOperandOk`) and its type (`vaArgTyMsg?`, then `CType.namesComp`
+under its own code, `slice.va-arg-comp`), each with its own diagnostic
+at the node's location. -/
+def vaArgAt (cs : Array Composite) (ty : QualType) (loc : SrcPos) : ExprNode → Result
+  | .vaArg e => (if !vaArgOperandOk cs e then reject "slice.expr" loc vaArgOperandMsg
+      else if (Expr.vaObj? cs e).isNone then reject "slice.va-arg-list" loc vaArgListMsg else ok) ++
+      (match vaArgTyMsg? ty.ty with
+       | some msg => reject "slice.expr" loc msg
+       | none => if CType.namesComp ty.ty then reject "slice.va-arg-comp" loc vaArgCompMsg else ok)
+  | _ => ok
+
 mutual
 /-- The restriction on `va_start` and `va_end` over an expression
 (`root`: the whole of an expression statement), one diagnostic per
@@ -7232,7 +7554,7 @@ initialiser is misplaced, the statement expression's own statements
 included (`vaStmt`); any refusal of the enclosing construct itself is
 another check's, at its location. -/
 def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
-  | .mk node _ _ loc => vaNode cs root loc node
+  | .mk node ty _ loc => vaArgAt cs ty loc node ++ vaNode cs root loc node
 
 def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
   | .builtin b args nm fe =>
@@ -7336,11 +7658,25 @@ def Stmt.listFoldFull (g : Bool → Expr → Result) : List Stmt → Result
   termination_by structural x => x
 end
 
-/-- The restriction on `va_start` and `va_end`, over a definition's body
-(`checkVaFull`). -/
+/-- `va_arg` reads the automatic object `x`, named directly
+(`Expr.vaObj?`), somewhere in the statement. -/
+def Stmt.vaArgReads (cs : Array Composite) (x : String) (s : Stmt) : Bool :=
+  Stmt.anyNode (fun n => match n with
+    | .vaArg e => Expr.vaObj? cs e == some x
+    | _ => false) s
+
+/-- The restriction on `va_start` and `va_end`, and the checks of
+`va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and, at
+its declaration, each automatic `va_list` object that `va_arg` reads and
+that escapes (`Stmt.vaEsc`, `vaArgListMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
-  | some b => Stmt.foldFull (checkVaFull p.composites) b.body
+  | some b => Stmt.foldFull (checkVaFull p.composites) b.body ++
+      b.locals.toList.foldl (fun acc v =>
+        if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
+            Stmt.vaEsc p.composites v.name b.body then
+          acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
+        else acc) ok
   | none => ok
 
 /-- The checks of the definitions of a unit (`checkGlobal`,
@@ -7354,7 +7690,7 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let defs₀ : Result :=
     p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats ++ checkGlobalEnumStr p.composites p.enums g) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
   -- and flattened initialisers (`C.usedSyms`), and by what the slice
   -- refers to besides: a function designator a retained typed

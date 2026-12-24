@@ -777,6 +777,7 @@ theorem vol_not_op (E : EnvSpec) (m : Mem) :
   cases h with
   | op _ hv _ => cases hv
   | opUB => rfl
+  | vaArgPlacedUB hva => cases hva
   | vol _ _ hx => exact hx.elim
   | volUB => rfl
 
@@ -851,9 +852,10 @@ theorem vol_f32_ok (E : EnvSpec) (m : Mem) :
 theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
     ¬ Step (RVol rd) [] E [] (.run [.op vl] (.ret none) (act twoWay Temps.init) [] m) none .wrong := by
   intro h
-  cases h
-  · rename_i hv _ _; cases hv
-  · rename_i hno; exact hno ⟨rd, _, _, rfl, rfl, rfl, rfl⟩
+  cases h with
+  | opUB _ hv _ _ => cases hv
+  | vaArgPlacedUB hva => cases hva
+  | volUB _ hno => exact hno ⟨rd, _, _, rfl, rfl, rfl, rfl⟩
 
 /-! ### Dynamic slots and `alloca` (milestone 9) -/
 

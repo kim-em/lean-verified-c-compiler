@@ -321,11 +321,15 @@ theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty 
   | .var (.global _ _), _, _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _, _
   | .alignofType .., _, _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _, _
-  | .complexPart .., _, _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _, _ | .vaArg _, _, _, _, _, _, _, _
+  | .complexPart .., _, _, _, _, _, _, _ | .intPtrAddAssign .., _, _, _, _, _, _, _
   | .compoundLit .., _, _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _, _ | .atomicLoad .., _, _, _, _, _, _, _
   | .atomicStore .., _, _, _, _, _, _, _ | .atomicExchange .., _, _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _, _ | .atomicFence _, _, _, _, _, _, _, _
   | .atomicSignalFence _, _, _, _, _, _, _, _ => by simp [scN]
+  | .vaArg e, _, _, _, _, _, hl, hc => by
+    simp only [checkNode] at hc
+    simp only [Typed.nodeLocals] at hl
+    simp only [scN]; exact scE_of e hl hc
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands.
   | .vlaSizeof _ e, _, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc
@@ -418,6 +422,15 @@ theorem scDerefN {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) {B
   | .vlaBoundExpr .., _, _, _, h => by cases h
 end
 
+/-- The operand of a `return x;` of a structure returned in memory
+(`Slice.retMemOperand`): `x`, in scope. -/
+theorem scE_retMem {es : Array LeanCFrontend.Ast.EnumInfo} {e : Expr} {B : List String} (h : Slice.retMemOperand e = true)
+    (hl : ∀ x ∈ Typed.exprLocals e, x ∈ B) : scE es B e = true := by
+  unfold Slice.retMemOperand at h
+  split at h
+  · simp_all [scE, scN, convOk, Typed.intConv, Typed.exprLocals, Typed.nodeLocals]
+  · cases h
+
 theorem locals_of {A B : List String} {e : Expr} (h : Typed.exprScoped A e = true) (hAB : ∀ x ∈ A, x ∈ B) :
     ∀ x ∈ Typed.exprLocals e, x ∈ B := by
   simp only [Typed.exprScoped, List.all_eq_true, decide_eq_true_eq] at h
@@ -426,8 +439,8 @@ theorem locals_of {A B : List String} {e : Expr} (h : Typed.exprScoped A e = tru
 mutual
 /-- **`scS` of a statement the slice checks whose locals are in scope**
 (`Typed.stmtScoped`), for a scope `B` that holds `A`. -/
-theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtScoped A s = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt es loc s true).rejections.isEmpty = true → scS es B s = true
+theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} {mr : Bool} : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtScoped A s = true →
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt es loc s true mr).rejections.isEmpty = true → scS es B s = true
   | .expr e, _, _, _, h, hAB, hc => by
     rw [Slice.checkStmt] at hc
     rw [Typed.stmtScoped] at h
@@ -522,9 +535,14 @@ theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (s : Stmt) {A B : L
     simp only [Typed.stmtScoped] at h
     simp only [scS]; exact (scS_of b h hAB hc :)
   | .ret (some e), _, _, _, h, hAB, hc => by
-    simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
+    rw [Slice.checkStmt] at hc
     simp only [Typed.stmtScoped] at h
-    simp only [scS]; exact scE_of e (locals_of h hAB) hc.2
+    simp only [scS]
+    split at hc
+    · rename_i hmo
+      exact scE_retMem (Bool.and_eq_true _ _ ▸ hmo).2 (locals_of h hAB)
+    simp only [rej_append, isEmpty_append] at hc
+    exact scE_of e (locals_of h hAB) hc.2
   | .ret none, _, _, _, _, _, _ | .null, _, _, _, _, _, _ | .break, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _ | .vmStatic .., _, _, _, _, _, _
   | .asm .., _, _, _, _, _, _ | .pragma _, _, _, _, _, _, _ | .computedGoto _, _, _, _, _, _, _ => by simp [scS]
@@ -540,8 +558,8 @@ theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (s : Stmt) {A B : L
          simp only [Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec] at this ⊢
          omega)
 
-theorem scSL_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList es loc ss true).rejections.isEmpty = true → scSL es B ss = true
+theorem scSL_of {es : Array LeanCFrontend.Ast.EnumInfo} {mr : Bool} : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList es loc ss true mr).rejections.isEmpty = true → scSL es B ss = true
   | [], _, _, _, _, _, _ => by rw [scSL]
   | s :: ss, _, _, _, h, hAB, hc => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc

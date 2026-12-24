@@ -224,6 +224,7 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hV 
     | volUB hv => cases hv
     | call hc => cases hc
     | callUB hc => cases hc
+    | vaArgPlacedUB hva => cases hva
   | @exposed S K L B mX mL hc hsc hef hm hi =>
     by_cases hstu : Stutter S K
     · obtain ⟨rfl, S', K', rfl, hc', hlt⟩ := cfg_window hc hstu h
@@ -482,5 +483,6 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   | volUB hv => cases hv
   | call hc => cases hc
   | callUB hc => cases hc
+  | vaArgPlacedUB hva => cases hva
 
 end VerifiedCC.Proof.Lower

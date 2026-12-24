@@ -956,6 +956,8 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | volCopy => cases h
     | volBitField ha => cases h <;> cases ha
     | volVa ha => cases h <;> cases ha
+    | volVaArg => cases h
+    | vaArgBad => cases h
     | volAgg ha => cases h <;> cases ha
 
 theorem LV_initExprs : InitExprsOK LV mV := by

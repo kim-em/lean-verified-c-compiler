@@ -186,6 +186,11 @@ theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
     (h : Slice.initFits X.P.composites X.P.enums ty off sty = true) : Typed.fits X ty off sty = true := by
   unfold Typed.fits; rw [hT]; exact h
 
+/-- `Slice.checkVaUses`'s check of an initialisation step: of its value. -/
+def stepVa (cs : Array Composite) : InitStep → Slice.Result
+  | .store _ v => Slice.checkVaFull cs false v
+  | _ => Slice.ok
+
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
 of an object of a `Good` type of the slice, or of a pointer to volatile
 or to a function of the invariant at `true` (`ScalV`). -/
@@ -194,6 +199,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hobj : ObjTy X.P.enums ty ∨ ScalV X.P.enums ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep X.P.enums loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.enums X.P.functions loc' ty st true).rejections.isEmpty = true)
+    (hva : (stepVa X.P.composites st).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
   have hnv : C.hasVolatile ty = false := hg.1
   simp only [Slice.compInitStep, hnv, Bool.false_eq_true, ↓reduceIte] at hm
@@ -254,7 +260,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           rw [hS.prog] at hpt
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
-          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨⟨_, hc.2⟩, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
+          obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨⟨_, hc.2⟩, hm2, fun s h => hr s (by simp [C.stepListRefs, h]), ⟨false, hva⟩⟩).1 hcat
           have hpv := hcond.1.2
           rw [nonAtomic_valV hpv] at hte
           have hsm := hvv.same hpv hte

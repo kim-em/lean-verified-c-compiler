@@ -137,8 +137,9 @@ example {vo : Bool} {L : C.Linked} (m : C.Mem) :
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
   unfold C.PlugRed; split <;> exact .here
 
-/-- `dblUnit`'s definition returns no result in memory (`C.NoSret`). -/
-theorem dblUnit_noSret : ∀ P ∈ [dblUnit], C.NoSret P := fun P hP d hd b hb => by
+/-- `dblUnit`'s definition returns no result in memory (`C.retInMem`). -/
+theorem dblUnit_retInMem : ∀ P ∈ [dblUnit], ∀ d ∈ P.functions.toList, ∀ b, d.body = some b →
+    C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false := fun P hP d hd b hb => by
   simp only [List.mem_singleton] at hP; subst hP
   have hd' : d = dblFn := by simpa [dblUnit] using hd
   subst hd'
@@ -204,13 +205,6 @@ example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBod
 /-- The unit's typing at `vol := true`, for each of its programs. -/
 theorem volUnit_typed : ∀ P ∈ [volUnit], Typed.checkAt false P false true = true := fun P hP => by
   simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1
-
-/-- `volUnit`'s definition returns no result in memory (`C.NoSret`). -/
-theorem volUnit_noSret : ∀ P ∈ [volUnit], C.NoSret P := fun P hP d hd b hb => by
-  simp only [List.mem_singleton] at hP; subst hP
-  have hd' : d = volFn := by simpa [volUnit] using hd
-  subst hd'
-  decide +kernel
 
 /-- Every C step from the waiting state of `volUnit`, its call in to `f`
 (`Step.callInVol`, entering `C.volEntry`) among them, keeps the invariant

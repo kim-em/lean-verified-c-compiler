@@ -174,6 +174,13 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   through it; no value. -/
   | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
+  `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
+  type, for a `T` of one eightbyte (`vaArgTyOk`). -/
+  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+      LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.vaArg e) ty c l) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
   | unreachable {fl ty c l n nm fe} : LowRAt X fl (.mk (.builtin .unreachable ⟨[]⟩ nm fe) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/

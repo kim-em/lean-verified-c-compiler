@@ -915,6 +915,22 @@ code = "slice.expr"
 match = "\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
+# A va_arg type naming a structure or union (varargs-defs PR 2,
+# decision 72: C.CompMatch's layout against 6.2.7p1); varargs-defs' until
+# the twin-site design lands.
+[[rule]]
+code = "slice.va-arg-comp"
+unblocker = "varargs-defs"
+
+# A va_arg of a list another function could write (Slice.vaArgListMsg:
+# not an automatic va_list object of the function named directly, or one
+# whose address escapes; decision 72, RedUB.vaArgBad's reading of a list
+# another function wrote) is varargs-defs, which owns the any-reading
+# rule that would lift it.
+[[rule]]
+code = "slice.va-arg-list"
+unblocker = "varargs-defs"
+
 # A pointer to a va_list object (`&ap`, `va_list *`; Slice.typeReject's
 # slice.va-list-ptr), kept out when the arrays-of-structures unblocker
 # admitted pointers to arrays of structures: access to a va_list through

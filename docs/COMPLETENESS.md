@@ -406,6 +406,50 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
+**Refused: results returned in memory** (Quake Q5 PR 4;
+docs/C-SEMANTICS.md, `c17-PR4-1`). The intake (`Slice.check`, row 1)
+admits a definition whose structure result is returned in memory
+(`C.retInMem`) only when `Slice.retMemDefOk` holds, and `Bounds.check`
+(row 2) bounds its parameters. Each case, with its gate and where it is
+reported:
+* a result structure with a volatile member, at any depth: C17 defines
+  returning it, but `C.Red.loadAgg` has no rule for a volatile part, so C
+  would be stuck where C17 defines the behaviour (decision 72).
+  `slice.type` at the result (`Slice.checkFunType`, as
+  `retMemDefOk` fails);
+* one with an enumerated, complex, atomic, `long double`, bit-field or
+  flexible array member, or a nested union (`Slice.copyTyOk`; Enums E4
+  will lift the enumerated members), a union result, and one of more
+  than `maxCopySize` bytes: `slice.type` at the result, as above;
+* a result with a recorded qualifier, and a definition with an ellipsis
+  or without a prototype: `slice.type` at the result, as above. The
+  frontend strips an ordinary top-level qualifier (C17 6.7.6.3p5), so the
+  recorded-qualifier refusal is defensive; `_Atomic struct S` is refused
+  by the shipped profile before the intake (`profile.atomics`). An
+  identifier-list definition with a prior prototype gets `slice.function`
+  at the definition instead;
+* a definition with 22 INTEGER parameters besides the result's address,
+  or with more than eight SSE ones: `bounds.params` at the definition
+  (`Bounds.check`, through `Bounds.tooMany`, which counts the address);
+* a return with a value other than `return x;` of a non-volatile local
+  of the result type (#1359; `Slice.retMemOperand`): refused at the
+  operand: `return g;` of a global, or of a compound literal, with
+  `slice.type` at its lvalue conversion, and other operands by their own
+  refusals (`slice.expr`, for example);
+* every call in the units of a function with a structure or union
+  result, until PR C2: `slice.type` at the call's structure value
+  (`Slice.checkExpr`), direct or through a pointer. A declaration of one
+  without a body is refused with `slice.type` at its result only where
+  the unit uses it (`Slice.checkAt`). A member of such a call's value,
+  `f().arr[i]`, stays refused with the call: C17 gives the value a
+  temporary lifetime (6.2.4p8) and defines the array conversion and the
+  indexing (6.3.2.1p3, 6.5.2.1p2), but the model has no member rule for
+  this value, which is not an lvalue.
+
+Tests: `tests/intake/reject/retmem-*.c`, `tests/intake/accept/retmem.c`
+(with its foreign caller, `tests/intake/accept-env/retmem.c`), and the
+section *Results returned in memory* of `tests/lean/IntakeTests.lean`.
+
 **Refused: the completeness limits of pointers to volatile** (#1190
 (a); docs/C-SEMANTICS.md, *What the intake admits*, `volatile-pointers`).
 Pointers to volatile objects are admitted, but these forms around them
