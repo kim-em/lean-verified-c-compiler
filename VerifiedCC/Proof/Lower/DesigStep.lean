@@ -9,8 +9,11 @@ import VerifiedCC.Proof.Lower.PathTypedStep
 /-!
 # The designation invariant's memory facts along every C step
 
-The memory grows by blocks with no volatile bit or new blocks of
-automatic volatile objects along every C step (`memGrow_step`), so D1
+Along every C step from a state with `InvAt` whose successor has a
+memory, for an admitted program (`ObjsVolOK`), the memory grows by
+blocks with no volatile bit or new blocks of automatic volatile objects
+(`memGrow_step`; a raw step, without those hypotheses, can allocate a
+volatile `_Bool` or a volatile structure), so D1
 (`VolDeclOK`), the symbols' block types (`GlobalTys`), the volatile
 blocks' types (`VolSyms`), the result objects (`ResDests`) and the
 activations' blocks' declared types (`StateLocalTys`) hold along it
@@ -65,10 +68,13 @@ theorem vaEntry_grow {m : C.Mem} {osz : Nat} {R O : C.BlockId} {lay : List C.VaS
   exact ⟨g₁.trans (g₂.trans hk.grow),
     (nvBack_alloc m (t := .untyped) _ _ _ trivial).trans g₁ (hb₂.trans g₂ hk.nvBack)⟩
 
-/-- **Every step of the C semantics grows the memory by blocks with no
-volatile bit or new blocks of automatic volatile objects** (`TyGrow`,
-`NVBack`, DesigMem.lean; the objects of `ObjsVolOK`):
-the other operations keep each block's declared type and size. -/
+/-- **Every C step grows the memory by blocks with no volatile bit or new
+blocks of automatic volatile objects** (`TyGrow`, `NVBack`,
+DesigMem.lean), under `ObjsVolOK` (the objects a step allocates have
+`TyNoVol` or `AutoVolTy`) and `InvAt` (the memory has `MInv`), for a
+successor with a memory: the allocations are of those objects or of
+no declared type, and the other operations keep each block's declared
+type, size and kind. -/
 theorem memGrow_step (hV : ObjsVolOK ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
@@ -146,7 +152,7 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     cases hm'
     obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl)
     have hv := hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest
-    exact ⟨_, rfl, h₁.trans (TyKeep.ofAbiRet hv).grow, h₂.trans h₁ (TyKeep.ofAbiRet hv).nvBack⟩
+    exact ⟨_, rfl, TyGrow.trans_nv ⟨h₁, h₂⟩ (TyKeep.ofAbiRet hv).growNV⟩
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     cases hm'
@@ -154,7 +160,7 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     have hk := TyKeep.inArgs hv
     obtain ⟨h₃, h₄, -⟩ := bindParams_grow hb (hV.params hdef)
       (inArgs_pres hv ((envOps_pres hops) (hw _ rfl)).1).1
-    exact ⟨_, rfl, (h₁.trans hk.grow).trans h₃, (h₂.trans h₁ hk.nvBack).trans (h₁.trans hk.grow) h₄⟩
+    exact ⟨_, rfl, TyGrow.trans_nv (TyGrow.trans_nv ⟨h₁, h₂⟩ hk.growNV) ⟨h₃, h₄⟩⟩
   | envStep _ hops => cases hm'; obtain ⟨h₁, h₂⟩ := envOps_grow hops (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
   | emitCons | emitNil => exact kp hm' (TyKeep.refl _)
   | gotoLeave => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
@@ -209,10 +215,11 @@ theorem volSyms_step (hV : ObjsVolOK ps)
 (`ResDests`), under the Lower hypotheses `ObjsVolOK` and `InvAt` (a raw
 C step can allocate a volatile local of any shape; `memGrow_step` uses
 them to bound it): the memory grows by blocks with no volatile bit or
-new ones (`memGrow_step`, `ResDests.back`), the activations keep their result
-objects, units and definitions, and the one a call in starts finds none
-at the potential positions of its result pointer
-(`resDestOK_startIn`). -/
+fresh `AutoVolBlk`s (`memGrow_step`, `ResDests.back`), the activations
+keep their result objects, units and definitions, and for the one a call
+in starts, `InArgs.mem` supplies a destination block the memory has,
+with no volatile hit on the result's bytes at the potential positions of
+its result pointer (`resDestOK_startIn`). -/
 theorem resDests_step (hV : ObjsVolOK ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by

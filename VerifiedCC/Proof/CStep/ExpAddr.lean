@@ -290,7 +290,8 @@ theorem expAddr_volAbi {T : Target} {es : Array EnumInfo} {m m' : Mem} {t v av} 
   | enum _ _ ih => exact ih
   | _ => exact hp
 
-/-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
+/-- A volatile load or assignment (`VolStep`) keeps `ExpAddr`: every
+exposed block still has an address. -/
 theorem expAddr_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ExpAddr m) : ExpAddr m' := by
   have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ExpAddr m₁ → ExpAddr m₂ := expAddr_volAbi

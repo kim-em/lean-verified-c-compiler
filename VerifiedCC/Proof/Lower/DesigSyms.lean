@@ -7,15 +7,17 @@ import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.CStep.Sub
 
 /-!
-# The volatile blocks are the symbols' (`VolSyms`)
+# The volatile blocks have covering declared types (`VolSyms`)
 
 `VolAccAt`'s fallback for an aggregate access whose designation is lost
 (`Block.VolAggAt`) reads the subobjects of the block's declared type at
 the block's size, so it needs the declared type to cover the block: a
-block with a volatile bit is a symbol's, of a declared type whose size
+block with a volatile bit is a symbol's or has the shape of an
+automatic volatile object (`AutoVolBlk`), of a declared type whose size
 (`ObjType.size`) is at least the block's (c-2a-ii settled item 30,
-option (B)). It is memory-level: kept backward along each step that
-adds only blocks with no volatile bit (`NVBack`, `VolSyms.back`), and
+option (B); the `AutoVolBlk` case, c-2a-iii-2d-2b). It is memory-level:
+kept backward along each step that adds only blocks with no volatile
+bit or new `AutoVolBlk`s (`NVBack`, `VolSyms.back`), and
 set up by the startup memory (`volSyms_init`, for a link whose retained
 declarations, `Linked.retained`, have `RetainedOK`'s facts).
 
@@ -33,10 +35,13 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
 
-/-- **Every block with a volatile bit is a symbol's or an automatic
-volatile object's, of a declared type whose size covers the block**
-(c-2a-ii settled item 30; the automatic objects of `AutoVolBlk`,
-c-2a-iii-2d-2b). -/
+/-- **Every block with a volatile bit is a symbol's or has the shape of an
+automatic volatile object, of a declared type whose size covers the
+block** (c-2a-ii settled item 30; `AutoVolBlk`, c-2a-iii-2d-2b). The
+`AutoVolBlk` disjunct is a shape condition on the block's declared type
+and extent, not on its owner: it holds of any block of that shape. That
+such blocks are the activations' automatic objects in an execution is
+what the allocation proofs show (`nvBack_alloc_auto`). -/
 def VolSyms (L : C.Linked) (m : C.Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → (∃ j k, blk.VolatileAt j k) →
     ((∃ s, L.syms[b]? = some s) ∨ AutoVolBlk blk) ∧

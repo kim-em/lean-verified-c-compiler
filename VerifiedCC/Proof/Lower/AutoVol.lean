@@ -9,10 +9,16 @@ import VerifiedCCSpec.Frontend.Slice
 # Automatic volatile objects (c-2a-iii-2d-2b)
 
 The shape of a parameter or automatic object with a volatile part that
-the third flip admits (`AutoVolTy`, R1 and R2 of the settled design):
-a volatile integer of the slice, not `_Bool`, an enumerated type or
-`__int128`, or a fixed positive-length array of them with `volatile`
-on the element, never `const`. Its facts for the designation
+the third flip admits (`AutoVolTy`): a volatile integer of the slice,
+not `_Bool`, an enumerated type or `__int128`, or a fixed
+positive-length array of them with `volatile` on the element, never
+`const`. Three rulings of the settled design give it: R1 (the shape of
+`Slice.volObjTy`, which `checkObjTyV` asks of an object with a volatile
+part), R2 (no `const`, at any level) and N2 (the flip refuses an array
+that is volatile while its element is not: `checkObjTyV` alone accepts
+the raw representation of a `volatile`-qualified array of plain `int`,
+which is not `const` either, so it is N2 that makes every scalar
+volatile). Its facts for the designation
 invariant: no bit of such an object is `const` (`AutoVolTy.not_constAt`),
 so a block of that declared type is writable at every byte where its
 storage is (`Block.writableBytes_of_autoVol`).
@@ -24,13 +30,16 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
-/-- **The automatic objects with a volatile part** the third flip admits
-(R1, R2): a volatile, non-`const` integer of the slice other than
-`_Bool` (`Slice.intKindOk`, which excludes `__int128`; an enumerated type
-is not `.int`), or a fixed positive-length array of such objects, not
-`const`. Each level has the slice's qualifiers with `volatile` admitted
-(`Slice.sliceQualsAt true`), as `Slice.volObjTy` asks. Unlike
-`volObjTy`, every scalar is volatile. -/
+/-- **The automatic objects with a volatile part** the third flip admits:
+a volatile, non-`const` integer of the slice other than `_Bool`
+(`Slice.intKindOk`, which excludes `__int128`, `unsigned __int128` and
+the bit-field widths; an enumerated type is not `.int`), or a fixed
+positive-length array of such objects, not `const`. The shape is
+`Slice.volObjTy`'s (R1), with each level's qualifiers the slice's with
+`volatile` admitted (`Slice.sliceQualsAt true`: no alignment, no
+`may_alias`). R2 excludes `const` at every level. N2 asks for
+`volatile` on every scalar, where `volObjTy` accepts a
+`volatile`-qualified array of plain `int`. -/
 def AutoVolTy : QualType → Prop
   | .mk (.array e (.fixed n)) q _ =>
     q.const = false ∧ Frontend.Slice.sliceQualsAt true q = true ∧ 0 < n ∧ AutoVolTy e
@@ -172,11 +181,11 @@ theorem AutoVolTy.subobject {T : Target} {cs : Array Composite} {es : Array Enum
 
 /-- **Every scalar subobject of an automatic volatile object is
 volatile** (c-2a-iii-2d-2b): a subobject that is not an array is a
-volatile integer. The volatility facts of the plain stores of an
-automatic object (`LocalTys.noVol`'s callers: a zeroing, a string
-initialiser and an initialisation of a non-volatile scalar) rest on it,
-so a widening of `AutoVolTy` to an object with a non-volatile scalar
-part breaks this lemma, and its tests (`AutoVolTests`). -/
+volatile integer. The initialisation of a non-volatile scalar of an
+automatic object (`InvAt.initNoVol`) rests on it, through
+`subobject_access`; the zeroing and string initialisers rest on
+`subobject_hasVolatile` instead, which covers subobjects that are
+arrays too. -/
 theorem AutoVolTy.subobject_volatile {T : Target} {cs : Array Composite} {es : Array EnumInfo}
     {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
     (hs : C.subobject T cs es t path = some (off, sty)) (hn : ∀ e len, sty.ty ≠ .array e len) :
@@ -188,14 +197,19 @@ theorem AutoVolTy.subobject_volatile {T : Target} {cs : Array Composite} {es : A
   | array e len => exact absurd rfl (hn e len)
   | _ => exact hA.elim
 
-/-- Every subobject of an automatic volatile object has a volatile part. -/
+/-- Every subobject of an automatic volatile object, an array included,
+has a volatile part. A zeroing (`InvAt.zeroNoVol`) and a string
+initialiser (`InvAt.stringNoVol`) of a subobject with none are thus not
+in one. -/
 theorem AutoVolTy.subobject_hasVolatile {T : Target} {cs : Array Composite} {es : Array EnumInfo}
     {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
     (hs : C.subobject T cs es t path = some (off, sty)) : C.hasVolatile sty = true :=
   (AutoVolTy.subobject path h hs).hasVolatile
 
 /-- An accessed subobject of an automatic volatile object (a scalar,
-`accessOf`, in any enum table) is volatile. -/
+`accessOf`, in any enum table) is volatile (`subobject_volatile`). An
+initialisation of a non-volatile scalar (`InvAt.initNoVol`) is thus not
+in one. -/
 theorem AutoVolTy.subobject_access {T : Target} {cs : Array Composite} {es es' : Array EnumInfo}
     {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
     (hs : C.subobject T cs es t path = some (off, sty)) (hc : (accessOf T es' sty).isSome = true) :
@@ -224,8 +238,12 @@ theorem AutoVolTy.typedSize_eq {T : Target} {cs : Array Composite} {es : Array E
 a volatile part have the admitted shape** (c-2a-iii-2d-2b; the narrower
 fact the third flip gives, in place of `Progress.AutoNoVol`): for every
 parameter and local `v` of every definition,
-* (a) no subobject of `v.type` is volatile (`Progress.AutoNoVol` at
-  `v`), or (b) `v.type` is an automatic volatile object (`AutoVolTy`);
+* (a) every subobject `C.subobject` finds in `v.type`, along any path
+  (the empty one, `v.type` itself, included), is not volatile-qualified
+  (`Progress.AutoNoVol` at `v`); `C.subobject` takes no path into a
+  bit-field member, so a structure whose only volatile member is a
+  bit-field passes this check; or (b) `v.type` is an automatic volatile
+  object (`AutoVolTy`);
 * a parameter of case (b) is a scalar;
 * a local of case (b) has an initialiser (R4: an uninitialised volatile
   automatic object is outside the domain, decision 72), its name among

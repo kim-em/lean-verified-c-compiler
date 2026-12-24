@@ -182,8 +182,11 @@ theorem resDestOK_start {m : C.Mem} {u d body} : ResDestOK L m (Act.start u d bo
   fun _ hp => nomatch hp
 
 /-- **The activation a call in starts** has `ResDestOK` in any memory
-that grows the call in's argument memory by blocks with no volatile bit:
-`InArgs.mem` finds no volatile bit where the result pointer resolves. -/
+that grows the call in's argument memory (`TyGrow`) by blocks with no
+volatile bit or fresh automatic volatile objects (`NVBack`'s third
+case): `InArgs.mem` supplies a destination block the argument memory
+has, for a result of positive size, with no volatile bit where the
+result pointer resolves, and `ResDestOK.back` carries both over. -/
 theorem resDestOK_startIn {m₁ m₂ m' : C.Mem} {u d body args vs dest}
     (hv : InArgs L m₁ u d body args m₂ vs dest) (hg : TyGrow m₂ m') (hk : NVBack m₂ m') :
     ResDestOK L m' (Act.startIn u d body dest) := by

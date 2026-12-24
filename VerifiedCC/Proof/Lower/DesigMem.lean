@@ -10,19 +10,21 @@ import VerifiedCC.Proof.Lower.AutoVol
 # The designation invariant's blocks along the memory operations
 
 `TyKeep m m'`: the blocks of `m'` are those of `m`, with the same
-declared types and sizes, so the facts of a block that depend only on
-those (its volatile bits, `Block.VolatileAt`, and D1, `VolDeclOK`) carry
-over (`VolDeclOK.keep`). The lemmas follow `NoVol.lean`'s `noVolMem_*`,
+declared types, sizes and kinds (`tySize`), so the facts of a block that
+depend only on those (its volatile bits, `Block.VolatileAt`, D1,
+`VolDeclOK`, and whether it is writable storage) carry over (`VolDeclOK.keep`). The lemmas follow `NoVol.lean`'s `noVolMem_*`,
 operation by operation, to the redex steps (`TyKeep.red`, `TyKeep.rstar`).
 
 An allocation adds a block. For it, `TyGrow` (every block of `m` is one
-of `m'`, of its declared type and size; the allocated identifier is
-fresh by `MInv`) and `NVBack` (every block of `m'` with a volatile bit is
-one of `m`, of its declared type and size, or a new block of an
-automatic volatile object, `AutoVolBlk`) carry D1 (`VolDeclOK.back`)
-and the volatile blocks' types (`VolSyms.back`): the
-environment's operations allocate blocks of no declared type
-(`envOps_grow`), and the objects of a definition have none or are
+of `m'`, of its declared type, size and kind; the allocated identifier
+is fresh by `MInv`) and `NVBack` (every block of `m'` has no volatile
+bit, or is one of `m` of the same declared type, size and kind, or is a
+block absent from `m` with the shape and extent of an automatic volatile
+object, `AutoVolBlk`) carry D1 (`VolDeclOK.back`) and the volatile
+blocks' types (`VolSyms.back`): the environment's operations allocate
+blocks of no declared type (`envOps_grow`), and the objects of a
+definition are allocated with their declared types, which have no
+volatile part (the `TyNoVol` case, which adds no volatile bit) or are
 automatic volatile objects (`allocLocals_grow`, `bindParams_grow`,
 `enter_grow`, given `TyNoVol` or `AutoVolTy`).
 -/
@@ -36,7 +38,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Pr
 storage (`Block.isWritable`, for `LocalTys`) on the kind. -/
 def tySize (blk : C.Block) : C.DeclTy × Nat × C.BlockKind := (blk.ty, blk.size, blk.kind)
 
-/-- The blocks of `m'` are those of `m`, with the same declared types and sizes. -/
+/-- The blocks of `m'` are those of `m`, with the same declared types, sizes and kinds. -/
 def TyKeep (m m' : C.Mem) : Prop := ∀ b, (m'.blocks b).map tySize = (m.blocks b).map tySize
 
 namespace TyKeep
@@ -90,7 +92,7 @@ theorem fwd_tySize {m m' : C.Mem} (h : TyKeep m m') {b : C.BlockId} {blk : C.Blo
   | none => rw [hm] at this; cases this
   | some blk' => rw [hm] at this; exact ⟨blk', rfl, Option.some.inj this⟩
 
-/-- Replacing a block by one of its declared type and size. -/
+/-- Replacing a block by one of its declared type, size and kind. -/
 theorem update {m : C.Mem} {b : C.BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
     (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size) (hk : blk'.kind = blk.kind := by rfl) :
     TyKeep m (m.update b blk') := by
@@ -449,10 +451,12 @@ theorem VolDeclOK.alloc {m : C.Mem} (h : VolDeclOK m) {n al t k o} {rl : Bool}
 /-! ### Allocation: growing the memory
 
 An allocation adds a block. Two facts survive it: every block of `m` is
-one of `m'` of its declared type and size (`TyGrow`, given the
+one of `m'` of its declared type, size and kind (`TyGrow`, given the
 allocated identifier is fresh, `MInv`), and every block of `m'` with a
-volatile bit is one of `m`, of its declared type and size (`NVBack`,
-given the new block's declared type has no volatile bit). -/
+volatile bit is one of `m`, of its declared type, size and kind, or is
+new with the shape of an automatic volatile object (`NVBack`: given the
+new block's declared type has no volatile bit, `nvBack_alloc`, or is an
+automatic volatile object's, `nvBack_alloc_auto`). -/
 
 theorem volatileAt_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (j k : Nat) :
     blk'.VolatileAt j k ↔ blk.VolatileAt j k := by
@@ -460,7 +464,7 @@ theorem volatileAt_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (j 
   unfold C.Block.VolatileAt
   rw [h.1, h.2.1]
 
-/-- Every block of `m` is one of `m'`, of its declared type and size. -/
+/-- Every block of `m` is one of `m'`, of its declared type, size and kind. -/
 def TyGrow (m m' : C.Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ tySize blk' = tySize blk
 
@@ -475,9 +479,10 @@ theorem AutoVolBlk.congr {blk blk' : C.Block} (h : AutoVolBlk blk) (he : tySize 
   simp only [tySize, Prod.mk.injEq] at he
   exact ⟨O, he.1.trans hO, hA, n, hn, he.2.1 ▸ hle⟩
 
-/-- Every block of `m'` has no volatile bit, is one of `m`, of its
-declared type and size, or is a new block of an automatic volatile
-object (`AutoVolBlk`, c-2a-iii-2d-2b). -/
+/-- Every block of `m'` has no volatile bit, or is the block of `m` at the
+same identifier with the same declared type, size and kind (`tySize`),
+or is absent from `m` and has the shape and extent of an automatic
+volatile object (`AutoVolBlk`, c-2a-iii-2d-2b). -/
 def NVBack (m m' : C.Mem) : Prop :=
   ∀ b blk', m'.blocks b = some blk' → (∀ j k, ¬ blk'.VolatileAt j k) ∨
     (∃ blk, m.blocks b = some blk ∧ tySize blk' = tySize blk) ∨ (m.blocks b = none ∧ AutoVolBlk blk')
@@ -521,6 +526,8 @@ theorem TyKeep.nvBack {m m' : C.Mem} (h : TyKeep m m') : NVBack m m' := fun _ _ 
   obtain ⟨blk, hb₀, hk⟩ := h.blk_tySize hb
   exact .inr (.inl ⟨blk, hb₀, hk⟩)
 
+theorem TyKeep.growNV {m m' : C.Mem} (h : TyKeep m m') : TyGrow m m' ∧ NVBack m m' := ⟨h.grow, h.nvBack⟩
+
 /-- D1 carries back: a new block of an automatic volatile object has a
 declared type with a volatile part. -/
 theorem VolDeclOK.back {m m' : C.Mem} (h : VolDeclOK m) (hk : NVBack m m') : VolDeclOK m' := by
@@ -534,7 +541,10 @@ theorem VolDeclOK.back {m m' : C.Mem} (h : VolDeclOK m) (hk : NVBack m m') : Vol
   · rw [ht] at hO'; cases hO'; exact .inr hA.hasVolatile
 
 /-- A block with no volatile bit keeps none along a memory that keeps
-its blocks' types and sizes. -/
+its blocks (`TyKeep`: the same block identifiers in both memories, with
+the same declared types, sizes and kinds). Keeping existing blocks'
+types and sizes alone would not do: a fresh volatile block could appear
+at an identifier where `LocalNoVol` held vacuously. -/
 theorem LocalNoVol.keep {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hk : TyKeep m m') : LocalNoVol m' b := by
   intro blk' hb' j k hv
   obtain ⟨blk, hb, he⟩ := hk.blk_tySize hb'
@@ -572,12 +582,10 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
   | nil => exact ⟨.refl _, .refl _⟩
   | read h _ ih =>
     have := (TyKeep.readOK h)
-    obtain ⟨h₁, h₂⟩ := ih (readOK_pres h hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
+    exact TyGrow.trans_nv this.growNV (ih (readOK_pres h hw).1)
   | @write m _ a v _ b blk base h1 h2 hops ih =>
     have := TyKeep.setBytes h1.1 (a - base) [.int v]
-    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.write h1 h2 .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
+    exact TyGrow.trans_nv this.growNV (ih (envOps_pres (A := A) (.write h1 h2 .nil) hw).1)
   | @alloc m _ a n _ blk h0 h1 hb hv hkb hops ih =>
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.alloc h0 h1 hb hv hkb .nil) hw).1
     have hb' := hb
@@ -590,12 +598,10 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
       ((nvBack_alloc m (t := .unknown) _ _ _ trivial).trans g hu.nvBack).trans (g.trans hu.grow) h₂⟩
   | @free m _ _ _ b blk hb h1 h2 h3 hops ih =>
     have := TyKeep.free hb
-    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
+    exact TyGrow.trans_nv this.growNV (ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1)
   | @loaderWrite m _ _ off v _ b blk h0 hb hd ha ho hwb hops ih =>
     have := TyKeep.setBytes hb off [.int v]
-    obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
+    exact TyGrow.trans_nv this.growNV (ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1)
   | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw

@@ -267,8 +267,8 @@ structure ObjsNoVol (ps : List Program) [Profiles ps] : Prop where
 
 /-- **The objects of the units' definitions are free of volatile bits or
 automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
-fact of the intake, `VolFree.objsVolOK_objs_of_lower` and
-`VolFree.autoVolOK_of_lower`): the declared type of every parameter and
+fact of the intake, `objsVolOK_objs_of_lower` and
+`autoVolOK_of_lower`, VolFree.lean): the declared type of every parameter and
 automatic object of every definition has no volatile bit (`TyNoVol`) or
 is an automatic volatile object (`AutoVolTy`), so that allocating it adds
 volatile bits only of that shape; their bodies have `PathTyped`'s facts
@@ -325,7 +325,9 @@ theorem LocalTys.localVar {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) 
   exact ⟨blk, v, hblk, by rw [← hn]; exact hfv, hty, hV.objs _ _ _ _ hdef v hv⟩
 
 /-- **A block an activation names for an object that is not an automatic
-volatile object has no volatile bit.** -/
+volatile object has no volatile bit**, for an activation of a
+definition of the units (`ActIn`), whose objects `ObjsVolOK` gives
+`TyNoVol` or `AutoVolTy`: excluding `AutoVolTy` leaves `TyNoVol`. -/
 theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m : C.Mem} {a : C.Act}
     (hL : LocalTys (srcL ps) m a) (ha : ActIn (srcL ps) a) {x : String} {b : C.BlockId} {lv : LocalVar}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hn : ¬ AutoVolTy lv.type) : LocalNoVol m b := by
@@ -358,7 +360,8 @@ theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (
   · exact .inr (.inr (.inl hp))
 
 /-- **A block a statement state's activation names** for an object that
-is not an automatic volatile object has no volatile byte. -/
+is not an automatic volatile object has no volatile byte, given
+`ObjsVolOK` (`LocalTys.noVol`). -/
 theorem InvAt.stmtNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
     {s k a stk m x b lv} (h : InvAt fl vo ps (.stmt s k a stk m)) (hb : a.locals x = some b)
     (hlv : a.localVar x = some lv) (hn : ¬ AutoVolTy lv.type) : LocalNoVol m b :=

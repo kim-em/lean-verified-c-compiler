@@ -519,10 +519,13 @@ end
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
-/-- **The object a zeroing initialises has no volatile bit**: the
-typing refuses the zeroing of a subobject with a volatile part
-(`Typed.initStep`), and every subobject of an automatic volatile object
-has one (`AutoVolTy.subobject_hasVolatile`), so the object is not one. -/
+/-- **The object a zeroing initialises has no volatile bit**: the typing
+asks `!C.hasVolatile sty` of the zeroed subobject `sty`
+(`Typed.initStep`), a shallow check (an unqualified aggregate with a
+volatile member passes it). It suffices here: every subobject of an
+automatic volatile object has `C.hasVolatile`
+(`AutoVolTy.subobject_hasVolatile`), so the object is not one, and
+`ObjsVolOK` then gives it `TyNoVol`. -/
 theorem InvAt.zeroNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path rest k a stk m}
     (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m)) : LocalNoVol m b := by
   obtain ⟨-, -, P₀, B₀, -, -, hk⟩ := hinv.sinv

@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.VolAccess
 # The designation invariant (statement)
 
 The invariant that replaces `InvAt.novol` (volatile part (c), c-2a-ii).
-It has two parts, with a third fact for the scopes:
+It has two parts, with a third fact for the activations' bindings:
 
 * **D1, the blocks** (`VolDeclOK`): every block with a declared type
   either has no volatile bit, or its type has a volatile part
@@ -25,9 +25,13 @@ It has two parts, with a third fact for the scopes:
   stated over the source's root variable only, not over pointer values'
   provenance, so #1037's pointers do not enter it.
 * **The activations' blocks** (`InvAt.localTys`, `LocalTys.noVol`): a
-  block an activation names is of the declared type of its object, so an
-  object with no volatile part has no volatile bit (c-2a-iii-2d-2b, in
-  place of the scopes' invariant).
+  block an activation names is of the declared type of its object. That
+  alone does not rule out a volatile bit (a raw unqualified structure
+  with a volatile member has one, though shallow `C.hasVolatile` is false
+  of it): `ObjsVolOK` gives every object of an admitted definition
+  `TyNoVol` or `AutoVolTy`, so an object that is not `AutoVolTy` has
+  `TyNoVol`, and its block no volatile bit (c-2a-iii-2d-2b, in place of
+  the scopes' invariant).
 
 Together, at a redex C reaches, they give `VolAccAt`: an ordinary access
 that hits a volatile byte is in a block that is volatile throughout

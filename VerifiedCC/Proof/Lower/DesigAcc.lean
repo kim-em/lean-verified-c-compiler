@@ -23,7 +23,10 @@ its lvalue names (`namedObj`), so the bits fallbacks need nothing
 (`volTouch_of_hit`, `volTouchAgg_of_hit`); the named in-range branch
 needs the root's volatility (D2, `GlobalTys`, `VolDeclOK`, the root
 lemma `namedObj_ninv`), and a local root has no volatile bit
-(`ActNoVol`, from `InvAt.localTys`: `hit_local`).
+(`ActNoVol`, `hit_local`). `LocalTys.actNoVol` gives `ActNoVol` from
+`InvAt.localTys` and the transitional premise `ObjsNoVol` (every object
+of a definition has `TyNoVol`); `InvAt.localTys` alone does not, since a
+`volatile int` local satisfies it.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -341,10 +344,12 @@ theorem resolve_le {m : C.Mem} {q : C.Ptr} {n al b off : Nat} {blk : C.Block} (h
   | blk hb' _ _ hle _ => rw [hb] at hb'; cases hb'; exact hle
   | amb hb' _ _ hle _ => rw [hb] at hb'; cases hb'; simpa using hle
 
-/-- **`Block.VolAggAt` at a hit**: the block is a symbol's of a declared
-type with a volatile part covering it (`VolSyms`, D1), so every
-candidate referent is volatile (`VolWhole.sub_volatile`), and the
-whole object contains the access. -/
+/-- **`Block.VolAggAt` at a hit**: the block has a declared type with a
+volatile part whose extent covers it (`VolSyms`, a symbol's block or an
+`AutoVolBlk`; D1), so every candidate referent is volatile
+(`VolWhole.sub_volatile`), and the whole object contains the access.
+The proof reads only the declared type's extent and D1, not whose block
+it is. -/
 theorem volAggAt_of_hit {L : C.Linked} {m : C.Mem} {b : C.BlockId} {blk : C.Block} {off n : Nat}
     (hS : VolSyms L m) (hD : VolDeclOK m) (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
     (hle : off + n ≤ blk.size) : blk.VolAggAt off n := by
