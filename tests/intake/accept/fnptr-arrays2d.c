@@ -1,10 +1,9 @@
 /* Function pointers (fn-ptr F3a) meet arrays of arrays (aggregates PR C)
    (original work, Apache-2.0): a static and an automatic array of arrays
    of function pointers, pointers to their rows (`int (*(*p)[3])(int)`),
-   and calls through an element, `p[i][j](x)` and `(*p)[j](x)` (C17
-   6.7.6.2p3, 6.5.2.2p1, 6.3.2.1p3, p4). A call through a pointer to a
-   function taking a pointer to an array is refused since #1404
-   (reject/fnptr-array-param.c). Its output is fixed
+   calls through an element, `p[i][j](x)` and `(*p)[j](x)`, and a call
+   through a pointer to a function taking a pointer to an array (C17
+   6.7.6.2p3, 6.5.2.2p1, 6.3.2.1p3, p4). Its output is fixed
    (fnptr-arrays2d.stdout, exit 0). */
 int putchar(int c);
 
@@ -13,6 +12,8 @@ static int dec(int x) { return x - 1; }
 static int dbl(int x) { return 2 * x; }
 
 static int (*t[2][2])(int) = { { inc, dec }, { dbl, inc } };
+
+static int mid(int (*a)[3]) { return a[1][1]; }
 
 static void digit(int v) { putchar('0' + v % 10); }
 
@@ -28,6 +29,11 @@ int main(void) {
   digit((*p)[2](4));
   digit(l[1][2](3));
   digit(p[0][0] == inc && q[1][1] == inc && p[1][0] != q[0][0]);
+  int m[2][3];
+  for (int i = 0; i < 2; i++)
+    for (int j = 0; j < 3; j++) m[i][j] = 3 * i + j;
+  int (*mp)(int (*)[3]) = mid;
+  digit(mp(m));
   putchar('\n');
   return 0;
 }

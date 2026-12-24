@@ -155,8 +155,9 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
 def cDblTy : Ast.QualType := .mk (.float .double) { const := true } none
 
 /-- `volatile double`, refused as an initialised subobject by
-`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004), though the
-lowering stores to it. -/
+`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004); the
+lowering refuses its initialisation too (`initI`: a volatile floating
+access is outside `volOk`). -/
 def vDblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
 
 /-- The match's guard, `initTy`, independently of the scalar lowering: at

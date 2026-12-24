@@ -48,13 +48,13 @@ theorem initialise_det {m m₁ m₂ : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr
       rw [he] at he'; cases he'
       exact ⟨rfl, rfl, rfl⟩
 
-/-- Initialisation in a memory equal but for `extDefs`. -/
+/-- Initialisation in a memory equal but for `extCalls`. -/
 theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b : C.BlockId}
     {off : Nat} (hm : MemEq m mL) (h : m.Initialise c al p v b off m') :
-    mL.Initialise c al p v b off (m'.withExt mL.extDefs) ∧ MemEq m' (m'.withExt mL.extDefs) := by
-  have := h.ext (d := mL.extDefs)
+    mL.Initialise c al p v b off (m'.withExt mL.extCalls) ∧ MemEq m' (m'.withExt mL.extCalls) := by
+  have := h.ext (d := mL.extCalls)
   rw [hm] at this
-  exact ⟨this, MemEq.of_withExt m' m'.extDefs mL.extDefs⟩
+  exact ⟨this, MemEq.of_withExt m' m'.extCalls mL.extCalls⟩
 
 /-- The address of an initialised subobject is pointer arithmetic from
 its object's start. -/
@@ -210,16 +210,21 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
     (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hsl : initTy X.E.P.enums fl ty = true) (hkk : k = .initRest b ty₀ rest k')
-    (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :
+    (hT : (cfg S K).1 = co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L))
+    (hB : (cfg S K).2 = B) :
     StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
   -- The object initialised is a subobject of an automatic object, which
-  -- has no volatile part (`AutoNoVol`), at every flag `vol`.
+  -- has no volatile part (`AutoNoVol`), at every flag `vol`; so the
+  -- lowered store is `init` (`initInstr`), not the `vstore` of a
+  -- volatile subobject.
+  -- vol := false: generalised by c-2a-iii-2d
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
     exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+  simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
   rw [← hA.enums] at hal hsl hst
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1

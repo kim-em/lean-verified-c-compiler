@@ -177,7 +177,7 @@ check_lists scripts/main-theorems.txt scripts/main-proved.txt scripts/main-compi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 probe_lib=$scratch/lib
-mkdir -p "$scratch/src/AxiomProbeExe" "$probe_lib/AxiomProbeExe"
+mkdir -p "$scratch/src/AxiomProbeExe" "$probe_lib/AxiomProbeExe" "$scratch/src/TrackerTheorems" "$probe_lib/TrackerTheorems"
 cat > "$scratch/src/AxiomProbe.lean" <<'LEAN'
 theorem probeGood (p : Prop) : p ∨ ¬p := Classical.em p
 axiom probeAx : 1 = 2
@@ -203,6 +203,14 @@ def probeCheck (n : Nat) : Except String Unit := if n = 0 then .error "zero" els
 def probeCStmt (c : Nat → Nat → Except String Int) : Prop := c 0 0 = c 0 0
 theorem probeCExact : probeCStmt probeCompiler := rfl
 theorem probeCOther : probeCStmt probeCompilerBad := rfl
+LEAN
+# A tracker general statement's shape: a closed Prop defined in a module
+# under TrackerTheorems, the only place the check takes one from with the
+# compiler.
+cat > "$scratch/src/TrackerTheorems/AxiomProbeGeneral.lean" <<'LEAN'
+def probeGStmt : Prop := 2 = 2
+theorem probeGExact : probeGStmt := rfl
+theorem probeGWeak : 2 = 2 := rfl
 LEAN
 # The driver and its functions, outside the probe's "pipeline" module
 # (AxiomProbe).
@@ -263,7 +271,7 @@ probe_build() { # MODULE
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" "$3"' sh \
     "$probe_lib" "$probe_lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
-for m in AxiomProbe AxiomProbeDrv AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
+for m in AxiomProbe TrackerTheorems.AxiomProbeGeneral AxiomProbeDrv AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
     AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.BypassC AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
   probe_build $m >"$scratch/build.log" 2>&1 || { echo "check-axioms selftest: probe $m did not build: $(head -5 "$scratch/build.log")"; exit 1; }
 done
@@ -325,8 +333,28 @@ set_line() { local k=$1; shift; sed "s|^$k .*|$k $*|" <<<"$pc"; }
 selftest_list "a proved theorem of its statement of the compiler is accepted" accept '' "$ok" "$pc"
 selftest_list "a proved theorem of its statement of another compiler is refused" reject \
   'the type of probeCOther is not probeCStmt probeCompiler' "AxiomProbe probeCOther probeCStmt" "$pc"
-selftest_list "a statement that is no predicate of a compiler is refused" reject \
-  'probeStmt is not a definition of a predicate of a compiler' "AxiomProbe probeExact probeStmt" "$pc"
+selftest_list "a statement that is no predicate of a compiler, nor a Prop, is refused" reject \
+  'probeNotProp is not a definition of a predicate of a compiler' "AxiomProbe probeExact probeNotProp" "$pc"
+# A proved list mixing a closed Prop statement of a module under
+# TrackerTheorems (a tracker general statement) with a statement of the
+# compiler: each by its own type, the compiler and driver checks still
+# run. A closed Prop defined outside TrackerTheorems is refused with the
+# compiler, however the list names its module.
+gen='TrackerTheorems.AxiomProbeGeneral probeGExact probeGStmt'
+selftest_list "a mixed proved list (a TrackerTheorems closed Prop and a statement of the compiler) is accepted with the compiler" \
+  accept '' "$ok"$'\n'"$gen" "$pc"
+selftest_list "with the compiler, a closed Prop defined outside TrackerTheorems is refused" reject \
+  'probeStmt is a Prop defined in AxiomProbe: under --compiler, a closed Prop statement must be defined in a module under TrackerTheorems' "$ok"$'\n''AxiomProbe probeExact probeStmt' "$pc"
+selftest_list "with the compiler, a closed Prop outside TrackerTheorems is refused though the list names a TrackerTheorems module" reject \
+  'probeStmt is a Prop defined in AxiomProbe: under --compiler, a closed Prop statement must be defined in a module under TrackerTheorems' \
+  "$ok"$'\n''TrackerTheorems.AxiomProbeGeneral probeExact probeStmt' "$pc"
+selftest_list "in a mixed list, a proved theorem whose type is not its closed statement is refused" reject \
+  'the type of probeGWeak is not probeGStmt' "$ok"$'\n''TrackerTheorems.AxiomProbeGeneral probeGWeak probeGStmt' "$pc"
+selftest_list "in a mixed list, the compiler's check still runs" reject \
+  'probeCompilerBad is not exactly' "$ok"$'\n'"$gen" "$(set_line compiler probeCompilerBad)"
+selftest_list "in a mixed list, the driver equation's check still runs (the compiler and both proofs valid)" reject \
+  'the type of probeDriver_eqWeak is not the statement' "$ok"$'\n'"$gen" \
+  "$(set_line driver-eq 'probeDriver_eqWeak ∀ (n : Nat), probeDriver n = probeEntry n n')"
 selftest_list "a compiler that is not exactly its entry point, forgotten, is refused" reject \
   'probeCompilerBad is not exactly' "AxiomProbe probeCOther probeCStmt" "$(set_line compiler probeCompilerBad)"
 # The driver's equation (PR #96's first and second reviews).

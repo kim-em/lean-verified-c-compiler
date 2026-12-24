@@ -123,9 +123,9 @@ theorem passable_not_indet {m : C.Mem} {v : C.Val} (h : C.Passable m v) : ¬ v.I
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool} {vo : Bool}
 
 theorem _root_.VerifiedCC.C.Mem.MemEq.freeAll {mC mL : C.Mem} (hm : MemEq mC mL) (bs : List C.BlockId) :
-    (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extDefs ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
+    (mC.freeAll bs) = (mL.freeAll bs).withExt mC.extCalls ∧ MemEq (mC.freeAll bs) (mL.freeAll bs) := by
   have h := hm.eq_withExt
-  have h₁ : mC.freeAll bs = (mL.freeAll bs).withExt mC.extDefs := by
+  have h₁ : mC.freeAll bs = (mL.freeAll bs).withExt mC.extCalls := by
     conv => lhs; rw [h]
     rw [freeAll_ext]
   exact ⟨h₁, by rw [h₁]; exact memEq_withExt _ _⟩
@@ -212,19 +212,19 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
     cases hd : a.resDest with
     | none =>
       have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none hd) hA.fn
-      have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+      have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extCalls) r := by
         rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
-      have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
+      have hx' : ((m₁.withExt m.extCalls).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extCalls) := by
         rw [hk, ← freeAll_ext]; exact hx.ext _
       have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
-          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt m.extDefs).recordRet) :=
+          (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₄.sharedMask))) (m₄.withExt m.extCalls).recordRet) :=
         C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hr' hx' (hrs.ext _) (hsn.ext _)
       refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
-        (memEq_withExt m₄.recordRet m.extDefs), ?_⟩)⟩
+        (memEq_withExt m₄.recordRet m.extCalls), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₅ h₅ => by
         cases h₅
         exact (objPos_revealShared (hrs.ext _) (objPos_exposeClosure hx'
-          (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))) : ObjPos (m₄.withExt m.extDefs)))
+          (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))) : ObjPos (m₄.withExt m.extCalls)))
     | some p =>
       obtain rfl : v = .void := hrn.resolve_left (by rw [hd]; nofun)
       rw [hA.sigRet_mem hd] at hr
@@ -232,19 +232,19 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         cases hr with
         | val h => cases h
         | missing _ => exact ⟨_, rfl, rfl⟩
-      have hx' : (m.freeAll k.scopes).ExposeClosure [] (m₃.withExt m.extDefs) := by
-        have h := (exposeClosure_void.1 hx).ext (d := m.extDefs)
+      have hx' : (m.freeAll k.scopes).ExposeClosure [] (m₃.withExt m.extCalls) := by
+        have h := (exposeClosure_void.1 hx).ext (d := m.extCalls)
         rw [freeAll_ext, ← hm.eq_withExt, ← hk] at h; exact h
       have hst : C.Step (srcL ps) E log (.ret .void k a stk m) (some (.retOut (some (.mk 64 w)) sn))
           (.wait (C.recordEv stk (.retOut (some (.mk 64 w)) (C.Snapshot.restrict sn m₄.sharedMask)))
-            (m₄.withExt m.extDefs).recordRet) :=
+            (m₄.withExt m.extCalls).recordRet) :=
         C.Step.retOutMemMissing (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hx' (hrs.ext _) (hsn.ext _)
       refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
-        (memEq_withExt m₄.recordRet m.extDefs), ?_⟩)⟩
+        (memEq_withExt m₄.recordRet m.extCalls), ?_⟩)⟩
       exact InvAt.step hU hV hst hinv (fun m₅ h₅ => by
         cases h₅
         exact (objPos_revealShared (hrs.ext _) (objPos_exposeClosure hx' (objPos_freeAll _ (ret_objPos hinv))) :
-          ObjPos (m₄.withExt m.extDefs)))
+          ObjPos (m₄.withExt m.extCalls)))
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
@@ -262,19 +262,19 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoV
     | none =>
       have hrt := hR _ _ _ _ _ hA.prog (hA.scalar_of_none hd) hA.fn
       have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) (m.withAddrs f)
-          a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+          a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extCalls) r := by
         rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
-      have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
+      have hx' : ((m₁.withExt m.extCalls).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extCalls) := by
         rw [hk, ← freeAll_ext]; exact hx.ext _
       have hno' : ¬ ∃ m₁ r m₃ m₄, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
           a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ := by
         rintro ⟨m₁c, rc, m₃c, m₄c, h₁, h₂, h₃⟩
         rw [retTyR_nonAtomic hrt] at h₁
-        have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
+        have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extCalls
         rw [hm] at h₁'
-        have h₂' := h₂.ext m'.extDefs
+        have h₂' := h₂.ext m'.extCalls
         rw [freeAll_ext, hk] at h₂'
-        exact hno ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
+        exact hno ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extCalls⟩
       have hst : C.Step (srcL ps) E log (.ret v k a stk m) none .refused :=
         C.Step.retOutRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hr' hx' hno'
       exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
@@ -285,14 +285,14 @@ theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoV
         cases hr with
         | val h => cases h
         | missing _ => rfl
-      have hx' : ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] (m₃.withExt m.extDefs) := by
-        have h := (exposeClosure_void.1 hx).ext (d := m.extDefs)
+      have hx' : ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] (m₃.withExt m.extCalls) := by
+        have h := (exposeClosure_void.1 hx).ext (d := m.extCalls)
         rw [freeAll_ext, C.Mem.withAddrs_withExt, ← hm.eq_withExt, ← hk] at h; exact h
       have hno' : ¬ ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄ := by
         rintro ⟨m₃c, m₄c, h₂, h₃⟩
-        have h₂' := h₂.ext m'.extDefs
+        have h₂' := h₂.ext m'.extCalls
         rw [freeAll_ext, hm, hk] at h₂'
-        exact hno ⟨m', _, _, _, .missing (t := .ptr) (a := 0) rfl, exposeClosure_void.2 h₂', h₃.ext m'.extDefs⟩
+        exact hno ⟨m', _, _, _, .missing (t := .ptr) (a := 0) rfl, exposeClosure_void.2 h₂', h₃.ext m'.extCalls⟩
       have hst : C.Step (srcL ps) E log (.ret .void k a stk m) none .refused :=
         C.Step.retOutMemMissingRefused (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hd hx' hno'
       exact ⟨_, hst, .inr (.inr ⟨0, .refused, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
@@ -319,7 +319,7 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
         simp at ht; subst ht; exact absurd hc (hnc c)) ?_, .inl rfl⟩
       rintro ⟨f, m₁, r, h⟩
       rw [retTyR_nonAtomic hrt] at h
-      have := (toAbiRetAt_c hrt h).ext m'.extDefs
+      have := (toAbiRetAt_c hrt h).ext m'.extCalls
       rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, withExt_withExt] at this
       exact hno ⟨f, _, r, this⟩
     | some p =>

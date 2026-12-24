@@ -39,7 +39,7 @@ together in `exprMatch_step_all`). The fields of `StepPartsAt` are:
   (`Wrongs`).
 
 The node-level statements are in one memory, C's. The lowered memory
-equals it but for `extDefs` (`MemEq`), which no instruction reads.
+equals it but for `extCalls` (`MemEq`), which no instruction reads.
 
 The head shapes are indexed by the flag of the lowering (`CondHeadAt`,
 `PtrConvHeadAt`, `OvfHeadAt`, `CopyHeadAt`), for the decomposition at
@@ -351,7 +351,7 @@ def NoStutter (S : St) (K : Lc.Cont) : Prop :=
 
 /-- The parts of a matched expression state (`MSAt.expr` with
 `exprMatchAt`) other than the expression match itself, with the memories
-equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
+equal but for `extCalls`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
 structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
     (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx)

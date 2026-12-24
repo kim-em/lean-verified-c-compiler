@@ -263,7 +263,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, C.touchKind .ptr lv⟩ f₂
     · exact .inr ⟨_, .refl, .ptrCompound hv hacc hnc hl hq hra hn₀
-        (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extDefs) hx hye hek hf) hmC
+        (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extCalls) hx hye hek hf) hmC
         ⟨cx, rfl⟩ hxr (by omega)⟩
     · exact .inl (Wrongs.of_redWrong (ptrCompound_conflict hT rfl hv hacc hl hnc))
   · have hacc₀ := hacc

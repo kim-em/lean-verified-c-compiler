@@ -27,7 +27,7 @@ followed in the lowered code by the statements
 * `ret`: the lowered `ret` of the result, of the function's lowered result
   type `rt` (`RetR`);
 * `init b off ty`: the address of the subobject (`OffR`) and the
-  initialising store (`Instr.init`);
+  initialising store (`initInstr`, at the subobject's volatility);
 * `switchCond body`: the lowered `switch` on the integer result.
 
 `FullRAt fl` is the relation at the flag `fl` of the lowering, of the
@@ -103,14 +103,15 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   | ret {X k r n L B} : RetR r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`), of a type the slice stores to (`initTy`): its
-  address, then the initialising store (`Instr.init`), then the object's
+  address, then the initialising store (`initInstr`: `Instr.init`, or
+  `vstore` into a volatile subobject), then the object's
   remaining initialisation steps, in the same slot (`LowIs`), and the
   continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
       styOf? X.E.P.enums X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
       LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl ty = true →
       FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
-        (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
+        (co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L)) B
   /-- The controlling expression of `switch (e) body`, of integer result
   `x`: the lowered `switch` on `x` (`SwV`), then the continuation. -/
   | switchCond {X body k w sg x n b n₁ L B} : LowSAt fl X.switchBody body n b n₁ → LowKAt fl X k L B →

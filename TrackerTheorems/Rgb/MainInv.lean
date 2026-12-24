@@ -10,7 +10,7 @@ import TrackerTheorems.Rgb.MainFacts
 `RInv` says what `main`'s loops keep of the memory: it is sound, the
 blocks of `blend`, `print_rgb`, `putchar` and `hex` are live, and `a`
 and `sum` hold `x` and `s`. Calls keep `RInv` (`RInv.keepsE`,
-`RInv.keeps`, `RInv.bindExt`), and so do the stores to `a` and `sum`
+`RInv.keeps`, `RInv.recordExt`), and so do the stores to `a` and `sum`
 (`RInv.storeA`, `RInv.storeS`).
 -/
 
@@ -66,12 +66,12 @@ theorem RInv.keeps (h : RInv L E u bb bp bc bh N b x s M) (hk : Keeps M M') (hok
     RInv L E u bb bp bc bh N b x s M' :=
   h.keepsE (KeepsE.of_keeps hk) hok (h.ext.of_ext hk.ext)
 
-theorem RInv.bindExt (h : RInv L E u bb bp bc bh N b x s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem RInv.recordExt (h : RInv L E u bb bp bc bh N b x s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    RInv L E u bb bp bc bh N b x s (M.bindExt "putchar" hh t knr) where
+    RInv L E u bb bp bc bh N b x s (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) where
   target := h.target
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   pb := h.pb
   bl := h.bl
   hN := h.hN
@@ -99,7 +99,7 @@ theorem RInv.storeA (h : RInv L E u bb bp bc bh N b x s M) (hlt : ∀ b', b' ∈
     (hx : x' < 2 ^ 32) : RInv L E u bb bp bc bh N b x' s (storeMem M b 4 x') where
   target := h.target
   ok := h.ok.storeMem (fun blk hb => by obtain ⟨blk', hb', -, hs⟩ := h.ablk; rw [hb] at hb'; cases hb'; exact hs) _ _
-  ext := h.ext.of_ext storeMem_extDefs'
+  ext := h.ext.of_ext storeMem_extCalls'
   pb := (h.blocks_store hlt (Nat.le_refl _) 4 x').1
   bl := (h.blocks_store hlt (Nat.le_refl _) 4 x').2
   hN := h.hN
@@ -119,7 +119,7 @@ theorem RInv.storeS (h : RInv L E u bb bp bc bh N b x s M) (hlt : ∀ b', b' ∈
     (hs : s' < 2 ^ 32) : RInv L E u bb bp bc bh N b x s' (storeMem M (b + 1) 4 s') where
   target := h.target
   ok := h.ok.storeMem (fun blk hb => by obtain ⟨blk', hb', -, hs⟩ := h.sblk; rw [hb] at hb'; cases hb'; exact hs) _ _
-  ext := h.ext.of_ext storeMem_extDefs'
+  ext := h.ext.of_ext storeMem_extCalls'
   pb := (h.blocks_store hlt (Nat.le_succ _) 4 s').1
   bl := (h.blocks_store hlt (Nat.le_succ _) 4 s').2
   hN := h.hN
