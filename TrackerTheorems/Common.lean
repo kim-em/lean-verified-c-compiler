@@ -243,10 +243,19 @@ external linkage, and its first declaration a complete type
 (`typedSize`) whose size is positive and the size of every declaration
 that has one, with an alignment every declaration's divides (the
 environment's block takes that size and alignment, and holds zero
-bytes); no initialiser of an object with external linkage
-holds a pointer (so the environment reaches no block through one at
-startup); every static object, string literals included, is at most
-`startStride` bytes with an alignment dividing it; and there are fewer
+bytes); every pointer fragment in the initial bytes (`initBytes`) of an
+object with external linkage is of a pointer with no subobject
+(`PtrSub.whole`), at offset 0, to the block of a symbol with external
+linkage that no unit declares as an object: a function, the units' or the
+environment's, as the address constant a function designator converts to
+gives (C17 6.3.2.1p4, 6.6p9). With no loader data object listed
+(`Linked.loaderObjs = []`, as the startup witness asks), the environment
+reaches that block at startup anyway (`ExportReach.sym`), so it reaches
+no other block through one; a fragment of the address of an object, a
+string literal or a function with internal linkage, or at another offset,
+is refused (a null pointer or an integer converted to a pointer is integer
+bytes, C17 6.3.2.3p3, p5, and is not constrained); every static object, string
+literals included, is at most `startStride` bytes with an alignment dividing it; and there are fewer
 than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
@@ -257,7 +266,8 @@ def StartupClass (S : C.Linked) : Prop :=
         d'.2.align ∣ d.2.align) ∧
   (∀ s ∈ S.syms, s.unit = none → ∀ d ∈ S.objDefs s, ∀ n bs,
     objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n → initBytes S d.1 d.2 n = some bs →
-      ∀ x ∈ bs, ∀ p i, x ≠ .frag p i) ∧
+      ∀ x ∈ bs, ∀ p i, x = .frag p i → ∃ b s', p = .blk b 0 .whole ∧ S.syms[b]? = some s' ∧
+        s'.unit = none ∧ S.objDecls s' = []) ∧
   (∀ s ∈ S.syms, ∀ d ∈ S.objDefs s, ∀ n, objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty = some n →
     n ≤ startStride ∧ startStride % d.2.align = 0) ∧
   (∀ x ∈ S.strs, x.2.units.size * unitSize S.target x.2.elem ≤ startStride ∧

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Top.StartMem
-import VerifiedCC.C.SemTestsLinkAttrs
+import TrackerTheorems.Top.StartupInitTest
 
 /-!
 # The startup class at its edges
@@ -20,9 +20,16 @@ decision procedure, `env_over_stride_check`). With two
 declarations of it, a second whose alignment divides the first's is
 admitted (`env_two_decls_admitted`, `env_two_decls_same_admitted`) and
 one that asks for more is refused
-(`env_two_decls_more_aligned_refused`, `env_two_decls_more_aligned_check`). It refuses, each for its own clause: an
-exported object whose initialiser holds a pointer to a block
-(`exported_pointer_refused`); an object one byte over `startStride`
+(`env_two_decls_more_aligned_refused`, `env_two_decls_more_aligned_check`). An exported
+object whose initial bytes hold relocations to functions with external linkage, and null
+slots (zero bytes), is admitted: a nauty-shaped table of two functions of the unit and a null
+(`exported_fn_table_admitted`, as nauty's `dispatch_graph`), the address of the environment's
+`printf` (`exported_env_fn_admitted`), and a function another unit defines
+(`exported_other_unit_fn_admitted`); an object with internal linkage is not constrained
+(`static_holder_admitted`). The six relocations `StartupInitTest` refuses are refused by the
+decision procedure too (`exported_pointer_check` and the five after it), and so are bytes
+that no initialiser gives, a fragment of an ambiguous pointer, of an address, or of a pointer
+with a subobject (`fnFrag_amb`, `fnFrag_addr`, `fnFrag_sub`). It refuses, each for its own clause: an object one byte over `startStride`
 (`over_stride_refused`), an alignment above it (`over_align_refused`)
 and a string literal one byte over it (`over_stride_string_refused`).
 An object of exactly `startStride` bytes and an alignment of exactly
@@ -32,7 +39,7 @@ An object of exactly `startStride` bytes and an alignment of exactly
 namespace TrackerTheorems.Top.StartupClassTest
 
 open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTests
-  VerifiedCC.C.SemTestsLinkAttrs TrackerTheorems.Common
+  VerifiedCC.C.SemTestsLinkAttrs VerifiedCC.C.SemTestsR1 TrackerTheorems.Common TrackerTheorems.Top.StartupInitTest
 
 /-- A declaration of `int counter` with external linkage and no
 initialiser, used by `main`, defined by no unit. -/
@@ -62,27 +69,70 @@ theorem env_object_block :
       (symBlock LEnv 0 ⟨none, "counter"⟩).contents 0 = .int 0 := by
   decide
 
-/-- `static int w; int *p = &w;` -/
-def wDef : GlobalVar := gv "w" .internal .definition
-def pTy : QualType := .mk (.pointer intTy) default none
-def pInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0] }
-def pDef : GlobalVar := { gv "p" .external .definition with type := pTy, align := 8, init := some pInit }
-def LPtr : Linked := LOf [unitOf #[wDef, pDef] #[]]
+/-! ### Relocations to functions
 
-theorem exported_pointer_refused : ¬ StartupClass LPtr := by
-  intro h
-  have h2 := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef)
-    (by rw [show LPtr.objDefs ⟨none, "p"⟩ = [(0, pDef)] from rfl]; exact List.mem_singleton_self _) 8
-  have hall : (initBytes LPtr 0 pDef 8).map (·.all notFrag) = some false := by decide
-  cases hb : initBytes LPtr 0 pDef 8 with
-  | none => rw [hb] at hall; cases hall
-  | some bs =>
-    rw [hb] at hall
-    simp only [Option.map_some, Option.some.injEq, List.all_eq_false] at hall
-    obtain ⟨x, hx, hn⟩ := hall
-    cases x with
-    | frag p i => exact h2 bs (by decide) hb _ hx p i rfl
-    | _ => simp [notFrag] at hn
+The refusals of the relocations to other blocks, from the class alone, are
+`TrackerTheorems/Top/StartupInitTest.lean`'s. -/
+
+/-- nauty's `dispatch_graph`, in small: `int (*tab[3])(void) = { f, g, NULL };`, with `f` and
+`g` defined in the unit with external linkage. -/
+def LTab : Linked :=
+  LOf [unitOf #[tabDef 3 #[.addr "f" 0, .addr "g" 0, .zeros 8]] #[fnDef "f" .external, fnDef "g" .external]]
+
+theorem exported_fn_table_admitted : StartupClass LTab := startupClass_of_check (by decide)
+
+/-- The table's bytes are `f`'s eight fragments, `g`'s, and eight zero bytes. -/
+theorem exported_fn_table_bytes :
+    initBytes LTab 0 (tabDef 3 #[.addr "f" 0, .addr "g" 0, .zeros 8]) 24 =
+      some (frags 1 0 ++ frags 2 0 ++ List.replicate 8 (.int 0)) := by decide
+
+/-- `int printf(const char *restrict, ...); int (*tab[1])(void) = { (int (*)(void)) printf };`,
+the unit declaring `printf` (C17 7.21.6.3p1, `Libc.printfTy`) and no unit defining it: the
+environment's function (the flattened initialiser does not show the conversion, 6.3.2.3p8). -/
+def printfDecl : FunctionDecl := { fd "printf" .external .none none with type := Libc.printfTy }
+def LEnvFn : Linked := LOf [unitOf #[tabDef 1 #[.addr "printf" 0]] #[printfDecl]]
+
+theorem exported_env_fn_admitted : StartupClass LEnvFn := startupClass_of_check (by decide)
+
+/-- Its bytes are the eight fragments of `printf`'s block, the environment's. -/
+theorem exported_env_fn_bytes :
+    initBytes LEnvFn 0 (tabDef 1 #[.addr "printf" 0]) 8 = some (frags 1 0) ∧
+      LEnvFn.syms[1]? = some ⟨none, "printf"⟩ ∧ LEnvFn.funDefs ⟨none, "printf"⟩ = [] := by decide
+
+/-- `extern int f(void); int (*tab[1])(void) = { f };`, with `f` defined by a second unit, and a
+`static int f;` of a third unit, another symbol (C17 6.2.2p2, p3). -/
+def fExtDecl : FunctionDecl := { fd "f" .external .none none with type := mainTy }
+def LOther : Linked :=
+  LOf [unitOf #[tabDef 1 #[.addr "f" 0]] #[fExtDecl], unitOf #[] #[fnDef "f" .external],
+    unitOf #[gv "f" .internal .tentative] #[]]
+
+theorem exported_other_unit_fn_admitted : StartupClass LOther := startupClass_of_check (by decide)
+
+/-- Its bytes are the fragments of the external `f`'s block, not the static's. -/
+theorem exported_other_unit_fn_bytes :
+    initBytes LOther 0 (tabDef 1 #[.addr "f" 0]) 8 = some (frags 1 0) ∧ LOther.syms[1]? = some ⟨none, "f"⟩ := by
+  decide
+
+/-- `static int w; static int *p = &w;`: an initialiser of an object with internal linkage
+is not constrained. -/
+def LStaticHolder : Linked := LOf [unitOf #[StartupInitTest.wDef, { pDef with linkage := .internal }] #[]]
+
+theorem static_holder_admitted : StartupClass LStaticHolder := startupClass_of_check (by decide)
+
+/-- `fnFrag` refuses the fragments no initialiser gives: of an ambiguous pointer, of an
+address, and of a pointer with a subobject, even to an admitted function's block. -/
+theorem fnFrag_amb : fnFrag LTab (.frag (.amb 1 2 0 .whole) 0) = false := by decide
+theorem fnFrag_addr : fnFrag LTab (.frag (.addr 16) 0) = false := by decide
+theorem fnFrag_sub : ∀ sub, sub ≠ .whole → fnFrag LTab (.frag (.blk 1 0 sub) 0) = false := by
+  intro sub h; simp [fnFrag, h]
+
+/-- The decision procedure refuses each of `StartupInitTest`'s six relocations. -/
+theorem exported_pointer_check : startupCheck LPtr = false := by decide
+theorem exported_ext_pointer_check : startupCheck LPtrExt = false := by decide
+theorem exported_env_pointer_check : startupCheck LPtrEnv = false := by decide
+theorem exported_string_check : startupCheck LStrPtr = false := by decide
+theorem exported_static_fn_check : startupCheck LStaticFn = false := by decide
+theorem exported_fn_offset_check : startupCheck LFnOff = false := by decide
 
 /-- `static char a[n];` -/
 def charTy : QualType := .mk (.int .char) default none
