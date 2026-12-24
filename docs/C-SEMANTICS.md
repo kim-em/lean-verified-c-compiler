@@ -3159,7 +3159,7 @@ destination's padding through a character type is defined. Indeterminate member 
   Which such definitions the intake admits, and which of their returns,
   is [c17-1526-1](#c17-1526-1). An internal call of such a definition
   allocates the result object itself, and the callee's activation
-  records its address the same way ([c17-C2-1](#c17-C2-1)).
+  records its address the same way ([c17-1544-1](#c17-1544-1)).
 * <a id="c17-1526-1"></a>**The definitions returning a structure in
   memory that the intake admits (Quake Q5 PR 4).** The slice admits a
   definition whose result `retInMem` puts in memory (`Slice.retMemDefOk`)
@@ -3202,7 +3202,7 @@ destination's padding through a character type is defined. Indeterminate member 
   volatile part (docs/COMPLETENESS.md, *Refused: results returned in
   memory*). No rule of C changes: the admission only lets the compiler
   accept these units.
-* <a id="c17-C2-1"></a>**The result object of an internal call returned
+* <a id="c17-1544-1"></a>**The result object of an internal call returned
   in memory, and its lifetime (C17 6.2.4p8; Quake Q5 PR C2).** A call of
   a non-variadic definition of the units whose result `retInMem` puts in
   memory (`CallStep.internalMem`, `internalMemVol`; a variadic one is
@@ -3220,7 +3220,7 @@ destination's padding through a character type is defined. Indeterminate member 
   metadata as for a call in ([c17-1504-1](#c17-1504-1)); no construct
   of the source names the object; the callee's return stores into it
   because the callee's result type is returned in memory, the same test
-  that chose the call (c17-C2-2). The object belongs to the caller. It
+  that chose the call (c17-1544-2). The object belongs to the caller. It
   lives until the evaluation of the containing full expression ends
   (`ExprCont.tmps`, `ExprCont.addTmp`), and is freed there by
   `Step.tmpsEnd`, before the full expression's value goes on to its
@@ -3228,7 +3228,7 @@ destination's padding through a character type is defined. Indeterminate member 
   expression. C17 gives a non-lvalue of structure type with an array
   member that lifetime (6.2.4p8); the model gives it to every result
   returned in memory. No C rule reaches the object between the return
-  and that point: the caller gets the result as a value (`.agg`, c17-C2-2),
+  and that point: the caller gets the result as a value (`.agg`, c17-1544-2),
   and an array member of a value that is no lvalue (`f().a`) has no rule
   (a later row). The object is also recorded in the caller's activation
   (`Cont.addBase`, as `__builtin_alloca`'s object), and `Step.tmpsEnd`
@@ -3245,14 +3245,14 @@ destination's padding through a character type is defined. Indeterminate member 
   then cannot be bound, the call is undefined (`Step.callUB`, within
   its guards), the existing restriction for parameters (*Restrictions*). The lifetime only adds a block no source access can
   reach, so no C17 behaviour becomes undefined.
-* <a id="c17-C2-2"></a>**The value of an internal call returned in
+* <a id="c17-1544-2"></a>**The value of an internal call returned in
   memory (C17 6.2.6.1p6; Quake Q5 PR C2).** A return into a caller of
   the units is chosen by the returning function's result type, as the
   call is: a result that `retInMem` puts in memory goes through the
   result object, any other fills the caller's hole directly
   (`Step.retInternal`). Every activation of a function whose result is
   returned in memory has a result object: an internal call allocates it
-  (c17-C2-1) and a call in from the environment provides it
+  (c17-1544-1) and a call in from the environment provides it
   ([c17-1504-1](#c17-1504-1)). The callee's `return` stores
   the value into the result object (`Step.retInternalMem`), its padding
   first taking unspecified values as a store gives them (`PadStore`),
@@ -3264,7 +3264,7 @@ destination's padding through a character type is defined. Indeterminate member 
   The object cannot fail the store: it is the caller's fresh, live,
   untyped block of the result's size and alignment (the value must
   still be of the result's size, with a layout `PadStore` knows).
-* <a id="c17-C2-3"></a>**The exposure at an internal return in memory
+* <a id="c17-1544-3"></a>**The exposure at an internal return in memory
   (Quake Q5 PR C2).** When a function of the units returns a structure
   in memory to a caller of the units, the return exposes every object
   that a pointer stored in the returned bytes points to
@@ -14786,7 +14786,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions as values](#c17-23) | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | [Structures and unions as values](#c17-24) | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | [Structures and unions as values](#c17-25) | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
-| [Structures and unions as values](#c17-C2-3) | 6.3.2.3p5, p6 | assuming that the return of an internal call leaves unexposed the object a pointer member of the result points to (`Step.retInternalMem` exposes the stored bytes' fragments, `Mem.ExposeFrags`) |
+| [Structures and unions as values](#c17-1544-3) | 6.3.2.3p5, p6 | assuming that the return of an internal call leaves unexposed the object a pointer member of the result points to (`Step.retInternalMem` exposes the stored bytes' fragments, `Mem.ExposeFrags`) |
 | [Bit-fields](#c17-26) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Bit-fields](#c17-27) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model |
 | [Bit-fields](#c17-28) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |
