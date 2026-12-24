@@ -1162,6 +1162,11 @@ def fnOf (src : String) (fl : Bool := false) : Option Lc.Func := match parse src
     | .ok u => u.funcs.find? (·.name.name == "f")
     | .error _ => none
 
+-- The memory-result fixture above receives its result pointer in the
+-- entry temporary 0 (`resParam`), which its `ret t0` returns, at both flags.
+#guard [false, true].map (fun fl => (fnOf "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }" fl).map (·.resParam)) =
+  [some (some ⟨.ptr, ⟨0⟩⟩), some (some ⟨.ptr, ⟨0⟩⟩)]
+
 -- A variadic definition (C's `internalVa` also enters at `volEntry`): the
 -- named parameter's entry pair, and the variadic entry record kept, as
 -- for the plain control.
@@ -1223,6 +1228,9 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
       ("t7 := vload i8 @&slot1 al1 char", 6), ("t8 := i64(t7)", 6), ("t9 := ptrAdd &slot2 8:i64 x1 whole none", 6),
       ("init i64 @t9 t8 al8", 6), ("t10 := i64(3:i32)", 6), ("t11 := ptrAdd &slot2 16:i64 x1 whole none", 6),
       ("init i64 @t11 t10 al8", 6), ("instr", 7), ("instr", 7), ("ret t0", 7)])
+-- Its result pointer is the entry temporary 0 (`resParam`), at both flags.
+#guard [false, true].map (fun fl => (fnOf "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}" fl).map (·.resParam)) =
+  [some (some ⟨.ptr, ⟨0⟩⟩), some (some ⟨.ptr, ⟨0⟩⟩)]
 
 /-! ### The prologue of a lowered function, run (`Lc`)
 
