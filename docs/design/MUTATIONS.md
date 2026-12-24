@@ -4762,6 +4762,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
 | `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `vla-typed-bound-obj-align` | Frontend/Typed | boundObjOk: the alignment conjunct dropped, so a `size_t` bound object at a noncanonical alignment is typed | tests/lean/IntakeTests `vla_bound_obj_misaligned_refused` | KILLED (2026-12-24) |
+| `vla-typed-bound-expr-obj` | Frontend/Typed | Typed: `vlaBoundExpr` checks its object's type only (`varTy`), not `boundObjOk` | tests/lean/IntakeTests `vla_bound_expr_obj_misaligned_refused` | KILLED (2026-12-24) |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |

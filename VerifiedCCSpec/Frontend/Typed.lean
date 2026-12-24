@@ -451,13 +451,17 @@ def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
 
 /-- The object a declarator's bound is stored in (`Stmt.vlaBound`'s
 target, `C.Step.vlaBoundV`, and a type name's, `Expr.vlaBoundExpr`'s,
-`C.Red.vlaBoundL`): of type `size_t` (`qIsSizeT`), at the
-alignment of its access (`C.accessOf`). The frontend gives the hidden
-bound objects `__vla_bound.N` that alignment; an object of another one
-is a tree the frontend does not produce, refused here, so that the
-bound's store does not fail on a misaligned object (it has no rule then:
-the semantics gives it no undefined behaviour, decision 72). Its size is
-`size_t`'s by its type. -/
+`C.Red.vlaBoundL`): of type `size_t` (`qIsSizeT`), at exactly the
+alignment of its access (`C.accessOf`; an over-aligned object is refused
+too). The frontend gives the bound objects it synthesises,
+`__vla_bound.N`, that alignment; an object of another one (for instance
+a reserved-name `__vla_bound_x` declared with `_Alignas`, C17 7.1.3) is
+refused here, so that the store into a live object allocated at this
+layout does not fail on its alignment. The two forms would fail
+differently: `C.Step.vlaBoundV` has no rule for a failed store (the
+statement is stuck, not undefined), while `C.Red.vlaBoundL` has no
+reduction and its node, a redex of the slice, goes to `.wrong` by
+`C.Step.exprUB`. Its size is `size_t`'s by its type. -/
 def boundObjOk (X : Ctx) (v : LocalVar) : Bool :=
   qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2
 
