@@ -96,6 +96,7 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
   exact ⟨rfl, reach_stay (.stmt (hA.temps ρ' (hA.stepStk_resTemp hr h)) hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
     (by omega)⟩
 
+
 /-- A stuttering step of the target. -/
 def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
 

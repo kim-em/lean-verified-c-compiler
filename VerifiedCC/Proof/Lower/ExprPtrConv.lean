@@ -150,6 +150,7 @@ theorem ptrConv_conv {fl : Bool} {vo : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {s
           exact .inr ⟨_, hpre.toB, .ptrAddTail hvp hn₁ hrp' hpt (by omega) (hw.mono hn₂ (Nat.le_refl _)) hxr⟩
         | _ => exact .inl ((ptrAdd_wrongs_of (.inl fun _ h => by cases h)).pre hpre)
   · obtain ⟨-, hno⟩ := h
+    replace hno := hno.of_not_va rfl
     refine Wrongs.op2 hcp hci fun pv f₁ yv f₂ _ hv₂ => ptrAdd_wrongs_of (.inr fun z hz => ?_)
     subst hz
     exact hno ⟨_, _, .set (v := .int (convTo .b64 true z)) (by simp [Expr.eval, hv₂.1, IR.asInt])⟩
@@ -188,7 +189,7 @@ theorem ptrConv_neg {fl : Bool} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : Q
         refine .inr ⟨_, RStar.toB .refl, .ptrAddTail (by rw [← eval_agree hag _ hr]; exact hv) h₀ hr
           (.last (by simpa using eval_temp_set)) hn ?_ hxr⟩
         exact fun c hc' => hw c (List.mem_cons_of_mem _ hc')
-  · exact absurd ⟨_, _, .set hneg⟩ h.2
+  · exact absurd ⟨_, _, .set hneg⟩ (h.2.of_not_va rfl)
 
 end
 

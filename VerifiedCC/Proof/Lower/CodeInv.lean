@@ -384,6 +384,23 @@ theorem inv_vaEnd {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
   rw [hn₂]
   exact .vaEnd hl
 
+theorem inv_vaArg {e ty c l} (ih : RInvAt X fl e) : RInvAt X fl (.mk (.vaArg e) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨t, s₀, h₀, k₀⟩ := run_bind h
+  obtain ⟨ht, rfl⟩ := run_styOf h₀
+  split at k₀
+  · rename_i hok
+    obtain ⟨cp, p, s₁, hem, hl, k₁⟩ := bindRP ih k₀
+    obtain ⟨x, s₃, h₃, k₃⟩ := run_bind k₁
+    obtain ⟨rfl, hn₃, ho₃⟩ := run_fresh h₃
+    obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
+    obtain ⟨hn₄, ho₄⟩ := run_emitI h₄
+    obtain ⟨rfl, rfl⟩ := run_pure k₄
+    refine ⟨_, hem.trans (Em.push (by rw [ho₄, ho₃])), ?_⟩
+    rw [hn₄, hn₃]; exact .vaArg ht hok hl
+  · exact (run_fail k₀).elim
+
 /-- A builtin with one operand other than `va_start` and `va_end`
 (`inv_vaStart`, `inv_vaEnd` are those two): its lowering succeeds only
 for a byte swap or bit count. -/
@@ -1346,7 +1363,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
     | trap => exact inv_trap
     | _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   | _, _, _, .builtin _ ⟨x :: y :: tail⟩ _ _ => inv_many (rvalue_inv x) (rvalue_inv y) (list_inv (x :: y :: tail))
-  | _, _, _, .vaArg _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vaArg e => inv_vaArg (rvalue_inv e)
   | _, _, _, .compoundLit _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .stmtExpr _ _ _ => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .complexConst .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)

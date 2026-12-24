@@ -4,10 +4,8 @@
  * scripts/tracker/classics/vsum.c: sums of a variadic count of
  * integers, read by va_arg (software tracker, docs/TRACKER.md).
  *
- * The varargs-defs demo: varargs-defs PR 1a admits variadic definitions
- * (trace-va.c, which lean-cc compiles), and its only construct outside
- * lean-cc's intake is the varargs builtins (va_start, va_arg, va_end;
- * C17 7.16.1), so it needs no other unblocker.
+ * The varargs-defs demo until varargs-defs PR 2 admitted va_arg, which
+ * lean-cc now compiles; vcopy.c (va_copy) is the demo now.
  */
 #include <stdarg.h>
 #include <stdio.h>

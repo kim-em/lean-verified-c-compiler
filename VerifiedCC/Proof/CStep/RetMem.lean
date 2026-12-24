@@ -176,13 +176,4 @@ theorem typed_retMem_of_eNotComp {X : Frontend.Typed.Ctx} {ret : QualType} {e : 
     · rw [← beq_iff_eq.mp hb, retInMem_of_notComp h]; simp
   · rfl
 
-/-- **No definition of the unit returns its result in memory**
-(`retInMem`): a standing hypothesis of the proofs until the intake admits
-such definitions (Quake Q5 PR C1b-ii-b's fourth PR), proved from the
-intake (`SliceCheck.noSret_of_check`: it refuses a structure result). The
-typing admits them (`Typed.defRetMemOk`); the proofs that cover them do
-not use it. -/
-def NoSret (P : Program) : Prop :=
-  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false
-
 end VerifiedCC.C

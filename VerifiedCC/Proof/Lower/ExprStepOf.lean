@@ -137,7 +137,13 @@ theorem codeStep_memEq {s s' : St} {ρ' : Cfg.Temps} {mC mL mL' : C.Mem} (hm : M
 theorem codeStuck_memEq {s : St} {mC mL : C.Mem} (hm : MemEq mC mL) (h : CodeStuck G ρ mL s) :
     CodeStuck G ρ mC s := by
   cases s with
-  | instr i => exact ⟨h.1, instrStuck_memEq hm h.2⟩
+  | instr i =>
+    refine ⟨h.1, ?_⟩
+    rcases h.2 with h₂ | ⟨hva, m₁, hr, hno⟩
+    · exact .inl (instrStuck_memEq hm h₂)
+    · refine .inr ⟨hva, m₁.withExt mC.extCalls, ?_, instrStuck_memEq (MemEq.of_withExt _ _ _) hno⟩
+      have := hr.ext mC.extCalls
+      rwa [← hm.eq_withExt] at this
   | ite c _ _ => exact fun v hv => by rw [← truth_memEq_lc hm]; exact h v hv
   | _ => exact h.elim
 
@@ -173,8 +179,9 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, .inl rfl⟩⟩
-    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, .inl rfl⟩⟩
+    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, .inl rfl⟩⟩
+    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, .inl fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -279,7 +286,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (
     | member hmb' hsz hfit hle hpa' =>
       rw [hcs, hmb] at hmb'; cases hmb'
       rw [hcs] at hsz
-      exact hst.2 ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
+      exact hst.2.of_not_va rfl ⟨_, _, .ptrAdd hq (eval_constOf_off (ptrAdd_nat_small hw hpa'))
         (fun _ h => by
           simp only [memberWhole, hsz, Option.filter] at h
           split at h <;> cases h
@@ -449,6 +456,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
   | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
+  | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
 
 /-- The value a volatile load reads has the lowered type (`TyOK`), at
 the read kinds the lowering admits (`volOk`). -/
@@ -456,12 +464,13 @@ theorem vload_tyOK {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {x : Nat} {pa : 
     {m m' : C.Mem} {ev : C.Event} {v : C.Val} (hk : volOk t ch = true)
     (h : VolInstrStep G ρ (.vload (⟨x⟩ : Temp t) pa al ch) m ev ρ' m') (hρ : ρ' = ρ.set ⟨t, ⟨x⟩⟩ v) : TyOK t v := by
   cases h with
-  | load _ hl _ _ =>
+  | load hke _ hl _ _ =>
     have h1 := congrArg (fun ρ => (Expr.temp (⟨x⟩ : Temp t)).eval G ρ) hρ
     simp only [eval_temp_set] at h1
     cases h1
     cases ch with
     | char => exact loadV_tyOK hl
+    | entry => exact absurd rfl hke
     | plain => exact load_tyOK hl
     | fnPtr => cases t <;> simp [volOk] at hk
 
@@ -553,7 +562,7 @@ theorem exprCode_volStep {vo : Bool}
       | load _ hacc' hlv _ hrv ha =>
         rw [hacc₀] at hacc'; cases hacc'
         obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
-        exact hnv ⟨_, _, _, ((VolInstrStep.load hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
+        exact hnv ⟨_, _, _, ((VolInstrStep.load (readKind_ne_entry _ _ _) hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
   · -- A volatile simple assignment.
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
@@ -667,7 +676,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
-      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK⟩
+      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK, hinv.expAddr m rfl⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
