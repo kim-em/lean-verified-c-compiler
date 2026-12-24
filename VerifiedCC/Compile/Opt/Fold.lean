@@ -78,6 +78,8 @@ def mapInstr : Instr → Instr
   | .vaStart p => .vaStart (k _ p)
   | .vaEnd p => .vaEnd (k _ p)
   | .vaArg x p fn => .vaArg x (k _ p) fn
+  | .bfload x p bf sz => .bfload x (k _ p) bf sz
+  | .bfstore p v bf sz ini => .bfstore (k _ p) (k _ v) bf sz ini
 
 def mapInst : Inst → Inst
   | .op i => .op (mapInstr k i)
@@ -198,6 +200,8 @@ def instrSize : Instr → Nat
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprSize p + exprSize v
   | .afence _ => 0
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprSize p
+  | .bfload _ p _ _ => exprSize p
+  | .bfstore p v _ _ _ => exprSize p + exprSize v
 
 def instSize : Inst → Nat
   | .op i => instrSize i

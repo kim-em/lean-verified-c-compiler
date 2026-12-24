@@ -6,6 +6,7 @@ import VerifiedCC.Bridge.Expr
 import VerifiedCC.Bridge.AtomicMem
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.WSel
+import VerifiedCC.Bridge.BitField
 
 /-!
 # The memory bridge: instructions
@@ -1069,21 +1070,6 @@ theorem fltArith_fmt {fm : FFmt} {o : LeanCFrontend.Ast.ArithOp} {a b r : Val} (
 theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFltOf fm a = true := by
   cases h <;> rfl
 
-/-- The pointer fragments among the bytes of a live object's range have
-targets (`PtrTgt`), as `MemInv.exposeFrags_exists` asks. -/
-theorem MemInv.frags_tgt (hI : MemInv ta m f) {b : BlockId} {blk : Block} {off n : Nat} (hb : m.blocks b = some blk)
-    (hal : blk.alive = true) (ho : blk.isObject = true) (hsz : off + n ≤ blk.size) :
-    ∀ q j, (.frag q j : AByte) ∈ Mem.getBytes blk off n → ∃ t, PtrTgt ta m q t := by
-  intro q j hq
-  obtain ⟨i, hi, he⟩ := List.getElem_of_mem hq
-  have hi' : i < n := by simpa [Mem.getBytes] using hi
-  obtain ⟨a₀, hta, -⟩ := hI.placed b blk hb
-  obtain ⟨w, -, hrel⟩ := hI.contents b blk a₀ (off + i) hb hal ho hta (by omega)
-  have : (Mem.getBytes blk off n)[i] = blk.contents (off + i) := by simp [Mem.getBytes]
-  rw [← this, he] at hrel
-  obtain ⟨-, t, ht, -⟩ := hrel
-  exact ⟨t, ht⟩
-
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call or a volatile access (`vol_instr_sim`), an atomic
 operation or a `va_arg` (`Bridge.instr_sim_va`, Bridge/VaArgSim.lean, which
@@ -1441,6 +1427,110 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hs0 : xs.toNat ≠ 0 := by omega
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb, hxs, Option.bind_eq_bind, Option.bind_some, ofNat_toNat l₁,
       ofNat_toNat l₂, hs0, ↓reduceIte, hd, his]
+    rfl
+  -- A bit-field access (docs/design/BITFIELDS.md, section 2): the flat machine reads the bytes that
+  -- hold the field (`C.bfCoverOff`, `C.bfCoverLen`), which the source's
+  -- read gives (`MemInv.bfRead_sim`), and a store writes back their merge
+  -- with the new value, which the source's write gives
+  -- (`MemInv.bfWrite_sim`; an indeterminate value lets the source write
+  -- the flat machine's, `bfMerge_bfWrap`).
+  | @bfload w s x p bf sz _ q b o m' v hok hfit hp hRs hnv _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
+    have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
+    have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
+    obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
+    obtain ⟨m'', hBR, hI', hg, hints⟩ := (hI.commit q true).bfRead_sim hbc hal ho hta hoff' hread
+    have hext : MemExt ta ta m m'' := (MemExt.ofBlocks (by simp)).trans (hg.memExt ta)
+    have hk : Keeps m m'' := (Keeps.ofBlocks (by simp)).trans (Keeps.ofGrow hg)
+    have htouch := hR.touches hb hal ho rfl hta (off := o + bfCoverOff bf) (n := bfCoverLen bf) (by omega)
+    have hvt := hV.touches hb hal ho hta (by omega) hnv
+    have hv : TRel ta m'' (.int w s) (bfVal bf (m''.intBytes (Mem.bfBytes blk bf o)))
+        (BitVec.ofInt w.n (bfValue bf ws)) := by
+      cases hib : m''.intBytes (Mem.bfBytes blk bf o) with
+      | some ints => rw [hints ints hib]; exact trel_int (hfit ws)
+      | none => exact ⟨trivial, fun _ e => (by cases e), fun _ e => (by cases e), trivial⟩
+    refine ⟨_, m'', a.temps.set x (BitVec.ofInt w.n (bfValue bf ws)), f, ?_, .bfload hok hfit hp hRs hnv hBR,
+      hI', hext, hk, (hρ.ext hext).set x hv⟩
+    rw [← Nat.add_assoc] at htouch hvt hread
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
+      Cfg.loadBytes, touches_or, htouch, hvt, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hread]
+    rfl
+  | @bfstore w s p e bf sz _ q b o blk v x m' hok hp he hsv hRs hb hwr hnv _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨xv, hxv, hrv⟩ := ev e he
+    obtain ⟨blk', a₀, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
+    rw [hb] at hb'; cases hb'
+    have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
+    have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
+    obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
+    obtain ⟨hl, hall⟩ := readBytes_spec hread
+    obtain ⟨x', hsv', hx'⟩ : ∃ x', BFStoreVal bf v x' ∧ bfMerge bf ws x' = bfMerge bf ws (ival s xv) := by
+      rcases hsv with rfl | ⟨hi, -⟩
+      · exact ⟨x, .inl rfl, by rw [hrv.2.1 x rfl]⟩
+      · exact ⟨bfWrap bf (ival s xv), .inr ⟨hi, bfWrap_bfWrap _ _⟩, bfMerge_bfWrap _ _ _⟩
+    obtain ⟨f', hw⟩ := writeBytes_some (f := f) (a := a₀ + (o + bfCoverOff bf)) (ws := bfMerge bf ws (ival s xv))
+      fun i hi => by rw [hall i (by simp at hi; omega)]; rfl
+    obtain ⟨m'', hBW, hI', hext, hk⟩ := (hI.commit q true).bfWrite_sim hbc hal ho hta hoff' hread x' (hx' ▸ hw)
+    have hext' : MemExt ta ta m m'' := (MemExt.ofBlocks (by simp)).trans hext
+    have hk' : Keeps m m'' := (Keeps.ofBlocks (by simp)).trans hk
+    have htouch := hR.touches hb hal ho rfl hta (off := o + bfCoverOff bf) (n := bfCoverLen bf) (by omega)
+    have hvt := hV.touches hb hal ho hta (by omega) hnv
+    have hW' := hW.touches hb hal ho (wSel_of_bfWritable hwr hok.1 (by have := bfCoverLen_pos hok.1; omega)) hta
+      (off := o + bfCoverOff bf) (n := bfCoverLen bf) (by omega)
+    refine ⟨ρ, m'', a.temps, f', ?_, .bfstore hok hp he hsv' hRs hb hwr hnv hBW, hI', hext', hk', hρ.ext hext'⟩
+    rw [← Nat.add_assoc] at htouch hvt hread hW' hw
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
+      Cfg.loadBytes, Cfg.storeBytes, length_bfMerge, hl, touches_or, htouch, hvt, hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hread, hw]
+    rfl
+  | @bfinit w s p e bf sz _ q b o v x m' sl hok hp he hsv hRs hsl hnv _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨xv, hxv, hrv⟩ := ev e he
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
+    have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
+    have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
+    obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
+    obtain ⟨hl, hall⟩ := readBytes_spec hread
+    obtain ⟨x', hsv', hx'⟩ : ∃ x', BFStoreVal bf v x' ∧ bfMerge bf ws x' = bfMerge bf ws (ival s xv) := by
+      rcases hsv with rfl | ⟨hi, -⟩
+      · exact ⟨x, .inl rfl, by rw [hrv.2.1 x rfl]⟩
+      · exact ⟨bfWrap bf (ival s xv), .inr ⟨hi, bfWrap_bfWrap _ _⟩, bfMerge_bfWrap _ _ _⟩
+    obtain ⟨f', hw⟩ := writeBytes_some (f := f) (a := a₀ + (o + bfCoverOff bf)) (ws := bfMerge bf ws (ival s xv))
+      fun i hi => by rw [hall i (by simp at hi; omega)]; rfl
+    obtain ⟨m'', hBW, hI', hext, hk⟩ := (hI.commit q true).bfWrite_sim hbc hal ho hta hoff' hread x' (hx' ▸ hw)
+    have hext' : MemExt ta ta m m'' := (MemExt.ofBlocks (by simp)).trans hext
+    have hk' : Keeps m m'' := (Keeps.ofBlocks (by simp)).trans hk
+    have htouch := hR.touches hb hal ho rfl hta (off := o + bfCoverOff bf) (n := bfCoverLen bf) (by omega)
+    have hvt := hV.touches hb hal ho hta (by omega) hnv
+    have hW' : Flat.touches W (a₀ + o + bfCoverOff bf) (bfCoverLen bf) = false := by
+      simp only [Flat.touches, List.any_eq_false, List.mem_range]
+      intro i hi
+      rw [Nat.add_assoc, Nat.add_assoc, hWs sl b blk a₀ hsl hb hal hta (o + (bfCoverOff bf + i)) (by omega)]
+      simp
+    refine ⟨ρ, m'', a.temps, f', ?_, .bfinit hok hp he hsv' hRs hsl hnv hBW, hI', hext', hk', hρ.ext hext'⟩
+    rw [← Nat.add_assoc] at htouch hvt hread hw
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
+      Cfg.loadBytes, Cfg.storeBytes, length_bfMerge, hl, touches_or, htouch, hvt, hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hread, hw]
     rfl
   -- The atomic operations (docs/design/ATOMICS.md, PR A2): with one
   -- thread, an atomic load is a load at `aChunk` (`MemInv.aload`) and an
