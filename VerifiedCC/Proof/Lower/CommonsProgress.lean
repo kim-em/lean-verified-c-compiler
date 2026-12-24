@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Progress.Main
 # Progress at the linked source the statements read (`srcAt`)
 
 Lane A's progress (`C.progress`) is stated of any linked units with the
-facts of `UnitsAt fl vo`: their target, and per unit
+facts of `UnitsAt ⟨fl, vo, false⟩`: their target, and per unit
 `Typed.checkAt fl P false vo`, `Scoped`, the incoming parameter types
 (their floating types only at `fl = true`, and up to `CType.erase`),
 which `IncomingOK` gives unconditionally, and the result facts of the
@@ -42,7 +42,7 @@ theorem unitsAt_srcAt (units : List (Opts × Ast.Program)) (foreign : List Verif
     (ht : ∀ u ∈ units, Frontend.Typed u.2) (hs : ∀ u ∈ units, Proof.Progress.Scoped u.2)
     (hi : ∀ u ∈ units, Proof.Progress.IncomingOK u.2)
     (hmr : ∀ u ∈ units, Proof.Progress.MemResOK Target.x86_64_linux u.2) :
-    Proof.Progress.UnitsAt true true (Main.srcAt .x86_64_linux units foreign) := by
+    Proof.Progress.UnitsAt ⟨true, true, false⟩ (Main.srcAt .x86_64_linux units foreign) := by
   have hm : ∀ P ∈ (Main.srcAt .x86_64_linux units foreign).units, ∃ u ∈ units,
       P = rewriteProg (overriddenAt units foreign) (rewriteProg (shadowedAt units) u.2) := by
     intro P hP

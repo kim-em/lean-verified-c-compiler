@@ -286,7 +286,9 @@ def StdoutKept (so : Nat) (m m' : Mem) : Prop :=
       ∃ v, Mem.intByte m (blk.contents i) = some v ∧ Mem.intByte m' (blk'.contents i) = some v
 
 /-- **The condition on each step that the contracts cannot see**
-(section 4.10): in a world with `fputs`, the step leaves the bytes of
+(section 4.10): in a world with `fputs`, or with `stdout` modelled
+(`World.stdoutModelled`, whose contracts are the same `stdout`-reading
+ones), the step leaves the bytes of
 `stdout` as they were (`StdoutKept`, between the memories of the states
 before and after it). It compares memory, not the step's stores: a
 store and a later restoring store change the state in between, so they
@@ -299,7 +301,8 @@ responses are bound by their contracts too (no stdio contract writes
 memory, and `Libc.hostedTopS` writes no byte of `stdout`). -/
 def StepClause (W : World) (_S : C.Linked) (syms : String → Nat) (c : State × List Event) (_l : Option Event)
     (c' : State × List Event) : Prop :=
-  LibFn.fputs ∈ W.libc → ∀ m m', stateMem c.1 = some m → stateMem c'.1 = some m' → StdoutKept (syms "stdout") m m'
+  LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true → ∀ m m', stateMem c.1 = some m → stateMem c'.1 = some m' →
+    StdoutKept (syms "stdout") m m'
 
 /-- **The library calls of every execution from `c₀` are the world's**
 (section 4.10): at every state an execution reaches, every external call

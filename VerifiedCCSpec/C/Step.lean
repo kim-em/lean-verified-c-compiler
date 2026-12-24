@@ -113,7 +113,7 @@ inductive ExprCont where
   and `post`, until its store's turn (`Step.initHoldV`). -/
   | initHold (b : BlockId) (ty : QualType) (pre : List InitSlot) (path : Array SubobjectStep) (e : Ast.Expr)
       (post : List InitSlot)
-  -- Temporaries (C17 6.2.4p8; docs/C-SEMANTICS.md, c17-C2-1).
+  -- Temporaries (C17 6.2.4p8; docs/C-SEMANTICS.md, c17-1544-1).
   /-- The full expression whose value `c` takes has allocated the
   objects `bs` for the results of calls returned in memory
   (`CallStep.internalMem`). Their lifetimes end when its evaluation ends,
@@ -2540,7 +2540,7 @@ inductive Step : State → Option Event → State → Prop
   padding first taking unspecified values as a store gives them
   (`PadStore`, C17 6.2.6.1p6), and the stored bytes' pointer fragments
   are exposed (`Mem.ExposeFrags`, as `Step.retOutMem`: the target's
-  return exposes them; docs/C-SEMANTICS.md, c17-C2-3). Then the
+  return exposes them; docs/C-SEMANTICS.md, c17-1544-3). Then the
   activation's objects die and the caller receives the stored bytes as
   the call's value (`.agg bs'`: the value of a structure does not depend
   on its padding, 6.2.6.1p6), settled as for `retInternal`. The object
