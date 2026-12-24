@@ -4002,6 +4002,16 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     · cases b <;> (try simp only at hm) <;> first
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)
+        | skip
+      case vaCopy =>
+        obtain ⟨hxe, hxv⟩ := hra x (by simp)
+        obtain ⟨hye, hyv⟩ := hra y (by simp)
+        obtain ⟨hp, hq, hT⟩ := hm
+        replace hxv := hxv.strict (vaPtr_not_scalV hp)
+        replace hyv := hyv.strict (vaPtr_not_scalV hq)
+        have hv := hv (not_scalV_of fun p h => by rw [hT] at h; cases h)
+        vo_simp [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
+        exact ⟨⟨⟨⟨hxe, isPtr_of_vaPtr hxv hp⟩, hye⟩, isPtr_of_vaPtr hyv hq⟩, hv.void hT⟩
     · cases b <;> (try simp only at hm) <;> first
         | exact hm.elim
         | (simp [Slice.ExprNode.forbidden?] at hf; done)

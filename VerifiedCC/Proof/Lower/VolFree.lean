@@ -567,7 +567,7 @@ theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
 
 open VolFree in
 /-- **No subobject of a parameter or an automatic object of a unit that
-lowers is volatile** (`Progress.AutoNoVol`, `Progress.UnitsAt.noVolObj`):
+lowers is volatile** (`Progress.AutoNoVol`, `ObjsNoVol.auto`):
 their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
 `Slice.compFunction`, at either flag of the floats slice and whatever
 the flag `vol` of the typing), and so is each
@@ -585,12 +585,6 @@ theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List 
   intro P hP
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
-
-/-- And for a unit of the slice (`Intake`'s `InSlice`, the floats slice's
-flag pinned at `true`). -/
-theorem autoNoVol_of_inSlice {P : Program} (h : Frontend.Slice.InSlice P) :
-    Progress.AutoNoVol Target.x86_64_linux P :=
-  autoNoVol_of_inSliceAt (fl := true) h
 
 
 end VerifiedCC.Proof.Lower

@@ -174,6 +174,11 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   through it; no value. -/
   | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `__builtin_va_copy(dest, src)` (`Red.vaCopy`): the two pointers, then
+  the `vaCopy` through them; no value. -/
+  | vaCopy {fl d s ty c l n ca pd ps n₁ nm fe} :
+      LowArgsAt X fl [d, s] n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      LowRAt X fl (.mk (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty c l) n (ca ++ [.instr (.vaCopy pd ps)]) none n₁
   /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
   `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
   type, for a `T` of one eightbyte (`vaArgTyOk`). -/
@@ -303,6 +308,58 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
+  -- Milestone 9 (docs/design/VLA.md section 4.1, PR 2a): the variably
+  -- modified nodes. `Typed` admits them only with its `vla` flag, so the
+  -- proofs at `vla := false` dismiss them (`VlaTyped.lean`).
+  /-- `sizeof` of a variable length array type (`Red.vlaSizeof`): its
+  canonical size's lowering. -/
+  | vlaSizeof {fl t sz ty c l n code r n₁} : LowRAt X fl sz n code r n₁ →
+      LowRAt X fl (.mk (.vlaSizeof t sz) ty c l) n code r n₁
+  /-- A type name's bound (`Red.vlaBoundL`, `Red.vlaBoundR`): the bound,
+  the `init` of its hidden `size_t` object (`boundInit`), then `rest`. -/
+  | vlaBoundExpr {fl x sz rest ty c l n cs w s e n₁ sl al cr r n₂} :
+      LowRAt X fl sz n cs (some ⟨.int w s, e⟩) n₁ → X.slotOf x = some sl →
+      C.alignOf X.T X.P.enums (.int X.T.sizeT) = some al → LowRAt X fl rest n₁ cr r n₂ →
+      LowRAt X fl (.mk (.vlaBoundExpr x sz rest) ty c l) n
+        (cs ++ [.instr (.init (.slot sl) (.conv e : Expr .size) al)] ++ cr) r n₂
+  /-- Pointer plus or minus an integer on a pointer to a variable length
+  array (`Red.vmPtrAdd`): the operands, the element size
+  (`Red.vmStride`), then `ptrAddDyn`. -/
+  | vmPtrAdd {fl p i sz sub ty c l n cp vp n₁ ci w s ei n₂ cs es n₃} :
+      LowRAt X fl p n cp (some ⟨.ptr, vp⟩) n₁ → LowRAt X fl i n₁ ci (some ⟨.int w s, ei⟩) n₂ →
+      LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      LowRAt X fl (.mk (.vmPtrAdd p i sz sub) ty c l) n
+        (cp ++ ci ++ cs ++ [.instr (.ptrAddDyn ⟨n₃⟩ vp ei sub es)]) (some ⟨.ptr, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- A difference of pointers to a variable length array
+  (`Red.vmPtrDiff`): the operands, the element size, then `ptrDiffDyn`. -/
+  | vmPtrDiff {fl a b sz ty c l n ca pa n₁ cb pb n₂ cs es n₃} : LowRAt X fl a n ca (some ⟨.ptr, pa⟩) n₁ →
+      LowRAt X fl b n₁ cb (some ⟨.ptr, pb⟩) n₂ → LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      styOf? X.P.enums X.T ty.ty fl = some .offset →
+      LowRAt X fl (.mk (.vmPtrDiff a b sz) ty c l) n (ca ++ cb ++ cs ++ [.instr (.ptrDiffDyn ⟨n₃⟩ pa pb es)])
+        (some ⟨.offset, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- `+=` or `-=` on a pointer to a variable length array
+  (`Red.vmPtrCompound`): the designator, the index, the element size
+  (`Red.vmCompoundStride`), then the read, `ptrAddDyn` and the write. -/
+  | vmPtrCompound {fl lv i sz sub ty c l n cl a n₁ ci w s ei n₂ cs es n₃ al} : lv.ty.quals.volatile = false →
+      LowLAt X fl lv n cl a n₁ → LowRAt X fl i n₁ ci (some ⟨.int w s, ei⟩) n₂ →
+      LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      LowRAt X fl (.mk (.vmPtrCompoundAssign lv i sz sub) ty c l) n
+        (cl ++ ci ++ cs ++ [.instr (.load (⟨n₃⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₃ + 1⟩ (.temp ⟨n₃⟩) ei sub es),
+          .instr (.store a (.temp (⟨n₃ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp ⟨n₃ + 1⟩⟩) (n₃ + 2)
+  /-- `++` or `--` on a pointer to a variable length array
+  (`Red.vmPtrIncDec`): the designator, the element size
+  (`Red.vmIncDecStride`), then the read, `ptrAddDyn` by one and the
+  write. -/
+  | vmPtrIncDec {fl pre inc lv sz ty c l n cl a n₁ cs es n₂ al} : lv.ty.quals.volatile = false →
+      LowLAt X fl lv n cl a n₁ → LowRAt X fl sz n₁ cs (some ⟨.size, es⟩) n₂ →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      LowRAt X fl (.mk (.vmPtrIncDec pre inc lv sz) ty c l) n
+        (cl ++ cs ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAddDyn ⟨n₂ + 1⟩ (.temp ⟨n₂⟩) (constOf .b32 true 1) (!inc) es),
+          .instr (.store a (.temp (⟨n₂ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp (if pre then ⟨n₂ + 1⟩ else ⟨n₂⟩)⟩) (n₂ + 2)
   -- Volatile part (c), c-2a-iii: the accesses through a volatile lvalue
   -- (`Lower.ldInstr`, `Lower.stInstr`): as `load`, `assign`, `compound`,
   -- `ptrCompound`, `incDec` and `ptrIncDec`, with `vload` and `vstore`,

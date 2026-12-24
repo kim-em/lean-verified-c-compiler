@@ -313,7 +313,7 @@ theorem ph_callsInternal (hL : PhLink L E u bp bc bh) (hb : PhBlocks u bp bc bh 
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_hex", phDecl, phBody, hk₀, hL.defn, phDecl_variadic, phBody_hasVolParam⟩
+  exact ⟨u, "print_hex", phDecl, phBody, hk₀, hL.defn, phDecl_variadic, phBody_hasVolParam, rfl⟩
 
 /-- **The call of `print_hex`** enters its body, in the frame `ph_spec`
 starts from. -/
@@ -326,7 +326,7 @@ theorem ph_callStep (hL : PhLink L E u bp bc bh) (hu : a.unit = u) (hok : MemOK 
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn
     phDecl_variadic (by rw [hu, phDecl_type]; exact phDecl_type ▸ hL.compat) ?_
-    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) phBody_hasVolParam
+    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) phBody_hasVolParam rfl
     (bindParams_ph hL.hex.target hx hs)
   rw [hu, phBody_incoming]
   simp only [List.map, he]

@@ -794,6 +794,16 @@ root = "scripts/tracker/classics"
 srcs = ["vcopy.c"]
 link = true
 run = true
+
+[[program]]
+name = "vpoints"
+title = "The span of a variadic count of points passed by pointer (va_arg of a structure pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vpoints.c"]
+link = true
+run = true
 witness = "varargs-defs"
 
 [[program]]

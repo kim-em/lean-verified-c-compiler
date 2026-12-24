@@ -168,6 +168,7 @@ theorem edge_step {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edg
     | execWrong h => rw [exec_mov] at h; cases h
     | vol h => simp [vexec] at h
     | volWrong h => simp [vexec] at h
+    | dynFault h | dynWrong h => simp [Instr.dynSizeReg] at h
   · have hk' : k = (seqF a.fn e).length := by omega
     subst hk'
     rw [List.drop_eq_nil_of_le (by rw [emF_length]; exact Nat.le_refl _)] at ht

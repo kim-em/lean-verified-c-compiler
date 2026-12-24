@@ -283,12 +283,10 @@ def RetTyped (fn : Func) : Term → Prop
 /-- An instruction is no dynamic allocation of milestone 9 (`dynAlloc`,
 `alloca`), interim: the bridge does not cover them until milestone 9's
 PR 4b. (The dynamic pointer operations, `ptrAddDyn` and `ptrDiffDyn`,
-are covered.) Also no atomic operation (docs/design/ATOMICS.md),
-interim: before PR A2 `FAct.instr` gives one no action and
-`FStep.instrWrong` steps it silently to `.wrong`, and PR A2 lifts
-this. The varargs builtins are covered (varargs-defs PR 1b-ii). -/
+are covered, and so are the atomic operations since
+docs/design/ATOMICS.md's PR A2 and the varargs builtins since
+varargs-defs PR 1b-ii.) -/
 def StaticInst : Inst → Prop
-  | .op i => i.isAtomic = false
   | .dynAlloc .. | .alloca .. => False
   | _ => True
 
@@ -353,21 +351,12 @@ until PR 4b. -/
 def NoStuckCode (gs : List Cfg.Unit) : Prop :=
   ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ fn.dyns = []
 
-/-- What the simulation of an instruction needs of the code: a running
-instruction is no atomic operation (until docs/design/ATOMICS.md's PR
-A2). -/
-def OpsStatic (gs : List Cfg.Unit) : Prop :=
-  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isAtomic = false
-
 theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
   intro u fn body term hc
   obtain ⟨hi, -, hd⟩ := static_of_code hs hc
   refine ⟨fun i hm => ?_, hd⟩
   have := hi i hm
   cases i <;> first | rfl | exact this.elim
-
-theorem StaticProg.ops {gs : List Cfg.Unit} (hs : StaticProg gs) : OpsStatic gs :=
-  fun _ _ _ _ _ hc => (static_of_code hs hc).1 _ List.mem_cons_self
 
 /-- An `alloc` names distinct slots, none of whose current instance is
 live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the

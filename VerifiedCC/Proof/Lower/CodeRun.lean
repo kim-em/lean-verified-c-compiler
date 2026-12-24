@@ -173,6 +173,21 @@ theorem run_asInt {e : AExpr} {s a s'} (h : (Lower.asInt e).run s = .ok (a, s'))
   · cases h; exact ⟨rfl, rfl⟩
   · cases h
 
+/-- The initialisation of a hidden bound object (`boundInit`): its slot,
+`size_t`'s alignment, and the one `init`. -/
+theorem run_boundInit {slotOf : String → Option SlotId} {T : Target} {es : Array EnumInfo} {x : String}
+    {w : Bits} {sg : Bool} {e : Expr (.int w sg)} {s u s'} (h : (boundInit slotOf T es x e).run s = .ok (u, s')) :
+    ∃ sl al, slotOf x = some sl ∧ C.alignOf T es (.int T.sizeT) = some al ∧ s'.next = s.next ∧
+      s'.out = s.out.push (.instr (.init (.slot sl) (.conv e : Expr .size) al)) := by
+  unfold boundInit at h; split at h
+  · exact (run_fail h).elim
+  · rename_i sl hsl
+    split at h
+    · rename_i al hal
+      obtain ⟨h₁, h₂⟩ := run_emitI h
+      exact ⟨sl, al, hsl, hal, h₁, h₂⟩
+    · exact (run_fail h).elim
+
 theorem run_needVal {r : Option AExpr} {s v s'} (h : (needVal r).run s = .ok (v, s')) : r = some v ∧ s' = s := by
   unfold needVal at h; split at h
   · cases h; exact ⟨rfl, rfl⟩

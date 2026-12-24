@@ -415,6 +415,91 @@ theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem} {sn : 
     rw [hrun.same.outSP, hrun.same.heap, snapAt_rel hstk] at h3
     exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3, .wait hstk⟩
 
+/-! #### The dynamic stack -/
+
+theorem back_dynAlloc (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {d mk n : VReg} {is' : List Mx.Instr}
+    (hrun : RunRel S a' (.dynAlloc d mk n :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (h1 : 16 + dynBytes a' n ≤ C.Mem.addrBound)
+    (h2 : FL.stackLo + dynRound (dynBytes a' n) + a'.frame.outArea ≤ a'.sp) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
+      SR S (.run { a'.push (dynBytes a' n) (some a'.sp) with
+        regs := (a'.regs.set mk (BitVec.ofNat 64 a'.sp)).set d (BitVec.ofNat 64 (a'.sp - dynRound (dynBytes a' n))) }
+        is' term' stk' m) s1 := by
+  obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨d0, mk0, n0, rfl, rfl, rfl, rfl⟩ := Instr.rename_dynAlloc_inv hi.symm
+  obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  have hn := dynBytes_rel hrun (n := n0) rfl
+  rw [hn] at h1 h2 ⊢
+  rw [hrun.same.sp, hrun.same.frame] at h2
+  rw [hrun.same.sp]
+  exact ⟨_, Step.dynAlloc h1 h2, .run ⟨hrun.same.push _ _ _ _, hrun.fn, ⟨l, b, pre ++ [.dynAlloc d0 mk0 n0], hb, by simp [hbody], rfl⟩,
+    rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs
+      (upd_set2 _ _ mk0 d0 _ _ fun h => defs_inj (hS a.fn) hb hbody mk0 (by simp [Instr.defs]) d0 (by simp [Instr.defs]) h)
+      (fun _ _ h => by simp [Mx.Instr.copy] at h)⟩ hstk⟩
+
+theorem back_alloca (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {d n : VReg} {is' : List Mx.Instr}
+    (hrun : RunRel S a' (.alloca d n :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (h1 : 16 + dynBytes a' n ≤ C.Mem.addrBound)
+    (h2 : FL.stackLo + dynRound (dynBytes a' n) + a'.frame.outArea ≤ a'.sp) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
+      SR S (.run { a'.push (dynBytes a' n) none with regs := a'.regs.set d (BitVec.ofNat 64 (a'.sp - dynRound (dynBytes a' n))) }
+        is' term' stk' m) s1 := by
+  obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨d0, n0, rfl, rfl, rfl⟩ := Instr.rename_alloca_inv hi.symm
+  obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  have hn := dynBytes_rel hrun (n := n0) rfl
+  rw [hn] at h1 h2 ⊢
+  rw [hrun.same.sp, hrun.same.frame] at h2
+  rw [hrun.same.sp]
+  exact ⟨_, Step.alloca h1 h2, .run ⟨hrun.same.push _ _ _ _, hrun.fn, ⟨l, b, pre ++ [.alloca d0 n0], hb, by simp [hbody], rfl⟩,
+    rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs (upd_set _ _ d0 _) (fun _ _ h => by simp [Mx.Instr.copy] at h)⟩ hstk⟩
+
+theorem back_dynFault {i' : Mx.Instr} {is' : List Mx.Instr} {n : VReg}
+    (hrun : RunRel S a' (i' :: is') term' a code term) (h0 : i'.dynSizeReg = some n)
+    (h1 : 16 + dynBytes a' n ≤ C.Mem.addrBound)
+    (h2 : a'.sp < FL.stackLo + dynRound (dynBytes a' n) + a'.frame.outArea) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .fault s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  rw [Instr.dynSizeReg_rename] at h0
+  obtain ⟨n0, hn0, rfl⟩ := Option.map_eq_some_iff.mp h0
+  rw [dynBytes_rel hrun hn0] at h1 h2
+  rw [hrun.same.sp, hrun.same.frame] at h2
+  exact ⟨_, Step.dynFault hn0 h1 h2, .fault⟩
+
+theorem back_dynWrong {i' : Mx.Instr} {is' : List Mx.Instr} {n : VReg}
+    (hrun : RunRel S a' (i' :: is') term' a code term) (h0 : i'.dynSizeReg = some n)
+    (h1 : C.Mem.addrBound < 16 + dynBytes a' n) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+  obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
+  rw [Instr.dynSizeReg_rename] at h0
+  obtain ⟨n0, hn0, rfl⟩ := Option.map_eq_some_iff.mp h0
+  rw [dynBytes_rel hrun hn0] at h1
+  exact ⟨_, Step.dynWrong hn0 h1, .wrong⟩
+
+theorem back_release (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {mk : VReg} {is' : List Mx.Instr}
+    {rest : List Dyn} {m' : FMem}
+    (hrun : RunRel S a' (.release mk :: is') term' a code term) (hstk : StkRel S stk' stk)
+    (h1 : relSplit (a'.regs mk).toNat a'.dyn = some rest) (h2 : FrameMem a'.sp (a'.regs mk).toNat m m') :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧
+      SR S (.run { a' with sp := (a'.regs mk).toNat, dyn := rest } is' term' stk' m') s1 := by
+  obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨mk0, rfl, rfl⟩ := Instr.rename_release_inv hi.symm
+  obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  have hv := regs_uses hrun mk0 (by simp [Instr.uses])
+  rw [hv, hrun.same.dyn] at h1
+  rw [hv, hrun.same.sp] at h2
+  rw [hv]
+  exact ⟨_, Step.release h1 h2, .run ⟨hrun.same.release _ _, hrun.fn, ⟨l, b, pre ++ [.release mk0], hb, by simp [hbody], rfl⟩,
+    rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs (upd_none _ _) (fun _ _ h => by simp [Mx.Instr.copy] at h)⟩ hstk⟩
+
+theorem back_releaseWrong {mk : VReg} {is' : List Mx.Instr}
+    (hrun : RunRel S a' (.release mk :: is') term' a code term) (h1 : relSplit (a'.regs mk).toNat a'.dyn = none) :
+    ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
+  obtain ⟨i, is, rfl, hi, rfl⟩ := code_cons hrun.ecode
+  obtain ⟨mk0, rfl, rfl⟩ := Instr.rename_release_inv hi.symm
+  rw [regs_uses hrun mk0 (by simp [Instr.uses]), hrun.same.dyn] at h1
+  exact ⟨_, Step.releaseWrong h1, .wrong⟩
+
 theorem back_trap (hrun : RunRel S a' [] .trap a code term) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .trapped s1 := by
   obtain rfl := code_nil hrun.ecode
@@ -451,6 +536,12 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
     | retOut h0 h1 h2 h3 => exact back_retOut P FL hrun hstk h0 h1 h2 h3
     | retOutMissing h0 h1 h2 h3 => exact back_retOutMissing P FL hrun hstk h0 h1 h2 h3
     | trap => exact back_trap P FL hrun
+    | dynAlloc h1 h2 => exact back_dynAlloc P FL hS hrun hstk h1 h2
+    | alloca h1 h2 => exact back_alloca P FL hS hrun hstk h1 h2
+    | dynFault h0 h1 h2 => exact back_dynFault P FL hrun h0 h1 h2
+    | dynWrong h0 h1 => exact back_dynWrong P FL hrun h0 h1
+    | release h1 h2 => exact back_release P FL hS hrun hstk h1 h2
+    | releaseWrong h1 => exact back_releaseWrong P FL hrun h1
   | wait hstk =>
     cases hst with
     | extRet h1 h2 h3 =>
@@ -470,7 +561,7 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
       rw [argsFit_renF] at h3
       rw [argsIn_renF] at h8
       exact ⟨_, Step.callIn h1 hfd hv h3 h4 h5 h6 hbe h8,
-        .run ⟨Same.ofFn rfl rfl rfl rfl rfl rfl rfl, rfl, ⟨fn.entry, b, [], hbe, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ hstk⟩
+        .run ⟨Same.ofFn rfl rfl rfl rfl rfl rfl rfl rfl rfl, rfl, ⟨fn.entry, b, [], hbe, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩ hstk⟩
     | callInFault h1 h2 hv h3 h4 h5 h6 =>
       rw [envResp_rel P FL hstk] at h1
       rw [EnvSP_rel hstk] at h5

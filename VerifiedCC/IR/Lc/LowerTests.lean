@@ -95,6 +95,7 @@ def Instr.tag : Instr → String
   | .afence o => s!"afence {reprStr o}"
   | .vaStart _ => "vaStart"
   | .vaEnd _ => "vaEnd"
+  | .vaCopy _ _ => "vaCopy"
   | .vaArg .. => "vaArg"
 
 def tags : Lc.Stmt → List String
@@ -2940,6 +2941,45 @@ def vaArgOf (ty : String) : String :=
 #guard vaArgMsgs "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); ({ int y = __builtin_va_arg(ap, short); y; }); __builtin_va_end(ap); return n; }" =
   [vaArgPromotedMsg]
 
+/-! ### `va_copy` (varargs-defs PR 3)
+
+The lowering emits a `vaCopy` through the two pointers the lists decay
+to, destination first (`Red.vaCopy`); the source predicates admit it
+where they admit `va_start` and `va_end`: as an expression statement of
+its own, each operand an automatic `va_list` object named directly,
+neither `const` nor `volatile` (`Slice.checkVaUses`). Its operands are
+no escapes, and a `va_arg` of a copy of a list that escapes, or of a
+copy of such a copy, is refused (`Slice.vaTainted`). -/
+
+def vaCopySrc : String :=
+  "int f(int n, ...) { __builtin_va_list ap, aq; __builtin_va_start(ap, n); __builtin_va_copy(aq, ap); " ++
+  "int x = __builtin_va_arg(aq, int); __builtin_va_end(aq); __builtin_va_end(ap); return x; }"
+
+#guard (bodyTagsAny vaCopySrc "f").filter (fun (t : String) => t.startsWith "va") =
+  ["vaStart", "vaCopy", "vaArg", "vaEnd", "vaEnd"]
+#guard vaLowers vaCopySrc
+#guard vaArgMsgs vaCopySrc = []
+-- A copy onto itself, a copy over a list already copied into, and a copy
+-- of a copy that is read.
+#guard vaLowers "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_copy(ap, ap); int x = __builtin_va_arg(ap, int); __builtin_va_end(ap); return x; }"
+#guard vaLowers ("int f(int n, ...) { __builtin_va_list ap, aq, ar; __builtin_va_start(ap, n); __builtin_va_copy(aq, ap); " ++
+  "__builtin_va_copy(ar, aq); __builtin_va_copy(aq, ap); int x = __builtin_va_arg(ar, int) + __builtin_va_arg(aq, int); " ++
+  "__builtin_va_end(ar); __builtin_va_end(aq); __builtin_va_end(ap); return x; }")
+-- A copy whose source escapes, forwarded but not read: admitted (the
+-- taint matters only to a `va_arg`).
+#guard vaLowers (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap, aq; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_copy(aq, ap); vprintf(fmt, aq); __builtin_va_end(aq); __builtin_va_end(ap); return 0; }")
+-- Placement and operands, with `va_start`'s and `va_end`'s messages.
+#guard rejectionMsgs "int f(int n, ...) { __builtin_va_list ap, aq; __builtin_va_start(ap, n); (void)__builtin_va_copy(aq, ap); __builtin_va_end(ap); return n; }" = [vaPlaceMsg]
+#guard rejectionMsgs "int f(int n, ...) { static __builtin_va_list aq; __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_copy(aq, ap); __builtin_va_end(ap); return n; }" = [vaOperandMsg]
+#guard rejectionMsgs "__builtin_va_list g; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_copy(ap, g); __builtin_va_end(ap); return n; }" = [vaOperandMsg]
+-- The taint: a `va_arg` of a copy of an escaping list, of a copy of such
+-- a copy (in either order of the copies), and the clean copy beside them.
+#guard vaArgMsgs (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap, aq; __builtin_va_start(ap, fmt); vprintf(fmt, ap); __builtin_va_copy(aq, ap); int x = __builtin_va_arg(aq, int); __builtin_va_end(aq); __builtin_va_end(ap); return x; }") =
+  [vaArgListMsg]
+#guard vaArgMsgs (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap, aq, ar; __builtin_va_start(ap, fmt); __builtin_va_copy(ar, aq); __builtin_va_copy(aq, ap); vprintf(fmt, ap); int x = __builtin_va_arg(ar, int); __builtin_va_end(ar); __builtin_va_end(aq); __builtin_va_end(ap); return x; }") =
+  [vaArgListMsg]
+#guard vaArgMsgs (vaPre ++ "int f(char *fmt, ...) { __builtin_va_list ap, aq, ar; __builtin_va_start(ap, fmt); __builtin_va_start(ar, fmt); __builtin_va_copy(aq, ap); vprintf(fmt, ap); int x = __builtin_va_arg(ar, int); __builtin_va_end(ar); __builtin_va_end(aq); __builtin_va_end(ap); return x; }") = []
+
 /-! The checks themselves, on built trees, for the mutation checks
 (scripts/mutation_check.py, `va-arg-*`). -/
 
@@ -3034,6 +3074,33 @@ theorem va_arg_list_uses :
     ((checkVaUses vaProg (vaFn (.block #[] #[rd, esc]))).rejections.map (·.id)).toList = ["slice.va-arg-list"] ∧
     ((checkVaUses vaProg (vaFn (.block #[] #[rd]))).rejections.map (·.id)).toList = [] ∧
     ((checkVaUses vaProg (vaFn (.block #[] #[esc]))).rejections.map (·.id)).toList = [] := by
+  decide +kernel
+
+/-- The decay of the automatic `va_list` object `x` (`apD`'s form). -/
+def vaD (x : String) : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.var (.local x)) (.mk (.array (.mk (.composite 0) {} none) (.fixed 1)) {} none) .lvalue pos0)
+    false false []) (ptrQ (.mk (.composite 0) {} none)) .rvalue pos0
+
+/-- The automatic `va_list` object `x`. -/
+def vaLocal (x : String) : Ast.LocalVar := { name := x, type := vaListQ, align := 8, loc := pos0 }
+
+/-- A definition with the automatic lists `ap`, `aq` and `ar`. -/
+def vaFn3 (st : Ast.Stmt) : Ast.FunctionDecl :=
+  { (default : Ast.FunctionDecl) with
+    body := some { params := #[], locals := #[vaLocal "ap", vaLocal "aq", vaLocal "ar"], body := st } }
+
+open VerifiedCC.Frontend.Slice (checkVaUses) in
+/-- `checkVaUses` (varargs-defs PR 3) refuses a list `va_arg` reads into
+which `va_copy` copies a copy of a list that escapes (`ar` from `aq` from
+`ap`, the copies listed so that one round of `vaTainted` reaches only
+`aq`), and not that list when the source does not escape. -/
+theorem va_arg_list_copy :
+    let rd : Ast.Stmt := .expr (.mk (.vaArg (vaD "ar")) intTy .rvalue pos0)
+    let esc : Ast.Stmt := .expr (.mk (.addrOf (.mk (.var (.local "ap")) vaListQ .lvalue pos0)) (ptrQ voidTy) .rvalue pos0)
+    let cp (x y : String) : Ast.Stmt := .expr (.mk (.builtin .vaCopy #[vaD x, vaD y] "" false) voidTy .rvalue pos0)
+    ((checkVaUses vaProg (vaFn3 (.block #[] #[esc, cp "ar" "aq", cp "aq" "ap", rd]))).rejections.map (·.id)).toList =
+      ["slice.va-arg-list"] ∧
+    ((checkVaUses vaProg (vaFn3 (.block #[] #[cp "ar" "aq", cp "aq" "ap", rd]))).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
 open VerifiedCC.Frontend.Slice (checkExpr) in

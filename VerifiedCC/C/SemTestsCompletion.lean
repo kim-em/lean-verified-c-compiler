@@ -936,7 +936,7 @@ theorem undef_str_refused (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 0) 
 (the precondition holds at a completion), nor `Step.callPreUB` (no
 resolution), nor `Step.callUB` (the call has a step), nor any other
 rule, outside an `asm` operand. -/
-theorem undef_str_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+theorem undef_str_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
     ¬ Step LO strOneSpec log (.expr (.op callF intTy [.val (.ptr (.blk 3 0 .whole)) []]) c k a stk mFrF) none .wrong := by
   have kidv : ∀ {i : Nat} {q : RExpr}, [RExpr.val (.ptr (.blk 3 0 .whole)) []][i]? = some q →
@@ -975,6 +975,7 @@ theorem undef_str_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c �
     | kid hi hp' => rename_i i _ _; match i, hi with | 0, hi => cases hi; cases hp'
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictTmpsUB hx => cases hs; exact hac _ hx
   | exprUB hp hin _ =>
     cases hs
     cases hp with
@@ -1078,13 +1079,13 @@ theorem undef_str_fltCallOut (u₀ : Nat) (hu : u₀ = 0) :
     "f", 0, ldFty, false, rfl, mFrF_callOK_ld _ rfl _ hu, undef_str_preOK log _, .inr rfl⟩
 
 /-- **... and not undefined** (`SemTestsFloat.fltCallOut_no_ub`). -/
-theorem undef_str_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+theorem undef_str_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
     ¬ Step LLd strOneSpec log (.expr (.op callLd ldQ [.val (.ptr (.blk 3 0 .whole)) []]) c k a stk mFrF) none .wrong := by
   have kidv : ∀ {i : Nat} {q : RExpr}, [RExpr.val (.ptr (.blk 3 0 .whole)) []][i]? = some q →
       q = .val (.ptr (.blk 3 0 .whole)) [] := fun h => by
     have := List.mem_of_getElem? h; simp at this; exact this
-  refine SemTestsFloat.fltCallOut_no_ub LLd strOneSpec log (fun _ _ h => by cases h) hasm
+  refine SemTestsFloat.fltCallOut_no_ub LLd strOneSpec log (fun _ _ h => by cases h) hasm hac
     (fun r r' e' hp => ?_) (fun n ty kids r' e' hp => ?_) (fun n ty kids r' e' hp hn => ?_)
     (fun fn args fty gen ty kids r' e' hp => ?_) (fun b args nm fe ty kids r' e' hp => ?_)
     (fun xs body v ty cat loc r' e' hp => ?_) (fun r r' e' hp => ?_)
@@ -1273,7 +1274,7 @@ theorem bc_refused (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 0) (stk : 
   · exact fun ⟨_, ht, _⟩ => by change _ ∈ ([] : List CType) at ht; simp at ht
 
 /-- **... and has no step to `.wrong`**, outside an `asm` operand. -/
-theorem bc_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+theorem bc_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
     ¬ Step (LBc bcFty) bcSpec log (.expr (.op (callBc bcFty) intTy bcKids) c k a stk mFrF) none .wrong := by
   have kidv : ∀ {i : Nat} {q : RExpr}, bcKids[i]? = some q →
@@ -1313,6 +1314,7 @@ theorem bc_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmO
     | kid hi hp' => rcases kidv hi with rfl | rfl <;> cases hp'
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictTmpsUB hx => cases hs; exact hac _ hx
   | exprUB hp hin _ =>
     cases hs
     cases hp with
@@ -1394,13 +1396,13 @@ theorem bc_fltCallOut (u₀ : Nat) (hu : u₀ = 0) :
     "f", 0, ldBcFty, false, rfl, mFrF_callOK_bc _ _ rfl _ hu (.inr rfl), bc_preOK log _ hu, .inr rfl⟩
 
 /-- **... and not undefined** (`SemTestsFloat.fltCallOut_no_ub`). -/
-theorem bc_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+theorem bc_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
     ¬ Step (LBc ldBcFty) bcSpec log (.expr (.op (callBc ldBcFty) ldQ bcKids) c k a stk mFrF) none .wrong := by
   have kidv : ∀ {i : Nat} {q : RExpr}, bcKids[i]? = some q →
       q = .val (.ptr (.blk 3 0 .whole)) [] ∨ q = .val (.agg [.int 1, .undef]) [] := fun h => by
     have := List.mem_of_getElem? h; simpa [bcKids] using this
-  refine SemTestsFloat.fltCallOut_no_ub _ bcSpec log (fun _ _ h => by cases h) hasm
+  refine SemTestsFloat.fltCallOut_no_ub _ bcSpec log (fun _ _ h => by cases h) hasm hac
     (fun r r' e' hp => ?_) (fun n ty kids r' e' hp => ?_) (fun n ty kids r' e' hp hn => ?_)
     (fun fn args fty gen ty kids r' e' hp => ?_) (fun b args nm fe ty kids r' e' hp => ?_)
     (fun xs body v ty cat loc r' e' hp => ?_) (fun r r' e' hp => ?_)
@@ -1628,13 +1630,13 @@ theorem e_fltCallOut (u₀ : Nat) (hu : u₀ = 0) :
     "f", 0, ldEFty, false, rfl, mFrF_callOK_e _ _ rfl _ hu (.inr rfl), e_preOK log _ _ hu, .inr rfl⟩
 
 /-- **... and not undefined** (`SemTestsFloat.fltCallOut_no_ub`). -/
-theorem e_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+theorem e_ld_not_wrong (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (k : Cont) (a : Act) (ha : a.unit = 0) (stk : List Frame) :
     ¬ Step (LBc ldEFty) ePadSpec log (.expr (.op (callE ldEFty) ldQ eKids) c k a stk mFrF) none .wrong := by
   have kidv : ∀ {i : Nat} {q : RExpr}, eKids[i]? = some q →
       q = .val (.ptr (.blk 3 0 .whole)) [] ∨ q = .val (.agg eBytes) [] := fun h => by
     have := List.mem_of_getElem? h; simpa [eKids] using this
-  refine SemTestsFloat.fltCallOut_no_ub _ ePadSpec log (fun _ _ h => by cases h) hasm
+  refine SemTestsFloat.fltCallOut_no_ub _ ePadSpec log (fun _ _ h => by cases h) hasm hac
     (fun r r' e' hp => ?_) (fun n ty kids r' e' hp => ?_) (fun n ty kids r' e' hp hn => ?_)
     (fun fn args fty gen ty kids r' e' hp => ?_) (fun b args nm fe ty kids r' e' hp => ?_)
     (fun xs body v ty cat loc r' e' hp => ?_) (fun r r' e' hp => ?_)

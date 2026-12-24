@@ -104,7 +104,7 @@ theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u
     obtain ⟨⟨rfl, -⟩, -⟩ := hv'
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
-    exact ⟨u, "sift", siftDecl, siftBody, hkd, hL.defn, siftDecl_variadic, siftBody_hasVolParam⟩
+    exact ⟨u, "sift", siftDecl, siftBody, hkd, hL.defn, siftDecl_variadic, siftBody_hasVolParam, rfl⟩
   have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bs 0 .whole)) [] :: kas) =
       some (.ptr (.blk bs 0 .whole) :: [.int (i : Int), .int (n : Int)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
@@ -117,7 +117,7 @@ theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u
     intro w hw; simp at hw; rcases hw with rfl | rfl <;> simp [Passable, Val.Indet]
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
     (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defn siftDecl_variadic
-    (by rw [hu, siftDecl_type]; exact hL.compat) hargs hpass siftBody_hasVolParam
+    (by rw [hu, siftDecl_type]; exact hL.compat) hargs hpass siftBody_hasVolParam rfl
     (bindParams_sift (u := u) hT hi hn hsl)⟩ ?_
   intro st hst
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps', b', blk', u', sym, dd, body, a', m'', bs', hplug, hv',
@@ -133,7 +133,7 @@ theorem exec_siftCall (hL : SiftLink L u bs bh) [E.PreTrue] (hs : SiftSpec L E u
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_sift_inv hT hi hn hbind
   refine hs a i n hi hn hfa m log _ hok hh fun k m₂ a' hfn hK hokF => ?_
   have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact siftDecl_noreturn L
-  exact exec_retVoid hnr (hk _ hK hokF)
+  exact exec_retVoid (by rw [hfn]; rfl) hnr (hk _ hK hokF)
 end
 
 end TrackerTheorems.Heapsort

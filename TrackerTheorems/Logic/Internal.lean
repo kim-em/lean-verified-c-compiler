@@ -50,10 +50,11 @@ end
 /-- **A return of no value into a call statement**: the caller goes on
 to its next statement. -/
 theorem exec_retVoid {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {k : Cont} {a : Act}
-    {fp : Footprint} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} (hnr : ¬ L.NoreturnFn a.fn)
-    (h : Exec L E log Q (.stmt .null k' a' stk (m.freeAll k.scopes))) :
+    {fp : Footprint} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem}
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false)
+    (hnr : ¬ L.NoreturnFn a.fn) (h : Exec L E log Q (.stmt .null k' a' stk (m.freeAll k.scopes))) :
     Exec L E log Q (.ret .void k a (.internal (.hole fp) .discard k' a' :: stk) m) :=
-  exec_retInternal (by simp [Passable, Val.Indet]) hnr ⟨_, _, .here⟩ fun fp' e' hp => by
+  exec_retInternal hrm (by simp [Passable, Val.Indet]) hnr ⟨_, _, .here⟩ fun fp' e' hp => by
     obtain ⟨-, rfl⟩ := plugRet_hole hp
     exact only_discardV.exec h
 
