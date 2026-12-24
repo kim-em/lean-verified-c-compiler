@@ -5705,9 +5705,15 @@ if area intake; then
 # before the slice check.
 for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/gcc14/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
-  # The frontend's warning on a GNU enumerator outside `int` (C17
-  # 6.7.2.2p2; docs/design/ENUMS.md E3b) is the one diagnostic allowed.
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && ! grep -v -F -e "[enum.value-out-of-range]" "$out/s1.err" >/dev/null; then pass "intake: accepts $n"
+  # With NAME.stderr beside the unit, the diagnostics are that file's
+  # (paths relative to the repository root): the frontend's warning on a
+  # GNU enumerator outside `int` (C17 6.7.2.2p2, 5.1.1.3p1; C-SEMANTICS
+  # c17-845-1), which must be emitted. Every other unit has none.
+  if [ -e "${f%.c}.stderr" ]; then
+    if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && sed "s|^$root/||" "$out/s1.err" | cmp -s - "${f%.c}.stderr"; then
+      pass "intake: accepts $n, with the diagnostics of ${n%.c}.stderr"
+    else fail "intake: accepts $n, with the diagnostics of ${n%.c}.stderr: $(head -3 "$out/s1.err")"; fi
+  elif "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
 # Returning a void expression in a void function (lean-c-frontend#231):

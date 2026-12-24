@@ -3812,12 +3812,18 @@ initialiser and `cast` for a cast (`frontend_enum_float_conv`,
 `pointerToInt`, and an implicit one (a return of a pointer from an
 `enum` function) is refused (`conv.pointer-to-int`).
 
-A GNU enumeration with a constant outside the range of `int` (`enum W
-{ LOW = 0, HIGH = 1ULL << 40 };`) violates the constraint of C17
-6.7.2.2p2, which the frontend diagnoses with a warning. It is admitted
-*(extension, as GCC 14)*, with GCC 14's types, as ledger 191 has the GNU
-extensions' values follow GCC 14 (docs/design/ENUMS.md, ruling 2,
-since E3b). Its compatible type is GCC's choice (above): `unsigned
+<a id="c17-845-1"></a>*More defined than C17 (6.7.2.2p2, 5.1.1.3p1;
+a GNU extension): forbids* treating as undefined, or rejecting after its
+diagnostic, a program with an enumeration constant whose value is not
+representable as an `int` (`enum W { LOW = 0, HIGH = 1ULL << 40 };`).
+C17 makes that a constraint violation: an implementation must diagnose
+it (5.1.1.3p1), and the behaviour of a program that has one is not
+defined. The frontend issues that diagnostic, a warning
+(`enum.value-out-of-range`, which tests/run.sh's intake loop expects
+for these fixtures in their `.stderr` files), and the program is then
+admitted as the GNU extension, typed as GCC 14 types it, as ledger 191
+has the GNU extensions' values follow GCC 14 (docs/design/ENUMS.md,
+ruling 2, since E3b). Its compatible type is GCC's choice (above): `unsigned
 long` for `W`, `long` for `enum M { MA = -1, MB = 0x80000000u }`, and
 `unsigned int` for `enum Q { QA = 0xFFFFFFFFu }`, whose type is four
 bytes although its constant is outside `int`. After the closing brace
@@ -14942,6 +14948,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
 | [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (for an identifier more than one image exports, the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`; one an image does not export is that image's own, spelt apart, and both definitions are kept) |
 | [Conversions, *Enumerated types*](#c17-1351-1) | 6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
+| [Conversions, *Enumerated types*](#c17-845-1) | 6.7.2.2p2, 5.1.1.3p1 | treating as undefined, or rejecting after the frontend's diagnostic, a program with an enumeration constant not representable as an `int` (the GNU extension, typed as GCC 14 types it: the enumerated type for every constant after the closing brace, and GCC's compatible type) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |

@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "305db3d437eaddeac97448179fedb919f7aaa745fcc2447f1f231c829c546df8",
+  "digest": "800e213efed40fffc731e86890f6939b156630d56f98ddb2ce9a69dad16504c8",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2710,8 +2710,7 @@
    "else fail \"link check: enum-wide-a.c with enum-wide-b.c: $(head -3 \"$tx/enum-wide.err\")\"; fi",
    "if gcc -w \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide-gcc\" && got=$(\"$tx/enum-wide-gcc\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
    "pass \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c prints 1099511627777 2199023255552\"",
-   "pass \"link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552\"",
-   "# 6.7.2.2p2; docs/design/ENUMS.md E3b) is the one diagnostic allowed."
+   "pass \"link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
