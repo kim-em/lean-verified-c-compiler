@@ -419,46 +419,46 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   -- Milestone 9 (docs/design/ATOMICS.md, PR A5-1): the value forms of
   -- the atomic operations on a scalar object (`Lower.atomAcc`).
   /-- An atomic load (`C.AtomicStep.load`). -/
-  | aload {fl obj o ty c l n code a n₁ t al fn} : LowLAt X fl obj n code a n₁ →
-      atomAcc X.T X.P.enums obj.ty fl = some (t, al, fn) → o.isLoadOrder = true →
-      LowRAt X fl (.mk (.atomicLoad obj o false) ty c l) n (code ++ [.instr (.aload (⟨n₁⟩ : Temp t) a al o fn)])
+  | aload {fl obj o ty c l n code a n₁ t al lk} : LowLAt X fl obj n code a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isLoadOrder = true →
+      LowRAt X fl (.mk (.atomicLoad obj o false) ty c l) n (code ++ [.instr (.aload (⟨n₁⟩ : Temp t) a al o lk)])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- An atomic store (`C.AtomicStep.store`); the value is the stored one
   for an assignment (`storeRes`). -/
-  | astore {fl obj val o ty c l n cl a n₁ t al fn cr v n₂} : LowLAt X fl obj n cl a n₁ →
-      atomAcc X.T X.P.enums obj.ty fl = some (t, al, fn) → o.isStoreOrder = true →
+  | astore {fl obj val o ty c l n cl a n₁ t al lk cr v n₂} : LowLAt X fl obj n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → o.isStoreOrder = true →
       LowRAt X fl val n₁ cr (some ⟨t, v⟩) n₂ →
       LowRAt X fl (.mk (.atomicStore obj val o false) ty c l) n (cl ++ cr ++ [.instr (.astore a v al o)])
         (storeRes ty ⟨t, v⟩) n₂
   /-- An atomic exchange (`C.AtomicStep.exchange`): `armw xchg`. -/
-  | axchg {fl obj val o ty c l n cl a n₁ t al fn cr v n₂} : LowLAt X fl obj n cl a n₁ →
-      atomAcc X.T X.P.enums obj.ty fl = some (t, al, fn) → LowRAt X fl val n₁ cr (some ⟨t, v⟩) n₂ →
+  | axchg {fl obj val o ty c l n cl a n₁ t al lk cr v n₂} : LowLAt X fl obj n cl a n₁ →
+      atomAcc X.T X.P.enums obj.ty fl = some (t, al, lk) → LowRAt X fl val n₁ cr (some ⟨t, v⟩) n₂ →
       LowRAt X fl (.mk (.atomicExchange obj val o false) ty c l) n
-        (cl ++ cr ++ [.instr (.armw .xchg (⟨n₂⟩ : Temp t) a v al o fn)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+        (cl ++ cr ++ [.instr (.armw .xchg (⟨n₂⟩ : Temp t) a v al o lk)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A fetch-then-operate read-modify-write (`C.AtomicStep.rmw`, the old
   value its result): the operand converted to the object's type, `armw`. -/
-  | armwOld {fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al fn rop wc sc} :
-      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, fn) → armwOf op = some rop →
+  | armwOld {fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
       styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
       w.n ≤ wc.n → KindR k (.int wc sc) →
       LowLAt X fl obj n cl a n₁ → LowRAt X fl val n₁ cr (some ⟨.int wv sv, ev⟩) n₂ →
       LowRAt X fl (.mk (.atomicRMW (.arith op k ct tc fc false) obj val true o) ty c l) n
         (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
-          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o false)])
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk)])
         (some ⟨.int w s, .temp ⟨n₂ + 1⟩⟩) (n₂ + 2)
   /-- An operate-then-fetch read-modify-write (compound assignment,
   `__atomic_add_fetch`; `C.AtomicStep.rmw`, the new value its result): as
   `armwOld`, then the new value computed from the old as C computes it
   (`compound`'s conversion, operation and conversion back). -/
-  | armwNew {fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al fn rop wc sc er} :
-      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, fn) → armwOf op = some rop →
+  | armwNew {fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc er} :
+      atomAcc X.T X.P.enums obj.ty fl = some (.int w s, al, lk) → armwOf op = some rop →
       styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false →
       w.n ≤ wc.n → KindR k (.int wc sc) →
       LowLAt X fl obj n cl a n₁ → LowRAt X fl val n₁ cr (some ⟨.int wv sv, ev⟩) n₂ →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 2⟩⟩ ⟨.int wv sv, ev⟩ ⟨.int wc sc, er⟩ →
       LowRAt X fl (.mk (.atomicRMW (.arith op k ct tc fc false) obj val false o) ty c l) n
         (cl ++ cr ++ [.instr (.set (⟨n₂⟩ : Temp (.int w s)) (.conv ev)),
-          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o false),
+          .instr (.armw rop (⟨n₂ + 1⟩ : Temp (.int w s)) a (.temp ⟨n₂⟩) al o lk),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂ + 1⟩ : Temp (.int w s))))),
           .instr (.set (⟨n₂ + 3⟩ : Temp (.int wc sc)) er),
           .instr (.set (⟨n₂ + 4⟩ : Temp (.int w s)) (.conv (.temp (⟨n₂ + 3⟩ : Temp (.int wc sc)))))])

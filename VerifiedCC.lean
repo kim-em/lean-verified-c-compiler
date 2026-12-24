@@ -648,6 +648,7 @@ import VerifiedCC.C.SemTestsEnumAlloc
 import VerifiedCC.C.SemTestsEnumParams
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsAtomicPick
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull

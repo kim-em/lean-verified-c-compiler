@@ -5305,6 +5305,8 @@ each batch was run once on its own.
 | `atom-nv-volatile` | C/Atomic | atomicAccessNV: volatile accepted | C/SemTestsAtomics `atomic_access` | not measured |
 | `atom-label-consume` | C/Atomic | labelOrder: `consume` kept | C/SemTestsAtomics `load_reads` | not measured |
 | `atom-armw-old` | C/Atomic | Mem.ARmw: stores the old value | C/SemTestsAtomics `exchange_swaps` | not measured |
+| `a51b-pick-nopicks` | C/Atomic | AtomicPick: the chunk need not pick | C/SemTestsAtomicPick `bool_no_atomic_pick` | not measured |
+| `a51b-pick-caschunk` | C/Atomic | AtomicPick: a compare-exchange judged at the object's chunk, not casChunk's | C/SemTestsAtomicPick `bool_cas_atomic_pick` | not measured |
 | `atom-cas-rank` | C/Atomic | casOrdersOk: no rank check | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-cas-loadorder` | C/Atomic | casOrdersOk: `release` failure allowed | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-store-result` | C/Atomic | storeResult: never `void` | C/SemTestsAtomics `store_writes` | not measured |

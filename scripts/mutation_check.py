@@ -14131,6 +14131,23 @@ MUTATIONS += [
 # (docs/C-SEMANTICS.md, *Atomics*; docs/design/MUTATIONS.md, *Milestone 9, atomics*).
 C_ATOMIC = "VerifiedCCSpec/C/Atomic.lean"
 C_TESTS_ATOM = "VerifiedCC/C/SemTestsAtomics.lean"
+C_TESTS_ATOM_PICK = "VerifiedCC/C/SemTestsAtomicPick.lean"
+
+MUTATIONS += [
+    dict(id="a51b-pick-nopicks",
+         what="AtomicPick: the chunk need not pick (Chunk.picks), so an _Atomic _Bool's read is judged over picks",
+         file=C_ATOMIC,
+         hunks=[("    (if cas then casChunk c else c).picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧",
+                 "    True ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧")],
+         test=(C_TESTS_ATOM_PICK, "bool_no_atomic_pick")),
+    dict(id="a51b-pick-caschunk",
+         what="AtomicPick: a compare-exchange is judged at the object's chunk, not casChunk's",
+         file=C_ATOMIC,
+         hunks=[("    (if cas then casChunk c else c).picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧",
+                 "    c.picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧")],
+         test=(C_TESTS_ATOM_PICK, "bool_cas_atomic_pick")),
+]
+
 MUTATIONS += [
     dict(id="atom-lockfree",
          what="atomicAccessOf: an object that is not lock-free has an atomic access",
@@ -14153,8 +14170,8 @@ MUTATIONS += [
     dict(id="atom-armw-old",
          what="Mem.ARmw: the write stores the old value",
          file=C_ATOMIC,
-         hunks=[("  m.Load c al p b off m₁ x ∧ m₂.Store c al p z b off m₃",
-                 "  m.Load c al p b off m₁ x ∧ m₂.Store c al p x b off m₃")],
+         hunks=[("  m.LoadV c al p b off m₁ x ∧ m₂.Store c al p z b off m₃",
+                 "  m.LoadV c al p b off m₁ x ∧ m₂.Store c al p x b off m₃")],
          test=(C_TESTS_ATOM, "exchange_swaps")),
     dict(id="atom-cas-rank",
          what="casOrdersOk: a failure order stronger than the success order is allowed",
