@@ -19,7 +19,9 @@ the initialisations marked `entry` reads (`Lower.markInits`).
   statement (`markInits_congr`).
 - `C.volEntry`'s initialisations declare, label, jump to and select
   nothing: its labels, block variables, `goto` targets, `case` ranges
-  and jumps are the body's (`labs_volEntry` and the rest).
+  and jumps are the body's: the lowering's labels here (`labs_volEntry`,
+  `nlabels_volEntry`), the typing's in `Proof/Progress/VolEntry.lean`
+  (`Progress.blockVars_volEntry` and the rest).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -72,14 +74,13 @@ theorem markInits_congr
 
 end
 
-/-! ### `C.volEntry`'s initialisations add no labels, block variables or jumps
+/-! ### `C.volEntry`'s initialisations add no labels
 
-The structural facts the lowering's analyses need of the statements
-before the body, which are initialisations (`entryInits_init`): they
-add no label (`labs`, `nlabels`, `labelNames`, `caseRanges`), no block
-variable (`blockVars`) and nothing the jump analysis sees (`gotoNames`,
-`jumps`), so `C.volEntry` has the body's. (When executed they do write
-memory and make volatile events.) -/
+The statements before the body are initialisations (`entryInits_init`):
+they add no label of the lowering (`labs`, `nlabels`), so `C.volEntry`
+has the body's. (When executed they do write memory and make volatile
+events.) The typing's labels, block variables and jumps are
+`Progress.labelNames_volEntry` and the rest. -/
 
 /-- The statements of `C.volEntry` before the body are initialisations. -/
 theorem entryInits_init {body : FunctionBody} {x : Ast.Stmt} (h : x ∈ entryInits body) : ∃ n st, x = .init n st := by
@@ -107,45 +108,6 @@ theorem nlabelsList_inits : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x =
     obtain ⟨n, st, rfl⟩ := h x (by simp)
     simp only [List.cons_append, nlabelsList, nlabels, nlabelsList_inits xs (fun y hy => h y (by simp [hy])), Nat.zero_add]
 
-theorem blockVarsList_inits : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x = .init n st) →
-    Frontend.Typed.blockVarsList (xs ++ [s]) = Frontend.Typed.blockVars s
-  | [], _ => by simp [Frontend.Typed.blockVarsList]
-  | x :: xs, h => by
-    obtain ⟨n, st, rfl⟩ := h x (by simp)
-    simp only [List.cons_append, Frontend.Typed.blockVarsList, Frontend.Typed.blockVars,
-      blockVarsList_inits xs (fun y hy => h y (by simp [hy])), List.nil_append]
-
-theorem gotoNamesList_inits : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x = .init n st) →
-    Frontend.Typed.gotoNamesList (xs ++ [s]) = Frontend.Typed.gotoNames s
-  | [], _ => by simp [Frontend.Typed.gotoNamesList]
-  | x :: xs, h => by
-    obtain ⟨n, st, rfl⟩ := h x (by simp)
-    simp only [List.cons_append, Frontend.Typed.gotoNamesList, Frontend.Typed.gotoNames,
-      gotoNamesList_inits xs (fun y hy => h y (by simp [hy])), List.nil_append]
-
-theorem labelNamesList_inits : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x = .init n st) →
-    Frontend.Typed.labelNamesList (xs ++ [s]) = Frontend.Typed.labelNames s
-  | [], _ => by simp [Frontend.Typed.labelNamesList]
-  | x :: xs, h => by
-    obtain ⟨n, st, rfl⟩ := h x (by simp)
-    simp only [List.cons_append, Frontend.Typed.labelNamesList, Frontend.Typed.labelNames,
-      labelNamesList_inits xs (fun y hy => h y (by simp [hy])), List.nil_append]
-
-theorem caseRangesList_inits : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x = .init n st) →
-    Frontend.Typed.caseRangesList (xs ++ [s]) = Frontend.Typed.caseRanges s
-  | [], _ => by simp [Frontend.Typed.caseRangesList]
-  | x :: xs, h => by
-    obtain ⟨n, st, rfl⟩ := h x (by simp)
-    simp only [List.cons_append, Frontend.Typed.caseRangesList, Frontend.Typed.caseRanges,
-      caseRangesList_inits xs (fun y hy => h y (by simp [hy])), List.nil_append]
-
-theorem jumpsList_inits (brk cont : Bool) : ∀ xs : List Ast.Stmt, (∀ x ∈ xs, ∃ n st, x = .init n st) →
-    Frontend.Typed.jumpsList brk cont (xs ++ [s]) = Frontend.Typed.jumps brk cont s
-  | [], _ => by simp [Frontend.Typed.jumpsList]
-  | x :: xs, h => by
-    obtain ⟨n, st, rfl⟩ := h x (by simp)
-    simp only [List.cons_append, Frontend.Typed.jumpsList, Frontend.Typed.jumps,
-      jumpsList_inits brk cont xs (fun y hy => h y (by simp [hy])), Bool.true_and]
 end
 
 variable (body : FunctionBody)
@@ -155,21 +117,5 @@ theorem labs_volEntry : labs (C.volEntry body) = labs body.body := by
 
 theorem nlabels_volEntry : nlabels (C.volEntry body) = nlabels body.body := by
   rw [volEntry_stmts]; exact nlabelsList_inits _ _ fun _ => entryInits_init
-
-theorem blockVars_volEntry : Frontend.Typed.blockVars (C.volEntry body) = Frontend.Typed.blockVars body.body := by
-  rw [volEntry_stmts]; exact blockVarsList_inits _ _ fun _ => entryInits_init
-
-theorem gotoNames_volEntry : Frontend.Typed.gotoNames (C.volEntry body) = Frontend.Typed.gotoNames body.body := by
-  rw [volEntry_stmts]; exact gotoNamesList_inits _ _ fun _ => entryInits_init
-
-theorem labelNames_volEntry : Frontend.Typed.labelNames (C.volEntry body) = Frontend.Typed.labelNames body.body := by
-  rw [volEntry_stmts]; exact labelNamesList_inits _ _ fun _ => entryInits_init
-
-theorem caseRanges_volEntry : Frontend.Typed.caseRanges (C.volEntry body) = Frontend.Typed.caseRanges body.body := by
-  rw [volEntry_stmts]; exact caseRangesList_inits _ _ fun _ => entryInits_init
-
-theorem jumps_volEntry (brk cont : Bool) :
-    Frontend.Typed.jumps brk cont (C.volEntry body) = Frontend.Typed.jumps brk cont body.body := by
-  rw [volEntry_stmts]; exact jumpsList_inits _ brk cont _ fun _ => entryInits_init
 
 end VerifiedCC.Proof.Lower

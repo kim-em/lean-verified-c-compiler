@@ -288,6 +288,18 @@ theorem fun_jumps (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionD
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   exact func_jumps (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
+/-- So does its entry statement (`entryS`): `C.volEntry`'s
+initialisations have no jumps (`jumps_volEntry`). -/
+theorem fun_jumpsE (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false (entryS body) = true := by
+  unfold entryS; split
+  · rw [jumps_volEntry]; exact fun_jumps hU hdef
+  · exact fun_jumps hU hdef
+
+theorem fun_jumpsV (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false (volEntry body) = true := by
+  rw [jumps_volEntry]; exact fun_jumps hU hdef
+
 /-- Preservation of the jump invariant from a state of `SInvGR`. -/
 theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
     (hs : SInvGR fl vo L s) (hj : JInv s) : JInv s' := by
@@ -386,12 +398,13 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
-    -- vol := false: generalised by c-2a-iii-2d
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
-    -- vol := false: generalised by c-2a-iii-2d
+    | internalVol _ _ _ _ _ _ _ hdef =>
+      exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumpsV hU hdef, trivial, fun f hf => by
+        rcases List.mem_cons.1 hf with rfl | hf
+        · exact ⟨hj.1, hj.2.1⟩
+        · exact hj.2.2 f hf⟩
     | internalVa _ _ _ _ _ _ _ hdef =>
-      rw [def_noVolParam hU hdef]
-      exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, fun f hf => by
+      exact ⟨by simpa [Cont.inLoop, Cont.inBrk, entryS] using fun_jumpsE hU hdef, trivial, fun f hf => by
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
@@ -454,10 +467,9 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | callIn _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, JF.recordEv hj _⟩
-  -- vol := false: generalised by c-2a-iii-2d
-  | callInVol _ ht _ _ _ hv =>
+  | callInVol _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
-    rw [def_noVolParam hU hdef] at hv; cases hv
+    exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumpsV hU hdef, trivial, JF.recordEv hj _⟩
   | callInUB => trivial
   | exit | abort => trivial
   | envIdle => exact hj

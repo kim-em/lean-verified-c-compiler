@@ -409,8 +409,7 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- (VerifiedCCSpec/Frontend/Slice.lean:573) has no complex type
   -- (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
   -- one of an automatic object of the activation in scope (`x ∈ B`), at
-  -- a path (`subobject`) from its declared type: `UnitsAt.noVolObj`
-  -- then gives it no `volatile`, from the intake.
+  -- a path (`subobject`) from its declared type.
   | .init b off ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧
       (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
       ∃ x lv path, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧
@@ -619,15 +618,6 @@ structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   received one is of the same kind. -/
   incomingTy : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     p.incoming.ty.erase = p.var.type.ty.erase
-  /-- No subobject of a parameter or an automatic object of a definition
-  is `volatile` (`AutoNoVol`): the intake refuses one at every flag `vo`,
-  so a volatile parameter's entry (`CallStep.internalVol`,
-  `CallStep.internalVa`'s `volEntry`, `Step.callInVol`) and a volatile
-  automatic object's initialisation (`Step.initVol`) do not occur, not
-  by the typing at `vol := false`. Automatic volatile objects and
-  volatile parameters stay refused through the first flip of `vol`
-  (c-2c PR 2, its ruling L2); c-2a-iii-2d lifts the refusal. -/
-  noVolObj : ∀ P ∈ L.units, AutoNoVol L.target P
 
 /-- `UnitsAt` without the floats slice, at `vol := false`. -/
 abbrev Units := UnitsAt false false

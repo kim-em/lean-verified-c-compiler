@@ -85,13 +85,6 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
-  noVolObj := by
-    intro P hP d hd b hb v hv
-    simp only [List.mem_singleton] at hP; subst hP
-    have hd' : d = dblFn := by simpa [dblUnit] using hd
-    subst hd'
-    simp only [dblFn, Option.some.injEq] at hb; subst hb
-    simp [jumpBody] at hv
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -117,15 +110,15 @@ example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C
 example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
 
-/-- **Entering a function of `dblUnit` at `vol := true`**: the start of
-its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
-c-2a-iii-2b-1, through `UnitsAt true true`). -/
+/-- **Entering a function of `dblUnit` at `vol := true`**: its entry
+statement (`entryS`) has `SInvAt true true` (`enter_fun`, generic in `vo`
+since c-2a-iii-2b-1, through `UnitsAt true true`). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
     (hm : Progress.MemOKAt true true (srcL [dblUnit]) m [] stk)
     (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
-    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    Progress.SInvAt true true (srcL [dblUnit]) (.stmt (Progress.entryS body) (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := (dblUnit_unitsAt (vo := true)).noSret P (List.mem_of_getElem? hP) _ hd _ hbd
