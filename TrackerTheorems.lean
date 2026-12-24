@@ -85,7 +85,11 @@ import TrackerTheorems.Top.Headroom
 import TrackerTheorems.Top.StartMemTest
 import TrackerTheorems.Top.MainFitsTest
 import TrackerTheorems.Top.StartupClassTest
+import TrackerTheorems.Top.StartupInitTest
+import TrackerTheorems.NautyCanon.StartupTest
 import TrackerTheorems.SaysTest
+import TrackerTheorems.Graphs
+import TrackerTheorems.GraphsTests
 import TrackerTheorems.Top.Realize
 import TrackerTheorems.Top.Full
 import TrackerTheorems.Fib.Program

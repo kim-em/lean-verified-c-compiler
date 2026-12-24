@@ -213,13 +213,13 @@ theorem ndCallee (hL : DLink L E u bB bL bP bc bn bp) (ha : a.unit = u) {p : Nat
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "next_digit", ndDecl, ndBody, hkd, hL.defNd, ndDecl_variadic, ndBody_hasVolParam⟩
+    exact ⟨u, "next_digit", ndDecl, ndBody, hkd, hL.defNd, ndDecl_variadic, ndBody_hasVolParam, rfl⟩
   step hok hI hp' hargs := by
     cases hargs
     obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hI
     obtain ⟨e'', hp''⟩ := VerifiedCC.Logic.Plug.any hp' (.hole ([[]] : List Footprint).flatten)
     refine ⟨_, .internal (p := .blk bn 0 .whole) hp'' (by simp [valsOf]) (noConflict_reads (fs := [[]]) (by simp [reads_nil])) rfl hblk hal hkd hL.defNd
-      ndDecl_variadic (by rw [ha]; exact hL.compatNd) ?_ (fun v hv => absurd hv (List.not_mem_nil)) ndBody_hasVolParam
+      ndDecl_variadic (by rw [ha]; exact hL.compatNd) ?_ (fun v hv => absurd hv (List.not_mem_nil)) ndBody_hasVolParam rfl
       (by rw [ndBody_params]; exact .nil)⟩
     rw [ndBody_params]; exact .nil
   ret hok hI hb hkd hdef hbind hex hk := by
@@ -231,7 +231,7 @@ theorem ndCallee (hL : DLink L E u bB bL bP bc bn bp) (ha : a.unit = u) {p : Nat
     cases hbind
     refine ndSpec hL p hp _ _ _ hok hpc fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact ndDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
 
 end TrackerTheorems.Digits

@@ -24,12 +24,12 @@ open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 /-- **The types `va_arg` is lowered at**: C's chunk is the IR's, and the
 IR type's class is C's. -/
 theorem vaTy_facts {T : Target} {es : Array EnumInfo} {ty : CType} {fl : Bool} {t : Sty} (hT : T = Target.x86_64_linux)
-    (hs : styOf? T ty fl = some t) (hok : vaArgTyOk ty = true) :
+    (hs : styOf? es T ty fl = some t) (hok : vaArgTyOk ty = true) :
     C.chunkOf T es ty = some (aChunk (isFnPtr ty) t) ∧
       ((t.isFlt = false ∧ C.vaWords T ty = some 1 ∧ C.vaClass T ty = some (.int 1)) ∨
         (t.isFlt = true ∧ C.vaWords T ty = none ∧ C.vaClass T ty = some .sse)) := by
   subst hT
-  have key : ∀ t', styOf? Target.x86_64_linux ty fl = some t' → t = t' := fun t' h => Option.some.inj (hs.symm.trans h)
+  have key : ∀ t', styOf? es Target.x86_64_linux ty fl = some t' → t = t' := fun t' h => Option.some.inj (hs.symm.trans h)
   unfold vaArgTyOk at hok
   split at hok <;> (try cases hok)
   all_goals first

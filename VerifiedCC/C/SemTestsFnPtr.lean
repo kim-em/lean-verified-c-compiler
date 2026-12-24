@@ -173,11 +173,13 @@ theorem va_def_nonva_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids q fp rest)) c k act stk m l s := by
   rintro ⟨l, s, h⟩
   cases h with
-  | internal hP hV _ hN hB _ hK hD hvar =>
+  | internal hP hV _ hN hB _ hK hD hvar
+    | internalMem hP hV _ hN hB _ hK hD hvar =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [hdv] at hvar; cases hvar
-  | internalVol hP hV _ hN hB _ hK hD hvar =>
+  | internalVol hP hV _ hN hB _ hK hD hvar
+    | internalMemVol hP hV _ hN hB _ hK hD hvar =>
     obtain ⟨rfl, -⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [hdv] at hvar; cases hvar
@@ -219,11 +221,13 @@ theorem nonva_def_va_call_no_step {L : Linked} {E : EnvSpec} {log : List Event} 
     ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty (callKids q fp rest)) c k act stk m l s := by
   rintro ⟨l, s, h⟩
   cases h with
-  | internal hP hV _ hN hB _ hK hD _ hC =>
+  | internal hP hV _ hN hB _ hK hD _ hC
+    | internalMem hP hV _ hN hB _ hK hD _ hC =>
     obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv
-  | internalVol hP hV _ hN hB _ hK hD _ hC =>
+  | internalVol hP hV _ hN hB _ hK hD _ hC
+    | internalMemVol hP hV _ hN hB _ hK hD _ hC =>
     obtain ⟨rfl, rfl⟩ := callKids_plug hP hV
     rw [hq] at hN; cases hN; rw [hb] at hB; cases hB; rw [hk] at hK; cases hK; rw [hd] at hD; cases hD
     rw [compat_fun_not_variadic hC hdv hfp] at hfv; cases hfv

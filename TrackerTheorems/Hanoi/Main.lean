@@ -130,7 +130,7 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
     ⟨_, pu_callStep hLp rfl hok hpb rfl (by omega) h1 hfa⟩ hP₀ fun st hst => ?_
   rw [pu_callStep_inv hLp hpb (by omega) h1 hst]
   refine pu_spec hLp hW v hv m log _ hok hext hpb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
-  exact reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
+  exact reach_of_rule (fun h => exec_retVoid rfl (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs m₂ hw hk₂ hok₂ hext₂)
 
 /-- **`putchar(c);`**, its argument's 32-bit value that of the character

@@ -375,6 +375,12 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     ((((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)).append (ptrAddR_atoms hx)).append (.instr _)
   | .vincDec hl _ _ _ _ _ => (lowL_atoms hl).append (by rfl)
   | .vptrIncDec hl _ _ _ => (lowL_atoms hl).append (by rfl)
+  | .vlaSizeof h => lowR_atoms h
+  | .vlaBoundExpr hs _ _ hr => ((lowR_atoms hs).append (.instr _)).append (lowR_atoms hr)
+  | .vmPtrAdd hp hi hs => (((lowR_atoms hp).append (lowR_atoms hi)).append (lowR_atoms hs)).append (.instr _)
+  | .vmPtrDiff ha hb hs _ => (((lowR_atoms ha).append (lowR_atoms hb)).append (lowR_atoms hs)).append (.instr _)
+  | .vmPtrCompound _ hl hi hs _ => (((lowL_atoms hl).append (lowR_atoms hi)).append (lowR_atoms hs)).append (by rfl)
+  | .vmPtrIncDec _ hl hs _ => ((lowL_atoms hl).append (lowR_atoms hs)).append (by rfl)
   | .callVoid hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
   | .fconst32 _ | .fconst64 _ => .nil

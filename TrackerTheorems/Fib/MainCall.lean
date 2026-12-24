@@ -117,7 +117,7 @@ theorem exec_puCall [E.PreTrue] (hL : Link L u bf N) (hresp : L.resolve u "print
       · cases he; simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
         simp [Mem.norm] at hnorm; subst hnorm
         rw [hb₀] at hb'; cases hb'
-        exact ⟨u, "fib", fibDecl, fibBody, hk₀, hL.defn, rfl, rfl⟩
+        exact ⟨u, "fib", fibDecl, fibBody, hk₀, hL.defn, rfl, rfl, rfl⟩
     obtain ⟨rfl, fn, args, fty, gen, ty, kids, e', p, vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hv,
       hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal hint hcs'
     refine ⟨rfl, ?_⟩
@@ -131,7 +131,7 @@ theorem exec_puCall [E.PreTrue] (hL : Link L u bf N) (hresp : L.resolve u "print
     obtain ⟨pl, X, hpre⟩ := pre_of_memOK hL hok (hfb' hk) (hN' hk)
     refine (body_spec hL E log j (by omega) m pl X _ hpre).bind ?_
     rintro s ⟨m₂, rfl, hk₂', pl₂, hc₂, -⟩
-    refine exec_retInternal (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
+    refine exec_retInternal rfl (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
       ⟨_, _, .kid (i := 1) rfl (.kid (i := 0) rfl .here)⟩ ?_
     intro fp₀ e'' hpr
     rcases plugRet_pair_eq hpr with ⟨he, -⟩ | ⟨k₁'', hpr₁, rfl⟩ | ⟨k₂'', hpr₂, rfl⟩

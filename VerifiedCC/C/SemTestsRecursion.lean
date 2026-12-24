@@ -177,7 +177,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
     refine Star.step (silent (.call (noConflict_le1 _ (by simp [RExpr.touched, touchedList]))
       (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "f") (fty := fTy) (ty := uTy) (fn := fDec)
         (args := #[succE]) .here rfl ?nc2 rfl hI.fblk rfl rfl rfl rfl (Linked.compatTy_none rfl)
-        (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
+        (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl rfl
         (.cons (v := .int r) rfl rfl ⟨pl₁, hc₁⟩ hinit .nil)) rfl)) (Star.refl _)
     case nc2 =>
       rintro (_ | _ | i) (_ | _ | j) f g hij hi hj ⟨y, hy, z, hz, -⟩ <;> simp_all

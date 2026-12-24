@@ -44,13 +44,13 @@ theorem vaList_sysv (h : L.target = Target.x86_64_linux) : L.target.vaList = .sy
 /-- **The start of `va_start`**: C catches up on the operand, then the
 lowered `vaStart` is `Red.vaStart`. -/
 theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
-    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m)
+    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hvl := vaList_sysv henv.T
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (fun _ hr => by cases hr) hb.1 fun hst => ?_
@@ -78,13 +78,13 @@ theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty
 /-- **The start of `va_end`**: C catches up on the operand, then the
 lowered `vaEnd` is `Red.vaEnd`. -/
 theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
-    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m)
+    {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
-  have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
   have hvl := vaList_sysv henv.T
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (fun _ hr => by cases hr) hb.1 fun hst => ?_
@@ -155,7 +155,7 @@ theorem va_copyVals {fl : Bool} {nm : String} {fe : Bool} {d s : Ast.Expr} {ty :
 goes wrong. -/
 theorem va_copyHead {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s : Ast.Expr} {ty : QualType}
     {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
-    (henv : NodeEnv X G L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) m)
+    (henv : NodeEnv X G L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
     (ht : TRAt Y fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁) :
@@ -163,7 +163,7 @@ theorem va_copyHead {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s : Ast
   have hA := henv.atom
   have hvl := vaList_sysv henv.T
   obtain ⟨hn₁, -, -⟩ := MArgsAt.bounds hargs
-  rcases MArgsAt.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
+  rcases MArgsAt.catchUp hA hE hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
     (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty [] with hw | ⟨ks', ws, fps, hst, hvo, hpw, -⟩
   · simp only [List.nil_append] at hw
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
@@ -232,7 +232,7 @@ theorem vaArg_red_resolve {X' : C.Ctx} {ap : Ast.Expr} {ty : QualType} {q : C.Pt
 /-- **C's `va_arg` step is the lowered one's** where the structure and
 the argument read hit no volatile byte. -/
 theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp} {M : C.Mem} {r' M'} {t : Sty}
-    {x : Nat} {p : Expr .ptr} (hT : L.target = Target.x86_64_linux) (hs : styOf? L.target ty.ty fl = some t)
+    {x : Nat} {p : Expr .ptr} (hT : L.target = Target.x86_64_linux) (hs : styOf? (L.enums a.unit) L.target ty.ty fl = some t)
     (hok : vaArgTyOk ty.ty = true)
     (hred : C.Red ⟨L, a⟩ (.op (.vaArg ap) ty [.val (.ptr q) fp]) M r' M') (hp : p.eval G ρ = some (.ptr q))
     (hS : ∀ b off, M.Resolve (M.norm q) C.vaListSize 8 b off → NoVolHit M b off C.vaListSize)
@@ -289,15 +289,15 @@ undefined: a volatile structure (`RedUB.volVa`, by `OrdAccess.vaArg`), a
 volatile argument (`RedUB.volVaArg`), or no step at the placement
 (`RedUB.placed`). -/
 theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} {n n₁ : Nat} {p : Expr .ptr} {t : Sty}
-    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hgk : GR L a k) (htk : TRAt Y fl vo k)
-    (hs : styOf? X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
+    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hE : X.P.enums = Y.P.enums) (hgk : GR L a k) (htk : TRAt Y fl vo k)
+    (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.vaArg ap) ty [k]) n (.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hA := henv.atom
   have hT := henv.T
-  rw [hA.T.trans hT.symm] at hs
-  have hcu := MRAt.catchUp (m := m) hA h rfl hgk htk
+  rw [hA.T.trans hT.symm, ← henv.enums] at hs
+  have hcu := MRAt.catchUp (m := m) hA hE h rfl hgk htk
   have hb := MRAt.bounds h
   have hvl := vaList_sysv hT
   obtain ⟨hc, hcl⟩ := vaTy_facts (es := L.enums a.unit) hT hs hok
@@ -417,24 +417,24 @@ end
 
 /-- **The own code of `va_start`, `va_end`, `va_copy` and `va_arg`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start h =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_startHead henv hg ht h
+    exact va_startHead henv hE hg ht h
   | end_ h =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_endHead henv hg ht h
+    exact va_endHead henv hE hg ht h
   | arg hs hok h =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_argCore henv (gr_kid hg (by simp)) (tr_kid ht (by simp)) hs hok h
+    exact va_argCore henv hE (gr_kid hg (by simp)) (tr_kid ht (by simp)) hs hok h
   | copy hargs =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact va_copyHead henv hg ht hargs
+    exact va_copyHead henv hE hg ht hargs
 
 end VerifiedCC.Proof.Lower

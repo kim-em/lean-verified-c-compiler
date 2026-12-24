@@ -2034,7 +2034,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "4cd50e0105a0e07861fdef79d3622e35aa8f61ddc54cc4d985aa557b9772eead",
+  "digest": "f7a121335061ca7032f249a9ccdc7eb43b680607d3bc008cac5990b6fec775b0",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -2096,7 +2096,9 @@
    "fail \"commons.sh exited $crc with no FAIL line\"",
    "# (a completeness restriction, docs/COMPLETENESS.md).",
    "# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the",
-   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\""
+   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\"",
+   "# - clink-e1.c declares f (unused) with struct in holding a one-byte",
+   "#   (packed) enumerated member and clink-e2.c defines it with struct in incomplete: the units"
   ],
   "target:lean-cc": [
    "acceptso \"an import through the PLT (labs)\" imp imp",
@@ -2266,7 +2268,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "b0b908e530c78ae60fddedc51a9ddc188812223b031005d985c2de241b485343",
+  "digest": "f087ca41b0ef81385a054b407c9d110d8025c097ed464181b2864cabd144a178",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",

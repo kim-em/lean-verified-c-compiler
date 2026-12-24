@@ -93,7 +93,7 @@ theorem callStep_sum (hL : SumLink L u bs) (ha : a.unit = u) {pl : BlockId → N
   obtain ⟨⟨blk, hblk, hal, hkd⟩, hpool, -⟩ := hI
   have hc : L.CompatTy a.unit u (.pointer tCell) (.pointer tCell) := by rw [ha]; exact hL.argCompat
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hL.defn sumDecl_variadic
-    (by rw [ha, sumDecl_type]; exact hL.compat) ?_ ?_ sumBody_hasVolParam (bindParams_sum hL.target _ hs)⟩
+    (by rw [ha, sumDecl_type]; exact hL.compat) ?_ ?_ sumBody_hasVolParam rfl (bindParams_sum hL.target _ hs)⟩
   · rw [hty, sumBody_incoming]
     exact .cons (.inl hc) .nil
   · intro w hw
@@ -113,7 +113,7 @@ theorem sumCallee (hL : SumLink L u bs) (hS : SumSpec L E u bp) (log : List Even
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "sum_chain", sumDecl, sumBody, hkd, hL.defn, sumDecl_variadic, sumBody_hasVolParam⟩
+    exact ⟨u, "sum_chain", sumDecl, sumBody, hkd, hL.defn, sumDecl_variadic, sumBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -131,7 +131,7 @@ theorem sumCallee (hL : SumLink L u bs) (hS : SumSpec L E u bp) (log : List Even
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_sum_inv hL.target hbind
     refine hS i hi _ _ _ hok hpool hch fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact sumDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
 
 end TrackerTheorems.Cells
