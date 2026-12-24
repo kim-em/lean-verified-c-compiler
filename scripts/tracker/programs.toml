@@ -54,7 +54,9 @@
 #   unset_env  environment variables removed for that run
 #   inputs   files in this repository that run reads or its driver
 #            includes as data (other than stdin), linked on the program
-#            page (docs/TRACKER.md, What the runtimes measure)
+#            page (docs/TRACKER.md, What the runtimes measure); their
+#            digests are recorded (input_sha256), and a theorem's row of
+#            several units lists them (theorem-ast.py's Input lines)
 #   gen_inputs  the record's files the generation step reads (relative to
 #            root), linked on the program page
 #   gen_repo_inputs  this repository's files the generation step reads,

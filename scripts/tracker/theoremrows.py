@@ -150,8 +150,10 @@ def units_recipe(name, p):
     """The units of the programs.toml row `p` (of program `name`), a row of
     several units (several_units), as collect.py compiles and links them:
     {"record", "units": [(constant, base, path)], "incs": [(base, path)],
-    "defs"}, `base` "repo" (a path in this repository) or "cache" (a path in
-    the bench cache, under the row's record). The units are its srcs, under
+    "defs", "inputs": [(base, path)]}, `base` "repo" (a path in this
+    repository) or "cache" (a path in the bench cache, under the row's
+    record); the inputs are its `inputs`, files of this repository, each
+    once. The units are its srcs, under
     its root, then its repo_srcs, in that order (collect.py's link order);
     the include directories its repo_incs, then its incs under its root;
     the defines its defs, each of MACRO_OPTION's form (no level, no
@@ -177,7 +179,7 @@ def units_recipe(name, p):
         raise ValueError(f"{name}: its root {root!r} is not in its record {record!r}")
     base = "repo" if record == "repo" else "cache"
     lists = {}
-    for k in ("srcs", "repo_srcs", "incs", "repo_incs", "defs"):
+    for k in ("srcs", "repo_srcs", "incs", "repo_incs", "defs", "inputs"):
         v = p.get(k, [])
         if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
             raise ValueError(f"{name}: its {k} is not a list of strings")
@@ -205,7 +207,13 @@ def units_recipe(name, p):
         if any(stem == c for c, _, _ in out):
             raise ValueError(f"{name}: two of its units are named {stem!r} (each unit's constant is its name)")
         out.append((stem, b, path))
-    return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"])}
+    # The files of this repository its run reads or its driver includes as
+    # data (`inputs`): collect.py records their digests beside the units',
+    # and the program module lists them (theorem-ast.py's Input lines).
+    inputs = [("repo", _rel(name, "input", i)) for i in lists["inputs"]]
+    if len(set(inputs)) != len(inputs):
+        raise ValueError(f"{name}: its inputs name a file twice")
+    return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"]), "inputs": inputs}
 
 
 # A program module's doc-comment metadata (theorem-ast.py writes it,

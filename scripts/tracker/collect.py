@@ -1645,6 +1645,11 @@ def _collect(argv):
             # a build of the source and defines its program module records).
             entry["defs"], entry["defs_redacted"] = published_defs(prog)
             entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
+            # And of each of its inputs (files of this repository its run
+            # reads or its units include as data, as `build.inputs` names
+            # them): a row of several units' theorem attaches only to a
+            # build of the inputs its program module records (Input lines).
+            entry["input_sha256"] = [file_sha256(os.path.join(REPO, x)) for x in prog.inputs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
@@ -1689,6 +1694,8 @@ def _collect(argv):
                         # run is not seen).
                         entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
                                                 for s, h in zip(prog.srcs, entry["unit_sha256"])]
+                        entry["input_sha256"] = [h if h is not None and file_sha256(os.path.join(REPO, x)) == h
+                                                 else None for x, h in zip(prog.inputs, entry["input_sha256"])]
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
                                                    lean=cname == "lean-cc", cc_flags=c.get("flags", ()),
                                                    around=around)

@@ -2416,7 +2416,9 @@ def load_theorems(path=THEOREMS, root=REPO):
     that commit's, `fact` the C statement's source (statement_body), which
     the page shows, `bench` the program's workloads in programs.toml and
     `src` the source its program module records (theorem_of matches a
-    result by both). `rev` also asks the program module to be the
+    result by both), or, for a row of several units, `units` its module's
+    Unit blocks and Input lines (units_header; None for a row of one unit,
+    and `src` None for one of several). `rev` also asks the program module to be the
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks. A general row (theoremrows.GENERAL)
@@ -2433,8 +2435,8 @@ def load_theorems(path=THEOREMS, root=REPO):
     except ValueError as e:
         raise DataError(str(e)) from e
     with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
-        programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
-                          if isinstance(q, dict)}
+        programs_rows = {q.get("name"): q for q in tomlsubset.loads(f.read()).get("program", []) if isinstance(q, dict)}
+    programs_bench = {n: q.get("bench") for n, q in programs_rows.items()}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
@@ -2472,10 +2474,123 @@ def load_theorems(path=THEOREMS, root=REPO):
             defs = [x for x in shlex.split(uncomment(cmdm.group(1))) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
+        # A row of several units: its module's Unit blocks and Input lines
+        # (units_header), and nothing for the one-unit match (theorem_of's
+        # first case), which a module of several units never is.
+        units = None
+        if theoremrows.several_units(programs_rows.get(prog)):
+            units = units_header(ast_text, ast, programs_rows[prog]) if ast_text is not None else None
+            src = src_sha = defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
-                     "bench": bench, "src": src, "src_sha": src_sha, "defs": defs}
+                     "bench": bench, "src": src, "src_sha": src_sha, "defs": defs, "units": units}
     return out
+
+
+# A module of several units' metadata (theorem-ast.py's units_module_text):
+# each unit's block, and each input's line, the paths after their digests.
+UNIT_BLOCK = re.compile(r"^Unit: ([A-Za-z_][A-Za-z0-9_]*)\n    (lean-cc .*)\nSource: ([0-9a-f]{64})  (.+)\n"
+                        r"Document: [0-9a-f]{64}$", re.M)
+INPUT_LINE = re.compile(r"^Input: ([0-9a-f]{64})  (.+)$", re.M)
+
+
+def header_file(path):
+    """The file a module of several units names (`repo/P`, this
+    repository's P; `cache/R/P`, P in the fetched record R), as collect.py's
+    `source` records it, ("repo", P) or ("record", R, P), P normalized (a
+    root, `repo` or `cache/R`, being P "."); or None for any other
+    spelling (absolute, empty, a '..' component)."""
+    parts = path.split("/")
+    if not path or os.path.isabs(path) or ".." in parts or "\0" in path:
+        return None
+    if parts[0] == "repo":
+        return ("repo", os.path.normpath("/".join(parts[1:])))
+    if parts[0] == "cache" and len(parts) >= 2 and parts[1] not in ("", "."):
+        return ("record", parts[1], os.path.normpath("/".join(parts[2:])))
+    return None
+
+
+def built_file(x):
+    """A file of a recorded build (collect.py's `source`: {"repo": P} or
+    {"record": R, "path": P}, a source's also with its `unit`), as
+    header_file gives it, or None if it is of neither kind."""
+    if not isinstance(x, dict):
+        return None
+    keys = set(x) - {"unit"}
+    # (source() gives a root itself the empty path, which normpath makes ".")
+    if keys == {"repo"} and isinstance(x["repo"], str) and "\0" not in x["repo"]:
+        return ("repo", os.path.normpath(x["repo"]))
+    if (keys == {"record", "path"} and isinstance(x["record"], str) and isinstance(x["path"], str)
+            and x["record"] not in ("", ".") and "\0" not in x["record"] + x["path"]):
+        return ("record", x["record"], os.path.normpath(x["path"]))
+    return None
+
+
+def units_header(text, where, row):
+    """The metadata a module of several units records (theorem-ast.py's
+    units_module_text), read back: {"srcs": [file], "shas": [sha256],
+    "incs": [file], "defs": [define], "inputs": [file], "input_shas":
+    [sha256], "record", "row"}, each file as header_file gives it, the
+    units in link order, each unit's command `lean-cc -O1 -std=gnu17
+    -I... -D/-U... -c -x c SRC` (SRC its Source line's path), the include
+    directories and defines the same for every unit; `record` the fetched
+    record the cache files are in ("repo" for none) and `row` the
+    programs.toml row's fields a build is compared with (theorem_of_units).
+    DataError if the module is not of that form."""
+    def bad(why):
+        return DataError(f"{where}: {why}; regenerate it with scripts/tracker/theorem-ast.py")
+    blocks = UNIT_BLOCK.findall(text)
+    if not blocks or len(blocks) != len(re.findall(r"^Unit: ", text, re.M)) \
+            or len(blocks) != len(re.findall(r"^Source: ", text, re.M)):
+        raise bad("its Unit blocks are not each a unit's command, Source and Document lines")
+    srcs, shas, incs, defs = [], [], None, None
+    for const, cmd, sha, path in blocks:
+        if not (encoded(cmd) and encoded(path)):
+            raise bad(f"its metadata ({const}) is not in theorem-ast.py's escaping")
+        try:
+            argv = shlex.split(uncomment(cmd))
+        except ValueError:
+            raise bad(f"the command of its unit {const} is not shell words") from None
+        path = uncomment(path)
+        if argv[:3] != ["lean-cc", "-O1", "-std=gnu17"] or argv[-4:] != ["-c", "-x", "c", path]:
+            raise bad(f"the command of its unit {const} is not lean-cc -O1 -std=gnu17 ... -c -x c of its source")
+        mid = argv[3:-4]
+        k = 0
+        while k < len(mid) and mid[k].startswith("-I"):
+            k += 1
+        u_incs = [header_file(x[2:]) for x in mid[:k]]
+        u_defs = mid[k:]
+        if None in u_incs or not all(theoremrows.MACRO_OPTION.fullmatch(d) for d in u_defs):
+            raise bad(f"the command of its unit {const} has an argument that is no include directory of the"
+                      " repository or cache, or no define")
+        if incs is not None and (u_incs != incs or u_defs != defs):
+            raise bad(f"its unit {const} has other include directories or defines than the first unit's")
+        incs, defs = u_incs, u_defs
+        f = header_file(path)
+        if f is None:
+            raise bad(f"the source of its unit {const} is not a file of the repository or of a record")
+        srcs.append(f)
+        shas.append(sha)
+    ins = INPUT_LINE.findall(text)
+    if len(ins) != len(re.findall(r"^Input:", text, re.M)) or not all(encoded(q) for _, q in ins):
+        raise bad("its Input lines are not each a digest and a path")
+    inputs = [header_file(uncomment(q)) for _, q in ins]
+    if any(x is None or x[0] != "repo" for x in inputs):
+        raise bad("an input it records is not a file of this repository")
+    recs = {x[1] for x in srcs + incs if x[0] == "record"}
+    if len(recs) > 1:
+        raise bad("its units or include directories are in more than one record")
+    record = recs.pop() if recs else "repo"
+    stdin = row.get("stdin")
+    return {"srcs": srcs, "shas": shas, "incs": incs, "defs": defs, "inputs": inputs,
+            "input_shas": [h for h, _ in ins], "record": record,
+            "row": {"kind": row.get("kind"), "record": row.get("record"),
+                    "driver": ([("repo", os.path.normpath(x)) for x in row.get("repo_srcs", [])]
+                               if row.get("driver_calls") else []),
+                    "driver_calls": row.get("driver_calls"), "args": list(row.get("args", [])),
+                    "stdin": ("repo", os.path.normpath(stdin)) if isinstance(stdin, str) and stdin else None,
+                    "unset_env": list(row.get("unset_env", [])),
+                    "link": bool(row.get("link", False)), "run": bool(row.get("run", False))}}
 
 
 def repo_recipe(b, t):
@@ -2505,7 +2620,10 @@ def theorem_of(thms, p):
     (`repo_recipe`), and its one unit is the source the theorem's module records, not another
     program given the same name (`collect.py --programs`) or a build of
     another source: the result's source digest and defines (collect.py
-    records them) are the module's. A result without them shows none."""
+    records them) are the module's. A result without them shows none. A
+    row of several units (theoremrows.several_units) matches only a
+    result whose build is exactly the one its module records
+    (theorem_of_units), never by the one-unit rule."""
     t = thms.get(p.get("name"))
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
@@ -2529,7 +2647,45 @@ def theorem_of(thms, p):
           # result that records it was not (`defs_redacted` false) has
           # one; an older result, without the field, has none.
           and p.get("defs_redacted") is False)
-    return t if ok else None
+    return t if ok or (t is not None and theorem_of_units(t, p)) else None
+
+
+def theorem_of_units(t, p):
+    """Whether the result `p` is a build of the row of several units `t`
+    (load_theorems' `units`, from its program module): a result of no
+    workload, of the row's record and kind, whose recorded build
+    (collect.py's `build`) is exactly the module's: its sources the
+    module's units in link order, with the module's digests
+    (`unit_sha256`); its include directories and defines (the build's and
+    the result's, not redacted) the module's commands'; its inputs the
+    module's Input lines, with their digests (`input_sha256`); its driver
+    the row's repo_srcs; no FLAGS_STR, libraries, generation step or
+    redacted argument; and its run the row's (link, run, args, stdin,
+    unset_env). A result that does not record one of these (an older
+    one, without `input_sha256`) has none."""
+    u = t.get("units")
+    b = p.get("build")
+    if not (isinstance(u, dict) and isinstance(b, dict)):
+        return False
+    row = u["row"]
+    srcs, incs, ins = b.get("sources"), b.get("incs"), b.get("inputs")
+    if not (isinstance(srcs, list) and isinstance(incs, list) and isinstance(ins, list)
+            and isinstance(b.get("driver"), list)):
+        return False
+    stdin = b.get("stdin")
+    return (p.get("bench") == [] and p.get("record") == row["record"] == u["record"] and p.get("kind") == row["kind"]
+            and [built_file(x) for x in srcs] == u["srcs"]
+            and p.get("unit_sha256") == u["shas"]
+            and [built_file(x) for x in incs] == u["incs"]
+            and b.get("defs") == u["defs"] and p.get("defs") == u["defs"] and p.get("defs_redacted") is False
+            and [built_file(x) for x in ins] == u["inputs"] and p.get("input_sha256") == u["input_shas"]
+            and [built_file(x) for x in b["driver"]] == row["driver"] and b.get("driver_calls") == row["driver_calls"]
+            and b.get("flags_str") is False and b.get("libs") == [] and b.get("gen") == []
+            and "gen_root" in b and b["gen_root"] is None and b.get("gen_inputs") == [] and b.get("redacted") == []
+            and b.get("link") is row["link"] and b.get("run") is row["run"] and b.get("args") == row["args"]
+            # (Recorded, as none or a file: a build without the field has no theorem.)
+            and "stdin" in b and (built_file(stdin) if stdin is not None else None) == row["stdin"]
+            and b.get("unset_env") == row["unset_env"])
 
 
 EXT_CHIP = {"current": "bg-success", "stale": "bg-warning", "failed": "bg-error", "unchecked": ""}
