@@ -3359,7 +3359,6 @@
    "ap = argparse.ArgumentParser(prog=\"collect.py\", allow_abbrev=False)",
    "ap.add_argument(\"--no-verify\", action=\"store_true\",\nhelp=\"testing only: do not run bench/fetch.sh --verify-only\")",
    "ap.add_argument(\"--programs\", default=os.path.join(HERE, \"programs.toml\"))",
-   "config = {\"scripts/tracker/collect.py\", \"bench/run.py\"} | ({programs_file} if programs_file else set())",
    "d, o = parse_diagnostics(err, lean, lines)",
    "def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None):",
    "def parse_diagnostics(text, lean=False, lines=None):",
@@ -3389,14 +3388,12 @@
    "lines = join_refusals(lines_of(text)) if lean else lines_of(text)",
    "lines, opt = split(err) if lean else (lines_of(err), None)",
    "m = None if lean and DRIVER_CODED_LINE.match(line) else DIAG.match(line)",
-   "out = [\"scripts/tracker/collect.py\", \"bench/run.py\", \"docs/BENCHMARKS.md\", \"bench/expected.tsv\",\n\"bench/embench\", \"bench/lua\", \"bench/libs\", \"scripts/tracker/classics\"] + list(br.REPO_INPUTS)",
    "out = dict(schema=SCHEMA,\ndate=datetime.datetime.now(datetime.timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\"),\ncommit=commit,\nlevels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,\nprograms_file=programs_file,\n# Whether bench/fetch.sh checked the rows' cached inputs\n# against the manifest's checksums before the builds (false\n# with --no-verify, or with no record row to check).\ninputs_checked=verifying,\n# The benchmark protocol's input fingerprints at this\n# revision: a results file with the same ones measured the\n# files this revision has (generate.py links them).\ninputs=fingerprints,\n# Of the paths the pages link for every row, those the\n# checkout had as at `commit` at the start and the end of\n# the collection (clean_at); each row's build has its own.\nverified=[],\n# bench/run.py's workload table at this revision, which\n# the program pages describe the protocol runs by.\nworkloads=workload_table(br), repo_inputs=list(br.REPO_INPUTS),\ncompilers={k: {kk: vv for kk, vv in v.items() if kk != \"path\"} for k, v in compilers.items()},\nhost=dict(machine=platform.machine(), kernel=platform.release(),\nos=os_name(), cpu_model=cpu_model()),\nprograms=[])",
    "print(\"collect: the cached inputs do not verify; run bench/fetch.sh \" + \" \".join(records),\nfile=sys.stderr)",
    "print(f\"  missing inputs; run bench/fetch.sh {prog.record}\", flush=True)",
    "print(f\"collect: {lean_cc} is not executable\", file=sys.stderr)",
    "recs = join_refusals(lines_of(err)) if lean else lines_of(err)",
-   "refused_unit = lean and rc == 1 and rejected and not failed",
-   "row_paths = repo_paths(prog.describe()) + [\"scripts/tracker/collect.py\"] \\\n+ ([programs_file] if programs_file else []) + ([\"bench/run.py\"] if prog.spec.get(\"bench\") else [])"
+   "refused_unit = lean and rc == 1 and rejected and not failed"
   ],
   "target:lean-cc": [
    "compilers = {\"lean-cc\": dict(path=lean_cc, version=compiler_version(lean_cc),\navailable=os.access(lean_cc, os.X_OK)),\n\"gcc\": dict(path=gcc, version=compiler_version(gcc), available=True),\n\"clang\": dict(path=clang, version=None, available=clang is not None)}",
@@ -3413,6 +3410,11 @@
   ],
   "script:bench/run.py": [
    "spec = importlib.util.spec_from_file_location(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\"))"
+  ],
+  "script:scripts/tracker/collect.py script:bench/run.py": [
+   "config = {\"scripts/tracker/collect.py\", \"bench/run.py\"} | ({programs_file} if programs_file else set())",
+   "out = [\"scripts/tracker/collect.py\", \"bench/run.py\", \"docs/BENCHMARKS.md\", \"bench/expected.tsv\",\n\"bench/embench\", \"bench/lua\", \"bench/libs\", \"scripts/tracker/classics\"] + list(br.REPO_INPUTS)",
+   "row_paths = repo_paths(prog.describe()) + [\"scripts/tracker/collect.py\"] \\\n+ ([programs_file] if programs_file else []) + ([\"bench/run.py\"] if prog.spec.get(\"bench\") else [])"
   ]
  },
  "scripts/tracker/procgroup.py": {
