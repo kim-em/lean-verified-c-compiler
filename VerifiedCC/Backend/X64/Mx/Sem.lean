@@ -428,6 +428,14 @@ def Alu.eval {n : Nat} : Alu → BitVec n → BitVec n → BitVec n
   | .xor, a, b => a ^^^ b
   | .imul, a, b => a * b
 
+/-- A locked read-modify-write's new value (`Instr.alock`). -/
+def LockOp.eval {n : Nat} : LockOp → BitVec n → BitVec n → BitVec n
+  | .add, a, b => a + b
+  | .sub, a, b => a - b
+  | .and, a, b => a &&& b
+  | .or, a, b => a ||| b
+  | .xor, a, b => a ^^^ b
+
 /-- A shift at width `w` by `c`, already masked. -/
 def ShiftOp.eval {n : Nat} : ShiftOp → BitVec n → Nat → BitVec n
   | .shl, a, c => a <<< c
@@ -664,6 +672,38 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .ftest f dst x => do
       let c ← Res.ofOption (C.fltTruth (fltVal f (fget f (a.regs x))))
       pure (a.regs.setW .b32 dst (boolBits c), m)
+  -- Atomics (docs/design/ATOMICS.md, PR A3): ordinary accesses under the
+  -- sequential semantics. A load reads as `mov` from memory, a store
+  -- writes as `store`; a read-modify-write reads the object's `w.bytes`
+  -- bytes and writes the new ones in one step, then (`axchg`, `axadd`)
+  -- writes its destination (every register is read before it).
+  | .aload w dst x => do
+      let v ← readOp FL R a m w (.mem x)
+      pure (a.regs.setW w dst (low w v), m)
+  | .astore w _ x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs src))
+      pure (a.regs, m')
+  | .axchg w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs src))
+      pure (a.regs.setW w dst (low w (ofBytes bs)), m')
+  | .axadd sub w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let y := low w (a.regs src)
+      let new := if sub then old - y else old + y
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (a.regs.setW w dst old, m')
+  | .alock op w x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let new := op.eval (low w (ofBytes bs)) (low w (a.regs src))
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (a.regs, m')
+  | .afence => pure (a.regs, m)
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => .stuck
 
 /-- **A volatile access** (volatile part (c)), in activation `a` with

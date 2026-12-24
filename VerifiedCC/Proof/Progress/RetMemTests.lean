@@ -147,7 +147,7 @@ theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
 /-- **A unit with a definition whose result is returned in memory and has
 a volatile member is not `UnitsAt`**, by `memRes`: the rest of
 `UnitsAt` is not used. -/
-theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt fl vo (linkOf unitV) := fun hU =>
+theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt ⟨fl, vo, false⟩ (linkOf unitV) := fun hU =>
   unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
 
 /-- `struct l { long double x; long y; }`: 32 bytes aligned to 16, laid
@@ -279,7 +279,7 @@ theorem unitP_not_memRes : ¬ MemResOK Target.x86_64_linux unitP := fun h => by
 def aT : Act := Act.startIn 0 fF fBody (some (.blk 1 0 .whole))
 
 /-- `return x;` is good in `f`'s activation, with `x` in scope. -/
-theorem retE_good {fl vo : Bool} : GoodSAt fl vo unitT aT ["x"] (.ret (some retE)) := by
+theorem retE_good {fl vo : Bool} : GoodSAt ⟨fl, vo, false⟩ unitT aT ["x"] (.ret (some retE)) := by
   refine ⟨?_, by decide +kernel, by simp [Typed.blockVars], by simp [Typed.blockVars], ?_, by simp [Typed.gotoNames]⟩
   · cases fl <;> cases vo <;> decide +kernel
   · simp [stmtRefs, optRefs, retE, xE, exprRefs, nodeRefs]

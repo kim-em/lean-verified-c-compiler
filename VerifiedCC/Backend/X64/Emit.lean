@@ -529,6 +529,7 @@ def instrExtRefs : Mx.Instr → List String :=
   | .call f _ _ => if f.internal then [] else [f.name]
   | .vload _ _ a => addr a
   | .vstore _ a src => addr a ++ opnd src
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addr a
   | _ => []
 
 /-- The external names the unit's code refers to, after optimisation
