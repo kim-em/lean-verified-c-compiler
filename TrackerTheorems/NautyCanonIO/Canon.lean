@@ -11,8 +11,10 @@ import TrackerTheorems.Statements
 
 **The subject.** The units of the tracker's `nauty-canonio` row, in link order:
 - nauty 2.9.3's `nauty.c`, `nautil.c`, `naugraph.c` and `schreier.c`;
-- our `scripts/tracker/packages/nauty/lvccrng.c` (`lvccrng`), the random numbers
-  `schreier.c` draws, in place of nauty's `naurng.c`;
+- our `scripts/tracker/packages/nauty/rngstub.c` (`rngstub`), in place of nauty's
+  `naurng.c`: its one function these units refer to, `ran_nextran` (the random
+  numbers `schreier.c` draws), aborts, so the theorem covers nauty with the
+  random-number generator unreachable;
 - our driver `scripts/tracker/packages/nauty/canonio.c` (`canonio`).
 
 All are built with `-DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0` and no `MAXN`
@@ -63,8 +65,8 @@ work size `2*500*m`, which overflows once `m > 2147483`.)
 
 **The world** (`worldOf G`): `putchar`, `getchar` reading `stdinOf G`, and `malloc`
 and `free`, with their contracts (`Common.LibFn.contract?`); the object `stdout` is
-modelled memory (`stdoutModelled`), and the startup's call of `main` performs no
-store (`entryWrites := false`).
+modelled memory (`stdoutModelled`), and the start-up is the plain hosted one
+(`Common.Startup.plain`): its call of `main` performs no store.
 - `malloc`'s contract has memory enough: a request of a positive size returns a
   block 16-aligned, placed where the environment may place one (`Libc.malloc`,
   `Mem.EnvOps.alloc`), so the theorem reads "with memory enough". nauty's
@@ -78,7 +80,8 @@ store (`entryWrites := false`).
   admits reads of it (`Libc.putcharS`), and the startup writes none of its bytes
   (`Libc.hostedTopS`). `getchar`'s contract (`Libc.getcharFrom`) asks `stdin` to be
   fully buffered, readable and to deliver `stdinOf G`'s bytes unchanged.
-- The startup's call of `main` performs no store at all, not even of a byte's own
+- The plain hosted start-up (`Common.Startup.plain`): the startup's call of `main`
+  performs no store at all, not even of a byte's own
   value (`Libc.noEntryWrite`; the loader's relocations, which make the startup
   bytes, are not such stores): nauty's external objects (`dispatch_graph`, the tables
   `bit`, `bytecount` and `leftbit`, `nauty_kill_request`, `labelorg`, `multcount`,
@@ -118,11 +121,12 @@ def stdinOf {n : Nat} (G : Graph n) : List (BitVec 8) :=
   le32 (BitVec.ofNat 32 n) ++ G.bytes
 
 /-- **The world of the run on `G`**: `putchar`, `getchar` reading `stdinOf G`,
-`malloc` and `free`; `stdout` modelled; started at `int main(void)`, with no store
-to the program's objects before it. -/
+`malloc` and `free`; `stdout` modelled; started at `int main(void)` under the
+plain hosted start-up (`Common.Startup.plain`: no store to the program's objects
+before it). -/
 def worldOf {n : Nat} (G : Graph n) : Common.World :=
   { libc := [.putchar, .getchar, .malloc, .free], stdin := some (stdinOf G), stdoutModelled := true,
-    entryWrites := false }
+    startup := .plain }
 
 /-- **The output for the labelling `σ` and the canonical graph `C`**: `σ`'s bytes
 and then `C`'s, as the characters `Common.written` reads off the trace. -/
@@ -130,7 +134,7 @@ def outOf {n : Nat} (σ : Perm n) (C : Graph n) : List Char :=
   (σ.bytes ++ C.bytes).map fun b => Char.ofNat b.toNat
 
 /-- The units, in link order (the general row's `NAMESPACE.General.units`). -/
-def General.units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, lvccrng, canonio]
+def General.units : List LeanCFrontend.Ast.Program := [nauty, nautil, naugraph, schreier, rngstub, canonio]
 
 /-- **nauty's canonical labelling decides isomorphism** (C theorem, unproved).
 Some `canon` and `labOf` satisfy three things:
