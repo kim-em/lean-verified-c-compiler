@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright (c) 2026 Lean FRO, LLC.
+
+   scripts/tracker/packages/nauty/canon16.c: the driver of the tracker's
+   nauty-canon16 row (its programs.toml row comes with its statements),
+   written for this repository; no code was copied from nauty. Linked with
+   nauty 2.9.3's nauty.c, nautil.c, naugraph.c, schreier.c and naurng.c, all
+   built with -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN
+   (MAXN 0: nauty's arrays are allocated with malloc, for any number of
+   vertices; a setword is an unsigned long, a row is SETWORDSNEEDED(n) of
+   them; bit counts are nauty's table lookups).
+
+   main computes nauty's dense canonical labelling (densenauty: nauty.c on
+   packed sets, naugraph.c's refine1) of the 4 x 4 rook's graph and of the
+   Shrikhande graph, both strongly regular with parameters (16, 6, 2, 2)
+   (canon16.h, written by canon16.py from the dense dreadnaut row's input),
+   compares the two canonical graphs word by word, and prints "identical"
+   or "different" and a newline with putchar. It prints "different": the
+   graphs are not isomorphic (the rook's graph has a 4-clique, a row, and the
+   Shrikhande graph has none), and nauty's canonical graph is always the
+   input relabelled, so non-isomorphic graphs get different ones.
+
+   nauty_canon is the entry of nauty's general theorem (to come, over
+   TrackerTheorems/Graphs.lean's vocabulary): densenauty on any graph of
+   1 to 137438912 vertices (its nMax: densenauty's int work size
+   2*500*m stays in range), with the default options of the dense mode
+   (DEFAULTOPTIONS_GRAPH: no automorphism output, no vertex invariant,
+   schreier off, tc_level 100) and getcanon set, writing the canonical
+   labelling to lab and the canonical graph to h (m = SETWORDSNEEDED(n)
+   setwords a row: refine1 when m is 1, refine otherwise). */
+#include <stdio.h>
+#include "nauty.h"
+#include "canon16.h"
+
+void nauty_canon(graph *g, int *lab, int *ptn, int *orbits, graph *h, int n)
+{
+    static DEFAULTOPTIONS_GRAPH(options);
+    statsblk stats;
+
+    options.getcanon = TRUE;
+    densenauty(g, lab, ptn, orbits, &options, &stats, SETWORDSNEEDED(n), n, h);
+}
+
+static graph c1[16], c2[16];
+static int lab[16], ptn[16], orbits[16];
+
+int main(void)
+{
+    int i, same = 1;
+    const char *s;
+
+    nauty_canon(rook, lab, ptn, orbits, c1, 16);
+    nauty_canon(shrikhande, lab, ptn, orbits, c2, 16);
+    for (i = 0; i < 16; ++i)
+        if (c1[i] != c2[i]) same = 0;
+    for (s = same ? "identical" : "different"; *s; ++s) putchar(*s);
+    putchar('\n');
+    return 0;
+}

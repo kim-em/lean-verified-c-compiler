@@ -2021,7 +2021,7 @@ assumes of the other code in the process:
   No automatic object holds it, so it costs no address space and adds no
   placement case to `C.Step.callInUB`. The intake admits the supported
   memory-result structure definitions for calls in from the environment
-  only (docs/C-SEMANTICS.md, [c17-PR4-1](C-SEMANTICS.md#c17-PR4-1)). The
+  only (docs/C-SEMANTICS.md, [c17-1526-1](C-SEMANTICS.md#c17-1526-1)). The
   slice refuses every call with a structure or union result in the
   units, direct or through a pointer, so the units' own callers of one
   (Quake's `trace_t` callers among them) need PR C2.

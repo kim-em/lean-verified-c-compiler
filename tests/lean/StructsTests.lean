@@ -121,7 +121,7 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
 /-- **The intake of a structure result returned in memory** (Quake Q5
-PR 4; docs/C-SEMANTICS.md, row `c17-PR4-1`): a definition returning a
+PR 4; docs/C-SEMANTICS.md, row `c17-1526-1`): a definition returning a
 structure of more than 16 bytes, which the semantics returns to the
 environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
 is admitted when it also passes the rest of `Slice.retMemDefOk` (among
