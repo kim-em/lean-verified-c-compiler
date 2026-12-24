@@ -386,6 +386,8 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
   -- No slice state calls a function whose result is in memory internally (`no_internalMem`).
+  -- Depends on Q5: if the Quake lane admits internal memory-result calls (#1544), this case
+  -- needs the `volEntry` handling, which is c-2a-iii-2d's, with labels 17–19.
   | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr => exact (no_internalMem hi hp hcmp hr).elim
   | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
