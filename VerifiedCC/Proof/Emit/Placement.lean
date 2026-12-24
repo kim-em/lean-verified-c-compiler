@@ -302,10 +302,6 @@ load's access: after its `callPre`. -/
   /-- **No function has a dynamic-stack instruction** (`Emit.NoDynForms`,
   the interim condition of `emit`, `emit_noDynForms`). -/
   noDyn : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoDynForms un
-  -- atom: removed by A3-ii
-  /-- **No function has an atomic operation** (`Emit.NoAtomForms`, the
-  interim condition of `emit`, `emit_noAtomForms`). -/
-  noAtom : ∀ (u : Nat) (un : Mx.Unit), E.P[u]? = some un → Emit.NoAtomForms un
 
 /-! ## Ordinary accesses under `ordReserved`
 

@@ -60,13 +60,10 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call, a volatile access nor a dynamic-stack instruction (nor,
-until docs/design/ATOMICS.md's PR A3-ii, an atomic operation): the
-instructions a rule's code may contain. -/
+/-- Neither a call, a volatile access nor a dynamic-stack instruction:
+the instructions a rule's code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
-  -- atom: removed by A3-ii (atomics are not emitted yet, `Emit.NoAtomForms`)
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call

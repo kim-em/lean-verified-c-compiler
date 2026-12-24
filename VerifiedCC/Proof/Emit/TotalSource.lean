@@ -44,22 +44,11 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
--- atom: removed by A3-ii
-/-- `va_arg`'s code has no atomic operation. -/
-theorem vaArgCode_notAtomic {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
-    (hy : y ∈ Rules.vaArgCode t d a k) : y.isAtomic = false := by
-  simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
-  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl <;> rfl
-
-/-- Not a call, not a dynamic-stack instruction (selection makes none
-yet; docs/design/VLA.md section 10, row 5), and not an atomic operation
-(selection makes none yet; docs/design/ATOMICS.md, PR A4). -/
+/-- Not a call, and not a dynamic-stack instruction (selection makes
+none yet; docs/design/VLA.md section 10, row 5). -/
 def NotCall : Mx.Instr → Prop
   | .call .. | .callInd .. => False
   | .dynAlloc .. | .alloca .. | .release .. => False
-  -- atom: removed by A3-ii
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => False
   | _ => True
 
 /-- The instructions of `is` are no calls and no dynamic-stack
@@ -210,10 +199,7 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
       have hnd := vaArgCode_notDyn hy
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
-      -- atom: removed by A3-ii (the code has no atomic operation, `vaArgCode_notAtomic`)
-      have hna := vaArgCode_notAtomic hy
-      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd |
-        simp [Mx.Instr.isAtomic] at hna
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
@@ -302,8 +288,6 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
       rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt
   | .dynAlloc .. | .alloca .. | .release .. => False
-  -- atom: removed by A3-ii
-  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => False
   | _ => True
 
 open Proof.Lower (SymGood) in
@@ -321,12 +305,6 @@ theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : 
 /-- Selection's instructions are no dynamic-stack instructions. -/
 theorem MCall.not_dyn {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
     i.isDyn = false := by
-  cases i <;> first | rfl | exact h.elim
-
--- atom: removed by A3-ii
-/-- Selection's instructions are no atomic operations. -/
-theorem MCall.not_atomic {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : MCall P S i) :
-    i.isAtomic = false := by
   cases i <;> first | rfl | exact h.elim
 
 theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}

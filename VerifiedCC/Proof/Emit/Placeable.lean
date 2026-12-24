@@ -495,8 +495,18 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
   | store w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
   | vload w d a => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
   | vstore w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
-  -- atom: removed by A3-ii
-  | aload | astore | axchg | axadd | alock | afence => exact Enc.nil
+  | aload w d a => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | astore w o a s =>
+    exact ((enc_ldV _ _ ha _).append (enc_addr _ _)).append (Enc.of_all (by cases w <;> cases o <;> decide +kernel))
+  | axchg w d a s =>
+    exact ((((enc_ldV _ _ ha _).append (enc_addr _ _)).append (Enc.of_all (by cases w <;> decide +kernel))).append
+      (enc_zext _ _)).append (enc_stV _ _ _)
+  | axadd sub w d a s =>
+    exact ((((enc_ldV _ _ ha _).append (enc_addr _ _)).append
+      (Enc.of_all (by cases sub <;> cases w <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | alock op w a s =>
+    exact ((enc_ldV _ _ ha _).append (enc_addr _ _)).append (Enc.of_all (by cases op <;> cases w <;> decide +kernel))
+  | afence => exact show Enc (X86Asm.Atomic.fenceProg .seqCst) from Enc.of_all (by decide +kernel)
   | movx e w d s =>
     refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
     cases e

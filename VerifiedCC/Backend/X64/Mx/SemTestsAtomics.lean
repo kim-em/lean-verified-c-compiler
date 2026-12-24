@@ -8,7 +8,7 @@ import VerifiedCC.Backend.X64.Rules
 import VerifiedCC.Backend.X64.Mx.Rename
 
 /-!
-# Tests: `Mx`'s atomic operations (docs/design/ATOMICS.md, PR A3-i)
+# Tests: `Mx`'s atomic operations (docs/design/ATOMICS.md, PRs A3-i and A3-ii)
 
 Under the sequential semantics an atomic operation is an ordinary
 access run by `exec`, silent:
@@ -25,8 +25,11 @@ access run by `exec`, silent:
 * `afence` changes nothing.
 
 `uses` and `defs` give each form's registers, and the renaming keeps the
-shape. Until PR A3-ii, `emit` refuses a unit with an atomic operation
-(`Emit.NoAtomForms`) and no rule's code contains one (`straight`).
+shape. The code (A3-ii): `aload` is `mov`'s from memory; the others are
+`X86Asm.Atomic`'s directives on `[rcx]`: a store's order chooses `mov`
+or `xchg`, the read-modify-writes are locked (`xchg` implicitly, a
+subtraction `neg` first), and `afence` is `mfence`; every form is
+`straight`.
 -/
 
 namespace VerifiedCC.Backend.X64.Mx.SemTestsAtomics
@@ -202,21 +205,70 @@ theorem slots_alock : (Instr.alock .add .b8 slot0 (r 0)).slots = [0] := rfl
 theorem refSyms_axchg :
     (Instr.axchg .b8 (r 1) { base := .sym { name := "k" } } (r 0)).refSyms = [{ name := "k" }] := rfl
 
-/-! ### The interim refusals (removed by A3-ii) -/
+/-! ### The code (`SCtx.instr`, `X86Asm.Atomic`'s directives) -/
 
--- atom: removed by A3-ii (this section)
+section Code
 
-/-- No rule's code contains an atomic operation yet. -/
-theorem not_straight :
-    [Instr.aload .b8 (r 1) slot0, .astore .b8 .seqCst slot0 (r 0), .axchg .b8 (r 1) slot0 (r 0),
-      .axadd false .b8 (r 1) slot0 (r 0), .alock .and .b8 slot0 (r 0), .afence].all (!·.straight) = true := by
-  decide
+open X86Asm.Atomic (storeIns xchgIns)
 
-/-- `emit`'s interim condition fails for a unit with an atomic operation ... -/
-theorem noAtomForms_refuses :
-    Emit.noAtomForms { U with funcs := [{ incF with blocks := [(0, { incB with body := [.afence] })] }] } = false := by
-  decide
-/-- ... and holds for one without. -/
-theorem noAtomForms_holds : Emit.noAtomForms U = true := by decide
+/-- `rax` at width `w`. -/
+abbrev rax' (w : Width) : Reg w := .low .rax w
+
+/-- The object's operand, `[rcx]`. -/
+abbrev obj : AddrExpr := X86Asm.Block.Addr.op atomAt
+
+/-- A store's order chooses its code: a plain `mov` for relaxed and
+release, an `xchg` (locked without the prefix) for every other order. -/
+theorem astore_code_orders (c : SCtx) (a : Addr) (s : VReg) :
+    [LeanCFrontend.Ast.MemOrder.relaxed, .consume, .acquire, .release, .acqRel, .seqCst].map
+      (fun o => c.instr (.astore .b16 o a s)) =
+    [c.ldV .rax s ++ c.addr a ++ [storeIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax],
+      c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [storeIns .W16 atomAt .rax],
+      c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax]] :=
+  rfl
+
+/-- `axchg`: `xchg` with `[rcx]`, then the old value zero-extended to
+the destination. -/
+theorem axchg_code (c : SCtx) (d s : VReg) (a : Addr) :
+    c.instr (.axchg .b8 d a s) =
+      c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W8 (.xchg (.mem obj) (rax' .W8))] ++ zext .b8 .rax ++ c.stV d .rax :=
+  rfl
+
+/-- `axadd`: `lock xadd`, after an unlocked `neg` of the source at the
+object's width for a subtraction. -/
+theorem axadd_code (c : SCtx) (d s : VReg) (a : Addr) :
+    c.instr (.axadd false .b32 d a s) =
+        c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W32 (.xadd (.mem obj) (rax' .W32)) true] ++ zext .b32 .rax ++
+          c.stV d .rax ∧
+      c.instr (.axadd true .b16 d a s) =
+        c.ldV .rax s ++ c.addr a ++
+          [X86Asm.Atomic.ins .W16 (.neg (.reg (rax' .W16))), X86Asm.Atomic.ins .W16 (.xadd (.mem obj) (rax' .W16)) true] ++ zext .b16 .rax ++
+          c.stV d .rax :=
+  ⟨rfl, rfl⟩
+
+/-- `alock`: the operation's own locked instruction. -/
+theorem alock_code (c : SCtx) (s : VReg) (a : Addr) :
+    [LockOp.add, .sub, .and, .or, .xor].map (fun op => c.instr (.alock op .b64 a s)) =
+      [.add (.mem obj) (.regOrMem (.reg (rax' .W64))), .sub (.mem obj) (.regOrMem (.reg (rax' .W64))),
+        .and (.mem obj) (.regOrMem (.reg (rax' .W64))), .or (.mem obj) (.regOrMem (.reg (rax' .W64))),
+        .xor (.mem obj) (.regOrMem (.reg (rax' .W64)))].map
+        (fun (o : Operation .W64) => c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W64 o true]) :=
+  rfl
+
+/-- `afence` is one `mfence`. -/
+theorem afence_code (c : SCtx) : c.instr .afence = [X86Asm.Atomic.ins .W64 .mfence] := rfl
+
+/-- `aload` is `mov`'s code from memory: `movzx` at 8 and 16 bits, `mov`
+at 32 and 64, then the destination. -/
+theorem aload_code (c : SCtx) (d : VReg) (a : Addr) :
+    [Bits.b8, .b16, .b32, .b64].map (fun w => c.instr (.aload w d a)) =
+      [Bits.b8, .b16, .b32, .b64].map (fun w => c.instr (.mov w d (.mem a))) :=
+  rfl
+
+end Code
+
+/-- Every atomic form is `straight`: a rule's code may contain it. -/
+theorem atomics_straight (i : Instr) (h : i.isAtomic = true) : i.straight = true := by
+  cases i <;> simp_all [Instr.isAtomic, Instr.straight]
 
 end VerifiedCC.Backend.X64.Mx.SemTestsAtomics

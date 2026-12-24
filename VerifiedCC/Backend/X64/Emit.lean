@@ -529,6 +529,7 @@ def instrExtRefs : Mx.Instr → List String :=
   | .call f _ _ => if f.internal then [] else [f.name]
   | .vload _ _ a => addr a
   | .vstore _ a src => addr a ++ opnd src
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => addr a
   | _ => []
 
 /-- The external names the unit's code refers to, after optimisation
@@ -1418,34 +1419,11 @@ theorem Emit.noDynForms_iff (u : Mx.Unit) : Emit.noDynForms u = true ↔ Emit.No
 
 instance (u : Mx.Unit) : Decidable (Emit.NoDynForms u) := decidable_of_iff _ (Emit.noDynForms_iff u)
 
--- atom: removed by A3-ii
-/-- **No function of the unit contains an atomic operation**
-(`Mx.Instr.isAtomic`): the interim condition of the public `emit`
-(docs/design/ATOMICS.md, PR A3-i), which refuses atomic operations until
-PR A3-ii gives them their sequences and proofs (A3-ii removes the
-condition). It is not in `unitChecks`, the common object checks. -/
-def Emit.NoAtomForms (u : Mx.Unit) : Prop :=
-  ∀ f ∈ u.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isAtomic = false
-
--- atom: removed by A3-ii
-/-- Decide `Emit.NoAtomForms`. -/
-def Emit.noAtomForms (u : Mx.Unit) : Bool :=
-  u.funcs.all fun f => f.blocks.all fun lb => lb.2.body.all fun i => !i.isAtomic
-
--- atom: removed by A3-ii
-theorem Emit.noAtomForms_iff (u : Mx.Unit) : Emit.noAtomForms u = true ↔ Emit.NoAtomForms u := by
-  simp [Emit.noAtomForms, Emit.NoAtomForms, List.all_eq_true]
-
--- atom: removed by A3-ii
-instance (u : Mx.Unit) : Decidable (Emit.NoAtomForms u) := decidable_of_iff _ (Emit.noAtomForms_iff u)
-
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, a section labels a
 common symbol (`commLabelFree`), a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
-needs distinct names), a function has a dynamic-stack instruction
-(`Emit.NoDynForms`, the interim refusal of dynamic functions), or a
-function has an atomic operation (`Emit.NoAtomForms`, the interim
-refusal of atomics until docs/design/ATOMICS.md's PR A3-ii). None is
+needs distinct names), or a function has a dynamic-stack instruction
+(`Emit.NoDynForms`, the interim refusal of dynamic functions). None is
 taken under the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
@@ -1454,13 +1432,9 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       if hl : commLabelFree o u e.sections = true then
         if hd : nodupB (e.defs.map (·.name)) ∅ = true then
           if Emit.noDynForms u = true then
-            -- atom: removed by A3-ii (the `Emit.noAtomForms` branch)
-            if Emit.noAtomForms u = true then
-              .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
-                    models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
-                    tag := o.unitTag, writable := e.writable, vols := e.vols }
-            else
-              .error (.internal "emit" "a function has an atomic operation (Emit.NoAtomForms: atomics are not emitted yet)")
+            .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
+                  models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
+                  tag := o.unitTag, writable := e.writable, vols := e.vols }
           else
             .error (.internal "emit" "a function has a dynAlloc, an alloca or a release (Emit.NoDynForms: dynamic functions are not emitted yet)")
         else
@@ -1472,7 +1446,6 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 
--- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 /-- Emission leaves the outcome counts empty: the pipeline attaches them
 (`Backend.report`). -/
 theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
@@ -1484,9 +1457,7 @@ theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {o
     · split at h
       · split at h
         · split at h
-          · split at h
-            · cases h; rfl
-            · cases h
+          · cases h; rfl
           · cases h
         · cases h
       · cases h

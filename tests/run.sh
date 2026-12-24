@@ -8212,21 +8212,20 @@ code = blank(body[0] if body else "")
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
           "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB",
-          "noDynForms": "VerifiedCC.Backend.X64.Emit.noDynForms", "noAtomForms": "VerifiedCC.Backend.X64.Emit.noAtomForms"}
+          "noDynForms": "VerifiedCC.Backend.X64.Emit.noDynForms"}
 # Each guard's callee as emit spells it: `check` as the projection
 # `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
 # emit's namespace); another `X.check` is not the first guard.
 SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
          "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])",
-         "noDynForms": r"(?<![\w'.])Emit\.noDynForms(?![\w'])", "noAtomForms": r"(?<![\w'.])Emit\.noAtomForms(?![\w'])"}
+         "noDynForms": r"(?<![\w'.])Emit\.noDynForms(?![\w'])"}
 # And each guard's whole condition, as emit has it: a conjunct added to a
 # known guard is a branch the census does not describe.
 CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
          "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true",
-         "noDynForms": "Emit.noDynForms u = true", "noAtomForms": "Emit.noAtomForms u = true"}
+         "noDynForms": "Emit.noDynForms u = true"}
 # (A guard may be a plain `if COND then`, unannotated, as the dynamic
-# stack's interim `Emit.noDynForms` and the atomics' interim
-# `Emit.noAtomForms` are.)
+# stack's interim `Emit.noDynForms` is.)
 conds = re.findall(r"^\s*if (?:\w+ : )?(.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
@@ -8345,14 +8344,14 @@ if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "7 error branches, 7 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "6 error branches, 6 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a seventh branch, and ignores .error in prose (a nested comment's too)"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a sixth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,

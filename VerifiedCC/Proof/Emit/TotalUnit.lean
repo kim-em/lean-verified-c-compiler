@@ -1449,13 +1449,6 @@ theorem releaseOk_of_noDyn {f : Mx.Func} (h : ∀ lb ∈ f.blocks, ∀ i ∈ lb.
     cases i <;> simp_all [Mx.Instr.isRelease, Mx.Instr.isDyn]
   simp [releaseOk, this]
 
--- atom: removed by A3-ii
-/-- **The selected unit of a lowered unit has no atomic operation**
-(`Emit.NoAtomForms`, the interim condition of `emit`): selection makes
-none (`MCall.not_atomic`). -/
-theorem noAtomForms_of_lower (hq : lower p = .ok q) : Emit.NoAtomForms (selectWith opt (middleAt oa q)) :=
-  fun _ hf lb hlb i hi => MCall.not_atomic ((select_good (post_good hq) hf lb hlb).1 i hi).2
-
 /-- **`unitChecks` of the selected unit of a lowered unit**, after the
 passes of any level, given that every directive of its model is
 placeable (`Placeable.emitUnit_placeable'`). -/

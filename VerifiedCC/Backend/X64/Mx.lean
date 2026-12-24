@@ -221,10 +221,10 @@ inductive Instr where
   exactly `w.bytes` bytes of its object (a read, a write, or a read and a
   write in one instruction); `aload`, `axchg` and `axadd` then write their
   destination, `astore` and `alock` have none. Under the sequential
-  semantics they are ordinary, silent accesses (`exec`). In A3-i they are
-  not `Straight` and `emit` refuses them (`Emit.NoAtomForms`); A3-ii gives
-  each its sequence (docs/design/CONCURRENCY.md 7.1), and selection (PR
-  A4) chooses how rules produce them. An atomic load, `dst := *a` at
+  semantics they are ordinary, silent accesses (`exec`). Emission
+  (`SCtx.instr`) gives `aload` `mov`'s sequence and each other form
+  `X86Asm.Atomic`'s directives (docs/design/CONCURRENCY.md 7.1), and
+  selection (PR A4) chooses how rules produce them. An atomic load, `dst := *a` at
   width `w`, zero-extended: `mov`'s meaning (one load of exactly
   `w.bytes` bytes, at every order). -/
   | aload (w : Bits) (dst : VReg) (a : Addr)
