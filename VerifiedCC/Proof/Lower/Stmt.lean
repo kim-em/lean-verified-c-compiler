@@ -67,6 +67,12 @@ structure SCompat (X : SCtx) (Y : Typed.Ctx) : Prop where
 theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
     (h : Typed.expr Y e fl false vo = true) : Succ (exprStmt X e fl) StOk := by
   unfold exprStmt
+  rw [typed_memStmt? h]
+  exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
+
+theorem succ_stepStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
+    (h : Typed.expr Y e fl false vo = true) : Succ (stepStmt X e fl) StOk := by
+  unfold stepStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
 /-- The controlling expression of an `if` or a loop (C17 6.8.4.1p1,
@@ -835,11 +841,11 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         (fun h0 => by subst h0; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
         (fun h1 => by subst h1; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
       cases step with
-      | some e => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) (succ_exprStmt hc (hst e rfl))
+      | some e => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) (succ_stepStmt hc (hst e rfl))
       | none => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) hskip
     | none =>
       cases step with
-      | some e => rw [stmt.eq_def]; exact key _ _ hskip' (succ_exprStmt hc (hst e rfl))
+      | some e => rw [stmt.eq_def]; exact key _ _ hskip' (succ_stepStmt hc (hst e rfl))
       | none => rw [stmt.eq_def]; exact key _ _ hskip' hskip
   | X, .break, brk, _, _, hl, _, hj, hla, hgo => by
     simp only [Typed.jumps] at hj

@@ -946,8 +946,14 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
       (∀ x ∈ C.optRefs step, x ∈ S) → st.Every (IGood Y.P S vo) (CGood Y.P S) (RGood Y.P S))
     (motive_3 := fun X ss _ sts _ _ => X.E = E → X.vars = Y.vars → Typed.stmtList Y ret ss fl false vo = true →
       (∀ x ∈ C.stmtListRefs ss, x ∈ S) → CodeGood Y.P S sts vo) (t := h)
+  case callMem =>
+    intro X e fn args fty n code p n₁ hms _ _ _ ht _
+    rw [typed_stmt_memStmt? ht] at hms; cases hms
+  case assignMem =>
+    intro X e lv k fn args fty n cl a n₁ code p n₂ sz hms _ _ _ _ _ _ _ ht _
+    rw [typed_stmt_memStmt? ht] at hms; cases hms
   case expr =>
-    intro X e n code r n₁ hR hE _ ht hr
+    intro X e n code r n₁ _ hR hE _ ht hr
     subst hE
     rw [Typed.stmt] at ht
     split at ht

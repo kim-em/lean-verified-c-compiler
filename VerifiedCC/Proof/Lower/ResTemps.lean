@@ -147,11 +147,33 @@ theorem lowStep_writes {fl : Bool} {X : SCtx} {e n st n'} (h : LowStepAt fl X e 
   | some hl => obtain ⟨h₁, w₁, -⟩ := lowR_temps hl; exact ⟨h₁, sWrites_seqList w₁⟩
   | none => exact ⟨Nat.le_refl _, fun i hi => by simp [stWrites] at hi⟩
 
+theorem memCall_temps {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
+    n ≤ n' ∧ WritesIn n n' code ∧ n ≤ p.idx ∧ p.idx < n' := by
+  cases h with
+  | mk _ hc ha _ _ _ _ =>
+    obtain ⟨h₁, h₂, -⟩ := calleeR_temps hc
+    obtain ⟨h₄, h₅, -⟩ := lowArgs_temps ha
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      by simp; omega, by simp⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    subst hc; simp [stWrites] at hi; omega
+
 mutual
 /-- **The code of a lowered statement** sets only the temporaries from
 its first to below its next fresh one. -/
 theorem lowS_writes {fl : Bool} : ∀ {X : SCtx} {s n S n'}, LowSAt fl X s n S n' → n ≤ n' ∧ SWrites n n' S
-  | _, _, _, _, _, .expr hl => by obtain ⟨h₁, w₁, -⟩ := lowR_temps hl; exact ⟨h₁, sWrites_seqList w₁⟩
+  | _, _, _, _, _, .expr _ hl => by obtain ⟨h₁, w₁, -⟩ := lowR_temps hl; exact ⟨h₁, sWrites_seqList w₁⟩
+  | _, _, _, _, _, .callMem _ hl => by
+    obtain ⟨h₁, w₁, -⟩ := memCall_temps hl
+    exact ⟨h₁, sWrites_seqList (w₁.append (fun c hc i hi => by simp at hc; subst hc; simp [stWrites] at hi))⟩
+  | _, _, _, _, _, .assignMem _ _ _ _ hll hl => by
+    obtain ⟨h₁, w₁, -⟩ := lowL_temps hll
+    obtain ⟨h₂, w₂, -⟩ := memCall_temps hl
+    refine ⟨by omega, sWrites_seqList (((w₁.mono (Nat.le_refl _) h₂).append (w₂.mono h₁ (Nat.le_refl _))).append ?_)⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl <;> simp [stWrites, Instr.dst] at hi
   | _, _, _, _, _, .stmtExpr _ _ hl => by obtain ⟨h₁, w₁⟩ := lowSL_writes hl; exact ⟨h₁, sWrites_seqList w₁⟩
   | _, _, _, _, _, .init _ _ hl => by obtain ⟨h₁, w₁⟩ := lowIs_writes hl; exact ⟨h₁, sWrites_seqList w₁⟩
   | _, _, _, _, _, .block _ hl => by

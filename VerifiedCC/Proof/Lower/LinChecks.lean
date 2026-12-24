@@ -1163,11 +1163,13 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     ∀ {X : SCtx} {st n s n'}, LowSAt fl X st n s n' →
     (∀ x s, X.E.slotOf x = some s → s < N) → LocNV vo X → Typed.stmt Y ret st fl false vo = true →
       s.Every (IOkAt vo N) (COk N) (ROk N)
-  | _, _, _, _, _, .expr hl, hN, hV, ht => by
+  | _, _, _, _, _, .expr _ hl, hN, hV, ht => by
     rw [Typed.stmt] at ht
     split at ht
     · next hv => rw [lowR_view_none hl] at hv; cases hv
     · exact every_seqList' (lowR_ok hN hl ht).1
+  | _, _, _, _, _, .callMem hm _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
+  | _, _, _, _, _, .assignMem hm _ _ _ _ _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
   | _, _, _, _, _, .stmtExpr hv _ hl, hN, hV, ht => by
     rw [Typed.stmt] at ht
     split at ht
