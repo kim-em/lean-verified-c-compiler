@@ -464,8 +464,8 @@ temporary read at a reachable point has been assigned (`claims_temps`:
 its one definition site is in a block, and `Cfg.SsaIntF` makes it
 dominate the read, the temporary being non-floating; the entry
 parameter is never claimed), and the values of the source's other
-definitions are its own. So a cycle of claims (`y := x; x := y` in a
-loop) only carries values an earlier step established. -/
+definitions are its own. So a cycle of claims (a loop header's parameter
+`x`, fed by `y := x` on the back edge, as in `copyLoop`) only carries values an earlier step established. -/
 theorem claims_spec {f : Func} {σ : Sel} (h : selOk f σ = true) :
     ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
       ∀ pre i post, lb.2.body = pre ++ i :: post →
@@ -548,8 +548,10 @@ theorem claims_temps {f : Func} {σ : Sel} (h : selOk f σ = true) {x : ATemp} (
 
 /-! ### Determinacy -/
 
-/-- A determinate value: an integer, a pointer or a floating value (no
-`.undef`, `.mixed` or `.void`). -/
+/-- A determinate value, by the IR value's constructor: `.int`, `.ptr`,
+`.f32` or `.f64` (not `.undef`, `.mixed` or `.void`). A `.ptr` whose
+pointee has died is included: the operation that uses the pointer checks
+its liveness. -/
 def Determ (v : C.Val) : Prop :=
   (∃ n, v = .int n) ∨ (∃ p, v = .ptr p) ∨ (∃ b, v = .f32 b) ∨ (∃ b, v = .f64 b)
 

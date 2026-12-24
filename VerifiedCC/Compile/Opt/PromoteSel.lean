@@ -12,8 +12,10 @@ docs/design/OPT.md, section 3.3 (M3). Slot promotion keeps a slot's
 stores and replaces only loads (ruling R1a): each store or
 initialisation `*s := v` of a promoted slot `s` is followed by
 `T_s := v`, and a load of `s` that is **replaceable** becomes
-`x := T_s`. The memory is then the source's at every step (given the
-slot's privacy, M3-c-2's). This module chooses the promoted slots (the
+`x := T_s` (`T_s` the slot's value, which M3-c-2 represents in SSA
+form, its definitions and joins kept as `keepsSsa` asks). The memory is
+then the source's at every step, given the slot's privacy and that each
+replaced load passes its checks with no memory effect (M3-c-2's). This module chooses the promoted slots (the
 candidates), the replaceable loads, and a set of temporaries claimed
 determinate. Each traversal handles every candidate at once: one walk
 collects the occurrences, and the flow transfer visits each block once
@@ -63,7 +65,8 @@ instruction (`ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`,
 pointer or an integer or no step; a replaceable load of a candidate; a
 block parameter whose argument on every edge into its block is
 determinate. Every other definition (a memory load, a call's result, a
-`va_arg`, an atomic or volatile access, a floating operation) refutes a
+`va_arg`, an atomic or volatile access, a floating result of `.farith`
+or `.fconv`) refutes a
 claim. A claim is of a temporary by type and index (`tkey`; `Cfg.Temps`
 tells two temporaries of one index apart), of non-floating type, with a
 definition site in a block, and not the temp entry parameter

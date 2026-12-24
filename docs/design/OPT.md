@@ -1730,7 +1730,8 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   operational lemma relating the analysis's invariant to `Cfg.Step` and
   the activation's instances; the premises that no startup memory holds
   a pointer to a block not yet allocated (`Opt.Start`, from
-  `C.InitMem`) and that one `free` names a slot once (#1578); and one
+  `C.InitMem`; #1578(i)), a `free [s, s]` being kept as the source's
+  step; and one
   walk of the function collecting every slot's facts, for the linear
   budget of section 5 (M3-c-1's, below).
   The order (the coordinator's ruling): M3-c keeps every store,

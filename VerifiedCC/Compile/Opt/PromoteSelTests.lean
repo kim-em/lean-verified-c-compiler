@@ -12,7 +12,7 @@ C programs through the middle end (`SsaTests.middleOf`): the promoted
 slots, and how many loads read a temporary (`promoSummary`); the search's
 choice passes its check (`selOk`) on each.
 
-* every load replaced: `inc`, a loop's counter and sum (`loop`, `deep`),
+* every candidate's load replaced: `inc`, a loop's counter and sum (`loop`, `deep`),
   a pointer from pointer arithmetic on a parameter (`ptrArith`), a copy
   loop whose stores are of values read back from promoted slots (`copyLoop`,
   claims justified circularly), a value from both arms of a branch
@@ -49,7 +49,7 @@ def summ (src fname : String) : Option (List SlotId × Nat × Bool) :=
       (a, b, selOk f (select f))
   | .error _ => none
 
-/-! ### Every load replaced -/
+/-! ### Every candidate's load replaced -/
 
 #guard summ inc "inc" == some ([0], 2, true)
 #guard summ loop "loop" == some ([1, 2], 5, true)
@@ -219,7 +219,7 @@ def lifeF : Func :=
 #guard (select lifeF).replaced lifeF == [(0, [7])]
 #guard selOk lifeF (select lifeF)
 def initF : Func := oneBlock (decl (qt intTy)) [.alloc [0], .op (.init (.slot 0) one 4), .op plainLoad]
-#guard (select initF).replaced initF == [(0, [3])]
+#guard (select initF).replaced initF == [(0, [3])] && selOk initF (select initF)
 /- Slot 0 written, slot 1 not: 0's load replaced, 1's kept; then 1
 written with a call's result: its load still kept, and a `plain` load of
 0 after both still replaced. -/
