@@ -485,12 +485,14 @@ def fvaListBytes (gp fp O R : Nat) : List (BitVec 8) :=
 /-- The word an atomic read-modify-write (`Instr.armw`) stores, from the
 old word `x` read and the operand `y`: the operand for `xchg`, else the
 operation on the words, wrapping at their width (the locked
-instructions of docs/design/CONCURRENCY.md 7.1). On integers this is
-`IR.ARmwOp.apply`'s value (`Bridge.armwBits_rel`). Where `apply` gives
-none (an integer operation on a pointer or a floating object, or on an
-old value that is not an integer: indeterminate bytes, `.mixed`), the
-block rule has no step, so the source is undefined there, and the flat
-machine still computes this word from the bytes it holds. -/
+instructions of docs/design/CONCURRENCY.md 7.1). Wherever
+`IR.ARmwOp.apply` gives a value, this is its word (`Bridge.armw_value`).
+Where `apply` gives none (an operation other than `xchg` at an IR type
+that is not an integer type, a pointer or a floating one, or with an
+old value or an evaluated operand that is not an integer, such as
+indeterminate bytes or `.undef`), the block rule has no step, so the
+source is undefined there, and the flat machine still computes this word
+from the bytes and the operand it holds. -/
 def _root_.VerifiedCC.IR.ARmwOp.bits {n : Nat} : ARmwOp → BitVec n → BitVec n → BitVec n
   | .xchg, _, y => y
   | .add, x, y => x + y
@@ -610,9 +612,9 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   /- A read-modify-write: the object's bytes read, the word
   `ARmwOp.bits` gives from them and the operand written back, in one
   step; `x` gets the old word. The flat machine computes the word from
-  whatever bytes it holds, also where the block rule has no step (see
-  `ARmwOp.bits`: an integer operation on an old value that is not an
-  integer, or on a pointer), where the source is undefined. -/
+  whatever bytes and operand it holds, also where the block rule has no
+  step because `IR.ARmwOp.apply` gives none (see `ARmwOp.bits`), where
+  the source is undefined. -/
   | @Instr.armw t op x p v _ _ _ => do
       let addr ← a.eval FL p
       let y ← a.eval FL v

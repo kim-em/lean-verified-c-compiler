@@ -15,13 +15,16 @@ whose revealed addresses are the flat machine's (`MemInv.load`), so it
 needs the store again, in that load's memory, and, for an integer
 operation, an integer old value again. This file gives both:
 
-* `store_after_load`: a load leaves the pointer resolved to the same
-  object, writable as before, in any memory it may leave that has a
-  bounded consistent placement (as every memory related to a flat one
-  has, `MemInv.consistent`), so the store of any encodable value
-  succeeds there;
+* `store_after_load`: where the source can store through a pointer in
+  the memory one result of a load left, it can store any encodable
+  value of the same width through it in the memory any other result of
+  that load leaves, if that memory has a bounded consistent placement
+  (as every memory related to a flat one has, `MemInv.bounded`): the
+  load leaves the pointer resolved to the same object, writable as
+  before;
 * `exposeFrags_intByte`: once a read as integers has exposed or
-  revealed the blocks of the fragments it reads, every byte that is not
+  revealed the blocks of the fragments it reads, each of a well-formed
+  pointer (`PtrTgt`, as `MemInv` relates them), every byte that is not
   indeterminate reads as an integer byte, whatever addresses the
   revelations chose. So an integer read whose bytes the source read as
   an integer once reads as one in every memory its decoding may leave

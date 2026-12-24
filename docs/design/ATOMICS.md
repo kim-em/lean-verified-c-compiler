@@ -91,10 +91,11 @@ read-modify-write as both in one step, its new word by `ARmwOp.bits`, a
 fence as nothing) and proves `Bridge.instr_sim`'s four cases;
 `StaticInst` no longer excludes them, and `OpsStatic` is gone.
 Selection still refuses them (`scaleOkB`, and `Rules.Legal` until A4).
-Where the block rule has no step, an integer read-modify-write on an
-old value that is not an integer or on a pointer, the flat machine
-still computes its word from the bytes it holds: more defined only
-where the source is undefined.
+Where the block IR's rule has no step because `IR.ARmwOp.apply` gives
+no new value (an operation other than an exchange at a pointer or
+floating IR type, or an old value or operand that is not an integer),
+the flat machine still computes its word from the bytes and the operand
+it holds: more defined only where the block IR is undefined.
 
 Atomic structures and unions are not in this slice
 (docs/design/C17-PROFILE.md section 7, PRs 5 and 5b).

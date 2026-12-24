@@ -2408,10 +2408,17 @@ def bytes4 (x : Nat) : List (Option (BitVec 8)) := (List.range 4).map fun j => s
     (fun _ => false) (.armw (t := .int .b32 false) .and ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xff) 4 .relaxed false) =
   some (0x33323130, bytes4 0x30)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .or ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x0f) 4 .relaxed false) =
-  some (0x33323130, bytes4 0x3332313f)
+    (fun _ => false) (.armw (t := .int .b32 false) .or ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323131)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .xor ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x33323130) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .xor ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323121)
+/- An add carries across bytes, and wraps at the width. -/
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xd0) 4 .relaxed false) =
+  some (0x33323130, bytes4 0x33323200)
+#guard atomRun (t := .int .b32 false)
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xcccdced0) 4 .relaxed false) =
   some (0x33323130, bytes4 0)
 #guard atomRun (t := .int .b32 false)
     (fun _ => false) (.armw (t := .int .b32 false) .xchg ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 9) 4 .seqCst false) =
@@ -2430,7 +2437,9 @@ does. -/
 #guard atomRun (t := .ptr) (fun _ => false) (.armw (t := .ptr) .add ⟨2⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) =
   some (0x3736353433323130, bytes4 (0x33323130 + 0x9030))
 /- A read-modify-write touching a reserved byte (here the last of the
-four) is undefined: no flat step, so `.wrong`, as for a load. -/
+four) is undefined: `FAct.instr` gives none, so, with the running
+state's reserved bytes, `FStep.instrWrong` steps silently to `.wrong`,
+as for a load. -/
 #guard atomRun (t := .int .b32 false) (fun a => a == 0x9033)
     (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed false) = none
 #guard atomRun (t := .int .b32 false) (fun a => a == 0x9033) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) = none

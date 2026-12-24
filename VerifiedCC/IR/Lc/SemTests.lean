@@ -2740,7 +2740,7 @@ for an integer operation: here `a[1]` of `memArr` was never written,
 so its bytes are indeterminate and read as no integer (`Mem.Decode.indet`),
 and `ARmwOp.apply` gives no new value (`lc_armw_apply`). The source is
 undefined; the flat machine still adds the words its bytes spell
-(`Cfg.ARmwOp.bits`, `Bridge.FlatTests`' atomic `#guard`s), which refines it. -/
+(`IR.ARmwOp.bits`, in `IR/Cfg/Flat.lean`), which refines it. -/
 theorem lc_armw_undef :
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr ρ' m' := by
   rintro ⟨ρ', m', h⟩
@@ -2765,7 +2765,9 @@ theorem lc_armw_undef :
     | _ => simp [ARmwOp.apply] at hA
 
 /-- A block whose first byte is the first fragment of a pointer to
-itself, at address 0x1234 (an `unsigned char` holding a pointer's byte). -/
+itself, at address 0x1234, read through a byte-sized view of it (the
+block keeps `arr`'s `int[4]`; an access of a character type, C17
+6.5p7). -/
 def fragBlk : Block :=
   { arr with contents := fun i => if i = 0 then .frag (.blk 0 0 .whole) 0 else .int 0, addr := some 0x1234 }
 
@@ -2776,8 +2778,9 @@ abbrev ρF : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
 
 /-- A read-modify-write whose old value is a pointer's fragment read as
 an integer is defined: the byte reads as the address's byte, 0x34
-(exposing the block, `Mem.ExposeFrags.fragLive`), and `0x35` is stored,
-as the flat machine, which holds the address's bytes, computes it. -/
+(exposing the block, `Mem.ExposeFrags.fragLive`), and the memory after
+it holds `0x35` there, with the block exposed, as the flat machine,
+which holds the address's bytes, computes it. -/
 theorem lc_armw_frag :
     ∃ m', InstrStep ctxArr ρF (.armw .add (t := .int .b8 false) ⟨3⟩ (.temp ⟨1⟩) (.const (w := .b8) (s := false) 1) 1
       .seqCst false) memFrag (ρF.set ⟨.int .b8 false, ⟨3⟩⟩ (.int 0x34)) m' := by
