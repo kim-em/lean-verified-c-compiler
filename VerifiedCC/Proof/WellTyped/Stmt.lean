@@ -133,7 +133,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       · split at hm
         · next body hv' => rw [hv] at hv'; cases hv'
         · simp only [rej_append, isEmpty_append] at hc
-          exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
+          exact res_disc hS e he ⟨⟨_, hc.2⟩, hm, hr⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
     cases hw
     case init v hv hn _ _ hst =>
@@ -182,7 +182,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | ite hcd hc' ht he =>
-      have := cond_of  hS hcd hc' ⟨hc.1.1, hm.1.1, fun s h => hr s (.inl (.inl h))⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl h))⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨⟨this, (stmt_of hO t hS hR ht hc.1.2 hm.1.2 fun s h => hr s (.inl (.inr h)) :)⟩,
@@ -193,7 +193,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | «while» hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨hc.1, hm.1, fun s h => hr s (.inl h)⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1⟩, hm.1, fun s h => hr s (.inl h)⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2 fun s h => hr s (.inr h) :)⟩
@@ -203,7 +203,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | doWhile hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨hc.2, hm.2, fun s h => hr s (.inr h)⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.2⟩, hm.2, fun s h => hr s (.inr h)⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.1 hm.1 fun s h => hr s (.inl h) :)⟩
@@ -222,14 +222,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         | none => rfl
         | some c =>
           have := cond_of  hS (hcd c rfl) (hc' c rfl)
-            ⟨hc.1.1, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h)))⟩
           simpa only [Bool.and_eq_true] using this
       · cases st with
         | none => rfl
         | some e =>
           simp only [rej_append, isEmpty_append] at hc
           exact res_disc hS e (hst e rfl)
-            ⟨hc.1.2.2, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.2.2⟩, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h)))⟩
             (discarded_rvalue hc.1.2.1)
   | .switch e b, Γ, _, _, hS, hR, hw, hc, hm, hr => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
@@ -237,7 +237,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw
     case switch k hcat hk he _ hb =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.1.1, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.1.1⟩, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
       have hty : e.ty.ty = .int k := by
         cases h : e.ty.ty <;> rw [h] at hk <;> simp only [switchKindOf, reduceCtorEq] at hk
         split at hk
@@ -282,7 +282,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
     | retSome hcat hte _ _ he =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.2⟩, hm, hr⟩).1 hcat
       rw [hR] at hte
       rcases hO.ret with h | h
       · rw [nonAtomic_sig (sigTy_of_par h.parTy).2] at hte

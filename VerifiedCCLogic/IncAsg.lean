@@ -77,10 +77,10 @@ theorem not_conflict_avoid {f g : Footprint} (hf : Reads f) (ha : ∀ t ∈ f, t
   · rintro ⟨x, hx, y, hy, hs, hw⟩
     rcases hw with hw | hw
     · rw [hf x hx] at hw; cases hw
-    · exact ha x hx (hs.1.trans (hg y hy hw))
+    · exact ha x hx (hs.2.2.1.trans (hg y hy hw))
   · rintro ⟨x, hx, y, hy, hs, hw⟩
     rcases hw with hw | hw
-    · exact ha y hy (hs.1.symm.trans (hg x hx hw))
+    · exact ha y hy (hs.2.2.1.symm.trans (hg x hx hw))
     · rw [hf y hy] at hw; cases hw
 
 theorem noConflict_pair {f g : Footprint} (h₁ : ¬ Conflict f g) (h₂ : ¬ Conflict g f) : NoConflict [f, g] := by
@@ -110,7 +110,7 @@ theorem not_kidsConflict_one {n : ExprNode} {k : RExpr} : ¬ KidsConflict (unseq
 /-- A write to an object of another block clashes with no write of `fp`. -/
 theorem not_writeClash_wat {fp : Footprint} {t : Touch} (h : WAt bx fp) (ht : t.blk ≠ bx) : ¬ WriteClash fp t := by
   rintro ⟨y, hy, hw, -, hs⟩
-  exact ht (hs.1.symm.trans (h y hy hw))
+  exact ht (hs.2.2.1.symm.trans (h y hy hw))
 
 end
 

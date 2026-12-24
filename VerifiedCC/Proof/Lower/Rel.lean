@@ -65,8 +65,6 @@ target's stuttering steps decrease), but for a refusal of the target:
   store (`copied`); after its exposure of the stored pointer fragments,
   with its memory that of C's exposure (`exposed`); and at its return
   of the object's address (`ret`);
-* the entry of a definition whose result is returned in memory
-  (`MSAt.entry`);
 * the environment in control; termination.
 
 In each, the activations are related (`ActR`), the stacks (`StkR`), the
@@ -302,26 +300,23 @@ theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles 
 /-! ### `resTemp` in an activation with a result object -/
 
 /-- A related activation with a result object runs a body lowered by
-`funcMem` (`ActRAt.res`), which sets no `resTemp` after its entry load. -/
+`funcMem` (`ActRAt.res`), which sets no `resTemp`. -/
 theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
   have hm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
-  obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body hA.fn hm
-  exact ⟨_, _, bd, hb, lowS_noSetRes hS, func_resParam hA.fn⟩
+  obtain ⟨n, hS⟩ := funcMem_body hA.fn hm
+  exact lowS_noSetRes hS
 
-/-- In a related activation with a result object, whose `resTemp` holds
-the result object's address (`ActRAt.resVal`), so is past the entry
-load, the code sets no `resTemp` (`ActRes`). -/
+/-- In a related activation with a result object the code sets no
+`resTemp` (`ActRes`). -/
 theorem ActRAt.resW {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K) {p : C.Ptr}
-    (hp : a.resDest = some p) : resTemp.idx ∉ stWrites S ∧ resTemp.idx ∉ contWrites K := by
-  obtain ⟨hk, hs | ⟨hu, -⟩⟩ := hr (hA.memBody hp)
-  · exact ⟨hs, hk⟩
-  · rw [hA.resVal p hp] at hu; cases hu
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K) {p : C.Ptr}
+    (hp : a.resDest = some p) : resTemp.idx ∉ stWrites S ∧ resTemp.idx ∉ contWrites K :=
+  (hr (hA.memBody hp)).symm
 
 /-- So a step of it, other than a call, keeps `resTemp` (`lcStep_resTemp`). -/
 theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
     (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
@@ -330,7 +325,7 @@ theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : 
 
 /-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
 theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk m')) :
     ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
@@ -381,25 +376,6 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
       MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
   | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MSAt fl i (.wait stk' m') (.wait stk m)
-  /-- **The entry of a definition whose result is returned in memory**
-  (`Lower.funcMem`): `Lc` is at the lowered body, or at its first
-  statement, the load of the result slot into `resTemp`, which reads the
-  result object's address `p` and keeps the memory; C is at the source
-  body (after binding the result slot and the parameters). The C
-  activation is related to the lowered one after the load, and so is
-  the C state to the lowered one after it (the body `bd` in the
-  parameters' scope `Kb`, after the load's `skip`). -/
-  | entry {i s k a stk m S K a' stk' m' P X p sl al bd Kb} : a.resDest = some p →
-      ActRAt fl ps us P a { a' with temps := a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) } →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-      StRAt fl (a'.ctx us) (a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p)) X (meas .skip (.seq bd Kb)) s k m .skip (.seq bd Kb) m' →
-      a'.fn.body = .seq (.instr (.load resTemp (.slot sl) al .plain)) bd →
-      ((S = a'.fn.body ∧ K = Kb) ∨ (S = .instr (.load resTemp (.slot sl) al .plain) ∧ K = .seq bd Kb)) →
-      (∃ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'') →
-      (∀ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'' →
-        ρ' = a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) ∧ m'' = m') →
-      meas S K ≤ i → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-      MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
   /-- **The return of a result in memory** (`LowSAt.retMem`): C has
 read `x`'s bytes `bs` and is at the return (`C.Step.retOutMem`), whose
 store of `bs'` (a padding store of them, `PadStore`) into the result
@@ -503,7 +479,6 @@ theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
   cases h with
   | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
   | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | entry _ _ _ _ _ _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
   | retMem _ _ _ _ _ _ _ _ hw =>
     cases hw with
     | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega

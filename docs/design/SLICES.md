@@ -361,7 +361,10 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
   checks (`memberOk`: no const, volatile, `_Bool`, atomic or complex member, and no enumerated one outside the slice, `memberEnumOk`, since docs/design/ENUMS.md E3-i), is admitted unless it holds a union by
-  value at any depth or is `register`-like
+  value at any depth whose members do not each cover all of it (`Slice.unionFull`: of a
+  standard integer type other than `_Bool`, a pointer, `float` or `double`, or, since
+  docs/design/ENUMS.md E3-i, an enumerated type of the slice, each of the union's size
+  at offset 0), or is `register`-like
   (`checkCompInit`; since the aggregates unblocker's PR A,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
   integer reads of its members with a byte holding `.undef`);
@@ -436,7 +439,8 @@ structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
 keeps only the effective alignment), uninitialised automatic unions, structures holding one (unless
-every member of the union covers all of it, `Slice.unionFull`), and
+every member of the union covers all of it, `Slice.unionFull`, an enumerated member
+of the slice among them since docs/design/ENUMS.md E3-i), and
 `register`-like structures (`struct-union-uninit.c`,
 `struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
 and compound literals. (Enumerated members of the slice, also reached
@@ -946,7 +950,8 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   passes this check, both starts being flagged against `unsigned char *`
   (a `char` member is no `unsigned char`), though `*(char *)` of the
   inner chain alone would be refused (the access is still refused, as a
-  type-changing conversion used inline, `slice.pun`, below). A separate conversion reached below a chain's
+  type-changing conversion used inline, `slice.pun`, below, unless it is
+  read in place). A separate conversion reached below a chain's
   start (through pointer arithmetic or the address or decay of a member;
   the classifier looks through `&*q`, C17 6.5.3.2p3, and through a
   literal `q + 0` or `q - 0`, whose evaluation still needs `q` to point
@@ -963,8 +968,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   no conversion is applied to and whose arms go through none between
   different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
   pass this check; the access may still be refused by `slice.pun`
-  (below: `*(char *)(k ? (void *)&g.i : (void *)&h.i)`, both arms
-  representations, is a conditional outside its recognised forms). Subobject
+  (below: a store `*(char *)(k ? (void *)&g.i : (void *)&h.i) = 0`, both
+  arms representations, is a conditional outside its recognised forms;
+  the lvalue-converted read of the same designation passes `slice.pun`). Subobject
   provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
   removed by #361's P2) refused a conversion to a pointer to a structure
@@ -1034,22 +1040,30 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   change. Conservative: may refuse a round trip through an intermediate
   object pointer type and a byte access whose `*` an `&` cancels (C17
   6.5.3.2p3) (see `Slice.goodPun`); both are listed in #361.
-  Refused: every other byte access, such as
-  type-punned accesses written inline (`*(unsigned char *)&g.i`,
-  `((unsigned char *)&s)[1]`, `((unsigned char *)&p)[0]` for a pointer
-  `p`, docs/C-SEMANTICS.md `c17-144`), a byte member through a
-  type-changing conversion (`((struct s *)v)->c`, until subobject
-  provenance, decision 52), arithmetic or computed offsets between
-  or below the conversions (`((union u *)((unsigned char *)&g + 1 -
-  1))->c`, `*(unsigned char *)(void *)(&g.s + (0 + 0))`), conditionals,
-  and any member access through a type-changing conversion
-  (`((struct s *)v)->a`, `((struct s *)malloc(n))->a`; through a
-  variable it is in: `struct s *p = (struct s *)malloc(n); p->a`). C17
-  makes many of these designate a declared member, which the syntactic
-  classification cannot tell from a representation access, so an
-  unsequenced store to an overlapping member would be a spurious
-  conflict. The list is conservative; subobject provenance (ledger
-  decision 52) widens it.
+  Since #599's C2 a member path the semantics recognises is in
+  (`Slice.memberPun`). Since the `slice.pun` read lift every other
+  access is in when it is read in place (`Slice.checkExpr`'s `rd`: the
+  operand of an lvalue conversion, through member accesses and through
+  `*` of an array's decay or of that decay plus an index) as far as
+  `slice.pun` goes, under `slice.pun-unseq` (`Slice.pun2`): the
+  type-punned reads written inline (`*(unsigned char *)&s.i` for a
+  structure `s`, `((unsigned char *)&s)[1]`,
+  `((unsigned char *)&p)[0]` for a pointer `p`, docs/C-SEMANTICS.md
+  `c17-144`), a byte member through a conversion of pointer arithmetic
+  or of a call's result (`((union u *)((unsigned char *)&g + 1 -
+  1))->c`, `((MemPage *)getExtra(p))->isInit`), and conditionals (a
+  view of a union member, `*(unsigned char *)&g.i`, stays
+  `slice.union-addr`'s); the
+  soundness argument is docs/C-SEMANTICS.md's *Accesses read in place*.
+  Refused: every other such access, a store, a read-modify-write, the
+  operand of `&` (`&*` included), an array's decay used as a value, and
+  the operand of a structure assignment, since an address formed inline
+  may leave the expression (#455) and a byte store or copy into pointer
+  storage is `c17-143`'s and `c17-152`'s. C17 makes many of these
+  designate a declared member, which the syntactic classification cannot
+  tell from a representation access, so an unsequenced store to an
+  overlapping member would be a spurious conflict. The list is
+  conservative; subobject provenance (ledger decision 52) widens it.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `VoidPtrTests` `voidptr_outside`;
   `tests/intake/reject/voidptr.c` for `p + i`):
@@ -1129,7 +1143,8 @@ matching rules (`pointerToInt`, `intToPointer`). The lowering already
 had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
 stay out both ways (`slice.conv`; fn-ptr F5). A member
 access through an inline conversion from an integer
-(`((struct S *)n)->c`, a byte member `c`) is refused by `slice.pun`, as one through a
+(`((struct S *)n)->c`, a byte member `c`) is refused by `slice.pun`
+unless it is read in place (the `slice.pun` read lift), as one through a
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
 (`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
@@ -2399,8 +2414,8 @@ arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
 row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
 6.5.9), `&m`, `sizeof`, and conversions between such pointers and
 `void *` or other object pointers, under the conversion guards of any
-pointer (`slice.pun`: `(*(unsigned char (*)[3])v)[0]` for a `void *v` is refused,
-while `unsigned char (*p)[3] = v; return (*p)[0];` is in, and since #361
+pointer (`slice.pun`: `(*(unsigned char (*)[3])v)[0] = 1` for a `void *v` is refused,
+and the read was until the `slice.pun` read lift, while `unsigned char (*p)[3] = v; return (*p)[0];` is in, and since #361
 P1 so is the `int` read `(*(int (*)[3])v)[0]`, `Slice.wideChunk`). The semantics is unchanged: it had
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 

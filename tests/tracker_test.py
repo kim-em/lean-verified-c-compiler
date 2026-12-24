@@ -63,7 +63,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("membyte", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
+        ("memflip", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -100,13 +100,15 @@ DEMOS = {
 # single-unit tally built under -fcommon, Q7 PR 5, which accepts the
 # option; constcommon took the common demo's role over; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
-# volatile read-modify-write, the demo now).
+# volatile read-modify-write, the demo now; membyte: a byte view of a
+# member read inline, the slice.pun read lift, memflip.c, a store through
+# one, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "membyte"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1791,8 +1793,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1; membyte, the slice.pun read lift) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c"), ("membyte", "membyte.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1937,7 +1939,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks"]:
+                                      "trace-va", "trace", "ticks", "membyte"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -8807,6 +8809,42 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# docs/design/ENUMS.md E3-i, Codex round 1: the enum-specific refusals
+# (lean-cc's messages, from source, IntakeTests `ei_*`) are enums-abi's.
+# A call without a prototype through a pointer with an argument holding an
+# enumerated type (`Slice.checkUnprotoCall`), ahead of fn-ptr's rule, whose
+# own message stays fn-ptr's; the implicit conversion between pointers
+# differing through an enumerated type (`Slice.enumPtrCompat`); a string
+# initialiser of a structure holding an enum array (`Slice.checkGlobalEnumStr`);
+# and tags the frontend accepts beyond ASCII letters (`enum É`, from a
+# universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
+UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
+                 "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
+                 "at its arguments' types, and a function type of the slice holds no enumerated type (the semantics "
+                 "compares function types without the enum table)")
+VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
+                "enumerated type to a variadic function or a function without a prototype)")
+check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",
+      ca_("slice.call", UNPROTO_ENUM_.format("pointer to enum e")) == ["enums-abi"]
+      and gen.classify("slice.call", UNPROTO_ENUM_.format("pointer to enum e"), rules) == "enums-abi"
+      and gen.classify("slice.call", "a call without a prototype through a pointer to a function type is in the slice "
+                       "only with at most 22 arguments, each a pointer to an object type or to void (not to one holding "
+                       "an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is "
+                       "outside the slice", rules) == "fn-ptr"
+      and ca_("slice.conv", "an implicit conversion from 'pointer to enum E' to 'pointer to unsigned int', pointers to "
+              "compatible types that differ through an enumerated type, is outside the slice until "
+              "docs/design/ENUMS.md E3-ii") == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum $t")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum _$9")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'enum \u00c9', outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum $t' values outside the supported integer and pointer comparisons")
+      == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.init", "a string initialiser of the global 's', of type 'a structure or union type', which "
+              "holds an array of an enumerated type ('array of enum E'), is outside the slice (only arrays of a "
+              "known length of a non-enumerated integer type)") == ["enums-abi"])
 # #1034 (Codex #1016 round 4): floats is credited for a refused floating
 # type, not for a float or double beside a volatile pointee, an array
 # shape, or the words listing what the slice takes. Some messages are

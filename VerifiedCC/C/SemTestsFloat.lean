@@ -952,7 +952,7 @@ theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : L
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops (.scalar hr ?_) .none hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -969,8 +969,7 @@ theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : En
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0)) .wrong := by
-  refine .callInUB hc ht hcov hops (.scalar hr ?_) (fun h => by obtain ⟨_, _, _, _, _, hres, hb⟩ := h; cases hres; exact hno ⟨_, _, _, hb⟩)
-    (Mem.not_envMeets_zero _ _)
+  refine .callInUB hc ht hcov hops (.scalar hr ?_) hno (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -1196,7 +1195,7 @@ theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops (.scalar hr ?_) .none hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 

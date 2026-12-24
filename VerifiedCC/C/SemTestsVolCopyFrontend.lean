@@ -647,7 +647,7 @@ def memVP : Mem :=
     next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The footprint of the read of `vp`: its 8 bytes, read. -/
-def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKind (.ptr) lvVp⟩]
+def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKindAt memVP 2 0 (.ptr) lvVp⟩]
 
 /-- **The source operand gives the pointer to `s`, with the footprint of
 the read of `vp` alone**: the read, then each conversion, whatever step

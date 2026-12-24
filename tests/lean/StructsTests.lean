@@ -392,14 +392,39 @@ def fpEnum : QualType :=
 
 /-- A member aligned beyond its type's alignment (`_Alignas(8) int`, at a
 divisible offset) is outside the slice; a member of a complete
-multi-byte enumerated type is in it (docs/design/ENUMS.md E3-i), of an
-incomplete one (the empty table) not, and a pointer to a function taking
-one is not. -/
+multi-byte enumerated type is in it (docs/design/ENUMS.md E3-i), one
+whose entry is missing (the empty table, no entry 0) not, and a pointer
+to a function taking one is not (an entry that is present but
+incomplete, `complete := false`: `comp_member_enum_entries`). -/
 theorem comp_member_align_enum :
     Slice.compOk #[comp #[{ name := some "x", type := intTy, offset := 8, align := 8 }] 16 8] #[] 0 = false ∧
       Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] esE 0 = true ∧
       Slice.compOk #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := 4 }] 4 4] #[] 0 = false ∧
       Slice.compOk #[comp #[{ name := some "f", type := fpEnum, offset := 0, align := 8 }] 8 8] esE 0 = false := by
+  decide +kernel
+
+/-- `esE` with its entry's compatible kind `k`, complete or not. -/
+def esEK (k : IntKind) (complete : Bool := true) : Array EnumInfo :=
+  #[{ tag := some "E", compatible := k, fixedUnderlying := false, enumerators := #[("A", 0)], complete := complete }]
+
+/-- One `enum E` member of size `sz` (entry 0 of the composite table). -/
+def enumMemComp (sz : Nat) : Array Composite :=
+  #[comp #[{ name := some "k", type := .mk (.enum 0) {} none, offset := 0, align := sz }] sz sz]
+
+/-- The enumerated members `Slice.memberEnumOk` takes, by the table's
+entry rather than its absence (`comp_member_align_enum`'s empty table):
+a present but incomplete entry (`complete := false`) is refused; a
+two-byte one (a packed enumeration with an enumerator of 256, compatible
+with `unsigned short` in GCC's layout) is in, a one-byte one not; and
+entries of a bit-precise or 128-bit kind stay out (`intKindOk`). -/
+theorem comp_member_enum_entries :
+    Slice.compOk (enumMemComp 4) (esEK .uint false) 0 = false ∧
+      Slice.compOk (enumMemComp 4) (esEK .uint) 0 = true ∧
+      Slice.compOk (enumMemComp 2) (esEK .ushort) 0 = true ∧
+      Slice.compOk (enumMemComp 1) (esEK .uchar) 0 = false ∧
+      Slice.compOk (enumMemComp 8) (esEK (.bits false 64)) 0 = false ∧
+      Slice.compOk (enumMemComp 16) (esEK .int128) 0 = false ∧
+      Slice.compOk (enumMemComp 16) (esEK .uint128) 0 = false := by
   decide +kernel
 
 /-- Entry `i` of `chain`: 0 a structure of one `int`, and each further
@@ -1221,9 +1246,15 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
   int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"
 -- c17-144: a character read of a pointer object's own byte after its
--- pointee dies is refused inline (`slice.pun`) and admitted through a
--- character pointer held in a variable.
+-- pointee dies is admitted inline (a read in place, the `slice.pun` read
+-- lift; an added spelling of the entry) and through a character pointer
+-- held in a variable; the inline store and the inline address stay
+-- `slice.pun`.
 #guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
+  some []
+#guard ids? "static int *p; void f(void) { { int x; p = &x; } ((unsigned char *)&p)[0] = 0; }" ==
+  some ["slice.pun"]
+#guard ids? "static int *p; unsigned char *f(void) { return &((unsigned char *)&p)[0]; }" ==
   some ["slice.pun"]
 #guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
 -- Its direct spellings, admitted since #440 PR 3: a union's character

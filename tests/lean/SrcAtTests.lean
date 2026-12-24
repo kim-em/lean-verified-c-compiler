@@ -474,7 +474,7 @@ theorem g_returns_seven :
       [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn] (.wait [] m', [.callIn 12288 [] [] 0 0, .retOut (some (.mk 32 7)) sn]) := by
   refine ⟨Proof.CStep.snapOf mR, mR.recordRet, ?_⟩
   refine stepS (s := .wait [] mR) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
-    (C.Step.callIn (bs := []) (rs := []) trivial g_target (by decide +kernel) .nil (.scalar rfl .nil) .none rfl .nil
+    (C.Step.callIn (bs := []) trivial g_target (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
       (C.Mem.not_envMeets_zero _ _)) ?_
   refine stepS (l := none) C.Step.retSome ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))
@@ -673,7 +673,7 @@ the concrete memory. -/
 local macro "gI_run" cs:term:max hcs:term:max : tactic => `(tactic| (
   refine ⟨Proof.CStep.snapOf (mIc $cs).bumpAmb, (mIc $cs).bumpAmb.recordRet, ?_⟩
   refine stepS (s := .wait [] (mIc $cs)) (log := []) (l := some (C.Event.callIn 12288 [] [] 0 0))
-    (C.Step.callIn (bs := []) (rs := []) trivial (gI_target $cs) (by decide +kernel) .nil (.scalar rfl .nil) .none rfl .nil
+    (C.Step.callIn (bs := []) trivial (gI_target $cs) (by decide +kernel) .nil (.scalar rfl .nil) rfl .nil
       (C.Mem.not_envMeets_zero _ _)) ?_
   refine stepS (l := none) C.Step.retSome ?_
   refine stepS (l := none) (C.Step.exprStep (VerifiedCC.C.SemTestsEvalOrderSteps.nc_of (by decide))

@@ -1317,14 +1317,18 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
       ++ volRestTy es loc what q floats
   else checkObjTy es loc what q floats
 
-/-- The refusal of a parameter, result or argument of enumerated type
-(docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
-passing and returning, after E2c's entry values), at the top level of the
-type: a pointer to an enumerated type is a pointer of the slice. -/
+/-- The refusal of a parameter, result or argument whose type is or
+holds an enumerated type through pointers, arrays and atomics
+(`CType.enumHeld`: `enum E`, `enum E *`, `enum E (*)[2]`;
+docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
+passing and returning, after E2c's entry values). The semantics compares
+function types without the enum table (`C.funCompat`), so a signature
+holding one is refused at any depth; a pointer to an enumerated type is
+still an object of the slice. -/
 def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
   if CType.enumHeld q.ty then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers and arrays, are a later item (docs/design/ENUMS.md, E3-ii)"
+      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers, arrays and atomics, are a later item (docs/design/ENUMS.md, E3-ii)"
   else ok
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -1459,6 +1463,27 @@ def ptrToPtrConv (es : Array EnumInfo) (src dst : QualType) : Bool :=
   | some (.ptr (.fn _ _)), some (.ptr (.fn _ _)) => true
   | some (.ptr (.fn _ _)), _ | _, some (.ptr (.fn _ _)) => false
   | some (.ptr _), some (.ptr _) => true
+  | _, _ => false
+
+/-- An implicit pointer conversion (`cst = false`) between pointers to
+object types that are compatible only through an enumerated type: the
+pointees differ (not `C.qualsOnly`), neither is `void`, and one holds an
+enumerated type (`CType.enumHeld`): `unsigned *q = p` for `enum E *p`,
+`p == q`, a conditional's arms, an argument or a returned value, with
+`enum E` compatible with `unsigned int` (C17 6.7.2.2p4). C17 converts no
+value there (6.5.9p2, 6.5.15p6, 6.5.16.1p1), but the semantics takes the
+frontend's `pointerToPointer` as a conversion between different pointer
+types (`C.Conv.ptrToPtr`, whose alignment premises make a misaligned
+pointer's comparison undefined): `C.Red.convQualImplicit` asks for the
+same pointee type (`CType.same`), with no enum table. So the slice
+refuses it until docs/design/ENUMS.md E3-ii; a cast (`cst = true`) is
+C17 6.3.2.3p7's conversion, whose alignment requirement the semantics
+has. -/
+def enumPtrCompat (src dst : QualType) : Bool :=
+  match src.ty, dst.ty with
+  | .pointer a, .pointer b =>
+    (CType.enumHeld a.ty || CType.enumHeld b.ty) && !VerifiedCC.C.qualsOnly src.ty dst.ty &&
+      !(a.ty matches .void) && !(b.ty matches .void)
   | _, _ => false
 
 /-- A pointer-to-integer conversion (C17 6.3.2.3p6) from a pointer to
@@ -2378,8 +2403,10 @@ a byte view of `x` is an access to `x`. A union member's address
 (`(unsigned char *)&g.i`) or a structure's is no such start: a view of
 a member of a union could designate another member it overlaps. Nor is a
 pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
-pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
-inline spellings stay refused. -/
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s (`varView`
+is false of it; its inline read passes `checkCondArms` since the
+`slice.pun` read lift, as a read in place, and its inline store stays
+refused). -/
 def varView (es : Array EnumInfo) : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _ _) .. => varView es x
   | .mk (.conv .cast x _ _ _) .. => varView es x
@@ -2471,7 +2498,8 @@ does `*p`, whatever the conversion; and since #361 P1 an element access
 through a chain applied to the address of a variable of a scalar type
 (`varView`: `*(unsigned char *)&x`). A member access through such a
 chain is refused (`((struct s *)n)->c`) unless its type is wider than a
-byte (`wideChunk`, `checkCondArms`). -/
+byte (`wideChunk`, `checkCondArms`), its member path is one the semantics
+recognises (`memberPun`), or it is read in place (`checkCondArms`'s `rd`). -/
 def goodPun (es : Array EnumInfo) : ReprMode → Expr → Bool
   | .base, _ => false
   | _, q => punBase q || varView es q
@@ -2496,11 +2524,18 @@ def memberPun : ReprMode → QualType → Expr → Bool
   | .arr, _, _ => false
 
 /-- An access of type `ty` through `q` that `slice.pun` admits only by
-`memberPun`: a byte, or an aggregate (a structure, union or array, which
-has no chunk), such as the `struct T` operand of `.c` in
-`((struct S *)&g)->t.c`, whose own member is not checked again. -/
+`memberPun` or, since the `slice.pun` read lift, because it is read in
+place (`checkCondArms`'s `rd`): a type-changing conversion (`tcIn`) outside
+the recognised forms (`goodPun`), of a byte, or of an aggregate (a
+structure, union or array, which has no chunk), such as the `struct T`
+operand of `.c` in `((struct S *)&g)->t.c`, whose own member is not
+checked again. `slice.pun-unseq` refuses every such access beside a
+nested write through a union member or a pointer (`fullChecks`;
+docs/C-SEMANTICS.md, *`slice.pun` and member chains*). It is computed for
+every such node, refused or not: a node `slice.pun` refuses is out
+whatever this says. -/
 def pun2 (es : Array EnumInfo) (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
-  tcIn es q && !goodPun es m q && !wideChunk es ty && memberPun m ty q
+  tcIn es q && !goodPun es m q && !wideChunk es ty
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -2542,7 +2577,22 @@ classification only for a byte access (`Touch.Same`), so it cannot be
 spurious for this one. `mixedConv` is checked first, so where it
 applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
 refusal is `slice.expr`'s, not this one's.
-Everything else is refused, conservatively: a byte access written
+Since the `slice.pun` read lift (docs/C-SEMANTICS.md, *`slice.pun` and
+member chains*, the second class), an access outside those forms is
+admitted when it is read in place (`rd`, computed by `checkNode`): its
+lvalue is the operand of an lvalue conversion, possibly through member
+accesses (`E.m`, to `E`) and through `*` of an array's decay or of that
+decay plus an index (`E.a[i]`, `*(E.a + i)`, to the array lvalue `E.a`),
+which consume its designation in the same expression. The access is then
+a load, and it stays under `slice.pun-unseq` (`pun2`). A store, a
+read-modify-write, the operand of `&` (`&*` included), an array's decay
+used as a value (an argument, a returned pointer, an operand of `+` not
+under `*`), and the operand of a structure assignment, which `checkNode`
+checks without its lvalue conversion, are not read in place: these stay
+refused (a copy or store of a pointer's bytes is `c17-143`'s and
+`c17-152`'s, and an address that leaves the expression is #455's).
+
+Without `rd`, everything else is refused, conservatively: a byte access written
 inline through the address of a member or of a structure or union
 (`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
@@ -2557,20 +2607,34 @@ unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone and qualifier-only conversions pass
 this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
-def checkCondArms (es : Array EnumInfo) (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
+def checkCondArms (es : Array EnumInfo) (m : ReprMode) (rd : Bool) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
   if mixedConv es false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn es q && !goodPun es m q && !wideChunk es ty && !memberPun m ty q then
+  else if tcIn es q && !goodPun es m q && !wideChunk es ty && !memberPun m ty q && !rd then
     reject "slice.pun" loc
-      "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
+      "a type-changing pointer conversion used inline for an access other than a read in place (a store, a read-modify-write, an address taken or an array decay used as a value) is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
+
+/-- The pointer is an array's decay (`a` decayed, as a value). -/
+def Expr.isDecay : Expr → Bool
+  | .mk (.conv .arrayDecay ..) .. => true
+  | _ => false
+
+/-- The pointer operand of `*` is an array's decay, or that decay plus or
+minus one offset (`a[i]`, `*(a + i)`, `*(a - i)`): the element it designates is in the array, so
+the array lvalue's designation is consumed by the `*` (`checkNode`'s `rd`). -/
+def Expr.decayProj : Expr → Bool
+  | .mk (.conv .arrayDecay ..) .. => true
+  | .mk (.ptrAdd p _ _ _) .. => Expr.isDecay p
+  | _ => false
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
-(`C.memberBaseCast`); `ty` is the member's type. -/
-def checkMemberCondArms (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms es .base loc ty q
+(`C.memberBaseCast`); `ty` is the member's type, and `rd` whether the
+member access is read in place (`checkCondArms`). -/
+def checkMemberCondArms (es : Array EnumInfo) (rd : Bool) (loc : SrcPos) (ty : QualType) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms es .base rd loc ty q
   | _ => ok
 
 /-- The callee is a named function's decay (a direct call, `checkCallee`),
@@ -2647,53 +2711,58 @@ expression statement, the third clause of a `for`, the operand of a cast to
 6.5.17p2). With `floats` (the floats slice, the compiled language
 since #692's S3b, `check`), a floating constant of type `float` or `double` is in the
 slice, and so is an expression or a variable of a floating type
-(`QualType.flt?`). -/
-def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (floats : Bool := false) → Result
-  | .mk node ty _ loc, discarded, false =>
+(`QualType.flt?`). `rd` says that the expression is part of a designation
+that the eventual load consumes, read in place (`checkCondArms`): set by
+an lvalue conversion for its operand, and passed on only through member
+accesses, `*` of an array's decay (or of that decay plus one pointer
+offset), that offset's pointer operand and that decay; every other operand
+is checked with `rd` false. -/
+def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (floats : Bool := false) → (rd : Bool := false) → Result
+  | .mk node ty _ loc, discarded, false, rd =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty node else ok)
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty rd node else ok)
     | none =>
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
       -- the unit's literals are checked by `checkStrings`).
-      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV es loc (ExprNode.what node) ty ++ checkNode es loc ty node
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV es loc (ExprNode.what node) ty ++ checkNode es loc ty rd node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
       | .builtin .memcpy .. =>
-        if discarded then checkNode es loc ty node else
+        if discarded then checkNode es loc ty rd node else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.sliceP? es ty).isSome then checkNode es loc ty node
+        if isVoidTy ty || (QualType.sliceP? es ty).isSome then checkNode es loc ty rd node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
-          (if discarded then checkNode es loc ty node else reject "slice.expr" loc aggValueMsg)
+          (if discarded then checkNode es loc ty rd node else reject "slice.expr" loc aggValueMsg)
         else checkTy es loc (ExprNode.what node) ty ++ refusedOpWhy es loc ty node
-  | .mk node ty _ loc, discarded, true =>
+  | .mk node ty _ loc, discarded, true, rd =>
     match node with
     -- A floating constant of type `float` or `double` (`C.Red.floatConst`;
     -- `Typed` checks that its bit pattern is of the type's format).
     | .floatConst _ => checkTy es loc (ExprNode.what node) ty true
     | _ =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty node true else ok)
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty rd node true else ok)
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
-        checkObjTyV es loc (ExprNode.what node) ty true ++ checkNode es loc ty node true
+        checkObjTyV es loc (ExprNode.what node) ty true ++ checkNode es loc ty rd node true
       | .builtin .memcpy .. =>
-        if discarded then checkNode es loc ty node true else
+        if discarded then checkNode es loc ty rd node true else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.sliceP? es ty).isSome || (QualType.flt? ty).isSome then checkNode es loc ty node true
+        if isVoidTy ty || (QualType.sliceP? es ty).isSome || (QualType.flt? ty).isSome then checkNode es loc ty rd node true
         else if isAggAssign ty node then
-          (if discarded then checkNode es loc ty node true else reject "slice.expr" loc aggValueMsg)
+          (if discarded then checkNode es loc ty rd node true else reject "slice.expr" loc aggValueMsg)
         else checkTy es loc (ExprNode.what node) ty true ++ refusedOpWhy es loc ty node
 
-def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := false) → Result
+def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) (rd : Bool) : ExprNode → (floats : Bool := false) → Result
   | .var (.local _), _ => ok
   | .var (.global s none), _ => refer s
   | .var (.global _ (some n)), _ =>
@@ -2711,7 +2780,16 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _ _, fl => checkConv es loc .functionDecay e.ty ty fl ++ checkFnDesignator es loc e fl
-  | .conv k e _ _ _, fl => checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)
+  -- The operand of an lvalue conversion is read in place (`rd`, for
+  -- `checkCondArms`), and so is an array lvalue whose decay is read in
+  -- place: the designations of `*`, `[]` and `.` above it are consumed
+  -- by the read.
+  | .conv k e cst _ _, fl =>
+    (if k == .pointerToPointer && !cst && enumPtrCompat e.ty ty then
+      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: C17 converts no value there (6.7.2.2p4, 6.5.9p2, 6.5.16.1p1), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; convert with a cast, or use one pointer type"
+    else ok) ++
+    checkConv es loc k e.ty ty fl (nullVoidConst e) ++
+      checkExpr es e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr es e
@@ -2751,7 +2829,8 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show es a.ty}' values outside the supported integer, floating and pointer comparisons") ++
       checkFnCmp es loc op a ++ checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
-  | .ptrAdd p i _ _, fl => checkNoVoidArith es loc p ++ checkExpr es p (floats := fl) ++ checkExpr es i (floats := fl)
+  | .ptrAdd p i _ _, fl =>
+    checkNoVoidArith es loc p ++ checkExpr es p (floats := fl) (rd := rd && Expr.isDecay p) ++ checkExpr es i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete
   -- object types), which GNU C defines with an element size of 1. Not
@@ -2784,7 +2863,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
     | _ => checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   | .cond c a b, fl => checkExpr es c (floats := fl) ++ checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms es .elem loc ty e ++ checkExpr es e (floats := fl)
+  | .deref e _, fl => checkCondArms es .elem rd loc ty e ++ checkExpr es e (floats := fl) (rd := rd && Expr.decayProj e)
   -- Of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
   -- F3b-i): its operand is no object, so it is checked as a designator,
   -- as a decay's is, and the result is a pointer to its type.
@@ -2812,7 +2891,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
   -- every node using it has a type outside the slice (an lvalue
   -- conversion, `&`, a decay), refused before its operands are reached.
   | .member e _ _, fl =>
-    checkMemberCondArms es loc ty e ++ checkExpr es e (floats := fl)
+    checkMemberCondArms es rd loc ty e ++ checkExpr es e (floats := fl) (rd := rd)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy es ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -2862,7 +2941,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode �
           "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
        else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice (an enumerated one of the slice included), not volatile; other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .., _ => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins
@@ -4481,6 +4560,19 @@ def enumArrHeld (cs : Array Composite) (q : QualType) : Bool :=
     | some c => !deepAll cs (fun d => d.members.all fun m => !CType.enumArr m.type.ty) c
     | none => false
 
+/-- The first array of an enumerated type that `q` is or holds by value
+(`enumArrHeld`), for a refusal's message only; `fuel` bounds the depth
+(`cs.size + 1` reaches every entry of an acyclic table). -/
+def enumArrIn? (cs : Array Composite) : Nat → QualType → Option QualType
+  | 0, _ => none
+  | fuel + 1, q =>
+    if CType.enumArr q.ty then some q else
+    match QualType.heldComp? q with
+    | some c => match cs[c]? with
+      | some d => d.members.toList.findSome? (fun m => enumArrIn? cs fuel m.type)
+      | none => none
+    | none => none
+
 /-- A static object holding an array of an enumerated type
 (`enumArrHeld`) initialised in part from a string literal (C17 6.7.9p15,
 for an enumerated type compatible with `wchar_t`, `char16_t` or
@@ -4489,11 +4581,18 @@ integer element type, so the slice refuses it for static objects, as
 `strArrOk` does for automatic ones (docs/design/ENUMS.md section 4;
 c17-139). Conservatively, the object's whole initialiser is asked: a
 string initialising another member of a structure that also holds an
-enumerated array is refused too. -/
+enumerated array is refused too. The refusal is for the raw string step
+alone: a string the frontend has expanded into scalar code-unit
+initialisers (a later designator overriding one of its elements,
+`.a = U"ab", .a[1] = A`) is a list of scalar stores at the enumerated
+type, which the semantics defines, and is in. -/
 def checkGlobalEnumStr (cs : Array Composite) (es : Array EnumInfo) (g : GlobalVar) : Result :=
   match g.init with
   | some i => if enumArrHeld cs g.type && StaticInit.hasString i.typed then
-      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show es g.type}', which holds an array of an enumerated type, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+      let held := match enumArrIn? cs (cs.size + 1) g.type with
+        | some q => if CType.enumArr g.type.ty then "" else s!" ('{QualType.show es q}')"
+        | none => ""
+      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show es g.type}', which holds an array of an enumerated type{held}, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
     else ok
   | none => ok
 
@@ -4743,7 +4842,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice, an explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
 
 /-- Member `i` of the structure or union `c` (which `.member` accesses):
 in a structure or union of the slice (`compOk`), and at an offset below
@@ -4773,7 +4872,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit or incomplete, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -4885,7 +4984,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void (not to one holding an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
 /-- The refusal of a call without a prototype through a pointer that
 `unprotoIndirectOk` takes but for its number of arguments: the bound on
@@ -4903,7 +5002,7 @@ def unprotoMsg : String :=
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take, naming the merged-prototype restriction when that is the
 reason. -/
-def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
+def checkUnprotoCall (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
     reject "slice.call" loc (match fn with
@@ -4922,7 +5021,11 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
       | _ =>
         if !fty.variadic && fty.params.isEmpty && args.all (fun a => unprotoPtrArg a.ty) then
           unprotoIndirectCountMsg args.size
-        else unprotoIndirectMsg)
+        else match args.toList.find? (fun a => CType.enumHeld a.ty.ty) with
+          -- An argument whose type holds an enumerated type: the call is
+          -- typed at its arguments' types (`unprotoPtrArg`).
+          | some a => s!"a call without a prototype through a pointer to a function, with an argument of type '{QualType.show es a.ty}', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed at its arguments' types, and a function type of the slice holds no enumerated type (the semantics compares function types without the enum table)"
+          | none => unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, or to an array (of
@@ -5012,7 +5115,7 @@ def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDe
   | .cond c a b => compExpr cs es fs c ++ compExpr cs es fs a ++ compExpr cs es fs b
   -- A direct call's callee is a decay of the named function, not its
   -- address taken (`unprotoDeclAddr`).
-  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
+  | .call fn args fty _ => checkUnprotoCall es fs loc fn fty args ++
       (if calleeDirect fn then ok else compExpr cs es fs fn) ++ compArgs cs es fs args
   | .builtin _ args _ _ => compArgs cs es fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
@@ -5319,7 +5422,7 @@ def checkCompInit (cs : Array Composite) (es : Array EnumInfo) (fb : FunctionBod
       let nm := if v.source.isEmpty then v.name else v.source
       if !deepAll cs (fun d => !d.isUnion || unionFull es d) c then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, a pointer type, float or double; such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, an enumerated type of the slice, a pointer type, float or double; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
           s!"'{nm}' in '{fn}' is a structure or union (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
@@ -5376,7 +5479,7 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
     match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
     | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with
@@ -5443,7 +5546,10 @@ def Expr.derefBase : Expr → Bool
 /-- The lvalue may share bytes with an object distinct from it: it is
 reached through a union member (`Expr.unionPath`) or a dereference
 (`Expr.derefBase`). A named object, or a member of one with no union on
-the way, does not. -/
+the way, does not. The `slice.pun` read lift's soundness argument reads
+this definition, and `FullFacts.riskyWrite`, as they are (docs/C-SEMANTICS.md,
+*Accesses read in place*, **Premise**): a change to either needs that
+argument re-checked (tests/lean/IntakeTests.lean, `pun_read_premise`). -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
@@ -5654,7 +5760,8 @@ whether it writes, other than at its root, to an lvalue whose member path
 passes through a union (`unionWrite`), whether it has a dereference
 (`deref`) and a write, other than at its root, to an lvalue through a
 union member or a dereference (`riskyWrite`: one that may share bytes
-with a distinct object), whether it has a builtin that acts
+with a distinct object, `Expr.mayOverlap`; a premise of the `slice.pun`
+read lift, docs/C-SEMANTICS.md, *Accesses read in place*), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
 assignment) other than at its root (`rmw`, each by its target: the
@@ -5976,7 +6083,7 @@ def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
-      "an expression with a designation through a type-changing pointer conversion, of a member path or of an aggregate through `*`, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a designation through a type-changing pointer conversion, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc

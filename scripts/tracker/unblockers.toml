@@ -549,7 +549,7 @@ also = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
-type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
+type = "\\benumerated type\\b|\\benum (?:[^\\W\\d]|\\$)[\\w$]*"
 unblocker = "enums-abi"
 also = true
 
@@ -601,6 +601,15 @@ also = true
 code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
 unblocker = "unclassified"
+
+# A call without a prototype through a pointer to a function with an
+# argument whose type holds an enumerated type (Slice.checkUnprotoCall's
+# enum message, Slice.unprotoPtrArg): enums-abi's until
+# docs/design/ENUMS.md E3-ii, ahead of fn-ptr's rule below.
+[[rule]]
+code = "slice.call"
+match = "\\bwhich holds an enumerated type, is outside the slice until docs/design/ENUMS\\.md E3-ii\\b"
+unblocker = "enums-abi"
 
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
@@ -813,7 +822,7 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.conv"
-type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
+type = "\\benumerated type\\b|\\benum (?:[^\\W\\d]|\\$)[\\w$]*"
 unblocker = "enums-abi"
 
 # A conversion from or to an array of arrays or a pointer to an array
@@ -969,7 +978,7 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.expr"
-type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
+type = "\\benumerated type\\b|\\benum (?:[^\\W\\d]|\\$)[\\w$]*"
 unblocker = "enums-abi"
 
 # The four arithmetic refusals of checkNode (unary, arithmetic, compound
@@ -1071,7 +1080,15 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.init"
-type = "\\benumerated type\\b|\\benum [A-Za-z_]\\w*"
+type = "\\benumerated type\\b|\\benum (?:[^\\W\\d]|\\$)[\\w$]*"
+unblocker = "enums-abi"
+
+# A string initialiser of an object holding an array of an enumerated
+# type (Slice.checkGlobalEnumStr): its first quoted type is the
+# object's, a structure or union one, so the type rule above misses it.
+[[rule]]
+code = "slice.init"
+match = "\\bwhich holds an array of an enumerated type\\b"
 unblocker = "enums-abi"
 
 # A volatile or atomic subobject before the floating rule ('pointer to

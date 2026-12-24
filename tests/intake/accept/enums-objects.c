@@ -3,7 +3,9 @@
    Automatic and static scalars and arrays (a designated initialiser at a
    nonzero index), loads and stores, ++, -- and compound assignment, the
    conversions to and from integer types and to and from double (a cast
-   truncating toward zero), an enumerated member of a structure and of a
+   truncating toward zero), compound assignment computed in double
+   (C17 6.5.16.2p3: `c += 2.75` converts the sum back toward zero, 6.3.1.4p1,
+   and is the stored value), an enumerated member of a structure and of a
    union of its own size, a pointer to an enumerated object and to an
    array of them, and a structure reached through a pointer member whose
    member is enumerated. One enumeration is compatible with unsigned int
@@ -74,6 +76,8 @@ int main(void) {
   out0.p->k = WHITE; digit(in0.k);
   unsigned v = g; digit((int)v);
   g = (enum colour)(v + 4); digit(g);
+  c = GREEN; digit(c += 2.75); digit(c);
+  d = DOWN; digit(d += 0.75); digit(d);
   putchar('\n');
   return 0;
 }

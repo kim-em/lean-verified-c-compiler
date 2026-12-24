@@ -148,10 +148,11 @@ theorem sigOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) {f g : Fu
 /-! ### Across units, through a relation of composite entries (`C.tyCompatIn`)
 
 Across units an enumerated type is compatible with its compatible integer
-type (C17 6.7.2.2p4), which has a lowered type where the enumerated type
-has none. So a type of the slice (`styOf?` some) is compared with one
-read in its unit's table (`styOfK?`, an enumerated type lowered as its
-compatible integer type). -/
+type (C17 6.7.2.2p4). A signature of the slice holds no enumerated type
+(`sigStyOf?` has none for one, until docs/design/ENUMS.md E3-ii), so a
+type of a signature (`sigStyOf?` some) is compared with one read in its
+unit's table (`styOfK?`, an enumerated type lowered as its compatible
+integer type). -/
 
 theorem tyCompatIn_void_left {R : Nat → Nat → Bool} {E : C.EnumCmp} {t : CType} (h : C.tyCompatIn R E .void t = true) : t = .void := by
   cases t <;> simp_all [C.tyCompatIn]

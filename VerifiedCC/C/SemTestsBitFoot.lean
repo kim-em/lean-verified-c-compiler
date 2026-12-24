@@ -148,6 +148,14 @@ theorem agg_bf_conflict :
   decide
 
 set_option maxRecDepth 8000 in
+/-- `agg_bf_conflict`'s whole write for the bits `Red.assignAgg` records
+(`aggBitsAt`), through the declared `s`: writes, so the store meets the
+read of `f`. -/
+theorem agg_bf_conflict_at :
+    Conflict (aggBitsAt Mem.empty (.mk (.var (.local "s")) s1Ty .lvalue default) true 0 0 16) (bfFoot bfF false 0 0) := by
+  decide
+
+set_option maxRecDepth 8000 in
 /-- **`s[(s[0] = t).e - 120].a` with `t.e` 120 (GCC's image) is
 undefined**: the load of
 `s[0].a` is unsequenced with the pending whole store to `s[0]` in its

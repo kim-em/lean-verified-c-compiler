@@ -33,8 +33,9 @@ need not be in a footprint yet). The intake does not use the classifier yet.
   that the full expression does not write and whose address the function
   does not take, or anything else (`opaque`).
   From there it follows a path of member selections and subscripts
-  (`DStep`). It also records the size and kind of the touch the
-  semantics makes, and a `repr` flag that bounds the touch's from
+  (`DStep`). It also records the size and the base kind of the touch
+  the semantics makes (its kind with `C.TouchKind.opaque` taken off,
+  `C.TouchKind.base`), and a `repr` flag that bounds the touch's from
   above.
 * A valuation (`DVal`) supplies the base address of each root and the
   value of each subscript, for one execution of the full expression.
@@ -52,8 +53,10 @@ need not be in a footprint yet). The intake does not use the classifier yet.
   outside the array (6.5.6p8).
 * `classify` places a pair of designations in one of three classes.
   `disjoint`: the semantics cannot take the two for one object, and
-  they are not one object. `exact`: the semantics takes them for one
-  object exactly when their referents are equal. `unresolved`: anything
+  they are not one object. `exact`: for touches that are not opaque
+  (`C.TouchKind.isOpaque`), the semantics takes them for one object
+  exactly when their referents are equal; it takes an opaque touch for
+  no object. `unresolved`: anything
   else. The admission rule admits a pair only in the first two classes.
   Pairs with different roots are `unresolved`, unless both are named
   variables, or either is an automatic object that no pointer reaches. This includes pointers that the
@@ -101,8 +104,8 @@ inductive DStep where
   | elem (stride : Nat) (len : Option Nat) (slot : List Nat × Nat)
   deriving DecidableEq, Repr
 
-/-- An access's designation, together with the size and kind of the
-touch the semantics makes for it (`C.Touch`), and a `repr` flag set
+/-- An access's designation, together with the size and base kind
+(`C.TouchKind.base`) of the touch the semantics makes for it (`C.Touch`), and a `repr` flag set
 wherever the touch's may be (`Desig.At`). -/
 structure Desig where
   root : DRoot
@@ -174,13 +177,14 @@ def Desig.ref (v : DVal) (d : Desig) : Option (DRoot × List RStep) :=
 /-- The touch `t` matches the access `d` under `v` (the premise of
 `classify_sound`; that the semantics' touches match is A2's to prove):
 the root's block, the root's offset plus the path's, and the size,
-kind of `d`, and a `repr` flag set only where `d`'s is (`d.repr` is
+kind of `d` (the touch's opacity taken off, `C.TouchKind.base`: an opaque
+touch matches no other, `C.Touch.Same`), and a `repr` flag set only where `d`'s is (`d.repr` is
 `C.lvRepr` of the lvalue, which `C.MemberRepr` only clears). Whether `t`
 is a write, and its sequencing flags, are not constrained; `Touch.Same`
 does not read them. -/
 def Desig.At (cs : Array Composite) (v : DVal) (d : Desig) (t : C.Touch) : Prop :=
   ∃ o k, v.base d.root = some (t.blk, o) ∧ pathOff cs v d.path = some k ∧
-    (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind = d.kind
+    (t.off : Int) = o + k ∧ t.size = d.size ∧ (t.repr = true → d.repr = true) ∧ t.kind.base = d.kind
 
 /-- An upper bound (exclusive end) on the bytes, counted from its start,
 that a path ending in an access of `size` bytes can reach, when all its
@@ -702,7 +706,8 @@ enumeration lists, given, for each touch, that it has positive size,
 that its position has an extracted designation (`occDesig` gives one),
 and producer evidence for it at its own position of the pair
 (`ProducedAt` there: the same touch value under another position, an
-operand's, does not count); `classify_sound` also needs `DVal.Wf` of
+operand's, does not count); `classify_sound` also needs both touches
+not opaque (`C.TouchKind.isOpaque`), `DVal.Wf` of
 `v` and both referents to resolve (`resolve`). A node's own touch
 that its step's conflict check refuses never enters `H`, so it needs
 its agreement from elsewhere. -/
