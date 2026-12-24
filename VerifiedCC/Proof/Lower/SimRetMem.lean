@@ -190,7 +190,7 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
 
 /-- **The steps of `Lc` in the windows of the return of a result in
 memory** (`MSAt.retMem`, `RetWin`). -/
-theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps)
+theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P)
     {log i t l t' bs k a stk m a' stk' P p n al bs' b off mS}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
@@ -246,7 +246,7 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (
     · exact reach_refused hi0
     · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
         (memEq_withExt m₄.recordRet mX.extCalls), ?_⟩)⟩
-      exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
+      exact InvAt.step hU hV hAN hstep hinv (fun m₅ h₅ => by
         cases h₅
         exact (objPos_revealShared hrs' (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
           (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extCalls)))
@@ -392,7 +392,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   rcases hrun with hrun | hb
   rotate_left
   · exact .inl hb
-  have hinv₄ := InvAt.star hU hS.objs hS.novol hrun.star hinv
+  have hinv₄ := InvAt.star hU hS.objs hS.novol hS.autoNoVol hrun.star hinv
   have hne := cNotInternal_of_res hinv₄ hp
   -- The destination check.
   by_cases hw : ¬ ∃ b off blk, C.Mem.Resolve m (m.norm p) blkx.size al b off ∧ m.blocks b = some blk ∧
@@ -436,7 +436,8 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   have hdst : IR.NoVolHit m' b off blkx.size :=
     (hinv₄.resNoVolHit hp hn (by omega) hR).of_blocks hmb
   have hsrc : IR.NoVolHit m' bx 0 blkx.size :=
-    ((hinv.locals.1 bx (List.mem_append_left _ (List.mem_append_left _ hbxk))).hit 0 blkx.size).of_blocks hmb
+    ((hinv.stmtNoVol hS.novol hbx hlv (AutoVolTy.not_of_composite (by rw [hlvt, hvty, hcc]))).hit 0
+      blkx.size).of_blocks hmb
   have hdisj : b ≠ bx ∨ off + blkx.size ≤ 0 ∨ 0 + blkx.size ≤ off ∨ off = 0 := by
     by_cases hbb : b = bx
     · subst hbb

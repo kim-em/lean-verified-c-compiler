@@ -223,7 +223,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   -- vol := false: generalised by c-2a-iii-2d
   have hvol : ty.quals.volatile = false := by
     obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.autoNoVol P (List.mem_of_getElem? hP)) hact hP
   simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
   rw [← hA.enums] at hal hsl hst
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
@@ -236,7 +236,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
   · obtain ⟨m'', hI⟩ := hI
     refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
-      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas
+      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI (hinv.initNoVol hS.novol hvol))) hx.meas
         hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact Prod.ext (by rw [hT]; simp) hB
     · simp [CMeas, cMeas]

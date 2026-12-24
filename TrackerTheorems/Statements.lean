@@ -101,7 +101,7 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false →
       ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
-  | mem {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅ log} :
+  | mem {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ a₀ blkT log} :
       ¬ ExprConflict e → e.rmwOpen = false →
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
@@ -115,8 +115,7 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
-      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
-      m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
+      m₃'.Reveal bt m₄ a₀ → m₄.blocks bt = some blkT →
       ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
 
 /-! ### What the contracts cannot see (section 4.10) -/

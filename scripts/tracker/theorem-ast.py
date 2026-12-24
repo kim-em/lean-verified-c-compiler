@@ -26,6 +26,10 @@ preprocessor read (a header of macros only, as glibc's features.h, is
 not among them), so a host can match the list and still give another
 unit: the check then fails, and names this as a possible cause.
 
+A row of one unit whose programs.toml row declares one or more inputs
+(files its run reads, or its source includes, as data) is that row's
+FAIL: its module would record no digest of them.
+
 A row of several units (theoremrows.units_recipe: a programs.toml row
 with no bench workload whose srcs and repo_srcs name two or more sources;
 no generation step or libraries) has one module holding one constant per
@@ -50,13 +54,23 @@ probe and bench/fetch.sh each run in an environment built from nothing
 (childenv.child_env: PATH, HOME, LC_ALL=C and what that program needs),
 fetch.sh accepted only with its success output, and each unit's record
 must give the row's include directories and defines as its preprocessor
-arguments, and no include-path variable. A row of several units the rule refuses is that
+arguments, and no include-path variable. A file of this repository that a
+unit reads, or finds by a lookup, must be one of the row's units or of
+its inputs (programs.toml's `inputs`). A row of several units the rule refuses is that
 row's FAIL. The module lists
-each unit's command, source digest and document digest, and the system
-headers of all the units' records, each once. Its check fails, before any
-SKIP, if the module is not the row's (its units in order, their commands,
-sources and namespace) or a unit of this repository is not the source it
-records; a record not in the bench cache is a SKIP (under --gate a FAIL,
+each unit's command, source digest and document digest, the system
+headers of all the units' records, each once, and an `Input: SHA  PATH`
+line for each of the row's inputs, in order (PATH spelled through
+`repo`; each a regular file resolving into this repository and to no
+fetched record's file), whose digests generate.py compares with a
+result's, and, for a fetched record's row, a `Record: PIN  NAME` line,
+the record's pin (theoremrows.record_pin). Every unit's source and every
+input are hashed before and after each compile, a change from the first
+sample refused (an edit present at a sample is seen; one made and undone
+between two samples is not). Its check
+fails, before any SKIP, if the module is not the row's (its units in
+order, their commands, sources, inputs and namespace) or a unit or input
+of this repository is not the file it records; a record not in the bench cache is a SKIP (under --gate a FAIL,
 as a missing prerequisite), one that does not verify, or whose sources
 are not those the module records, a FAIL.
 
@@ -211,6 +225,16 @@ def load_rows():
                 out.append(dict(r, recipe=theoremrows.units_recipe(r["program"], p)))
             except ValueError as e:
                 out.append(dict(r, unsupported=str(e)))
+            continue
+        # A row of one unit whose run reads, or whose source includes, a
+        # file of this repository as data (`inputs`): its module records no
+        # digest of that file, so generate.py could attach the theorem to a
+        # result built with another one. Refused (fail closed): only a row
+        # of several units lists its inputs (Input lines).
+        if p is not None and p.get("inputs", []) != []:
+            out.append(dict(r, unsupported=f"{r['program']}: a row of one unit with inputs is not supported (its"
+                                           " module would record no digest of them); only a row of several units"
+                                           " lists its inputs"))
             continue
         if p is not None and "bench" not in p:
             out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
@@ -833,6 +857,18 @@ def unit_source_ok(rec, base, path):
     return None
 
 
+def unit_file_ok(rec, base, path):
+    """unit_source_ok, then whether the source is a regular file (not a
+    FIFO, whose read could block, nor a directory): None, or why not.
+    Checked before any source is hashed."""
+    why = unit_source_ok(rec, base, path)
+    if why:
+        return why
+    if not os.path.isfile(os.path.realpath(unit_file(base, path))):
+        return f"{path}: the source is not a regular file"
+    return None
+
+
 def host_system_dirs(cwd):
     """The directories (as the host lists them) a unit may read host headers
     from: the `#include <...>` search list of `gcc -E -v` (the host
@@ -958,19 +994,76 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     if bad:
         return (f"a unit's __has_include, __has_include_next or __has_embed may find only {allowed}, not"
                 f" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}")
+    # A file of this repository a unit reads, or finds by a lookup, is one
+    # the row declares: one of its units or of its inputs (the module's
+    # Input lines, whose digests generate.py compares with the result's),
+    # the same file (realpath) as one of them. Another (an undeclared
+    # header) could differ in the tracker's build with no digest showing it.
+    declared = {os.path.realpath(unit_file("repo", q)) for _, b, q in rec["units"] if b == "repo"}
+    declared |= {os.path.realpath(unit_file("repo", q)) for _, q in rec.get("inputs", [])}
+    def undeclared(x):
+        return x.split("/", 1)[0] == "repo" and os.path.realpath(os.path.join(d, x)) not in declared
+    bad = {x for x in reads if undeclared(x)}
+    if bad:
+        return (f"a unit may read, of this repository's files, only the row's units and inputs (programs.toml's"
+                f" inputs), not {', '.join(sorted(bad))}")
+    bad = {(op, x) for op, x in found if undeclared(x)}
+    if bad:
+        return (f"a unit's __has_include, __has_include_next or __has_embed may find, of this repository's files,"
+                f" only the row's units and inputs (programs.toml's inputs), not"
+                f" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}")
     return None
 
 
+def input_shas(rec):
+    """The SHA-256 of each of the recipe `rec`'s inputs, in its order, each
+    first checked to be a file of this repository: resolving (realpath)
+    into it, to no fetched record's file, and a regular file (not a FIFO,
+    which could block the read). RuntimeError if one is not."""
+    out = []
+    repo_real = os.path.realpath(REPO)
+    for b, q in rec.get("inputs", []):
+        f = unit_file(b, q)
+        real = os.path.realpath(f)
+        if not under(real, repo_real) or fetched(q):
+            raise RuntimeError(f"the input {q} does not resolve to a file of this repository (it is outside it, or"
+                               " a fetched record's)")
+        if not os.path.isfile(real):
+            raise RuntimeError(f"the input {q} is not a regular file")
+        out.append(sha256_file(real))
+    return out
+
+
+def deps_shas(rec):
+    """The SHA-256 of every unit's source of the recipe `rec`, in link
+    order, then of each of its inputs (input_shas)."""
+    return [sha256_file(unit_file(b, q)) for _, b, q in rec["units"]] + input_shas(rec)
+
+
 def elaborate_units(row, lean_cc):
-    """([document], [(sha256, header)], [source sha256]) of the units of
-    the row of several units `row`, in link order: each compiled by
+    """([document], [(sha256, header)], [source sha256], [input sha256]) of
+    the units of the row of several units `row`, in link order, and of its
+    inputs (input_shas): each unit compiled by
     unit_args from a scratch directory with `repo` and `cache` in it, its
     record's preprocessor arguments the row's include directories and
-    defines, its reads none of another record's files, its source hashed
-    before and after its compile (a change between the two is refused).
+    defines, its reads none of another record's files, every unit's
+    source and every input hashed before and after each compile
+    (deps_shas: a change from the first sample is refused).
     The headers are the system files of every unit's record, each once."""
     rec = row["recipe"]
     docs, systems, shas = [], set(), []
+    # Every unit's source checked before any is hashed (a FIFO's read
+    # could block).
+    for _, base, path in rec["units"]:
+        why = unit_file_ok(rec, base, path)
+        if why:
+            raise RuntimeError(why)
+    ins = input_shas(rec)
+    # Every unit's source and every input, sampled before and after each
+    # compile: a unit may include another unit's source or an input, so
+    # each document is of the bytes the module records (an edit present at
+    # any sample is seen; one made and undone between two is not).
+    snap = deps_shas(rec)
     # Absolute: lean-cc runs from the scratch directory, and the paths of
     # its outputs are named from there.
     with tempfile.TemporaryDirectory(dir=scratch_root()) as d:
@@ -987,9 +1080,12 @@ def elaborate_units(row, lean_cc):
             if why:
                 raise RuntimeError(why)
             src = unit_file(base, path)
-            sha = sha256_file(src)
+            sha = snap[k]
             out = os.path.join(d, f".out{k}")
             os.mkdir(out)
+            if deps_shas(rec) != snap:
+                raise RuntimeError(f"a unit's source or an input of the row changed before lean-cc compiled"
+                                   f" {spelled(base, path)}; run again")
             r = record_of(lean_cc, unit_args(rec, k), spelled(base, path), d, out, xdg=xdg)
             # The record's own account of the unit's preprocessing: the
             # row's include directories and defines, in order.
@@ -1003,9 +1099,14 @@ def elaborate_units(row, lean_cc):
             systems.update(system_files(r))
             if sha256_file(src) != sha:
                 raise RuntimeError(f"{spelled(base, path)} changed while lean-cc compiled it; run again")
+            if deps_shas(rec) != snap:
+                raise RuntimeError(f"a unit's source or an input of the row changed while lean-cc compiled"
+                                   f" {spelled(base, path)}; run again")
             docs.append(r["unit"]["document"])
             shas.append(sha)
-    return docs, [(sha256_file(h), h) for h in sorted(systems)], shas
+    if input_shas(rec) != ins:
+        raise RuntimeError("an input of the row changed while lean-cc compiled its units; run again")
+    return docs, [(sha256_file(h), h) for h in sorted(systems)], shas, ins
 
 
 # The recursion depth the elaboration of a unit's constant may reach
@@ -1016,10 +1117,14 @@ def elaborate_units(row, lean_cc):
 UNIT_REC_DEPTH = 200000
 
 
-def units_module_text(row, docs, headers, shas):
+def units_module_text(row, docs, headers, shas, ins, pin=None):
     """The module of the row of several units `row`: one constant per unit,
     named after it, in link order, each the document `docs[k]` of the
-    source whose SHA-256 is `shas[k]`."""
+    source whose SHA-256 is `shas[k]`; and an `Input: SHA  repo/PATH` line
+    for each of its inputs, in order, `ins[k]` the k-th's SHA-256; for a
+    fetched record's row, a `Record: PIN  NAME` line, PIN its pin
+    (theoremrows.record_pin of tests/MANIFEST), which the record's files
+    are verified against."""
     rec = row["recipe"]
     hl = "\n".join(f"    {h}  {comment(p)}" for h, p in headers)
     meta = "\n\n".join(f"""Unit: {const}
@@ -1031,6 +1136,23 @@ Document: {hashlib.sha256(docs[k].encode("utf-8")).hexdigest()}""" for k, (const
 module documentation). -/
 def {const} : LeanCFrontend.Ast.Program :=
   ast_document% {lean_string(docs[k])}""" for k, (const, base, path) in enumerate(rec["units"]))
+    inputs = rec.get("inputs", [])
+    il = "".join(f"\nInput: {ins[k]}  {comment(spelled(b, q))}" for k, (b, q) in enumerate(inputs))
+    inl = ("" if not inputs else f"""
+
+The files of this repository, other than its units, that its units
+include or find by a lookup, or its run reads (the row's inputs;
+generate.py attaches the theorem only to a result whose inputs have
+these digests):
+{il}""")
+    if rec["record"] != "repo":
+        inl += f"""
+
+The fetched record's pin (theoremrows.record_pin: a conservative set of
+its tests/MANIFEST lines, those that fix its files), against whose
+manifest its units and headers are verified:
+
+Record: {pin}  {rec["record"]}"""
     return f"""/-
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
@@ -1058,7 +1180,7 @@ documents depend on, as they do on headers of macros only, which the
 records do not name:
 
 System headers: {len(headers)}
-{hl}
+{hl}{inl}
 
 The tracker's own compile reads its runner's headers, and names the
 sources by other paths, so its units need not be these byte for byte.
@@ -1100,11 +1222,13 @@ def units_skeleton(text):
 
 def units_wrapper(text):
     """The module with every part a regeneration may change blanked (the
-    documents, their digests, the source digests, the commands and the
-    header list)."""
+    documents, their digests, the source and input digests, the record's
+    pin, the commands and the header list)."""
     text = units_skeleton(text)
     text = re.sub(r"^Source: [0-9a-f]{64}  ", "Source: SHA  ", text, flags=re.M)
     text = re.sub(r"^    lean-cc .*$", "    COMMAND", text, flags=re.M)
+    text = re.sub(r"^Input: [0-9a-f]{64}  ", "Input: SHA  ", text, flags=re.M)
+    text = re.sub(r"^Record: \S*  ", "Record: SHA  ", text, flags=re.M)
     return re.sub(r"^System headers: \d+\n(?:    [0-9a-f]{64}  .*\n)*\n*", "System headers: N\n\n", text,
                   count=1, flags=re.M)
 
@@ -1169,6 +1293,25 @@ def verify_record(record):
     return None
 
 
+def row_pin(rec):
+    """The pin of the recipe `rec`'s fetched record in tests/MANIFEST
+    (theoremrows.record_pin), or None for a row of this repository's
+    files; RuntimeError if the manifest cannot be read or names no such
+    record."""
+    if rec["record"] == "repo":
+        return None
+    try:
+        # (Read as its bytes are, line ends untranslated, as generate.py
+        # reads it.)
+        with open(MANIFEST, encoding="utf-8", newline="") as f:
+            pin = theoremrows.record_pin(f.read(), rec["record"])
+    except (OSError, UnicodeDecodeError) as e:
+        raise RuntimeError(f"tests/MANIFEST cannot be read: {e}") from e
+    if pin is None:
+        raise RuntimeError(f"the record {rec['record']} is not one tests/MANIFEST names")
+    return pin
+
+
 def reverified(rec):
     """None if the row's record (a fetched one's) still verifies after the
     compiles, else why not: the files the compiles read (a header
@@ -1190,21 +1333,26 @@ def units_row(r, a):
     path = os.path.join(AST_ROOT, r["ast"])
     fetched_row = rec["record"] != "repo"
     if not a.check:
+        try:
+            pin = row_pin(rec)
+        except RuntimeError as e:
+            say("FAIL", r["program"], f"{e}")
+            return 1
         if fetched_row:
             bad = verify_record(rec["record"])
             if bad:
                 say("FAIL", r["program"], bad[1])
                 return 1
         try:
-            docs, headers, shas = elaborate_units(r, a.lean_cc)
+            docs, headers, shas, ins = elaborate_units(r, a.lean_cc)
         except (RuntimeError, OSError, KeyError, ValueError) as e:
             say("FAIL", r["program"], f"{e}")
             return 1
-        why = reverified(rec)
+        why = reverified(rec) or pin_changed(rec, pin)
         if why:
             say("FAIL", r["program"], why)
             return 1
-        text = units_module_text(r, docs, headers, shas)
+        text = units_module_text(r, docs, headers, shas, ins, pin)
         if os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as f:
@@ -1248,6 +1396,10 @@ def units_row(r, a):
     shas = []
     for k, (const, base, upath) in enumerate(rec["units"]):
         if base == "repo":
+            why = unit_file_ok(rec, base, upath)
+            if why:
+                say("FAIL", r["program"], why)
+                return 1
             try:
                 shas.append(sha256_file(unit_file(base, upath)))
             except OSError as e:
@@ -1255,10 +1407,32 @@ def units_row(r, a):
                 return 1
         else:
             shas.append(recorded[k][0])
-    if units_skeleton(old) != units_skeleton(units_module_text(r, [""] * n, listed, shas)):
-        say("FAIL", r["program"], f"{r['ast']} is not the module of this row's units (in link order), commands"
-            f" and namespace, or a source of this repository is not the one it records (move the stale module"
-            f" aside, then regenerate it with scripts/tracker/theorem-ast.py)")
+    # The row's inputs (files of this repository) too, whatever the host.
+    try:
+        ins = input_shas(rec)
+    except (OSError, RuntimeError) as e:
+        say("FAIL", r["program"], f"cannot read an input of the row: {e}")
+        return 1
+    # And the record's pin, which the module records: a module of another
+    # pin of the record is stale whatever the host.
+    try:
+        pin = row_pin(rec)
+    except RuntimeError as e:
+        say("FAIL", r["program"], f"{e}")
+        return 1
+    recorded_pins = re.findall(r"^Record: (.*)$", old, re.M)
+    want_pins = [] if pin is None else [f"{pin}  {rec['record']}"]
+    if recorded_pins != want_pins:
+        say("FAIL", r["program"], f"{r['ast']} records "
+            + (f"the record pin {', '.join(recorded_pins)}" if recorded_pins else "no record pin")
+            + (f", not tests/MANIFEST's pin of the record {rec['record']} ({pin})" if pin else
+               ", though the row has no fetched record")
+            + " (move the stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)")
+        return 1
+    if units_skeleton(old) != units_skeleton(units_module_text(r, [""] * n, listed, shas, ins, pin)):
+        say("FAIL", r["program"], f"{r['ast']} is not the module of this row's units (in link order), commands,"
+            f" inputs and namespace, or a source or input of this repository is not the one it records (move the"
+            f" stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)")
         return 1
     if fetched_row:
         bad = verify_record(rec["record"])
@@ -1288,7 +1462,7 @@ def units_row(r, a):
             here.append(("missing", p))
     if here != listed:
         diff = [p for (h, p), (g, _) in zip(listed, here) if h != g]
-        if not units_unchanged(r, path, old, shas):
+        if not units_unchanged(r, path, old, shas, ins):
             return 1
         why = (f"this host's system headers are not those {r['ast']} lists ({', '.join(diff)}), so its"
                " units cannot be reproduced here")
@@ -1298,37 +1472,50 @@ def units_row(r, a):
         say("SKIP", r["program"], why)
         return 0
     try:
-        docs, headers, got = elaborate_units(r, a.lean_cc)
+        docs, headers, got, got_ins = elaborate_units(r, a.lean_cc)
     except (RuntimeError, OSError, KeyError, ValueError) as e:
         say("FAIL", r["program"], f"{e}")
         return 1
-    why = reverified(rec)
+    why = reverified(rec) or pin_changed(rec, pin)
     if why:
         say("FAIL", r["program"], why)
         return 1
-    text = units_module_text(r, docs, headers, got)
+    text = units_module_text(r, docs, headers, got, got_ins, pin)
     if text != old:
         say("FAIL", r["program"], f"{r['ast']} is not the units lean-cc compiles now (regenerate it with"
             " scripts/tracker/theorem-ast.py, then fix the proofs; a host header outside the list, one of macros"
             " only, or another selection of headers, as of another GCC's, can also cause this)")
         return 1
-    if not units_unchanged(r, path, old, shas):
+    if not units_unchanged(r, path, old, shas, ins):
         return 1
     say("PASS", r["program"], f"{r['ast']} is the {n} units lean-cc compiles, in link order")
     return 0
 
 
-def units_unchanged(r, path, old, shas):
-    """Whether the module and every unit's source still have the bytes the
-    check validated (OLD, and the digests SHAS); a FAIL (printed) if not."""
+def pin_changed(rec, pin):
+    """Why the record's pin is no longer `pin` (tests/MANIFEST changed
+    during the run), or None."""
+    try:
+        now = row_pin(rec)
+    except RuntimeError as e:
+        return f"{e} (after the compiles)"
+    return None if now == pin else "tests/MANIFEST's pin of the record changed during the run; run again"
+
+
+def units_unchanged(r, path, old, shas, ins):
+    """Whether the module, every unit's source and every input still have
+    the bytes the check validated (OLD, and the digests SHAS and INS); a
+    FAIL (printed) if not."""
     try:
         with open(path, encoding="utf-8") as f:
             same = f.read() == old
         same = same and [sha256_file(unit_file(b, p)) for _, b, p in r["recipe"]["units"]] == shas
-    except (OSError, UnicodeDecodeError):
+        same = same and input_shas(r["recipe"]) == ins
+    except (OSError, UnicodeDecodeError, RuntimeError):
         same = False
     if not same:
-        say("FAIL", r["program"], f"{r['ast']} or one of its units' sources changed during the check (run it again)")
+        say("FAIL", r["program"], f"{r['ast']}, one of its units' sources or one of its inputs changed during the check"
+            " (run it again)")
     return same
 
 

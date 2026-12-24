@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "95d95ba8f00460ce5f2eaff736f2b323a7ac25827709d4509554353f681e621c",
+  "digest": "3744e2ed39df17ba44e353c4b3969472d301cbd67f990be70bfc0ea9d1b85e04",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2414,12 +2414,8 @@
    "report_meets() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if eval(sys.argv[2]) else 1)' \"$1\" \"$2\" 2>/dev/null; }",
    "# --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,",
    "outcome_rows='import json, sys",
-   "#   compilation's (a.c's folds -7 / 2's negation, so its counts differ",
-   "#   from b.c's, which has nothing to fold).",
-   "assert c(a[ua]) == [(\"fold\", 1, 1, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
    "#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):",
    "b1_count='import re, sys",
-   "# constant folding's, timed as its own stage, with a.c's counts in its",
    "cp \"$fx/b.c\" \"$out/opt-src.c\"; rm -f \"$out/opt-hl.s\"; ln \"$out/opt-src.c\" \"$out/opt-hl.s\"",
    "cp \"$fx/b.c\" \"$out/opt-src2.c\"; rm -f \"$out/opt-al.c\"; ln \"$out/opt-src2.c\" \"$out/opt-al.c\"",
    "[ $r -eq 1 ] && cmp -s \"$fx/b.c\" <(head -c \"$(wc -c < \"$fx/b.c\")\" \"$out/opt-src2.c\") \\\n&& has -F \"is the same file\" < \"$out/opt-al.c\" \\\n&& pass \"opt-timer refuses --asm=/dev/stderr linked to its input\" || fail \"opt-timer: --asm=/dev/stderr (exit $r)\"",
