@@ -1731,6 +1731,29 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (both filed as an issue); and one walk of the function collecting
   every slot's facts, for the linear budget of section 5 (the access
   scan, kind scan, solver and check are separate traversals per slot).
+  The order (the coordinator's ruling): M3-c keeps every store,
+  initialisation, `alloc` and `free` and promotes loads only (a write
+  to a promoted slot also sets its temporary; a replaced load becomes a
+  read of it; no write-backs), so memory stays the source's and the
+  writes' failures are the source's; M3-e drops the stores, reusing
+  M3-c's privacy and round-trip lemmas; dead private stores (M8) are
+  another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
+  with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
+  the analysis, not yet run: one walk of each block for every candidate
+  at once (a bit per slot in `live`, `set` and `det` masks, the
+  candidates from a table of the occurrences), and a load is replaced
+  only where its slot's last write on every path stored a value the
+  checker certifies determinate (`Determ`: an integer, pointer or
+  floating value). The certificate is a set of temporaries checked per
+  definition (an operator's result, a pointer instruction's, a load
+  that is replaced, a copy of a certified temporary) and per edge for
+  block parameters, and is re-checked rather than trusted (a circular
+  claim is sound by induction over the execution, from SSA); a load
+  whose reaching value is not certified (a parameter's copy, a call's
+  result) stays a memory load, which is sound because memory is
+  exact. An `intToPtr` of an integer not exposed as an address gives a
+  pointer of no provenance, a determinate value (`intToPtr_unexposed`).
+  Certifying more values (loads of other memory, calls) is #1591.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
