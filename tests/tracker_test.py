@@ -8812,7 +8812,9 @@ check("classify_all: a float or double pointee conversion is floats only; a type
 # A call without a prototype through a pointer with an argument holding an
 # enumerated type (`Slice.checkUnprotoCall`), ahead of fn-ptr's rule, whose
 # own message stays fn-ptr's; the implicit conversion between pointers
-# differing through an enumerated type (`Slice.enumPtrCompat`); and tags the frontend accepts beyond ASCII letters (`enum É`, from a
+# differing through an enumerated type (`Slice.enumPtrCompat`); a string
+# initialiser of a structure holding an enum array (`Slice.checkGlobalEnumStr`);
+# and tags the frontend accepts beyond ASCII letters (`enum É`, from a
 # universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
 UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
                  "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
@@ -8837,7 +8839,10 @@ check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag 
       and ca_("slice.type", "'x' in 'main' has type 'enum \u00c9', outside the slice") == ["enums-abi"]
       and ca_("slice.expr", "a comparison of 'enum $t' values outside the supported integer and pointer comparisons")
       == ["enums-abi"]
-      and ca_("slice.init", SUBINIT_.format("enum \u00c9")) == ["enums-abi"])
+      and ca_("slice.init", SUBINIT_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.init", "a string initialiser of the global 's', of type 'a structure or union type', which "
+              "holds an array of an enumerated type ('array of enum E'), is outside the slice (only arrays of a "
+              "known length of a non-enumerated integer type)") == ["enums-abi"])
 # #1034 (Codex #1016 round 4): floats is credited for a refused floating
 # type, not for a float or double beside a volatile pointee, an array
 # shape, or the words listing what the slice takes. Some messages are
