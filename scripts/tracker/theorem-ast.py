@@ -26,9 +26,9 @@ preprocessor read (a header of macros only, as glibc's features.h, is
 not among them), so a host can match the list and still give another
 unit: the check then fails, and names this as a possible cause.
 
-A row of one unit whose programs.toml row has inputs (files its run
-reads, or its source includes, as data) is that row's FAIL: its module
-would record no digest of them.
+A row of one unit whose programs.toml row declares one or more inputs
+(files its run reads, or its source includes, as data) is that row's
+FAIL: its module would record no digest of them.
 
 A row of several units (theoremrows.units_recipe: a programs.toml row
 with no bench workload whose srcs and repo_srcs name two or more sources;
@@ -857,6 +857,18 @@ def unit_source_ok(rec, base, path):
     return None
 
 
+def unit_file_ok(rec, base, path):
+    """unit_source_ok, then whether the source is a regular file (not a
+    FIFO, whose read could block, nor a directory): None, or why not.
+    Checked before any source is hashed."""
+    why = unit_source_ok(rec, base, path)
+    if why:
+        return why
+    if not os.path.isfile(os.path.realpath(unit_file(base, path))):
+        return f"{path}: the source is not a regular file"
+    return None
+
+
 def host_system_dirs(cwd):
     """The directories (as the host lists them) a unit may read host headers
     from: the `#include <...>` search list of `gcc -E -v` (the host
@@ -1040,6 +1052,12 @@ def elaborate_units(row, lean_cc):
     The headers are the system files of every unit's record, each once."""
     rec = row["recipe"]
     docs, systems, shas = [], set(), []
+    # Every unit's source checked before any is hashed (a FIFO's read
+    # could block).
+    for _, base, path in rec["units"]:
+        why = unit_file_ok(rec, base, path)
+        if why:
+            raise RuntimeError(why)
     ins = input_shas(rec)
     # Every unit's source and every input, sampled before and after each
     # compile: a unit may include another unit's source or an input, so
@@ -1122,16 +1140,17 @@ def {const} : LeanCFrontend.Ast.Program :=
     il = "".join(f"\nInput: {ins[k]}  {comment(spelled(b, q))}" for k, (b, q) in enumerate(inputs))
     inl = ("" if not inputs else f"""
 
-The files of this repository that its units include, or its run reads,
-as data (the row's inputs; generate.py attaches the theorem only to a
-result whose inputs have these digests):
+The files of this repository, other than its units, that its units
+include or find by a lookup, or its run reads (the row's inputs;
+generate.py attaches the theorem only to a result whose inputs have
+these digests):
 {il}""")
     if rec["record"] != "repo":
         inl += f"""
 
-The fetched record's pin (theoremrows.record_pin: its tests/MANIFEST
-lines that fix its files), which its units and headers are verified
-against:
+The fetched record's pin (theoremrows.record_pin: a conservative set of
+its tests/MANIFEST lines, those that fix its files), against whose
+manifest its units and headers are verified:
 
 Record: {pin}  {rec["record"]}"""
     return f"""/-
@@ -1203,8 +1222,8 @@ def units_skeleton(text):
 
 def units_wrapper(text):
     """The module with every part a regeneration may change blanked (the
-    documents, their digests, the source and input digests, the commands
-    and the header list)."""
+    documents, their digests, the source and input digests, the record's
+    pin, the commands and the header list)."""
     text = units_skeleton(text)
     text = re.sub(r"^Source: [0-9a-f]{64}  ", "Source: SHA  ", text, flags=re.M)
     text = re.sub(r"^    lean-cc .*$", "    COMMAND", text, flags=re.M)
@@ -1282,7 +1301,9 @@ def row_pin(rec):
     if rec["record"] == "repo":
         return None
     try:
-        with open(MANIFEST, encoding="utf-8") as f:
+        # (Read as its bytes are, line ends untranslated, as generate.py
+        # reads it.)
+        with open(MANIFEST, encoding="utf-8", newline="") as f:
             pin = theoremrows.record_pin(f.read(), rec["record"])
     except (OSError, UnicodeDecodeError) as e:
         raise RuntimeError(f"tests/MANIFEST cannot be read: {e}") from e
@@ -1375,6 +1396,10 @@ def units_row(r, a):
     shas = []
     for k, (const, base, upath) in enumerate(rec["units"]):
         if base == "repo":
+            why = unit_file_ok(rec, base, upath)
+            if why:
+                say("FAIL", r["program"], why)
+                return 1
             try:
                 shas.append(sha256_file(unit_file(base, upath)))
             except OSError as e:
@@ -1394,6 +1419,15 @@ def units_row(r, a):
         pin = row_pin(rec)
     except RuntimeError as e:
         say("FAIL", r["program"], f"{e}")
+        return 1
+    recorded_pins = re.findall(r"^Record: (.*)$", old, re.M)
+    want_pins = [] if pin is None else [f"{pin}  {rec['record']}"]
+    if recorded_pins != want_pins:
+        say("FAIL", r["program"], f"{r['ast']} records "
+            + (f"the record pin {', '.join(recorded_pins)}" if recorded_pins else "no record pin")
+            + (f", not tests/MANIFEST's pin of the record {rec['record']} ({pin})" if pin else
+               ", though the row has no fetched record")
+            + " (move the stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)")
         return 1
     if units_skeleton(old) != units_skeleton(units_module_text(r, [""] * n, listed, shas, ins, pin)):
         say("FAIL", r["program"], f"{r['ast']} is not the module of this row's units (in link order), commands,"

@@ -984,8 +984,9 @@ and inputs), or no result attaches to it. A row of a fetched record's
 files also needs a results file whose `bench/fetch.sh` check passed
 before and after the builds (`inputs_checked`) against the
 `tests/MANIFEST` of the checkout generating the page
-(`inputs.manifest_sha256`), which pins the record's headers as well as
-its units; the module records the pin it was written against (its
+(`inputs.manifest_sha256`): the verifier's success and the same
+manifest, which pins the record's files, headers as well as units, as
+far as `bench/fetch.sh --verify-only` checks them; the module records the pin it was written against (its
 `Record: PIN  NAME` line, `theoremrows.record_pin`: the record's
 manifest lines that fix its files), and must have that checkout's pin
 of the record, or no result attaches to it. A row with a standard input attaches to no result (its bytes
@@ -1256,7 +1257,8 @@ it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
 this repository, its module committed, or several units (below); a row
-of one unit whose programs.toml row has `inputs` is that row's FAIL
+of one unit whose programs.toml row declares one or more `inputs` is
+that row's FAIL
 (its module would record no digest of them); a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
 to the operand: no level, no dialect) and no include directories,

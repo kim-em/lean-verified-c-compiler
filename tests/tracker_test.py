@@ -3499,7 +3499,8 @@ try:
           " Document line, a path outside the repository and the cache, an input not of the repository, a malformed"
           " Input line, units of two records, no units) is a data error"
           + "".join(f" [{k_}: accepted]" for k_, v_ in tu_bad_got_.items() if v_ is None),
-          all(v_ is not None and "regenerate it" in v_ for v_ in tu_bad_got_.values()))
+          all(v_ is not None and "move the malformed module aside, then regenerate it" in v_
+              for v_ in tu_bad_got_.values()))
     # The record reader refuses what lean-cc's JSON reader refuses, and reads
     # a number as lean-cc's form checks do (load_record).
     def lr_(t_):
@@ -5583,15 +5584,15 @@ try:
             mu_in_[k_] = mu_run_(["--check"])
         with open(mu_mod_, "w", encoding="utf-8") as f:
             f.write(re.sub(r"\nRecord: .*", "", mu_text_))
-        mu_in_["no-record-line"] = mu_run_(["--check"])
+        mu_pin_ = {"no-record-line": mu_run_(["--check"])}
         with open(mu_mod_, "w", encoding="utf-8") as f:
             f.write(mu_text_)
         # The record's pin changed in tests/MANIFEST (another checksum of
         # its files): the module is of another pin, a FAIL before any
         # compile; a change of the record's prose alone is not.
         with open(mu_man_, "w") as f:
-            f.write("[fx]\nkind: tool\nfile: " + "3" * 64 + " src/lib.h\n")
-        mu_in_["pin"] = mu_run_(["--check"])
+            f.write("[fx]\nkind: tool\nselect: " + "3" * 64 + " src/lib.h\n")
+        mu_pin_["pin"] = mu_run_(["--check"])
         with open(mu_man_, "w") as f:
             f.write("[fx]\nkind: tool\nnote: prose only\n")
         mu_pin_prose_ = mu_run_(["--check"])
@@ -5608,6 +5609,8 @@ try:
               " header it does not declare fails, its module not rewritten; a row of one unit with inputs fails"
               + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_in_.items()
                         if not (rc_ == 1 and "is not the module of this row's units" in o_))
+              + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_pin_.items()
+                        if not (rc_ == 1 and "record pin" in o_ and "move the stale module aside" in o_))
               + ("" if mu_noin_[0] == 1 else f" [undeclared: {mu_noin_[0]} {mu_noin_[1].strip()[:300]}]")
               + ("" if mu_pin_prose_[0] == 0 else f" [prose: {mu_pin_prose_[0]} {mu_pin_prose_[1].strip()[:300]}]")
               + ("" if mu_one_[0] == 1 else f" [one unit: {mu_one_[0]} {mu_one_[1].strip()[:300]}]"),
@@ -5616,6 +5619,10 @@ try:
               and mu_pin_prose_[0] == 0 and "PASS fx-units" in mu_pin_prose_[1]
               and all(rc_ == 1 and "FAIL fx-units: TrackerTheorems/FxUnits/Program.lean is not the module of this row's"
                       " units" in o_ for rc_, o_ in mu_in_.values())
+              and mu_pin_["no-record-line"][0] == 1 and "records no record pin, not tests/MANIFEST's pin of the"
+              " record fx" in mu_pin_["no-record-line"][1]
+              and mu_pin_["pin"][0] == 1 and "records the record pin " in mu_pin_["pin"][1]
+              and "not tests/MANIFEST's pin of the record fx" in mu_pin_["pin"][1]
               and mu_noin_[0] == 1 and "only the row's units and inputs" in mu_noin_[1]
               and "repo/tests/tracker-units/include/cfg.h" in mu_noin_[1] and mu_noin_kept_
               and mu_one_[0] == 1 and "FAIL fx-units: fx-units: a row of one unit with inputs is not supported"
@@ -6241,6 +6248,19 @@ try:
                   and all(isinstance(x_, str) and "does not resolve to a file of this repository" in x_
                           for x_ in mu_inputs_[1:3])
                   and all(isinstance(x_, str) and "is not a regular file" in x_ for x_ in mu_inputs_[3:]))
+            # A unit's source that is a FIFO (or a directory) is refused
+            # before any source is hashed (its read could block).
+            mu_fifo_rr_ = dict(mu_rr_, units=[("drv", "repo", "drv.c"), ("fifo", "repo", "inc/fifo")])
+            try:
+                tam_.elaborate_units(dict(recipe=mu_fifo_rr_), "/nonexistent/lean-cc")
+                mu_fifo_ = None
+            except RuntimeError as e:
+                mu_fifo_ = str(e)
+            check("theorem-ast (#1534): a unit's source that is no regular file (a FIFO) is refused before any source"
+                  " is hashed or compiled",
+                  mu_fifo_ is not None and "inc/fifo: the source is not a regular file" in mu_fifo_
+                  and tam_.unit_file_ok(mu_rr_, "repo", "inc") == "inc: the source is not a regular file"
+                  and tam_.unit_file_ok(mu_rr_, "repo", "drv.c") is None)
             mu_prec_bad_ = [tam_.units_reads_ok(mu_prec_rr_, {"source": {"lookups": [], "reads": ["repo/inc/rl.h"]}},
                                                 mu_cwd2_, mu_sd_, mu_fe_),
                             tam_.unit_source_ok(mu_rr_, "repo", "inc/rl.h")]

@@ -210,9 +210,11 @@ def units_recipe(name, p):
         if any(stem == c for c, _, _ in out):
             raise ValueError(f"{name}: two of its units are named {stem!r} (each unit's constant is its name)")
         out.append((stem, b, path))
-    # The files of this repository its run reads or its driver includes as
-    # data (`inputs`): collect.py records their digests beside the units',
-    # and the program module lists them (theorem-ast.py's Input lines).
+    # The files of this repository its run reads, or a unit includes or
+    # finds by a lookup (a header of declarations too), other than its
+    # units (`inputs`): collect.py records their digests beside the
+    # units', and the program module lists them (theorem-ast.py's Input
+    # lines; its replay refuses an undeclared one a unit reads).
     # (A spelling ending in `/` or `/.` names a directory's entry, so
     # normalizing it away could name a file collect.py cannot open.)
     bad = [i for i in lists["inputs"] if i.endswith(("/", "/.")) or i == "."]
@@ -224,9 +226,11 @@ def units_recipe(name, p):
     return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"]), "inputs": inputs}
 
 
-# The keys of a tests/MANIFEST record that fix its files (bench/fetch.sh
-# fetches, unpacks, selects and checks them by these): the record's pin.
-# The others (upstream, revision, licence, notes) are prose.
+# The keys of a tests/MANIFEST record that can fix its files, a
+# conservative set (bench/fetch.sh's verification of a fetched record
+# uses fetch, unpack and select, and checks kind; file, exclude and tree
+# are the other records' forms): the record's pin. The others (upstream,
+# revision, licence, notes) are prose.
 PIN_KEYS = ("kind", "fetch", "unpack", "select", "file", "exclude", "tree")
 
 

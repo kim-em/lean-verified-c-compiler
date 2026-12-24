@@ -2557,7 +2557,8 @@ def units_header(text, where, row, name="", manifest_text=None):
     row's before it had several): a stale module no result attaches
     to."""
     def bad(why):
-        return DataError(f"{where}: {why}; regenerate it with scripts/tracker/theorem-ast.py")
+        return DataError(f"{where}: {why}; move the malformed module aside, then regenerate it with"
+                         " scripts/tracker/theorem-ast.py")
     # A module of one unit (no Unit block, its one Source line), the row's
     # before it had several: stale.
     if not re.search(r"^Unit:", text, re.M) and len(re.findall(r"^Source: ", text, re.M)) == 1:

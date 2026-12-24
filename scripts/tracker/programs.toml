@@ -54,7 +54,9 @@
 #   unset_env  environment variables removed for that run
 #   inputs   files in this repository that run reads or its driver
 #            includes as data (other than stdin), linked on the program
-#            page (docs/TRACKER.md, What the runtimes measure); their
+#            page (docs/TRACKER.md, What the runtimes measure), and, for
+#            a theorem's row of several units, every other file of this
+#            repository a unit includes or finds by a lookup; their
 #            digests are recorded in order (input_sha256, null for one
 #            missing or changed while sampled), and a theorem's row of
 #            several units lists them (theorem-ast.py's Input lines)

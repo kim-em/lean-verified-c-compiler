@@ -127,8 +127,8 @@ done.
     its module's Unit blocks and Input lines (#1534; nauty-canon16, the
     first such row, is registered by #1555): the result's sources,
     digests, include directories, defines and inputs (`input_sha256`)
-    must be the module's, which must itself be the row's and of the
-    record's current pin; its driver and run are compared with the
+    must be the module's, which must itself be the row's (and, for a
+    fetched record's row, of the record's current pin); its driver and run are compared with the
     programs.toml row; it has no `FLAGS_STR`, libraries, generation step
     or standard input; and a fetched row's collection verified its record
     against the same manifest (docs/TRACKER.md, *Theorems*). Nothing
