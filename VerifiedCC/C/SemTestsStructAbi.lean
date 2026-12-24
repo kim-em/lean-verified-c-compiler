@@ -602,13 +602,20 @@ theorem load_agg_clash (r : RExpr) (m' : Mem) :
       cases hr with
       | blk =>
         exact hc ⟨false, 0, 4, 1, false, false, true, .plain⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
-          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
+          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- A whole access touches every byte: it conflicts (C17 6.5p2) with an
 unsequenced store to a member, `x` at offset 4. -/
 theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] :=
   ⟨⟨false, 0, 4, 1, false, false, true, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp,
-    ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
+    ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
+
+/-- `load_agg_touches` for the bytes `Red.loadAgg` and `Red.assignAgg`
+record (`aggTouchesAt`): through the declared `s` each byte access is
+plain, and the copy meets the store to `x` as before. -/
+theorem load_agg_touches_at :
+    Conflict (aggTouchesAt Mem.empty (lv ptTy) false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] := by
+  unfold Conflict Touch.Same; decide
 
 def wTy : QualType := .mk (.composite 12) {} none
 
@@ -644,7 +651,7 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
         · simp only [List.nil_append, List.mem_append, aggBits]
           exact .inl (List.mem_map.2 ⟨0, by simp, rfl⟩)
         · simp [bfFoot]
-        · exact ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+        · exact ⟨rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- `s[s[0].b++]` for `struct w s[...]`, `s[0].b` zero, read whole: the
 read of `s[0]` is a value computation unsequenced with the pending store
@@ -668,7 +675,7 @@ theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
       cases hr with
       | blk =>
         exact hc ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
-          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl,
+          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl,
             .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-! ### Assignment -/
@@ -685,7 +692,7 @@ theorem assign_agg_stores :
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches, Footprint.base, TouchKind.base] at hdrop
   · decide
   · rfl
 
@@ -778,7 +785,7 @@ theorem cast_agg_tmp :
   refine ⟨.castAgg rfl rfl (.inl ⟨ha_arr, rfl⟩), ?_⟩
   rintro ⟨off', h, -⟩
   have := congrArg (fun l => (l[23]?).map Touch.size) h
-  simp [aggTouches, tmpMark] at this
+  simp [aggTouches, tmpMark, Footprint.base, TouchKind.base] at this
 
 /-- `(struct pt)s`: `struct pt` has no array part, so the value keeps
 its footprint (`Red.castAgg`). -/
@@ -830,7 +837,7 @@ theorem cond_tmp_branch (flag seed : Ast.Expr) :
   rintro ⟨off', h, -⟩
   simp only [e] at h
   have := congrArg (fun l => (l[15]?).map Touch.size) h
-  simp [aggTouches, tmpMark] at this
+  simp [aggTouches, tmpMark, Footprint.base] at this
 
 /-- With `flag` true (Codex round 18), `u.b.s` is an lvalue, read from
 `u` (`Red.loadAgg`, here at offset 8), and `?:` of `struct pt` adds
@@ -867,10 +874,10 @@ theorem assign_agg_self :
       (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl rfl (by decide) hal) rfl (by writable_bytes) rfl) ?_
       (fun ⟨off', h, hne, _⟩ => by
         have := congrArg (·[0]?) h
-        simp [aggTouches] at this
+        simp [aggTouches, Footprint.base, TouchKind.base] at this
         exact hne this.symm), _, rfl, by decide⟩
   intro t _ ⟨x, hx, hw, _⟩
-  simp [aggTouches, aggBits] at hx
+  simp [aggTouchesAt, aggBitsAt, aggTouches, aggBits] at hx
   rcases hx with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hw
 
 /-- `s = s` (an exact overlap) is no overlap that 6.5.16.1p3 makes
@@ -878,7 +885,7 @@ undefined. -/
 theorem assign_agg_exact_ok : ¬ AggSrcOverlap (aggTouches false 0 0 16) 0 0 16 := by
   rintro ⟨off', h, hne, -, -⟩
   have := congrArg (·[0]?) h
-  simp [aggTouches] at this
+  simp [aggTouches, Footprint.base, TouchKind.base] at this
   exact hne this.symm
 
 /-- The read the value comes from is found through `?:` and the comma
@@ -911,7 +918,7 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
     | mk hr _ _ _ =>
       cases hr
       exact hcl ⟨true, 0, 4, 1, false, false, true, .plain⟩ (by decide)
-        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
+        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
@@ -936,7 +943,7 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     | mk hr _ _ _ =>
       cases hr
       exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
-        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- `struct w` has no volatile part. -/
 theorem w_novol : ¬ VolIn cs2 wTy := by
@@ -966,9 +973,9 @@ theorem assign_agg_offset_bits :
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches, Footprint.base, TouchKind.base] at hdrop
   · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true, .plain⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
-      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
+      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
   · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
     simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
     obtain ⟨j, hj, rfl⟩ := hx
@@ -993,7 +1000,7 @@ theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
+      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
 
 /-! ### Members of values that are not lvalues -/
 
@@ -1150,7 +1157,7 @@ theorem member_val_agg_source :
     rfl rfl (by decide) (.inr ⟨b_noArr, rfl⟩), ?_⟩
   rintro ⟨off', h, hne, -, -⟩
   have := congrArg (·[0]?) h
-  simp [aggTouches] at this
+  simp [aggTouches, Footprint.base, TouchKind.base] at this
   exact hne this.symm
 
 /-- `struct c3 { int x; struct a s; }`: `s` at offset 4. -/
@@ -1198,7 +1205,7 @@ theorem member_val_agg_offset :
     exact this
   · rintro ⟨off', h, hne, -, -⟩
     have := congrArg (·[0]?) h
-    simp [aggTouches] at this
+    simp [aggTouches, Footprint.base, TouchKind.base] at this
     exact hne this.symm
 
 /-! ### The nodes on structure values -/

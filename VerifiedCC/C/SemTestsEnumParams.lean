@@ -418,10 +418,10 @@ theorem callIn_binds_enum :
       bytesAt m' 1 4 = some (ints [255, 255, 255, 255]) := by
   have hc := two_consistent (n := 4) (al := 4) (ty := LC.declTy 0 (qe 0)) cbBlk 64
     ⟨rfl, by decide, by decide, fun a ha => by cases ha; rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)
-  refine ⟨_, _, Step.callIn (rs := []) (u := 0) (d := cbFd) (body := bU) trivial
+  refine ⟨_, _, Step.callIn (u := 0) (d := cbFd) (body := bU) trivial
     ⟨0, _, "cb", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil
     (.scalar rfl (.cons (OfAbi.enum rfl rfl (OfAbi.int (n := 4) (v := 4294967295) (by decide) rfl rfl)) .nil))
-    .none rfl
+    rfl
     (.cons (v := .int 4294967295) rfl rfl ⟨_, hc⟩
       (.mk (.blk rfl rfl rfl (by decide) (fun pl hc' => (hc'.1.1 1 _ rfl).1)) rfl rfl) .nil)
     (Mem.not_envMeets_zero _ _), by decide⟩
@@ -508,10 +508,10 @@ theorem callIn_collide_binds :
       bytesAt m' 1 4 = some (ints [255, 255, 255, 255]) := by
   have hc := two_consistent (n := 4) (al := 4) (ty := LY.declTy 1 (qe 0)) cbBlk1 64
     ⟨rfl, by decide, by decide, fun a ha => by cases ha; rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)
-  refine ⟨by decide, _, _, Step.callIn (rs := []) (u := 1) (d := cbFd) (body := bU) trivial
+  refine ⟨by decide, _, _, Step.callIn (u := 1) (d := cbFd) (body := bU) trivial
     ⟨0, _, "cb", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil
     (.scalar rfl (.cons (OfAbi.enum rfl rfl (OfAbi.int (n := 4) (v := 4294967295) (by decide) rfl rfl)) .nil))
-    .none rfl
+    rfl
     (.cons (v := .int 4294967295) rfl rfl ⟨_, hc⟩
       (.mk (.blk rfl rfl rfl (by decide) (fun pl hc' => (hc'.1.1 1 _ rfl).1)) rfl rfl) .nil)
     (Mem.not_envMeets_zero _ _), by decide⟩

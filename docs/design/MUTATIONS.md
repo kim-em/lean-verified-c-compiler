@@ -6634,6 +6634,7 @@ withdrawn.
 | `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
 | `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
+| `q5-callin-noslot` | C/Step | Step.callIn: a call in allocates a hidden block before it binds the parameters, as the removed result slot did | C/SemTestsRetMem `good_callIn` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
@@ -6766,6 +6767,12 @@ conversions between pointer types of the slice pass the type check
 | `c2-pun2-deref` | Frontend/Slice | Expr.facts: a converted `*q` admitted only by memberPun does not count for pun2 | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-base` | Frontend/Slice | memberPun: no member of `*q` admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-addrpath` | Frontend/Slice | memberPun: an element of a member array not admitted by `C.addrPath` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `pun-rd-off` | Frontend/Slice | checkCondArms: a read in place is not exempt (the `slice.pun` read lift undone) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-member` | Frontend/Slice | checkNode's `.member` arm: the member access's own check takes it as read in place (a byte member store through a converted pointer is in) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-decay-value` | Frontend/Slice | checkNode's `.conv` arm: an array decay passes `rd` although its value is used | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-ptradd` | Frontend/Slice | checkNode's `.ptrAdd` arm: pointer arithmetic passes `rd` to its pointer operand unread | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-deref` | Frontend/Slice | checkNode's `.deref` arm: a dereference of a decay passes `rd` although its designation is not read (`&*` of a member array) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-premise-deref` | Frontend/Slice | Expr.derefBase: a write through a dereference is not risky (the read lift's premise) | tests/lean/IntakeTests `pun_read_premise` | not measured |
 | `vp-pun-index` | Frontend/Slice | goodPun: an index on a recognised chain not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-void` | Frontend/Slice | tcIn: a conversion to `void *` is judged by `startsTC` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-arith` | Frontend/Slice | tcIn: pointer arithmetic not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

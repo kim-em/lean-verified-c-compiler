@@ -68,10 +68,10 @@ theorem RC.foldl {α : Type} (f : α → Result) (g : α → List String) (hf : 
 
 /-- An expression of a form or type outside the slice is rejected, at
 either flag `fl`. -/
-theorem rc_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl : Bool} {l : List String}
+theorem rc_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl rd : Bool} {l : List String}
     (hv : ∀ x, n ≠ .var x) (hfc : ∀ v, n ≠ .floatConst v)
-    (h : Slice.ExprNode.forbidden? n = none → RC (checkNode es loc ty n fl) l) :
-    RC (checkExpr es (.mk n ty c loc) d fl) l := by
+    (h : Slice.ExprNode.forbidden? n = none → RC (checkNode es loc ty rd n fl) l) :
+    RC (checkExpr es (.mk n ty c loc) d fl rd) l := by
   cases fl with
   | false =>
     unfold checkExpr
@@ -141,8 +141,8 @@ theorem memcpyLen_refs {es : Array EnumInfo} {k : Expr} {v : Int} (h : memcpyLen
     simp [C.exprRefs, C.nodeRefs]
 
 theorem memcpy_rc {es : Array LeanCFrontend.Ast.EnumInfo} {nm : String} {fe fl : Bool} {loc : SrcPos} {ty : QualType} {a b k : Expr}
-    (ha : RC (checkMemcpyPtr es loc a fl) (C.exprRefs a)) (hb : RC (checkMemcpyPtr es loc b fl) (C.exprRefs b)) :
-    RC (checkNode es loc ty (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
+    (ha : RC (checkMemcpyPtr es loc a fl) (C.exprRefs a)) (hb : RC (checkMemcpyPtr es loc b fl) (C.exprRefs b)) {rd : Bool} :
+    RC (checkNode es loc ty rd (.builtin .memcpy ⟨[a, b, k]⟩ nm fe) fl) (C.nodeRefs (.builtin .memcpy ⟨[a, b, k]⟩ nm fe)) := by
   simp only [checkNode, C.nodeRefs, C.exprArrRefs, C.exprListRefs, List.append_nil]
   have hl : RC (if (memcpyLen? es k).isSome = true then ok else
       if (match k.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
@@ -172,18 +172,18 @@ theorem fnDesig_rc {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) (e : E
   · exact RC.reject _
 
 mutual
-theorem expr_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (e : Expr) {d fl : Bool}, RC (checkExpr es e d fl) (C.exprRefs e)
-  | .mk n ty c loc, d, fl => node_rc n ty c loc d fl
+theorem expr_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (e : Expr) {d fl rd : Bool}, RC (checkExpr es e d fl rd) (C.exprRefs e)
+  | .mk n ty c loc, d, fl, rd => node_rc n ty c loc d fl rd
 
-theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos) (d fl : Bool),
-    RC (checkExpr es (.mk n ty c loc) d fl) (C.nodeRefs n)
-  | .var (.global s), ty, c, loc, _, fl => by
+theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos) (d fl rd : Bool),
+    RC (checkExpr es (.mk n ty c loc) d fl rd) (C.nodeRefs n)
+  | .var (.global s), ty, c, loc, _, fl, _ => by
     cases fl <;> (unfold checkExpr; exact RC.skip (RC.refer s))
-  | .var (.local _), ty, c, loc, _, _ => RC.nil _
-  | .intConst _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
-  | .floatConst _, _, _, _, _, _ => RC.nil _
-  | .stringLit _, _, _, _, _, _ => RC.nil _
-  | .conv k (.mk n t c' l') _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .var (.local _), ty, c, loc, _, _, _ => RC.nil _
+  | .intConst _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
+  | .floatConst _, _, _, _, _, _, _ => RC.nil _
+  | .stringLit _, _, _, _, _, _, _ => RC.nil _
+  | .conv k (.mk n t c' l') _ _ _, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases k
     case functionDecay =>
       simp only [checkNode]
@@ -194,19 +194,19 @@ theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty
         exact RC.sub (expr_rc p (fl := fl)) (by simp [C.nodeRefs, C.exprRefs])
       all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
     all_goals simp only [checkNode]; exact RC.skip (expr_rc _)
-  | .unary _ k e, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .unary _ k e, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.skip (expr_rc e)
-  | .logNot e, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => expr_rc e
-  | .arith _ k a b _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .logNot e, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => expr_rc e
+  | .arith _ k a b _, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .cmp _ k a b _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .cmp _ k a b _, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrAdd a b _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrDiff a b _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .logAnd a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
-  | .logOr a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
-  | .comma a b, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .assign a b, ty, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .ptrAdd a b _ _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .ptrDiff a b _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .logAnd a b, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .logOr a b, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .comma a b, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .assign a b, ty, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     rw [checkNode.eq_def]; dsimp only
     split
     · split
@@ -216,10 +216,10 @@ theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty
         · exact RC.reject _
       · exact RC.reject _
     · exact RC.app (expr_rc a) (expr_rc b)
-  | .cond a b d, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
+  | .cond a b d, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
     RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
-  | .deref e _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
-  | .addrOf (.mk n t c' l'), _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .deref e _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
+  | .addrOf (.mk n t c' l'), _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     simp only [checkNode]
     split
     · -- Of a function designator (fn-ptr F3b-i), as a decay's operand.
@@ -230,49 +230,49 @@ theorem node_rc {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty
         exact RC.sub (expr_rc q (fl := fl)) (by simp [C.nodeRefs, C.exprRefs])
       all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
     · exact RC.skip (RC.sub (expr_rc _) (by simp [C.nodeRefs]))
-  | .member e _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
-  | .bitField _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .compoundAssign _ k a b _ _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .member e _ _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc e)
+  | .bitField _ _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .compoundAssign _ k a b _ _ _ _, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrCompoundAssign a b _ _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
+  | .ptrCompoundAssign a b _ _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ =>
     RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .incDec _ _ a _ _ _, _, _, _, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .incDec _ _ a _ _ _, _, _, _, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     cases fl <;> exact RC.skip (expr_rc a)
-  | .ptrIncDec _ _ a _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc a)
-  | .call fn ⟨args⟩ fty _, _, _, loc, _, fl => rc_mk (by simp) (by simp) fun _ => by
+  | .ptrIncDec _ _ a _, _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.skip (expr_rc a)
+  | .call fn ⟨args⟩ fty _, _, _, loc, _, fl, _ => rc_mk (by simp) (by simp) fun _ => by
     refine RC.app ?_ (list_rc args)
     cases hd : calleeDirect fn
     · simp only [Bool.false_eq_true, if_false]; exact RC.skip (expr_rc fn)
     · simp only [if_true]; exact RC.skipR (callee_rc loc fn fty ⟨args⟩ hd)
-  | .builtin bi ⟨args⟩ _ _, _, _, loc, _, _ => rc_mk (by simp) (by simp) fun _ => by
+  | .builtin bi ⟨args⟩ _ _, _, _, loc, _, _, _ => rc_mk (by simp) (by simp) fun _ => by
     cases bi
     case memcpy =>
       match args with
       | [a, b, k] => exact memcpy_rc (ptr_rc loc a) (ptr_rc loc b)
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
     all_goals exact RC.skip (list_rc args)
-  | .vaArg _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .labelAddr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .compoundLit _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .stmtExpr _ _ _, _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .sizeofType .., _, _, _, _, _ | .alignofType .., _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
-  | .complexConst .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .vlaSizeof .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .vmPtrAdd .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .vmPtrDiff .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .vlaBoundExpr .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .vmPtrCompoundAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .vmPtrIncDec .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
-  | .var (.global _ (some _)), _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .complexPart .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .intPtrAddAssign .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicLoad .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicStore .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicExchange .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicRMW .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicCompareExchange .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicFence .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
-  | .atomicSignalFence .., _, _, _, _, fl => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vaArg _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .labelAddr .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .compoundLit _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .stmtExpr _ _ _, _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .sizeofType .., _, _, _, _, _, _ | .alignofType .., _, _, _, _, _, _ => rc_mk (by simp) (by simp) fun _ => RC.nil _
+  | .complexConst .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .vlaSizeof .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrAdd .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrDiff .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vlaBoundExpr .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrCompoundAssign .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .vmPtrIncDec .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.rejectApp _)
+  | .var (.global _ (some _)), _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .complexPart .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .intPtrAddAssign .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicLoad .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicStore .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicExchange .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicRMW .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicCompareExchange .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicFence .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
+  | .atomicSignalFence .., _, _, _, _, fl, _ => by cases fl <;> (unfold checkExpr; exact RC.reject _)
 
 theorem calleeDirect_inv {fn : Expr} (h : calleeDirect fn = true) :
     ∃ f x t c l cf fe rp t' c' l', fn = .mk (.conv .functionDecay (.mk (.var (.global f x)) t c l) cf fe rp) t' c' l' := by

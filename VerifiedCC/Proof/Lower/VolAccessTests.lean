@@ -460,7 +460,7 @@ theorem red_aStore :
     (fun h => by
       change AggSrcOverlap ([] ++ aggBits 1 0 8 ++ aggTouches false 1 0 8) 0 0 8 at h
       obtain ⟨_, h, _⟩ := h
-      have := congrArg List.head? h; simp [aggTouches, aggBits, List.range_succ] at this)⟩
+      have := congrArg List.head? h; simp [aggTouches, aggBits, List.range_succ, Footprint.base] at this)⟩
 
 /-- Both the read of the volatile structure and that store into it are
 undefined (`RedUB.volAgg`, as `SemTestsVolCases.agg_vol_ub`), as

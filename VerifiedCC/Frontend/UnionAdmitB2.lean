@@ -629,22 +629,8 @@ theorem memberFp_sub {f : C.Footprint} {N o n : Nat} (h : o + n ≤ N) :
   · rename_i b off hs
     rcases List.mem_append.mp ht with ht | ht
     · exact ht
-    · unfold C.aggSrc at hs
-      split at hs
-      · rename_i t₀ rest hd
-        split at hs
-        · rename_i he
-          simp only [Option.some.injEq, Prod.mk.injEq] at hs
-          obtain ⟨rfl, rfl⟩ := hs
-          apply List.mem_of_mem_drop (i := f.length - N)
-          rw [he]
-          simp only [C.aggTouches, List.mem_map, List.mem_range] at ht ⊢
-          obtain ⟨i, hi, rfl⟩ := ht
-          exact ⟨o + i, by omega, by simp [Nat.add_assoc]⟩
-        · cases hs
-      · cases hs
+    · exact List.mem_of_mem_drop (List.mem_of_mem_drop (List.mem_of_mem_take ht))
   · exact ht
-
 
 theorem vmKids_uncovered {n : ExprNode} {es : List Expr} (h : C.vmKids n = some es) :
     coveredNode n = false := by
@@ -834,7 +820,7 @@ theorem St.red {X : C.Ctx} {x y : C.RExpr} {m m' : C.Mem} (h : C.Red X x m y m')
     refine AttrF.append (AttrF.append (hs.kidF (i := 0) rfl rfl (by simp [nk, C.kidsOf]) rfl) ?_) ?_ <;>
       refine hs.ownF rfl (by simp [C.RExpr.done]) hmade (fun t ht => by simp [C.RExpr.touched, ht]) ?_ <;>
       intro t ht <;>
-      simp only [C.aggBits, C.aggTouches, List.mem_map, List.mem_range] at ht <;>
+      simp only [C.aggBitsAt, C.aggTouchesAt, List.mem_map, List.mem_range] at ht <;>
       obtain ⟨_, _, rfl⟩ := ht <;> simp
 
 /-! ## Calls, returns, and every state of the evaluation -/
