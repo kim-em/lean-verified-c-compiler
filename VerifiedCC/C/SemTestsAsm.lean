@@ -13,7 +13,7 @@ import VerifiedCC.C.VolChecks
 
 One or more tests per rule of docs/C-SEMANTICS.md, *Inline assembly*
 (`Step.asmS`, `Step.asmNext`, `Step.asmEnter`, `Step.asmS0`,
-`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`, `Step.asmUB`, `Step.asmS0UB`, `Step.asmRet`,
+`Step.asmConflictUB`, `Step.asmVolRMWConflictUB` (and their `Tmps` forms under a call's temporaries), `Step.asmUB`, `Step.asmS0UB`, `Step.asmRet`,
 `Step.asmStoreUB`, `Step.asmStep`, `Step.asmIdle`, `Step.asmBad`,
 `AsmViolation`, `Mem.AsmOps`, `Mem.AsmBadOps`, `AsmArgs`, `recordEv`,
 `ContractOK`). Like `SemTests.lean`, they import only the definitions
@@ -449,6 +449,31 @@ theorem asm_conflict_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (s
       none .wrong :=
   .asmConflictUB (j := 0) (r' := .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) rfl
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+
+/-- **The same conflict under a call's temporaries** (C2-int): in an
+operand holding a call whose result is returned in memory, the operand's
+evaluation runs under the call's temporaries (`ExprCont.tmps`), and the
+conflict is undefined there too, before the operand's evaluation ends
+(`Step.asmConflictTmpsUB`). -/
+theorem asm_conflict_tmps_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
+    (bs : List BlockId) :
+    Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
+      (.tmps bs (.asmOp addInfo #[lv intTy] #[rv intTy]
+        [some (.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none] 1)) k a stk mem)
+      none .wrong :=
+  .asmConflictTmpsUB ⟨0, .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩], rfl,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩⟩
+
+/-- **And under nested temporaries**: `ExprCont.asmConflict` looks
+through every layer of `ExprCont.tmps` to the operand's continuation. -/
+theorem asm_conflict_tmps_nested_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
+    (bs bs' : List BlockId) :
+    Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
+      (.tmps bs (.tmps bs' (.asmOp addInfo #[lv intTy] #[rv intTy]
+        [some (.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none] 1))) k a stk mem)
+      none .wrong :=
+  .asmConflictTmpsUB ⟨0, .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩], rfl,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩⟩
 
 /-- `asm ("" : "+r"(x) : "r"(...), "r"(...))`. -/
 def add3Info : AsmInfo := mkInfo #[oR .readWrite] #[iR, iR]
@@ -2172,5 +2197,18 @@ theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) 
       match i, hk with
       | 0, hk => cases hk; cases hp; cases hv'
   | call _ hc => cases hc
+
+/-- **The same under a call's temporaries** (C2-int): the increment in
+an operand holding a call returned in memory (`ExprCont.tmps`) is
+undefined after the read's event (`Step.asmVolRMWConflictTmpsUB`). -/
+theorem asm_vol_rmw_read_conflict_tmps_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (bs : List BlockId) :
+    Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) (.tmps bs vconfC) k a []
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
+      none (.emit [SemTestsVolRMW.rdEv] .wrong) := by
+  obtain ⟨m', hv⟩ := SemTestsVolRMW.vol_postinc_events
+  exact Step.asmVolRMWConflictTmpsUB (L := SemTestsVolatile.L)
+    (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr])
+    (SemTestsVolatile.noConflict_le1 (SemTestsVolRMW.vinc false true) (by decide)) .here hv
+    vconf_read_conflicts
 
 end VerifiedCC.C.SemTestsAsm

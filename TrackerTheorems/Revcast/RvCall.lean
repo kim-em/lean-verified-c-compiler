@@ -70,7 +70,7 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
     obtain ⟨⟨rfl, -⟩, -⟩ := hv'
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
-    exact ⟨u, "reverse", rvDecl, rvBody, hkd, hL.defn, rvDecl_variadic, rvBody_hasVolParam⟩
+    exact ⟨u, "reverse", rvDecl, rvBody, hkd, hL.defn, rvDecl_variadic, rvBody_hasVolParam, rfl⟩
   have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk br 0 .whole)) [] :: kas) =
       some (.ptr (.blk br 0 .whole) :: [.ptr (.blk 0 o .whole), .int (n : Int)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
@@ -86,7 +86,7 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
       rcases hw with rfl | rfl
       · simpa [Passable, Val.Indet, Mem.norm, LivePtr, Mem.isAlive, hbT] using haT
       · simp [Passable, Val.Indet])
-    rvBody_hasVolParam (bindParams_rv hT hs o h0 h1)⟩ ?_
+    rvBody_hasVolParam rfl (bindParams_rv hT hs o h0 h1)⟩ ?_
   intro st hst
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps', b', blk', u', sym, dd, body, a', m'', bs, hplug, hv',
     hnorm, hb', hkd', hdef, hbind, rfl⟩ := callStep_internal hint hst
@@ -100,6 +100,6 @@ theorem exec_rvCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {u
   rw [hL.defn] at hdef; cases hdef
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_rv_inv hT o h0 h1 hbind
   refine rvSpecOK hL o n f hn h31 hf m log _ hok htx hhas fun k m₂ a' hfn hR hok₂ => ?_
-  exact exec_retVoid (by rw [hfn]; exact rvDecl_noreturn L) (hk _ hR hok₂)
+  exact exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact rvDecl_noreturn L) (hk _ hR hok₂)
 
 end TrackerTheorems.Revcast

@@ -383,6 +383,9 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
   cases i with
   | call f args ret => exact callSeq_probed hc _ _ _
   | callInd f args ret => exact callIndSeq_probed hc _ _ _
+  | dynAlloc _ _ _ => exact QCode.stackProbed QCode_nil
+  | alloca _ _ => exact QCode.stackProbed QCode_nil
+  | release _ => exact QCode.stackProbed QCode_nil
   | _ =>
     apply QCode.stackProbed
     simp only [SCtx.instr, QCode_append, QCode_cons, QCode_nil, and_true]
@@ -545,7 +548,9 @@ theorem emit_stackProbed {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignmen
   · split at h
     · split at h
       · split at h
-        · cases h; exact emitUnit_stackProbed o u alloc ha
+        · split at h
+          · cases h; exact emitUnit_stackProbed o u alloc ha
+          · cases h
         · cases h
       · cases h
     · cases h

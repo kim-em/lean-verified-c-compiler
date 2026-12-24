@@ -37,7 +37,7 @@ theorem findCallee {L : Linked} {E : EnvSpec} {u bf bt : Nat} (hL : FdLink L u b
   internal hok hI hb := by
     obtain ⟨⟨blk₀, hb₀, -, hk₀⟩, -⟩ := hI
     rw [hb] at hb₀; cases hb₀
-    exact ⟨u, "find", fdDecl, fdBody, hk₀, hL.defn, fdDecl_variadic, fdBody_hasVolParam⟩
+    exact ⟨u, "find", fdDecl, fdBody, hk₀, hL.defn, fdDecl_variadic, fdBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hvs, hfps⟩ := hargs.valsOf
     obtain ⟨blkT, hbT, hinT, -⟩ := hI.2
@@ -59,6 +59,6 @@ theorem findCallee {L : Linked} {E : EnvSpec} {u bf bt : Nat} (hL : FdLink L u b
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_fd_inv hL.target hv hbind
     refine hf v _ log _ hok hv hT fun k m₂ a' hfn hpass hkp hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact fdDecl_noreturn L
-    exact exec_retInternal hpass hnr hex fun fp e' hpr => hk _ fp e' hkp hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) hpass hnr hex fun fp e' hpr => hk _ fp e' hkp hok₂ hpr
 
 end TrackerTheorems.Ptrdiff

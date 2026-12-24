@@ -125,7 +125,7 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
       fun evs₁ M₂ a' hw₁ hfn hk₂ hok₂ hext₂ => ?_
     have hi₂ := hi₁.keepsE hk₂ hok₂ hext₂
     have hPa : P (log₀ ++ evs ++ evs₁) := hPl _ (hseg ▸ (WritesPre.done hw₁).append _)
-    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; exact prDecl_noreturn L) h) hPa ?_
+    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact prDecl_noreturn L) h) hPa ?_
     refine reach_of_rule exec_nullSeq hPa ?_
     -- `putchar(a == 255 ? '\n' : ' ');`
     refine only_exprS.reach hPa ?_

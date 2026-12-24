@@ -56,7 +56,7 @@ An `_Atomic` subobject is initialised at its non-atomic type
 (`Lower.initStep`); a slice type or a floating type of the slice is never
 atomic, so there the non-atomic type is the type itself. -/
 
-theorem notAtomic_of_sliceAt {vo : Bool} {q : QualType} {τ} (h : Slice.QualType.sliceAt? vo q = some τ) :
+theorem notAtomic_of_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {τ} (h : Slice.QualType.sliceAt? es vo q = some τ) :
     q.ty.isAtomic = false := by
   obtain ⟨t, qs, w⟩ := q
   cases t <;> try rfl

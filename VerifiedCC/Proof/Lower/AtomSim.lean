@@ -137,19 +137,19 @@ theorem armw_apply {op : ArithOp} {rop : ARmwOp} {w : Bits} {s sc : Bool} {M : N
 /-! ### The object's chunk -/
 
 theorem chunkOf_atomic {T : Target} {es : Array EnumInfo} {b : CType} {sz al : Nat} {c : C.Chunk} {t : Sty}
-    (hc : C.chunkOf T es (.atomic b sz al) = some c) (hs : styOf? T b = some t) : C.chunkOf T es b = some c := by
+    (hc : C.chunkOf T es (.atomic b sz al) = some c) (hs : styOf? es T b = some t) : C.chunkOf T es b = some c := by
   cases b with
   | int k =>
     cases k <;> simp only [C.chunkOf] at hc ⊢ <;> (try split at hc) <;> (try simp_all) <;> simp [styOf?] at hs
   | pointer q =>
     obtain ⟨qt, qq, qw⟩ := q
     cases qt <;> simp only [C.chunkOf] at hc ⊢ <;> split at hc <;> simp_all
-  | _ => simp [styOf?] at hs
+  | _ => first | (simp [C.chunkOf] at hc; done) | simp [styOf?] at hs
 
 /-- The lowered type of a scalar type with a C chunk: the chunk is the
 lowered type's (`ChunkR`), for an atomic type its base's. -/
 theorem chunk_sty {T : Target} {es : Array EnumInfo} {τ : CType} {fl : Bool} {c : C.Chunk} {t : Sty}
-    (hc : C.chunkOf T es τ = some c) (hs : styOf? T τ.nonAtomic fl = some t) (ht : ∀ f, t ≠ .flt f) : ChunkR c t := by
+    (hc : C.chunkOf T es τ = some c) (hs : styOf? es T τ.nonAtomic fl = some t) (ht : ∀ f, t ≠ .flt f) : ChunkR c t := by
   have hs' := styOf?_scalar_fl hs ht
   have hb : C.chunkOf T es τ.nonAtomic = some c := by
     cases τ with
@@ -179,6 +179,24 @@ theorem chunk_sty {T : Target} {es : Array EnumInfo} {τ : CType} {fl : Bool} {c
     obtain ⟨qt, qq, qw⟩ := q
     cases qt <;> simp only [C.chunkOf, Option.some.injEq] at hb <;> subst hb <;>
       first | exact .inl rfl | exact .inr (.inr ⟨rfl, rfl⟩)
+  | enum e =>
+    -- An enumerated type of the slice (E3-i): its compatible integer
+    -- type's chunk and lowered type.
+    cases he : Frontend.Slice.enumSliceKind? es e with
+    | none => simp [styOf?, he] at hs'
+    | some k =>
+      have hkb := Frontend.Slice.enumSliceKind?_ne_bool he
+      rw [styOf?_enum_int he] at hs'
+      simp only [C.chunkOf, Frontend.Slice.enumSliceKind?_enumKind he] at hb
+      split at hb
+      · cases hb
+        cases t with
+        | int w s =>
+          obtain ⟨-, -, hs⟩ := styOf_int hs' hkb
+          left; simp only [Cfg.chunkOf, styOf_bytes hs' hkb, hs]
+        | ptr => cases k <;> simp [styOf?, bitsOf] at hs' <;> (try split at hs') <;> simp_all
+        | flt f => exact absurd rfl (ht f)
+      · cases hb
   | _ => simp [styOf?] at hs'
 
 theorem chunkOf_of_atomicAccessOf {T : Target} {es : Array EnumInfo} {q : QualType} {c : C.Chunk} {al : Nat}
@@ -200,7 +218,7 @@ read at it (`aChunk`) but for a `_Bool`, which is read as its unsigned
 byte. -/
 theorem atomAcc_spec {T : Target} {es : Array EnumInfo} {q : QualType} {fl : Bool} {t : Sty} {al : Nat} {fn : Bool}
     (h : atomAcc T es q fl = some (t, al, fn)) :
-    q.quals.volatile = false ∧ styOf? T q.ty.nonAtomic fl = some t ∧ (t = .ptr ∨ ∃ w s, t = .int w s) ∧
+    q.quals.volatile = false ∧ styOf? es T q.ty.nonAtomic fl = some t ∧ (t = .ptr ∨ ∃ w s, t = .int w s) ∧
       ∃ c, C.atomicAccessOf T es q = some (c, al) ∧ ChunkR c t ∧
         (aChunk fn t = c ∨ (c = .bool ∧ t = .int .b8 false ∧ fn = false)) := by
   unfold atomAcc at h
@@ -388,7 +406,7 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
     {yb : Int}
     (hA : atomAcc L.target (L.enums a.unit) obj.ty fl = some (.int w s, al, fn)) (hop : armwOf op = some rop)
     (hb : isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false)
-    (hct : styOf? L.target ct.ty fl = some (.int wc sc)) (hcb : ct.ty ≠ .int .bool) (hwc : w.n ≤ wc.n)
+    (hct : styOf? (L.enums a.unit) L.target ct.ty fl = some (.int wc sc)) (hcb : ct.ty ≠ .int .bool) (hwc : w.n ≤ wc.n)
     (hk : KindR k (.int wc sc)) (htc : IntConv tc) (hfc : IntConv fc)
     (hnc : C.NoConflict [f₁, f₂]) (hw : C.MInv m) (hpos : ObjPos m) (hp : pa.eval G ρ = some (.ptr q))
     (he : e.eval G ρ = some (.int (convTo w s yb))) (h : InstrStep G ρ (.armw rop x pa e al o fn) m ρ' m') :
@@ -402,18 +420,19 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
           [.loc q f₁, .val (.int yb) f₂]) m) := by
   obtain ⟨hv, hs, -, c, hacc, -, hcf⟩ := atomAcc_spec hA
   -- The object's and the computation's integer types.
-  have hs' := styOf?_scalar_fl hs (by simp)
-  obtain ⟨kA, hkA⟩ := styOf_int_inv hs'
-  have hkAb : kA ≠ .bool := by rintro rfl; rw [hkA] at hb; exact absurd hb (by decide)
-  have hct' := styOf?_scalar_fl hct (by simp)
-  obtain ⟨kc, hkc⟩ := styOf_int_inv hct'
-  have hkcb : kc ≠ .bool := by rintro rfl; exact hcb hkc
-  rw [hkA] at hs'; rw [hkc] at hct'
+  have hs₀ := styOf?_scalar_fl hs (by simp)
+  have hnb : obj.ty.ty.nonAtomic ≠ .int .bool := by rintro h; rw [h] at hb; exact absurd hb (by decide)
+  obtain ⟨kA, hiA, hs', hkAb, -⟩ := styOf_int_inv hs₀
+  replace hkAb := hkAb hnb
+  have hct₀ := styOf?_scalar_fl hct (by simp)
+  obtain ⟨kc, hic, hct', hkcb, -⟩ := styOf_int_inv hct₀
+  replace hkcb := hkcb hcb
+  have hiA' : C.intKindIn (L.prog a.unit).enums obj.ty.ty.nonAtomic = some kA := by rw [prog_enums₀]; exact hiA
+  have hic' : C.intKindIn (L.prog a.unit).enums ct.ty = some kc := by rw [prog_enums₀]; exact hic
   have hcc : c = Cfg.chunkOf (.int w s) := by
     rcases hcf with hc | ⟨rfl, -, -⟩
     · rw [← hc]; cases fn <;> rfl
-    · exact absurd ((chunkOf_bool_inv (chunkOf_of_atomicAccessOf hacc).2).symm.trans hkA)
-        (by simpa using hkAb.symm)
+    · exact absurd (chunkOf_bool_inv (chunkOf_of_atomicAccessOf hacc).2) hnb
   subst hcc
   have hNV : C.atomicAccessNV L.target (L.enums a.unit) obj.ty = some (Cfg.chunkOf (.int w s), al) := by
     simp [C.atomicAccessNV, hv, hacc]
@@ -432,14 +451,15 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
         rw [← ofInt_setWidth_le hwc, ofInt_convTo, ofInt_setWidth_le hwc]
       rw [armw_apply hop hwc ha hz] at happ
       cases happ
-      have hconv := conv_int (T := L.target) (P := L.prog a.unit) (m := m₁) (k₁ := kA) (k₂ := kc) htc xi
-      have hback := conv_int (T := L.target) (P := L.prog a.unit) (m := m₁) (k₁ := kc) (k₂ := kA) hfc zc
+      have hconv : C.Conv L.target (L.prog a.unit) m₁ tc obj.ty.ty.nonAtomic ct.ty (.int xi) m₁
+          (.int (C.convInt L.target kc xi)) := .int htc hiA' hic'
+      have hback : C.Conv L.target (L.prog a.unit) m₁ fc ct.ty obj.ty.ty.nonAtomic (.int zc) m₁
+          (.int (C.convInt L.target kA zc)) := .int hfc hic' hiA'
       rw [← convTo_convInt hct' hkcb] at hconv
       rw [← convTo_convInt hs' hkAb] at hback
       have hnew : C.AtomicRMWNew L.target (L.prog a.unit) obj.ty.ty.nonAtomic (.arith op k ct tc fc false) m₁ (.int xi)
           (.int yb) m₁ (.int (convTo w s zc)) := by
-        rw [hkA]
-        exact .arith (hkc ▸ hconv) (kindR_arith hk) hz (hkc ▸ hback)
+        exact .arith hconv (kindR_arith hk) hz hback
       have := C.AtomicStep.rmw (X := ⟨L, a⟩) (old := old) (o := o) (ty := ty) (val := val) hNV hnc hnew
         ⟨hl, hst⟩
       exact ⟨_, this⟩
@@ -449,11 +469,10 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
       | rmw hacc' _ hnew har =>
         rw [hNV] at hacc'; cases hacc'
         have hx := (hdet _ _ _ _ har.1).2.2.2
-        rw [hx, hkA] at hnew
+        rw [hx] at hnew
         cases hnew with
         | arith hconv hk' hz' _ =>
-          rw [hkc] at hconv
-          obtain ⟨_, he₁, -, he₂⟩ := conv_int_inv htc hconv
+          obtain ⟨_, he₁, -, he₂⟩ := conv_intKind_inv htc hiA' hic' hconv
           cases he₁; cases he₂
           rw [kindR_arith hk] at hk'; cases hk'
           rw [convTo_convInt hct' hkcb] at hz

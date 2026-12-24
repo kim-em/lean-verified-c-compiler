@@ -188,6 +188,28 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         (by rw [hrun.same.sp, hrun.same.base]; exact h2)
         (by rw [snapAt_rel hstk, hrun.same.outSP, hrun.same.heap]; exact h3)⟩
     | trap => exact ⟨_, Step.trap⟩
+    | @dynAlloc _ d mk n is _ _ _ h1 h2 =>
+      have hn := dynBytes_rel hrun (n := n) rfl
+      exact ⟨_, Step.dynAlloc (a := a') (dst := S a.fn d) (mk := S a.fn mk) (by rw [hn]; exact h1)
+        (by rw [hn, hrun.same.sp, hrun.same.frame]; exact h2)⟩
+    | @alloca _ d n is _ _ _ h1 h2 =>
+      have hn := dynBytes_rel hrun (n := n) rfl
+      exact ⟨_, Step.alloca (a := a') (dst := S a.fn d) (by rw [hn]; exact h1)
+        (by rw [hn, hrun.same.sp, hrun.same.frame]; exact h2)⟩
+    | @dynFault _ i is _ _ _ n h0 h1 h2 =>
+      have hn := dynBytes_rel hrun h0
+      exact ⟨_, Step.dynFault (i := i.rename (S a.fn)) (by rw [Instr.dynSizeReg_rename, h0]; rfl)
+        (by rw [hn]; exact h1) (by rw [hn, hrun.same.sp, hrun.same.frame]; exact h2)⟩
+    | @dynWrong _ i is _ _ _ n h0 h1 =>
+      have hn := dynBytes_rel hrun h0
+      exact ⟨_, Step.dynWrong (i := i.rename (S a.fn)) (by rw [Instr.dynSizeReg_rename, h0]; rfl) (by rw [hn]; exact h1)⟩
+    | @release _ mk is _ _ _ rest m' h1 h2 =>
+      have hv := regs_uses hrun mk (by simp [Mx.Instr.uses])
+      exact ⟨_, Step.release (a := a') (mk := S a.fn mk) (by rw [hv, hrun.same.dyn]; exact h1)
+        (by rw [hv, hrun.same.sp]; exact h2)⟩
+    | @releaseWrong _ mk is _ _ _ h1 =>
+      have hv := regs_uses hrun mk (by simp [Mx.Instr.uses])
+      exact ⟨_, Step.releaseWrong (a := a') (mk := S a.fn mk) (by rw [hv, hrun.same.dyn]; exact h1)⟩
   | wait hstk =>
     cases hs with
     | extRet h1 h2 h3 =>

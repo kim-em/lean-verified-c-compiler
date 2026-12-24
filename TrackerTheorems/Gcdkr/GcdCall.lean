@@ -77,7 +77,7 @@ theorem callStep_gl (hL : GLink L u bg bl) {E : EnvSpec} {log : List Event} {a :
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole fps.flatten)
   have hc : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argCompat
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hdef hdv
-    (by rw [ha, hdt]; exact hL.compat) ?_ ?_ hvp hbind⟩
+    (by rw [ha, hdt]; exact hL.compat) ?_ ?_ hvp (by rw [hdt]; rfl) hbind⟩
   · rw [hty, hinc, hknr]
     exact .cons (.inl hc) (.cons (.inl hc) .nil)
   · intro w hw
@@ -96,7 +96,7 @@ theorem gcdCallee (hL : GLink L u bg bl) (E : EnvSpec) (log : List Event) {a : A
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "gcd", gDecl, gBody, hkd, hL.gDefn, gDecl_variadic, gBody_hasVolParam⟩
+    exact ⟨u, "gcd", gDecl, gBody, hkd, hL.gDefn, gDecl_variadic, gBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -116,7 +116,7 @@ theorem gcdCallee (hL : GLink L u bg bl) (E : EnvSpec) (log : List Event) {a : A
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_g_inv hL.target hx hy hbind
     refine gcdSpecOK (u := u) hL.target x y hx hy _ log _ hok fun k m₂ a' hfn hK hokF => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact gDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
 end
 
 /-! ### `lcm` -/
@@ -193,7 +193,7 @@ theorem lcmCallee [E.PreTrue] (hL : GLink L u bg bl) (log : List Event) {a : Act
   internal hok hI hb := by
     obtain ⟨-, ⟨blk', hb', -, hkd⟩⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "lcm", lDecl, lBody, hkd, hL.lDefn, lDecl_variadic, lBody_hasVolParam⟩
+    exact ⟨u, "lcm", lDecl, lBody, hkd, hL.lDefn, lDecl_variadic, lBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -214,7 +214,7 @@ theorem lcmCallee [E.PreTrue] (hL : GLink L u bg bl) (log : List Event) {a : Act
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_l_inv hL.target hx hy hbind
     refine lcmSpec hL hx hy hx1 hl _ log _ hok hgb fun k m₂ a' hfn hK hokF => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact lDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
 end
 
 end TrackerTheorems.Gcdkr
