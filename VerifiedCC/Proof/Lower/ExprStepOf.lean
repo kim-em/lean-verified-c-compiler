@@ -439,25 +439,6 @@ theorem rstar_volUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m 
 
 end
 
-/-- **The target's step at a volatile instruction**: labelled with its
-event (`Lc.Step.vol`), or none, and the target goes wrong
-(`Lc.Step.volUB`). -/
-theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K a' stk' mL l t'}
-    (hv : Cfg.isVol i = true) (hnc : Cfg.isCall i = false)
-    (hst : Lc.Step us E log (.stmt (.instr i) K a' stk' mL) l t') :
-    (∃ ev ρ' mL', VolInstrStep (a'.ctx us) a'.temps i mL ev ρ' mL' ∧ l = some ev ∧
-        t' = .stmt .skip K { a' with temps := ρ' } (Lc.recordEv stk' ev) mL') ∨
-      ((¬ ∃ ev ρ' mL', VolInstrStep (a'.ctx us) a'.temps i mL ev ρ' mL') ∧ l = none ∧ t' = .wrong) := by
-  cases hst with
-  | instr h => have := h.isVol; rw [hv] at this; cases this
-  | instrUB _ h => rw [hv] at h; cases h
-  | exposeRefused => simp [Cfg.isVol] at hv
-  | call h => cases h <;> simp [Cfg.isCall] at hnc
-  | callUB h => rw [hnc] at h; cases h
-  | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
-  | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
-  | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
-
 /-- The value a volatile load reads has the lowered type (`TyOK`), at
 the read kinds the lowering admits (`volOk`). -/
 theorem vload_tyOK {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {x : Nat} {pa : Expr .ptr} {al : Nat} {ch : LoadKind}
@@ -713,7 +694,7 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
   have hns : NoStutter S K := hstut
   cases hms with
   | expr hA hX hV hcur hi hstk hdc hrn =>
-    rcases hcur with ⟨hfm, hmem⟩ | hmid
+    rcases hcur with ⟨hfm, hmem⟩ | hmid | hiv
     · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩
       rcases hfm with ⟨n, code₀, r, n', tail, hmr, hcode, hf⟩ | ⟨v, fp, t, he, ht, hd⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, he, hr, hc, hcond, hf⟩
@@ -725,6 +706,9 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
     · exact hMid hS hA hX hV hi hstk hdc hrn hinv hnc hns hlr.1 hmid hst
+    · -- A volatile initialiser between its address and its `vstore`
+      -- (`InitVolMAt`, iii-2d-2c).
+      exact .inl (initVolM_step hS ⟨hA, hX, hV, hi, hstk, hdc, hiv.mem, hlr.1, hrn⟩ hinv hnc hns hiv hst)
 
 end
 

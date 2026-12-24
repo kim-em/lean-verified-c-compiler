@@ -117,7 +117,7 @@ theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles p
   have hcode : (cfg (.instr (.call dst f sig args)) K).1 = .instr (.call dst f sig args) :: (kflat K).1 := rfl
   cases hms with
   | expr hA hX hV hc hi hstk hd =>
-    rcases hc with ⟨hf, hmem⟩ | hmid
+    rcases hc with ⟨hf, hmem⟩ | hmid | hiv
     · rcases hf with ⟨n, code₀, r, n', tail, hm, hc₀, hf⟩ | ⟨v, fp, t, rfl, -, hdec⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, rfl, -, hcr, hcond, hf⟩
       · rw [hcode] at hc₀
@@ -150,6 +150,11 @@ theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles p
           have := List.append_cancel_left hT
           simp [testIte] at this
     · obtain ⟨_, _, h, hn⟩ := MidMAt.head hmid
+      rw [hcode] at h
+      simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      simp [Cfg.isCall] at hn
+    · obtain ⟨_, _, h, hn⟩ := hiv.head
       rw [hcode] at h
       simp only [List.cons.injEq, Lc.Stmt.instr.injEq] at h
       obtain ⟨rfl, -⟩ := h

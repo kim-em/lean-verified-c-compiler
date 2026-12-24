@@ -298,6 +298,43 @@ theorem store_det {c : C.Chunk} {al : Nat} {q : C.Ptr} {v : C.Val} {b b' : C.Blo
 
 variable {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m' : C.Mem} {ev : C.Event}
 
+/-- **The memory and event half of a lowered volatile store**, at a C
+type `τ` of its lowered type `t` the lowering admits (`volOk`), shared by
+the assignment (`vstore_sim`, at the lvalue's type) and the
+initialisation of a volatile subobject (`initVol_step`, at the
+initialised type without `_Atomic`, which for the types it admits is the
+type itself): the store, the reveal of its block and the event; where its
+value has an event value (`VolDef`), the event's value is C's
+(`C.VolAbi`); and any C event value after a reveal of the same block
+makes it one. -/
+theorem vstore_half {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty}
+    {kd : LoadKind} {q : C.Ptr} {v : C.Val} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
+    (hcr : ChunkR c t) (hs : styOf? T τ fl = some t) (hk : volOk t kd = true)
+    (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
+    (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
+    ρ' = ρ ∧ ∃ b off m₁ base m₂ bits, m.Store c al q v b off m₁ ∧ m₁.Reveal b m₂ base ∧
+      ev = .vol true (base + off) (.mk t.width bits) ∧
+      (VolDef m₂ t v → C.VolAbi T es m₂ τ v m' (.mk t.width bits)) ∧
+      (∀ m₄ base' m₅ av, m₁.Reveal b m₄ base' → C.VolAbi T es m₄ τ v m₅ av → VolDef m₂ t v) := by
+  cases h with
+  | @store _ _ _ _ _ q' v' b off m₁ base m₂ _ bits hp' he' hst hr hvv =>
+    rw [hp] at hp'; cases hp'
+    rw [he] at he'; cases he'
+    exact ⟨rfl, b, off, m₁, base, m₂, bits, hcr.store_iff.2 hst, hr, rfl, fun hd => volAbi_of_volVal hs hk hvv hd,
+      fun _ _ _ _ hr' ha => (reveal_volDef hr _ _).2 ((reveal_volDef hr' _ _).1 (volVal_of_volAbi hs hk ha).1)⟩
+
+/-- **A lowered volatile store has a step** where C's store, the reveal of
+its block and C's event value do. -/
+theorem vstore_of_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty}
+    {kd : LoadKind} {q : C.Ptr} {v : C.Val} {pa : Expr .ptr} {e : Expr t} {al : Nat} {c : C.Chunk}
+    {b : C.BlockId} {off base : Nat} {m₁ m₂ m₃ : C.Mem} {av : C.AbiVal}
+    (hcr : ChunkR c t) (hs : styOf? T τ fl = some t) (hk : volOk t kd = true)
+    (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v) (hst : m.Store c al q v b off m₁)
+    (hr : m₁.Reveal b m₂ base) (ha : C.VolAbi T es m₂ τ v m₃ av) :
+    ∃ ev ρ' m', VolInstrStep G ρ (.vstore pa e al) m ev ρ' m' := by
+  obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs hk ha
+  exact ⟨_, _, _, .store hp he (hcr.store_iff.mp hst) hr hvv⟩
+
 /-- **A volatile load of the lowered code is C's, or C's is undefined**:
 C's `VolStep.load` with the same event, temporary and memory, or
 `VolUBAt` (the value has no event value, or the designator's evaluation
@@ -342,15 +379,15 @@ theorem vstore_sim {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v :
     ρ' = ρ ∧ ((∃ b off, C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩])) m') ∨
       VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m) := by
-  obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, -, rfl, hstep⟩ :=
-    vstore_volStep (r := r) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc hcr hs hk hp he h
+  obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, rfl, habi, hback⟩ :=
+    vstore_half (es := L.enums a.unit) hcr hs hk hp he h
   refine ⟨rfl, ?_⟩
   by_cases hok : VolDef m₂ t v ∧ C.NoConflict [f₁, f₂] ∧ ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false,
       false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩
-  · exact .inl ⟨b, off, hstep hok.1 hok.2.1 hok.2.2⟩
+  · exact .inl ⟨b, off, .store hv hacc hok.2.1 hst hok.2.2 hr (habi hok.1)⟩
   refine .inr (volUB_store hv hacc (volOk_notCplx hs hk) fun b' off' m₁' m₄ base' m₅ av hnc hst' hwc hr' ha => ?_)
   obtain ⟨rfl, rfl, rfl⟩ := store_det hst hst'
-  exact hok ⟨(reveal_volDef hr _ _).2 ((reveal_volDef hr' _ _).1 (volVal_of_volAbi hs hk ha).1), hnc, hwc⟩
+  exact hok ⟨hback _ _ _ _ hr' ha, hnc, hwc⟩
 
 /-- What the unsigned byte reads is what C's `_Bool` read reads, or a
 byte above 1, which no `_Bool` read gives (C17 6.2.6.1p5). -/
@@ -425,5 +462,24 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
       exact .inr (hub (fun hb' _ _ => hno hb') fun v' hl' hv' => absurd (hv' ▸ hl') hno)
 
 end
+
+/-- **The target's step at a volatile instruction**: labelled with its
+event (`Lc.Step.vol`), or none, and the target goes wrong
+(`Lc.Step.volUB`). -/
+theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K a' stk' mL l t'}
+    (hv : Cfg.isVol i = true) (hnc : Cfg.isCall i = false)
+    (hst : Lc.Step us E log (.stmt (.instr i) K a' stk' mL) l t') :
+    (∃ ev ρ' mL', VolInstrStep (a'.ctx us) a'.temps i mL ev ρ' mL' ∧ l = some ev ∧
+        t' = .stmt .skip K { a' with temps := ρ' } (Lc.recordEv stk' ev) mL') ∨
+      ((¬ ∃ ev ρ' mL', VolInstrStep (a'.ctx us) a'.temps i mL ev ρ' mL') ∧ l = none ∧ t' = .wrong) := by
+  cases hst with
+  | instr h => have := h.isVol; rw [hv] at this; cases this
+  | instrUB _ h => rw [hv] at h; cases h
+  | exposeRefused => simp [Cfg.isVol] at hv
+  | call h => cases h <;> simp [Cfg.isCall] at hnc
+  | callUB h => rw [hnc] at h; cases h
+  | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
+  | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
+  | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
 
 end VerifiedCC.Proof.Lower

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprDoneCond
+import VerifiedCC.Proof.Lower.VolSim
 
 /-!
 # Full-expression steps: an initialiser
@@ -55,6 +56,14 @@ theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} 
   have := h.ext (d := mL.extCalls)
   rw [hm] at this
   exact ⟨this, MemEq.of_withExt m' m'.extCalls mL.extCalls⟩
+
+/-- A store through a block pointer is into its block, at its offset. -/
+theorem store_blk {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val} {b b' : C.BlockId} {off off' : Nat}
+    (h : m.Store c al (.blk b off .whole) v b' off' m') : b' = b ∧ off' = off := by
+  cases h with
+  | mk hr _ _ _ =>
+    cases hr with
+    | blk => exact ⟨rfl, rfl⟩
 
 /-- The address of an initialised subobject is pointer arithmetic from
 its object's start. -/
@@ -139,6 +148,31 @@ theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty 
       obtain ⟨hq, -, -⟩ := Progress.flt?_inv hk
       exact ⟨_, flt_access hq ht ha, .refl _⟩
 
+/-- **The type of a volatile subobject an initialiser's step matches**
+(`initTy`) is a slice type (`sliceV?`: a volatile floating type is not
+`flt?`'s), so an integer or pointer type: not `_Atomic`, which discharges
+the non-atomic type equality between `C.Step.initVol`'s event type
+(`ty.ty.nonAtomic`) and the type of the shared store half
+(`vstore_half`), and of a lowered type the volatile store admits
+(`volOk`). -/
+theorem initTy_vol {fl : Bool} {ty : QualType} {t : Sty} (hsl : initTy fl ty = true) (hv : ty.quals.volatile = true)
+    (hst : styOf? Target.x86_64_linux ty.ty fl = some t) : ty.ty.nonAtomic = ty.ty ∧ volOk t .plain = true := by
+  have hs : (Slice.QualType.sliceV? ty).isSome = true := by
+    cases fl
+    · exact hsl
+    · simp only [initTy, Bool.or_eq_true] at hsl
+      rcases hsl with h | h
+      · exact h
+      · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+        obtain ⟨-, -, hq⟩ := Progress.flt?_inv hk
+        rw [hv] at hq; cases hq
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
+  have h2 := styOf?_sliceAtFl (vo := true) (fl := fl) hτ
+  rw [hst] at h2; cases h2
+  obtain ⟨t', qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape (vo := true) hτ
+  · exact ⟨rfl, by simp [sty, volOk]⟩
+  · exact ⟨rfl, rfl⟩
+
 /-! ### The lowered address and store -/
 
 section
@@ -191,34 +225,121 @@ end
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
+/-- DEVELOPMENT SCAFFOLD (iii-2d-2c, deleted before review): the
+writability of the volatile subobject an initialiser stores into, which
+iii-2d-2b's `InvAt.initWritable` gives from `LocalVolOK`. -/
+theorem initWritable_scaffold {vo : Bool} (hS : SettingAt fl vo ps us) {e : C.RExpr} {b : C.BlockId} {off : Nat}
+    {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
+    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true)
+    {c : C.Chunk} {al : Nat} (_hc : C.accessOf (srcL ps).target ((srcL ps).enums a.unit) ty = some (c, al)) :
+    ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size := by
+  -- 2c: from 2b's LocalVolOK writability
+  exfalso
+  obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := h.sinv
+  have := (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+  rw [hvol] at this; cases this
+
+/-- **The volatile initialisation of a subobject** (S1, iii-2d-2c), once
+C has caught up on its value `x` (`hss`) and the lowered code is at its
+`vstore` of `v` to the subobject's address: the target's step
+(`Lc.Step.vol`) is C's `C.Step.initVol` with the same event, the C
+memory being the target's but for `extCalls` (`vstore_half`, the store
+half shared with the assignment, at `ty.ty.nonAtomic`, which is `ty.ty`,
+`initTy_vol`), and the states then match at the object's remaining
+steps (`StRAt.init`); or C's initialisation is undefined: its value has
+no event value (`C.Step.initVolUB`). When the target's store has no step
+(`Lc.Step.volUB`), C's is undefined too (`initUB`, `initVolUB`): where C
+initialises, reveals and has an event value, the lowered store, whose
+bytes are writable (`hwr`), does as well (`vstore_of_volAbi`). -/
+theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List C.Event}
+    {x : C.Val} {fp : C.Footprint} {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {t : Sty} {al : Nat}
+    {c : C.Chunk} {addr : Expr .ptr} {v : Expr t} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat}
+    {sts : List St} {n₃ : Nat} {k' : C.Cont} {L : List St} {B : Lc.Cont}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hnc : NotCall S) (hns : NoStutter S K)
+    (hss : Star (C.openLTS (srcL ps) E) s₀ [] (.expr (.val x fp) (.init b off ty) (.initRest b ty₀ rest k') a stk m, log))
+    (hvol : ty.quals.volatile = true) (hb : (a'.ctx us).slot s = some b)
+    (hacc : C.accessOf (srcL ps).target ((srcL ps).enums a.unit) ty = some (c, al)) (hcr : ChunkR c t)
+    (hst' : styOf? Target.x86_64_linux ty.ty fl = some t) (hsl : initTy fl ty = true)
+    (hp : addr.eval (a'.ctx us) a'.temps = some (.ptr (.blk b off .whole)))
+    (hv : v.eval (a'.ctx us) a'.temps = some x) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
+    (hT : (cfg S K).1 = .instr (.vstore addr v al) :: (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B)
+    (hwr : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl (exprMatchAt fl us) ps us E i s₀ l t' := by
+  obtain ⟨hτ, hkd⟩ := initTy_vol hsl hvol hst'
+  have hs' : styOf? (srcL ps).target ty.ty.nonAtomic fl = some t := by rw [hτ]; exact hst'
+  have hcx : ¬ C.IsCplx (srcL ps).target ty.ty := hτ ▸ volOk_notCplx hs' hkd
+  obtain ⟨rfl, hK₁⟩ := cfg_consD hT hns
+  have hKB : (kflat K).2 = B := by simpa [cfg, flatS] using hB
+  rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
+  · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
+    obtain ⟨rfl, b', off', m₁, base, m₂, bits, hsto, hr, rfl, habi, hback⟩ :=
+      vstore_half (es := (srcL ps).enums a.unit) hcr hs' hkd hp hv hvi'
+    obtain ⟨rfl, rfl⟩ := store_blk hsto
+    have hI := store_initialise hsto
+    by_cases hd : VolDef m₂ t x
+    · have hcs : (C.openLTS (srcL ps) E).step
+          (.expr (.val x fp) (.init b' off' ty) (.initRest b' ty₀ rest k') a stk m, log)
+          (some (.vol true (base + off') (.mk t.width bits)))
+          (.stmt .null (.initRest b' ty₀ rest k') a (C.recordEv stk (.vol true (base + off') (.mk t.width bits)))
+            (mL'.withExt m.extCalls), log ++ [.vol true (base + off') (.mk t.width bits)]) :=
+        ⟨C.Step.initVol hacc hvol hI hr (habi hd), by simp⟩
+      refine .inr ⟨meas .skip K, _, .inl (by simpa using Star.trans_plus hss (Plus.step hcs (.refl _))), .inl ?_⟩
+      exact .stmt (hx.stepActNC hnc hst) hx.ctx hx.vars
+        (.init hb his hk (by simp [cfg, flatS, hK₁, hKB]) hmem') (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+    · refine .inl ⟨(.wrong, log), hss.trans (cstep_plusD (.initVolUB hacc hvol hcx ?_)).star, .inl trivial⟩
+      rintro ⟨m₁', base', m₂', m₃', av, hI', hr', ha⟩
+      obtain ⟨-, -, rfl⟩ := initialise_det hI hI'
+      exact hd (hback _ _ _ _ hr' ha)
+  · by_cases hI : ∃ m₁, m.Initialise c al (.blk b off .whole) x b off m₁
+    · obtain ⟨m₁, hI⟩ := hI
+      refine .inl ⟨(.wrong, log), hss.trans (cstep_plusD (.initVolUB hacc hvol hcx ?_)).star, .inl trivial⟩
+      rintro ⟨m₁', base, m₂, m₃, av, hI', hr, ha⟩
+      obtain ⟨-, -, rfl⟩ := initialise_det hI hI'
+      obtain ⟨ev, ρ', mL', hvs⟩ := vstore_of_volAbi hcr hs' hkd hp hv (initialise_store hI hwr) hr ha
+      exact hnv ⟨_, _, _, (hvs.memEq hx.mem.symm).1⟩
+    · exact .inl ⟨(.wrong, log), hss.trans (cstep_plusD (.initUB hacc hI)).star, .inl trivial⟩
+
+/-- **The step of a volatile initialiser between its address and its
+store** (`InitVolMAt`): `initVol_step` from the state itself. -/
+theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e c k a stk m P X l t'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hnc : NotCall S) (hns : NoStutter S K) (h : InitVolMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' := by
+  obtain ⟨x, fp, b, off, ty, s, t, al, addr, v, ty₀, rest, n, sts, n₁, k', L, rfl, rfl, rfl, hvol, hb, hst', hal, hsl,
+    hp, hv, his, hk, hT, -⟩ := h
+  have hA := hx.act.atomR hS.lower
+  rw [← hx.ctx] at hA
+  rw [← hA.enums] at hal
+  obtain ⟨ch, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst') (hA.T ▸ hal)
+  exact initVol_step hx hnc hns (.refl _) hvol hb hacc hcr (hA.T ▸ hst') hsl hp hv his hk hT rfl
+    (initWritable_scaffold hS hinv hvol hacc) hst
+
 /-- **An initialiser whose value's code has run**: C initialises the
 subobject, and the target's store and any address calculation, still
-to run, follow
-(`StRAt.zero`); or the initialisation is undefined. -/
+to run, follow (`StRAt.zero`); or the initialisation is undefined. A
+volatile subobject's store is a `vstore` (`initInstr`), whose event C's
+`C.Step.initVol` records: at offset `0` it is the target's step
+(`initVol_step`); otherwise the target's step is the address's `ptrAdd`,
+after which C waits for the `vstore` (`InitVolMAt`). -/
 theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
+    (hnc : NotCall S) (hns : NoStutter S K)
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
     (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L))
-    (hB : (cfg S K).2 = B) :
+    (hB : (cfg S K).2 = B) (hlst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  -- The object initialised is a subobject of an automatic object, which
-  -- has no volatile part (`AutoNoVol`), at every flag `vol`; so the
-  -- lowered store is `init` (`initInstr`), not the `vstore` of a
-  -- volatile subobject.
-  -- vol := false: generalised by c-2a-iii-2d
-  have hvol : ty.quals.volatile = false := by
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
-  simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
+  have hal' := hal
   rw [← hA.enums] at hal
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
@@ -227,13 +348,56 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
     (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad
   rotate_left
   · exact .inl (.inl hbad)
-  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
-  · obtain ⟨m'', hI⟩ := hI
-    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
-      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas
-        hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
-    · exact Prod.ext (by rw [hT]; simp) hB
-    · simp [CMeas, cMeas]
-  · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
+  cases hvol : ty.quals.volatile
+  · simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
+    by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
+    · obtain ⟨m'', hI⟩ := hI
+      refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
+        .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas
+          hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
+      · exact Prod.ext (by rw [hT]; simp) hB
+      · simp [CMeas, cMeas]
+    · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
+  · simp only [hvol, initInstr, ↓reduceIte] at hT
+    have hwr := initWritable_scaffold hS hinv hvol hacc
+    have hst₀ : styOf? Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst
+    by_cases hI : ∃ m'', m.Initialise c al (.blk b off .whole) x b off m''
+    rotate_left
+    · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc hI)).star, .inl trivial⟩)
+    obtain ⟨m'', hI⟩ := hI
+    cases ho with
+    | zero =>
+      have hp : (Expr.slot s).eval (a'.ctx us) a'.temps = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hb]
+      exact .inl (initVol_step hx hnc hns hs hvol hb hacc hcr hst₀ hsl hp hv.1 his hk (by simpa using hT) hB hwr hlst)
+    | pos hoff =>
+      obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hT) hns
+      have hsm := off_small hw hI
+      have hs0 : (Expr.slot s).eval (a'.ctx us) a'.temps = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hb]
+      have hpa' : m'.PtrAdd (m'.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
+        simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hx.mem hI).1
+      have hagv : ∀ ρ'', AgreeBelow n' a'.temps ρ'' → v.eval (a'.ctx us) ρ'' = some x := fun ρ'' hag => by
+        rw [← eval_agree hag _ hrv]; exact hv.1
+      have hlst₀ := hlst
+      cases hlst with
+      | instr h =>
+        cases h with
+        | ptrAdd hs' hk' _ hpa'' =>
+          rw [hs0] at hs'; cases hs'
+          rw [eval_constOf_off hsm] at hk'; cases hk'
+          cases ptrAdd_det hpa' hpa''
+          rw [commitAdd_blk]
+          refine .inl (.inr ⟨meas .skip K, _, .inr ⟨hs, ?_⟩, .inl ?_⟩)
+          · have := hx.meas; simp only [meas, stSize] at this ⊢; omega
+          · refine .expr (hx.stepActNC hnc hlst₀) hx.ctx hx.vars
+              (.inr (.inr ⟨x, fp, b, off, ty, s, t, al, .temp ⟨n'⟩, v, ty₀, rest, n₂, sts, n₃, k', L, rfl, rfl, rfl,
+                hvol, hb, hst, hal', hsl, eval_temp_set, hagv _ (agree_set (Nat.le_refl _) _), his,
+                by subst hB; simpa [cfg, flatS] using hk, by simp [cfg, flatS, hK₁], hx.mem⟩)) (Nat.le_refl _) hx.stk hx.dst hx.retRes
+      | instrUB _ _ hno =>
+        exact absurd ⟨_, _, .ptrAdd hs0 (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ hno
+      | vaArgPlacedUB hva => simp [Instr.isVaArg] at hva
+      | call h => cases h
+      | callUB h => cases h
+      | vol hv' => cases hv'
+      | volUB hv' => cases hv'
 
 end VerifiedCC.Proof.Lower
