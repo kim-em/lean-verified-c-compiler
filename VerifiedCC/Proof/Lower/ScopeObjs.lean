@@ -802,11 +802,12 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
         (funBack_revealShared hrs))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
-    | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hx' =>
+    | @externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hbt =>
       simp only [StateObjs] at hs
       have h0 := hs.back ((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
         (funBack_revealShared hrs)).trans (funBack_allocEq hal))
-      have h1 := (h0.append (alloc_objs_eq hal)).back ((funBack_toAbi hr).trans (funBack_exposeClosure hx'))
+      have h1 := (h0.append (alloc_objs_eq hal)).back
+        ((funBack_reveal hr).trans (funBack_update_of (blk := { blkT with shared := true }) hbt rfl))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       intro x hx blk hblk
       refine h1 x ?_ blk hblk

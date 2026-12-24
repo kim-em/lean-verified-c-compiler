@@ -116,8 +116,10 @@ inductive ExprCont where
   -- Temporaries (C17 6.2.4p8; docs/C-SEMANTICS.md, c17-1544-1).
   /-- The full expression whose value `c` takes has allocated the
   objects `bs` for the results of calls returned in memory
-  (`CallStep.internalMem`, `CallStep.externalMem`). Their lifetimes end when its evaluation ends,
-  before `c` takes the value (`Step.tmpsEnd`). -/
+  (`CallStep.internalMem`, `CallStep.externalMem`). Their lifetimes end
+  when its evaluation ends, before `c` takes the value (`Step.tmpsEnd`),
+  or, where a jump abandons it, when the activation returns (they are
+  also in its base, `Cont.addBase`). -/
   | tmps (bs : List BlockId) (c : ExprCont)
 
 /-- Add the object `b` to the temporaries of the full expression whose
@@ -863,9 +865,10 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
 /-- **The value an external call returns** to the activation `a` that
 made it, with result type `rt`, read in `m` (giving `m₂`). A structure
 result returned in memory (`retInMem`) is read from the temporary the
-call passed (`a.outDest`, `CallStep.externalMem`), which lives on until
-the end of the containing full expression (`ExprCont.tmps`,
-`Step.tmpsEnd`); the result `r` must be INTEGER bits of 64, whose value is not read. Any
+call passed (`a.outDest`, `CallStep.externalMem`), which the return does
+not free: it lives on until the end of the containing full expression
+(`ExprCont.tmps`, `Step.tmpsEnd`), or, where a jump abandons that, the
+caller's return (`Cont.addBase`); the result `r` must be INTEGER bits of 64, whose value is not read. Any
 other is `OfAbiRet`'s. -/
 def ExtRetVal (m : Mem) (a : Act) (rt : QualType) (r : Option AbiVal) (m₂ : Mem) (v : Val) : Prop :=
   if retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty then
@@ -1487,16 +1490,21 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   `volatile` member's too (psABI §3.2.3: the caller provides the
   storage; this rule and `Step.extRet` make no typed access to the
   temporary, whose result `ExtRetVal` reads as bytes, and a callback's
-  access to it is C17 6.5p6's for storage with no declared type); its
-  address is converted (`ToAbi`, exposing it)
-  and passed first, and its block shared; the pending call's caller
+  access to it is C17 6.5p6's for storage with no declared type); it
+  is placed (`Mem.Reveal`) and its address passed first, as INTEGER
+  bits, and its block shared, but not exposed: the buffer is no object
+  of the program's (C17 gives a structure result no object unless it
+  has an array member, 6.2.4p8), so no conversion of an integer to a
+  pointer (`Mem.IntToPtr`, `Mem.Cand`), no decoded pointer and no pointer
+  from the environment gets its provenance, while the environment
+  reaches it as shared storage (`Mem.SharedAt`); the pending call's caller
   keeps it (`Act.outDest`) for `Step.extRet`, and the full expression
   keeps it until its end (`ExprCont.tmps`, `Step.tmpsEnd`, C17 6.2.4p8;
   also in the caller's base, `Cont.addBase`, for a jump that abandons the
   full expression). Where the temporary cannot
   be placed, `CallStep.placeMemRefused`. Sketch; the premises are
   normative. -/
-  | externalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ sp n al m₃' bt m₄ r₀ m₅} :
+  | externalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ sp n al m₃' bt m₄ a₀ blkT} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
@@ -1508,16 +1516,14 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
-      ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
-      m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
-      CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))
-        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' (c.addTmp bt) (k.addBase bt)
+      m₃'.Reveal bt m₄ a₀ → m₄.blocks bt = some blkT →
+      CallStep log e c k a stk m (some (.extCall sym (.mk 64 (BitVec.ofNat 64 a₀) :: abis) sp))
+        (.wait (.pending sym (.mk 64 (BitVec.ofNat 64 a₀) :: abis) [] fty.ret e' (c.addTmp bt) (k.addBase bt)
             { a with outDest := some (.blk bt 0 .whole) } :: stk)
-          (m₅.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
+          ((m₄.update bt { blkT with shared := true }).recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
   /-- The placement refusal of `CallStep.externalMem` (issue #309): the
-  temporary for the result has no address (`ToAbi`, `Mem.PtrToInt`: no
-  consistent placement gives the fresh block one), or cannot then be
-  shared. A resource limit, not undefined behaviour of C17: a silent step
+  temporary for the result has no address (`Mem.Reveal`: no consistent
+  placement gives the fresh block one). A resource limit, not undefined behaviour of C17: a silent step
   to `State.refused`, a fault, as `CallStep.placeRefused`. Otherwise as
   `CallStep.externalMem`, with its precondition (where that fails, the
   call is undefined, `Step.callPreUB`). A call step, so that
@@ -1534,8 +1540,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
       objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
-      (¬ ∃ m₄ r₀ m₅, ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ ∧
-        m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) →
+      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →
       CallStep log e c k a stk m none .refused
 
 /-- The function at address `fa` that the environment may call: a live
