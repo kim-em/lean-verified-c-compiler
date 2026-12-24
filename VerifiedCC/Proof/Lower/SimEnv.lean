@@ -524,8 +524,10 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
     · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact funBlocks_bindParams hb (hp _ rfl)
+    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hpl hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       cases hm'
       exact funBlocks_vaInstall (funBlocks_alloc (funBlocks_alloc (funBlocks_bindParams hb (hp _ rfl))
@@ -592,7 +594,9 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
       (fun hal hpm => funBlocks_allocLocals hal hpm) hen (hp _ rfl))
   | stmtExprS _ _ hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
-  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave | tmpsEnd => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hrd | retInternalMemMissing _ hrd => cases hinv.intRes.1.symm.trans hrd
   | gotoInS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => FunBlocks (srcL ps) m)
@@ -643,8 +647,10 @@ theorem expAddr_step (hV : ObjsNoVol ps)
     · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact expAddr_bindParams hb (hp _ rfl)
+    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hpl hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       cases hm'
       exact expAddr_vaInstall (expAddr_alloc (expAddr_alloc (expAddr_bindParams hb (hp _ rfl))
@@ -723,6 +729,9 @@ theorem expAddr_step (hV : ObjsNoVol ps)
       | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
       | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | tmpsEnd | retInternalMemMissing => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | retInternalMem _ _ _ _ _ _ hst hx _ =>
+    cases hm'; exact expAddr_freeAll _ (expAddr_exposeFrags hx (expAddr_storeAgg hst (hp _ rfl)))
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 theorem envMeets_withExt (m : C.Mem) (d) (lo hi : Nat) : (m.withExt d).EnvMeets lo hi ↔ m.EnvMeets lo hi := Iff.rfl
@@ -742,7 +751,7 @@ theorem InvAt.step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) {
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,
     stateLocals_step hV hst hinv hinv.locals,
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf,
-    expAddr_step hV hst hinv, resDests_step hV hst hinv, IntRes.step hst hinv.intRes⟩
+    expAddr_step hV hst hinv, resDests_step hV hst hinv, Progress.RInv.step hU hst hinv.1 hinv.intRes⟩
 
 theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
     Progress.MemOKAt fl vo (srcL ps) m [] stk := hinv.1

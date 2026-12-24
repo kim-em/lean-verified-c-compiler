@@ -519,10 +519,12 @@ import VerifiedCC.Proof.CStep.RetAligned
 import VerifiedCC.C.RevealSharedFacts
 import VerifiedCC.C.SemTestsRevealShared
 import VerifiedCC.C.SemTestsRetMemRefused
+import VerifiedCC.C.SemTestsInternalMem
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.ResDestSteps
+import VerifiedCC.Proof.CStep.RetDispatch
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem

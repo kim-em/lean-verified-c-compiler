@@ -283,7 +283,8 @@ theorem weak_null_call_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk
     ¬ CallStep LNull E [] (.op callNullNode intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | internalMem hp hv _ hn
+    | internalMemVol hp hv _ hn | external hp hv _ hn
     | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>
@@ -301,7 +302,8 @@ theorem null_callee_no_call (fn : Ast.Expr) (L : Linked) (E : EnvSpec) (c : Expr
     ¬ CallStep L E [] (.op (.call fn #[] voidFty false) intTy [.val (.ptr (.addr 0)) []]) c k a stk m l s' := by
   intro h
   cases h with
-  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | external hp hv _ hn
+  | internal hp hv _ hn | internalVol hp hv _ hn | internalVa hp hv _ hn | internalMem hp hv _ hn
+    | internalMemVol hp hv _ hn | external hp hv _ hn
     | placeRefused hp hv _ hn | externalMem hp hv _ hn | placeMemRefused hp hv _ hn =>
     cases hp with
     | here =>

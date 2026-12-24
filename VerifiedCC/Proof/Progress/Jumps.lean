@@ -391,7 +391,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
@@ -402,6 +402,10 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hs
+      rw [internal_retNotComp hp he hcmp] at hr; cases hr
     | internalVol _ _ _ _ _ _ _ hdef =>
       exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumpsV hU hdef, trivial, fun f hf => by
         rcases List.mem_cons.1 hf with rfl | hf
@@ -451,9 +455,13 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | initBFUB => trivial
   | initAggV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initAggUB | exprAggUB => trivial
-  | retInternal =>
+  | retInternal | retInternalMem | retInternalMemMissing =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
   | retIndetUB => trivial
   | retOut | retOutMem | retOutMemMissing => exact JF.recordEv hj _
   | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
@@ -464,7 +472,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | asmNext | asmEnter => simp [SInvGR, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmConflictTmpsUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

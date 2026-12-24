@@ -482,13 +482,13 @@ theorem exec_mtCall (hL : CLink L E u I) {a : Act} (ha : a.unit = u) {m : Mem} (
     obtain ⟨⟨rfl, -⟩, -⟩ := hv'
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
-    exact ⟨u, "make_table", mtDecl, mtBody, hkd, hL.defnMt, mtDecl_variadic, mtBody_hasVolParam⟩
+    exact ⟨u, "make_table", mtDecl, mtBody, hkd, hL.defnMt, mtDecl_variadic, mtBody_hasVolParam, rfl⟩
   have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk I.mt 0 .whole)) [] :: kas) = some ([.ptr (.blk I.mt 0 .whole)], [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
   refine exec_readyN_internal notAsm_discard hav hint ⟨_, .internal .here hvk'
     (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defnMt mtDecl_variadic
     (by rw [ha, mtDecl_type]; exact hL.compatMt) (by rw [show mtBody.params.toList = [] from mtBody_params]; exact .nil)
-    (by intro w hw; simp at hw) mtBody_hasVolParam (by rw [mtBody_params]; exact .nil)⟩ ?_
+    (by intro w hw; simp at hw) mtBody_hasVolParam rfl (by rw [mtBody_params]; exact .nil)⟩ ?_
   intro st hst
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps', b', blk', u', sym, dd, body, a', m'', bs, hplug, hv',
     hnorm, hb', hkd', hdef, hbind, rfl⟩ := callStep_internal hint hst
@@ -503,7 +503,7 @@ theorem exec_mtCall (hL : CLink L E u I) {a : Act} (ha : a.unit = u) {m : Mem} (
   rw [mtBody_params] at hbind
   cases hbind
   refine mt_body hL hok hbt hA fun M₂ hK hok₂ => ?_
-  exact exec_retVoid (mtDecl_noreturn L) (hk _ hK hok₂)
+  exact exec_retVoid rfl (mtDecl_noreturn L) (hk _ hK hok₂)
 end
 
 end TrackerTheorems.Crc32

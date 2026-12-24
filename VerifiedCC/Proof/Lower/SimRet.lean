@@ -162,7 +162,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
       obtain ⟨e', hpl⟩ := hpl₀.plugRet
-      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 hinv.intRes.1) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)

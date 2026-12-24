@@ -41,9 +41,10 @@ c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
 * **With a result object, the return to the environment is the
   memory path** (`ret_dest_steps`): never `retOut`, `retOutUB` or
   `retOutShareUB`.
-* **A unit-internal return steps as before, whatever the activation**
-  (`internal_ret_steps`), and **a unit-internal call starts an
-  activation with no result object** (`internal_call_no_dest`).
+* **A unit-internal return of a result not returned in memory steps as
+  before** (`internal_ret_steps`), and **a unit-internal call of a definition
+  whose result is not returned in memory starts an activation with no
+  result object** (`internal_call_no_dest`).
 -/
 
 namespace VerifiedCC.C.SemTestsRetMem
@@ -354,25 +355,33 @@ theorem ret_dest_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
   | retOutMemRefused | retOutMemMissingRefused => exact .inr (.inr (.inl rfl))
   | retOutMemShareUB | retOutMemMissingShareUB | retNoreturnUB => exact .inr (.inl rfl)
   | retOutMemGone => exact .inl rfl
+  | retInternalMem | retInternalMemMissing | retInternalMemRefused | retInternalMemShareUB =>
+    exact absurd rfl (hn _ _ _ _ _)
 
 /-! ### Unit-internal calls and returns -/
 
-/-- **A unit-internal return steps as before, whatever the activation's
-result object**: into the caller's hole, or undefined. -/
+/-- **A unit-internal return of a result not returned in memory steps
+as before**: into the caller's hole, or undefined. -/
 theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act} {e : RExpr} {c : ExprCont}
     {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false)
     (hs : Step L E log (.ret v k a (.internal e c k' a' :: stk) m) l s) :
     l = none ∧ (s = .wrong ∨
       ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k' a' stk (m.freeAll k.scopes)) := by
   cases hs with
-  | retInternal _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
+  | retInternal _ _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
+  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+    rw [hrm] at h; cases h
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
     | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
-/-- **A unit-internal call starts an activation with no result object**
-(`CallStep` binds the parameters of `Act.start`), so its return is
+/-- **An ordinary unit-internal call starts an activation with no result
+object**: `BindParams` from `Act.start` (as `CallStep.internal` binds the
+parameters; `CallStep.internalMem` starts from `Act.startIn` instead) keeps
+`resDest = none`. (That its return is not the memory path also needs
+the return's guard, `retInMem` false: `Step.retInternal`.) So the return is
 never the memory path: a normal one is `retInternal`, as before (the
 other outcomes: `internal_ret_steps`). -/
 theorem internal_call_no_dest {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {m : Mem}

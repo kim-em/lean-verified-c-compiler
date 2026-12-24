@@ -468,7 +468,7 @@ theorem collide_call_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩ (by decide) (by decide) (by decide) (by decide) (by decide)
   exact ⟨_, _, .internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "g") .here rfl noConflict_nil rfl rfl rfl
       rfl rfl rfl (Linked.compatTy_none (by decide))
-      (.cons (.inl (Linked.compatTy_none (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
+      (.cons (.inl (Linked.compatTy_none (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl rfl
       (.cons (v := .int 256) rfl rfl ⟨_, hc⟩
         (.mk (.blk rfl rfl rfl (by decide) (fun pl hc' => (hc'.1.1 1 _ rfl).1)) rfl rfl) .nil),
     rfl, by decide⟩

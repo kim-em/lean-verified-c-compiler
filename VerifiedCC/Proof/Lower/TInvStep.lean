@@ -652,7 +652,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
     exact ⟨⟨P, hP, (plug_TR hp.plug hr).2 .val (fun _ h => by cases h),
       hc.notSrc (plug_notSrc hp.plug (fun _ h => by cases h)), hk⟩, typedF_foldlRecordEv evs hf⟩
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, P, B, -, he, -⟩ := hsi
     have ht₀ := hs.1
@@ -670,7 +670,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
-    | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv hb =>
+    | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv _ hb =>
       -- A function with volatile parameters is entered by `volEntry` (`tinv_volEntry`).
       refine ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _) (bindParams_same hb), typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
@@ -678,10 +678,16 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entryIf hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
-    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
       refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
+      have ht₀ := hs.1
+      obtain ⟨_, _, ht₀, -⟩ := ht₀
+      rw [Progress.internal_retNotComp hp (gr_of_typed he ht₀) hcmp] at hr; cases hr
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
     | externalMem hp =>
@@ -712,9 +718,18 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | initVol => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, typedF_recordEv hs.2 _⟩
   | initAggV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | initAggUB | exprAggUB => trivial
-  | retInternal _ hp =>
+  | retInternal _ _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
+  | retInternalMem | retInternalMemMissing =>
+    exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
+        (fun _ h => nomatch h),
+      fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
   | retIndetUB | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused
     | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
   | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
@@ -737,7 +752,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmConflictTmpsUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

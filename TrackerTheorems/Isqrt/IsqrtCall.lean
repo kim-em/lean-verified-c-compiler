@@ -51,7 +51,7 @@ theorem isqrtCallee (hL : ILink L u bi) (E : EnvSpec) (log : List Event) {a : Ac
   internal hok hI hb := by
     obtain ⟨blk', hb', -, hkd⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "isqrt", iDecl, iBody, hkd, hL.defn, iDecl_variadic, iBody_hasVolParam⟩
+    exact ⟨u, "isqrt", iDecl, iBody, hkd, hL.defn, iDecl_variadic, iBody_hasVolParam, rfl⟩
   step {_ _ _ _ _ _ _ _ kas _ _} hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -62,7 +62,7 @@ theorem isqrtCallee (hL : ILink L u bi) (E : EnvSpec) (log : List Event) {a : Ac
         some (.ptr (.blk bi 0 .whole) :: [.int (n : Int)], [] :: fps) := by
       simp [valsOf, hv]
     refine ⟨_, .internal hp' hv' (noConflict_reads ?_) rfl hblk hal hkd hL.defn iDecl_variadic
-      (by rw [ha, iDecl_type]; exact hL.compat) ?_ ?_ iBody_hasVolParam
+      (by rw [ha, iDecl_type]; exact hL.compat) ?_ ?_ iBody_hasVolParam rfl
       (bindParams_i (n := n) hL.target (by omega) hs)⟩
     · intro f hf
       simp only [List.mem_cons] at hf
@@ -82,7 +82,7 @@ theorem isqrtCallee (hL : ILink L u bi) (E : EnvSpec) (log : List Event) {a : Ac
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_i_inv hL.target (by omega) hbind
     refine isqrtSpecOK (u := u) hL.target n hn _ log _ hok fun k m₂ a' hfn hK hokF => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact iDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hK hokF hpr
 end
 
 end TrackerTheorems.Isqrt

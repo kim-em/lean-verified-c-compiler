@@ -88,7 +88,7 @@ theorem pr_callsInternal (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh 
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_rgb", prDecl, prBody, hk₀, hL.defn, prDecl_variadic, prBody_hasVolParam⟩
+  exact ⟨u, "print_rgb", prDecl, prBody, hk₀, hL.defn, prDecl_variadic, prBody_hasVolParam, rfl⟩
 
 /-- **The call of `print_rgb`** enters its body, in the frame
 `PrintSpec` starts from: its parameter in a cell at `m.next`
@@ -102,7 +102,7 @@ theorem pr_callStep (hL : PrLink L E u bp bc bh) (hu : a.unit = u) (hok : MemOK 
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn
     prDecl_variadic (by rw [hu, ← prDecl_type]; exact hL.compat) ?_
-    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) prBody_hasVolParam
+    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) prBody_hasVolParam rfl
     (bindParams_pr hL.target hx hs)
   rw [hu, prBody_incoming]
   simp only [List.map, he]

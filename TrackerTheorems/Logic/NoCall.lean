@@ -128,6 +128,7 @@ def ecNC : ExprCont → Bool
   | .switchCond b => stmtNC b
   | .asmOp _ outs ins res _ => exprArrNC outs && exprArrNC ins && res.all optRNC
   | .initHold _ _ pre _ e post => pre.all slotNC && exprNC e && post.all slotNC
+  | .tmps _ c => ecNC c
   | .discard | .ret | .init .. | .stmtVal | .initBF .. | .vlaBound .. | .vlaAlloc .. => true
 
 def kNC : Cont → Bool
@@ -507,6 +508,12 @@ theorem base_nc (k : Cont) (h : kNC k = true) : kNC k.base = true := by
 theorem addBase_nc (b : BlockId) (k : Cont) : kNC (k.addBase b) = kNC k := by
   fun_induction Cont.addBase b k <;> simp_all [kNC]
 
+theorem dropBase_nc (bs : List BlockId) (k : Cont) : kNC (k.dropBase bs) = kNC k := by
+  fun_induction Cont.dropBase bs k <;> simp_all [kNC]
+
+theorem addTmp_nc (b : BlockId) (c : ExprCont) : ecNC (c.addTmp b) = ecNC c := by
+  cases c <;> simp [ExprCont.addTmp, ecNC]
+
 theorem keptPart_nc (a : Act) (keep : List BlockId) : ∀ {fs : List PathFrame} {k : Cont}, (∀ f ∈ fs, pfNC f = true) →
     kNC k = true → kNC (keptPart a keep fs k).1 = true ∧ ∀ f ∈ (keptPart a keep fs k).2, pfNC f = true
   | [], k, _, hk => by simp [keptPart, hk]
@@ -580,7 +587,7 @@ theorem callStep_plug {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} 
 /-- The simp set of the `NC` invariant. -/
 macro "nc_simp" : tactic => `(tactic| simp_all [stNC, kNC, ecNC, stkNC, actNC, rNC, nodeNC, rListNC_iff, exprNC,
     stmtNC, optNC, stmtArrNC_iff, stmtListNC_iff, stepArrNC_eq, stepListNC_iff, slotNC, allocLocals_body,
-    enter_body, addBase_nc, Act.bind, stkNC_recordEvs, exprArrNC_iff, optRNC])
+    enter_body, addBase_nc, dropBase_nc, addTmp_nc, Act.bind, stkNC_recordEvs, exprArrNC_iff, optRNC])
 
 set_option maxHeartbeats 8000000 in
 /-- **Every silent step keeps `stNC`.** -/
@@ -642,6 +649,14 @@ theorem step_nc {L : Linked} {E : EnvSpec} {log : List Event} {s s' : State} (h 
     have h1 := rNC_plugRet_fill ‹_› (hX hs).1 (show rNC (.val _ _) = true from rfl)
     nc_simp
   case retInternal =>
+    simp only [stNC, stkNC, Bool.and_eq_true] at hs
+    have h1 := rNC_plugRet_fill ‹_› hs.2.1.1.1.1 (show rNC (.val _ _) = true from rfl)
+    nc_simp
+  case retInternalMem =>
+    simp only [stNC, stkNC, Bool.and_eq_true] at hs
+    have h1 := rNC_plugRet_fill ‹PlugRet _ _ _ _› hs.2.1.1.1.1 (show rNC (.val _ _) = true from rfl)
+    nc_simp
+  case retInternalMemMissing =>
     simp only [stNC, stkNC, Bool.and_eq_true] at hs
     have h1 := rNC_plugRet_fill ‹_› hs.2.1.1.1.1 (show rNC (.val _ _) = true from rfl)
     nc_simp

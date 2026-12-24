@@ -90,7 +90,7 @@ theorem callStep_ck (hL : CkLink L u bb) (ha : a.unit = u) {pl : BlockId → Nat
   have hc₁ : L.CompatTy a.unit u tPcU.ty tPcU.ty := by rw [ha]; exact hL.argCompatP
   have hc₂ : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [ha]; exact hL.argCompatI
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hL.defnCk ckDecl_variadic
-    (by rw [ha, ckDecl_type]; exact hL.compatCk) ?_ ?_ ckBody_hasVolParam (bindParams_ck hL.target hs)⟩
+    (by rw [ha, ckDecl_type]; exact hL.compatCk) ?_ ?_ ckBody_hasVolParam rfl (bindParams_ck hL.target hs)⟩
   · rw [hty, ckBody_incoming]
     exact .cons (.inl hc₁) (.cons (.inl hc₂) .nil)
   · intro w hw
@@ -112,7 +112,7 @@ theorem ckCallee (hL : CkLink L u bb) (log : List Event) (ha : a.unit = u) {es :
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "checksum", ckDecl, ckBody, hkd, hL.defnCk, ckDecl_variadic, ckBody_hasVolParam⟩
+    exact ⟨u, "checksum", ckDecl, ckBody, hkd, hL.defnCk, ckDecl_variadic, ckBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -130,7 +130,7 @@ theorem ckCallee (hL : CkLink L u bb) (log : List Event) (ha : a.unit = u) {es :
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_ck_inv hL.target hbind
     refine ckSpec hL hok hbo hD fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact ckDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
 
 end TrackerTheorems.Words

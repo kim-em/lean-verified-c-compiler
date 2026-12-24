@@ -77,7 +77,7 @@ theorem reach_phReady (hL : MLink L E u bp bc bh bf N) (hW : ∀ c, PutW c → W
     ⟨_, ph_callStep hLp rfl hi.ok hi.pb he hv hfa⟩ hP₀ fun st hs => ?_
   rw [ph_callStep_inv hLp hi.pb hv hs]
   refine ph_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ a' hw hfn hk₂ hok₂ hext₂ => ?_
-  exact reach_of_rule (fun h => exec_retVoid (by rw [hfn]; exact phDecl_noreturn L) h) (hP _ (WritesPre.done hw))
+  exact reach_of_rule (fun h => exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact phDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs M₂ hw (hi.keepsE hk₂ hok₂ hext₂))
 
 /-- **A ready call of `putchar`** (module documentation). -/

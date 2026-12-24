@@ -8707,7 +8707,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 346, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 349, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
@@ -24864,6 +24864,57 @@ MUTATIONS += [
          hunks=[("      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n) →\n      Step (.ret v k a stk m) none .envWrong",
                  "      (¬ ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n) →\n      Step (.ret v k a stk m) none .wrong")],
          test=(C_TESTS_RETMEM, "gone_envWrong")),
+]
+
+# An internal call whose result is returned in memory (Quake Q5 C2-int):
+# the result object the call allocates (`CallStep.internalMem`), the
+# full expression's temporaries (`ExprCont.tmps`, `Step.tmpsEnd`), the
+# return's dispatch and store (`Step.retInternal`, `Step.retInternalMem`)
+# and the asm operand conflicts under the temporaries, tested in
+# VerifiedCC/C/SemTestsInternalMem.lean and VerifiedCC/C/SemTestsAsm.lean.
+C_TESTS_INTMEM = "VerifiedCC/C/SemTestsInternalMem.lean"
+MUTATIONS += [
+    dict(id="q5-c2-tmpsend-free",
+         what="Step.tmpsEnd: the end of the full expression does not free its temporaries",
+         file=C_STEP,
+         hunks=[("Step (.expr r (.tmps bs c) k a stk m) none (.expr r c (k.dropBase bs) a stk (m.freeAll bs))",
+                 "Step (.expr r (.tmps bs c) k a stk m) none (.expr r c (k.dropBase bs) a stk m)")],
+         test=(C_TESTS_INTMEM, "tmps_end")),
+    dict(id="q5-c2-tmpsend-base",
+         what="Step.tmpsEnd: the temporaries stay in the activation's base",
+         file=C_STEP,
+         hunks=[("Step (.expr r (.tmps bs c) k a stk m) none (.expr r c (k.dropBase bs) a stk (m.freeAll bs))",
+                 "Step (.expr r (.tmps bs c) k a stk m) none (.expr r c k a stk (m.freeAll bs))")],
+         test=(C_TESTS_INTMEM, "tmps_end")),
+    dict(id="q5-c2-internalmem-tmp",
+         what="CallStep.internalMem: the result object is not a temporary of the caller's full expression",
+         file=C_STEP,
+         hunks=[("(.stmt body.body (.endBlock bs .stop) a' (.internal e' (c.addTmp bt) (k.addBase bt) a :: stk) m')",
+                 "(.stmt body.body (.endBlock bs .stop) a' (.internal e' c (k.addBase bt) a :: stk) m')")],
+         test=(C_TESTS_INTMEM, "call_mem")),
+    dict(id="q5-c2-retmem-nostore",
+         what="Step.retInternalMem: the caller resumes from the memory before the store",
+         file=C_STEP,
+         hunks=[("      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₂.freeAll k.scopes))",
+                 "      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))")],
+         test=(C_TESTS_INTMEM, "ret_mem_stores")),
+    dict(id="q5-c2-retinternal-any",
+         what="Step.retInternal: a result returned in memory may also be returned directly",
+         file=C_STEP,
+         hunks=[("      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false →\n      Passable m v → PlugRet",
+                 "      True →\n      Passable m v → PlugRet")],
+         test=(C_TESTS_INTMEM, "ret_mem_only")),
+    dict(id="q5-c2-asmconflict-tmps",
+         what="Step.asmConflictTmpsUB: an operand conflict under a call's temporaries is not undefined",
+         file=C_STEP,
+         hunks=[("  | asmConflictTmpsUB {e bs c k a stk m} : (ExprCont.tmps bs c).asmConflict e.touched →",
+                 "  | asmConflictTmpsUB {e bs c k a stk m} : False → (ExprCont.tmps bs c).asmConflict e.touched →")],
+         test=(ASM_TESTS, "asm_conflict_tmps_ub")),
+    dict(id="q5-c2-asmconflict-def",
+         what="ExprCont.asmConflict: no conflict is seen under a call's temporaries",
+         file=C_STEP,
+         hunks=[("  | .tmps _ c, fp => c.asmConflict fp", "  | .tmps _ _, _ => False")],
+         test=(ASM_TESTS, "asm_vol_rmw_read_conflict_tmps_ub")),
 ]
 
 # A call out whose result is returned in memory (Quake Q5 PR C1a-ii):
