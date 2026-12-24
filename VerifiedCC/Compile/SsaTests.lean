@@ -58,6 +58,9 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   passes it after construction; `floatArm`, a floating temporary
   defined once in one arm and used after the join, keeps its one
   definition and fails the checker on dominance;
+* `twoLoops`: construction of selected functions (`Compile.ssaSel`)
+  constructs `f` and leaves `g`, a copy not in SSA form, exactly as it
+  was; selecting none or every function gives the unit or `ssa`;
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
   the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
   pointer-valued `?:`, one arm a null pointer constant or not, gets a
@@ -628,5 +631,27 @@ def retFirst (first : List SlotId) : Func :=
 
 #guard Backend.X64.Select.ShapeExtra.check (unitOf (retFirst []))
 #guard !Backend.X64.Select.ShapeExtra.check (unitOf (retFirst [0]))
+
+/-! ### Construction of selected functions (`Compile.ssaSel`) -/
+
+/-- Two copies of `loop`, which assigns `x` twice (not in SSA form),
+named `f` and `g`. -/
+def twoLoops : Cfg.Unit := { unitOf loop with funcs := [loop, { loop with name := ⟨"g", false⟩ }] }
+
+def isF (f : Func) : Bool := f.name.name == "f"
+
+def same (f f' : Func) : Bool := toString (repr f) == toString (repr f')
+
+/- Selecting `f`: `f` is constructed (in SSA form, as `ssaOf loop`), `g`
+is left exactly as it was (still not in SSA form). -/
+#guard (ssaSel isF twoLoops).funcs.map Ssa.check == [true, false]
+#guard match (ssaSel isF twoLoops).funcs with
+  | [f, g] => same f (ssaOf loop) && same g { loop with name := ⟨"g", false⟩ }
+  | _ => false
+/- Selecting none leaves the unit's functions as they are; selecting
+every one is `ssa`. -/
+#guard ((ssaSel (fun _ => false) twoLoops).funcs.zip twoLoops.funcs).all fun p => same p.1 p.2
+#guard ((ssaSel (fun _ => true) twoLoops).funcs.zip (ssa twoLoops).funcs).all fun p => same p.1 p.2
+#guard Ssa.checkUnit (ssaSel (fun _ => true) twoLoops) && !Ssa.checkUnit (ssaSel isF twoLoops)
 
 end VerifiedCC.Compile.SsaTests

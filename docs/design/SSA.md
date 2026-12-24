@@ -795,6 +795,51 @@ pass that sets `needsSsa` may assume it of each unit it transforms
   its one definition and fails the check on dominance, while `mixed`,
   whose load precedes the diamond, passes it.
 
+### 3.6 Construction of selected functions (OPT.md section 8, M3-a)
+
+A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
+section 8), rebuilds it for the functions it rewrote and leaves the
+others as they are: `Compile.ssaSel q g` constructs the functions of
+`g` that `q` selects. Nothing calls it yet; slot promotion (M3-c) will.
+
+* **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
+  are a `Mix En gs gs'`: the same symbols and declarations, and every
+  function the lookup `funcIn gs' u sym` finds is `Ssa.func fn` where
+  `En u fn` holds and `fn` itself elsewhere (`swF`). An activation of a
+  function left as it is runs the same code with the same temporaries
+  on both sides (`SR.runId`), and its suspended frames are equal
+  (`FrRel.internalId`, `FrRel.pendingId`); the mode is the constructor
+  of the relation, not a premise. `AllOk En gs` asks constructibility
+  only of the functions constructed.
+* **The steps** (`Proof/Ssa/Ident.lean`). The output resolves every
+  symbol as the input does (`Mix.resolve`), so an activation left as it
+  is steps as the input's (`step_backId`, `step_fwdId`, through
+  `ctx_mix`, `retVal_mix` and `take_mix`). Every call, from either kind
+  of activation and from the environment, starts the callee in the mode
+  `En` gives it (`callStep_gen`, `callStep_genFwd`, `sr_callee`), and a
+  return resumes a suspended frame of either kind (`resume_internal`).
+  The constructed activations' steps are 3.3's, with `gs'` for
+  `gs.map ssa` (`step_back`, `step_fwd`).
+* **The theorems.** `Ssa.bsim` is now an `Opt.MxBSim`: the output
+  fails only where the input does and takes no escape, so
+  `correct_mixOpt` gives `Opt.Refines MO` for every marking `MO`, the
+  form a pass's contract asks (`Opt.Pass.Correct.correct`), and
+  `correct_mix` gives `Sem.Refines`; `correct_gen` and `correct` are
+  the case `mix_ssa` (every function constructed), with their
+  statements unchanged. `freshAllocs_mix` carries the bridge's fresh
+  allocations.
+* **For passes** (`Proof/Opt/SsaSel.lean`). Units each of which is its
+  counterpart through `ssaSel` (`SelRel`) are a `Mix` (`mix_sel`), so
+  they refine with no escape for well-formed units with distinct block
+  parameters (`correct_sel`). The output keeps `Pre` (`pre_ssaSel`) and
+  every header (`header_swF`), and is in SSA form of its non-floating
+  temporaries where the functions left as they are already were
+  (`ssaInt_ssaSel`).
+* **Tests** (`SsaTests`, *Construction of selected functions*):
+  `twoLoops`, two copies of `loop`, which is not in SSA form: selecting
+  one constructs it and leaves the other exactly as it was; selecting
+  none or every function gives the unit or `ssa`.
+
 ## 4. Destruction
 
 `Destruct.func : Mx.Func → Mx.Func`, after allocation (S4), on colours.

@@ -155,6 +155,7 @@ import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsDyn
 import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
@@ -392,6 +393,7 @@ import VerifiedCC.Proof.Ssa.Consistent
 import VerifiedCC.Proof.Ssa.Rel
 import VerifiedCC.Proof.Ssa.Steps
 import VerifiedCC.Proof.Ssa.Calls
+import VerifiedCC.Proof.Ssa.Ident
 import VerifiedCC.Proof.Ssa.Back
 import VerifiedCC.Proof.Ssa.Fwd
 import VerifiedCC.Proof.Ssa.Facts

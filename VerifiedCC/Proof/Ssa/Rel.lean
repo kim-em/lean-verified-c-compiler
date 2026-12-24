@@ -19,6 +19,13 @@ output runs the added block's jump and the input the entry block, both
 with the same temporaries (`Cfg.Temps.start`: every temporary
 indeterminate but a temp entry parameter, which is its own version 0,
 `Consistent.eenv`).
+
+The construction may be applied to some functions only (`Mix`: the
+output units' functions are `Ssa.func f` where `En u f`, and `f` itself
+elsewhere, as a pass applies it to the functions it changes). An
+activation of a function left as it is runs the same code with the same
+temporaries on both sides (`SR.runId`, `FrRel.internalId`,
+`FrRel.pendingId`).
 -/
 
 namespace VerifiedCC.Proof.Ssa
@@ -64,6 +71,29 @@ theorem get_updEnv_ne {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∉ i.d
 
 /-! ### The units -/
 
+/-- A function constructed if `p`, else left as it is. -/
+def swF (p : Bool) (f : Func) : Func := if p then func f else f
+
+@[simp] theorem swF_true (f : Func) : swF true f = func f := rfl
+@[simp] theorem swF_false (f : Func) : swF false f = f := rfl
+@[simp] theorem swF_va (p : Bool) (f : Func) : (swF p f).va = f.va := by cases p <;> rfl
+theorem swF_slotDecl (p : Bool) (f : Func) : (swF p f).slotDecl = f.slotDecl := by cases p <;> rfl
+@[simp] theorem swF_tables (p : Bool) (f : Func) : (swF p f).tables = f.tables := by cases p <;> rfl
+@[simp] theorem swF_paramTys (p : Bool) (f : Func) : (swF p f).paramTys = f.paramTys := by cases p <;> rfl
+@[simp] theorem swF_abiParams (p : Bool) (f : Func) : (swF p f).abiParams = f.abiParams := by cases p <;> rfl
+
+/-- **Output units constructed where `En` says**: the same symbols and
+declarations, and each function found in a unit `u` is `Ssa.func f`
+where `En u f`, and `f` itself elsewhere. -/
+structure Mix (En : Nat → Func → Bool) (gs gs' : List Cfg.Unit) : Prop where
+  syms : syms gs' = syms gs
+  decls : gs'.map (·.decls) = gs.map (·.decls)
+  funcIn : ∀ u sym, funcIn gs' u sym = (funcIn gs u sym).map fun fn => swF (En u fn) fn
+
+theorem Mix.resolve {En : Nat → Func → Bool} {gs gs' : List Cfg.Unit} (h : Mix En gs gs') :
+    Cfg.resolve gs' = Cfg.resolve gs := by
+  funext u r; simp only [Cfg.resolve, h.syms]
+
 theorem syms_ssa (gs : List Cfg.Unit) : syms (gs.map ssa) = syms gs := by
   simp only [syms, List.zipIdx_map, List.flatMap_map]
   rfl
@@ -80,6 +110,10 @@ theorem funcIn_ssa (gs : List Cfg.Unit) (u : Nat) (sym : String) :
   cases gs[u]? with
   | none => rfl
   | some U => simp [ssa, List.find?_map, Function.comp_def, func]
+
+/-- Construction of every function is a `Mix`. -/
+theorem mix_ssa (gs : List Cfg.Unit) : Mix (fun _ _ => true) gs (gs.map ssa) :=
+  ⟨syms_ssa gs, decls_ssa gs, fun u sym => by rw [funcIn_ssa]; rfl⟩
 
 /-! ### The relation -/
 
@@ -154,6 +188,10 @@ inductive FrRel : Frame → Frame → Prop
       FrRel (.internal dst' body' term' a') (.internal dst body term a)
   | pending {f args hist rt a' dst' body' term' a dst body term} : SuspRel a' dst' body' term' a dst body term →
       FrRel (.pending f args hist rt dst' body' term' a') (.pending f args hist rt dst body term a)
+  /-- A suspended activation of a function left as it is. -/
+  | internalId {dst body term a} : FrRel (.internal dst body term a) (.internal dst body term a)
+  | pendingId {f args hist rt dst body term a} :
+      FrRel (.pending f args hist rt dst body term a) (.pending f args hist rt dst body term a)
 
 inductive StkRel : List Frame → List Frame → Prop
   | nil : StkRel [] []
@@ -165,6 +203,9 @@ inductive SR : Nat → State → State → Prop
       SR 0 (.run body' term' a' stk' m) (.run body term a stk m)
   | start {a' body' term' stk' a body term stk m} : StartAt a' body' term' a body term → StkRel stk' stk →
       SR 1 (.run body' term' a' stk' m) (.run body term a stk m)
+  /-- An activation of a function left as it is: the same code and
+  temporaries. -/
+  | runId {body term a stk' stk m} : StkRel stk' stk → SR 0 (.run body term a stk' m) (.run body term a stk m)
   | wait {stk' stk m} : StkRel stk' stk → SR 0 (.wait stk' m) (.wait stk m)
   | wrong : SR 0 .wrong .wrong
   | envWrong : SR 0 .envWrong .envWrong
@@ -182,6 +223,8 @@ theorem recordEv_rel {stk' stk : List Frame} (h : StkRel stk' stk) (ev : C.Event
     cases hf with
     | internal h => exact .cons (.internal h) ih
     | pending h => exact .cons (.pending h) hs
+    | internalId => exact .cons .internalId ih
+    | pendingId => exact .cons .pendingId hs
 
 theorem contractOK_rel {E : C.EnvSpec} {log : List C.Event} {V : C.Mem} {stk' stk : List Frame}
     (h : StkRel stk' stk) (ev : C.Event) : ContractOK E log V stk' ev ↔ ContractOK E log V stk ev := by
@@ -196,8 +239,8 @@ theorem notInternal_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
   | nil => simp
   | cons hf _ =>
     cases hf with
-    | internal _ => exact ⟨fun h => (h _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ rfl).elim⟩
-    | pending _ => simp
+    | internal _ | internalId => exact ⟨fun h => (h _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ rfl).elim⟩
+    | pending _ | pendingId => simp
 
 theorem notPending_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
     (∀ f args hist rt dst body term a stk'', stk' ≠ .pending f args hist rt dst body term a :: stk'') ↔
@@ -206,8 +249,8 @@ theorem notPending_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
   | nil => simp
   | cons hf _ =>
     cases hf with
-    | internal _ => simp
-    | pending _ => exact ⟨fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim⟩
+    | internal _ | internalId => simp
+    | pending _ | pendingId => exact ⟨fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim⟩
 
 theorem pendingRt_rel {stk' stk : List Frame} (h : StkRel stk' stk) (P : Option AbiTy → Prop) :
     (∃ f args hist rt dst body term a stk'', stk' = .pending f args hist rt dst body term a :: stk'' ∧ P rt) ↔
@@ -216,35 +259,37 @@ theorem pendingRt_rel {stk' stk : List Frame} (h : StkRel stk' stk) (P : Option 
   | nil => simp
   | cons hf _ =>
     cases hf with
-    | internal _ => simp
-    | pending _ => simp
+    | internal _ | internalId => simp
+    | pending _ | pendingId => simp
 
 /-! ### Calls into the units -/
 
-variable (gs : List Cfg.Unit)
+variable {En : Nat → Func → Bool} {gs gs' : List Cfg.Unit} (hK : Mix En gs gs')
+include hK
 
-theorem callInTarget_ssa {m : C.Mem} {fa u : Nat} {fn' : Func} :
-    CallInTarget (gs.map ssa) m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = func fn := by
-  simp only [CallInTarget, funcIn_ssa]
+theorem callInTarget_mix {m : C.Mem} {fa u : Nat} {fn' : Func} :
+    CallInTarget gs' m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = swF (En u fn) fn := by
+  simp only [CallInTarget, hK.funcIn]
   constructor
   · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     cases hf : funcIn gs u f with
     | none => rw [hf] at h6; cases h6
     | some fn =>
       rw [hf] at h6; cases h6
-      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, h7⟩, rfl⟩
+      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, by simpa using h7⟩, rfl⟩
   · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, h7⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, by simpa using h7⟩
 
 theorem callInTarget_ex {m : C.Mem} {fa : Nat} :
-    (∃ u fn, CallInTarget (gs.map ssa) m fa u fn) ↔ ∃ u fn, CallInTarget gs m fa u fn := by
+    (∃ u fn, CallInTarget gs' m fa u fn) ↔ ∃ u fn, CallInTarget gs m fa u fn := by
   constructor
   · rintro ⟨u, fn', h⟩
-    obtain ⟨fn, h, _⟩ := (callInTarget_ssa gs).mp h
+    obtain ⟨fn, h, _⟩ := (callInTarget_mix hK).mp h
     exact ⟨u, fn, h⟩
   · rintro ⟨u, fn, h⟩
-    exact ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h, rfl⟩⟩
+    exact ⟨u, _, (callInTarget_mix hK).mpr ⟨fn, h, rfl⟩⟩
 
+omit hK in
 theorem retShape_rel {stk' stk : List Frame} (h : StkRel stk' stk) (r : Option C.AbiVal) :
     RetShape stk' r ↔ RetShape stk r := by
   cases h with
@@ -253,35 +298,35 @@ theorem retShape_rel {stk' stk : List Frame} (h : StkRel stk' stk) (r : Option C
     cases hf <;> rcases r with _ | ((_ | _) | (_ | _) | _ | _) <;> simp [RetShape]
 
 theorem callInShape_rel {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
-    CallInShape (gs.map ssa) m fa args ↔ CallInShape gs m fa args := by
+    CallInShape gs' m fa args ↔ CallInShape gs m fa args := by
   unfold CallInShape
-  rw [callInTarget_ex gs]
+  rw [callInTarget_ex hK]
   constructor
   · rintro (h | ⟨u, fn', h1, h2⟩)
     · exact .inl h
-    · obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h1
-      exact .inr ⟨u, fn, h4, h2⟩
+    · obtain ⟨fn, h4, rfl⟩ := (callInTarget_mix hK).mp h1
+      exact .inr ⟨u, fn, h4, by simpa using h2⟩
   · rintro (h | ⟨u, fn, h1, h2⟩)
     · exact .inl h
-    · exact .inr ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h1, rfl⟩, h2⟩
+    · exact .inr ⟨u, _, (callInTarget_mix hK).mpr ⟨fn, h1, rfl⟩, by simpa using h2⟩
 
 theorem envViolation_rel {E : C.EnvSpec} {log : List C.Event} {stk' stk : List Frame} (h : StkRel stk' stk)
-    (m : C.Mem) (ev : C.Event) : EnvViolation (gs.map ssa) E log stk' m ev ↔ EnvViolation gs E log stk m ev := by
+    (m : C.Mem) (ev : C.Event) : EnvViolation gs' E log stk' m ev ↔ EnvViolation gs E log stk m ev := by
   cases ev with
   | extRet r ops =>
     simp only [EnvViolation]
     refine and_congr (retShape_rel h r) (or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl ?_))
     exact or_congr (notPending_rel h) (or_congr (not_congr (contractOK_rel h _)) (or_congr (pendingRt_rel h _) Iff.rfl))
   | callIn f args ops =>
-    simp only [EnvViolation, callInShape_rel gs, contractOK_rel h, callInTarget_ex gs]
+    simp only [EnvViolation, callInShape_rel hK, contractOK_rel h, callInTarget_ex hK]
     refine or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl (and_congr Iff.rfl (or_congr Iff.rfl
       (or_congr Iff.rfl (or_congr ?_ Iff.rfl)))))
     constructor
     · rintro ⟨u, fn', h2, h3⟩
-      obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h2
-      exact ⟨u, fn, h4, h3⟩
+      obtain ⟨fn, h4, rfl⟩ := (callInTarget_mix hK).mp h2
+      exact ⟨u, fn, h4, by simpa using h3⟩
     · rintro ⟨u, fn, h2, h3⟩
-      exact ⟨u, func fn, (callInTarget_ssa gs).mpr ⟨fn, h2, rfl⟩, h3⟩
+      exact ⟨u, _, (callInTarget_mix hK).mpr ⟨fn, h2, rfl⟩, by simpa using h3⟩
   | exit s ops => simp only [EnvViolation]; rw [contractOK_rel h]
   | abort ops => simp only [EnvViolation]; rw [contractOK_rel h]
   | envStep ops =>
