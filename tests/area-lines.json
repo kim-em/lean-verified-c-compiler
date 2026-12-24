@@ -3413,7 +3413,9 @@
   ],
   "script:scripts/tracker/collect.py script:bench/run.py": [
    "config = {\"scripts/tracker/collect.py\", \"bench/run.py\"} | ({programs_file} if programs_file else set())",
-   "out = [\"scripts/tracker/collect.py\", \"bench/run.py\", \"docs/BENCHMARKS.md\", \"bench/expected.tsv\",\n\"bench/embench\", \"bench/lua\", \"bench/libs\", \"scripts/tracker/classics\"] + list(br.REPO_INPUTS)",
+   "out = [\"scripts/tracker/collect.py\", \"bench/run.py\", \"docs/BENCHMARKS.md\", \"bench/expected.tsv\",\n\"bench/embench\", \"bench/lua\", \"bench/libs\", \"scripts/tracker/classics\"] + list(br.REPO_INPUTS)"
+  ],
+  "script:scripts/tracker/collect.py script:bench/run.py script:scripts/tracker/packages/linux/gen-crc32table.sh script:scripts/tracker/packages/lean/emit.sh": [
    "row_paths = repo_paths(prog.describe()) + [\"scripts/tracker/collect.py\"] \\\n+ ([programs_file] if programs_file else []) + ([\"bench/run.py\"] if prog.spec.get(\"bench\") else [])"
   ]
  },
@@ -3430,6 +3432,49 @@
    "import sys",
    "import tempfile",
    "import time"
+  ]
+ },
+ "scripts/tracker/packages/lean/emit.sh": {
+  "digest": "3dfde8df2865af7db024426dc75feecc8f1e324d84213cf6f40fb2c1da074cd8",
+  "none": [
+   "\"${lean[@]}\" --root=\"$src\" -c \"$gen/$name.c\" \"$src/$name.lean\"",
+   "#                      (`lean -c`)",
+   "#                      includes as <lean/lean.h>; GENDIR is on every",
+   "#   GENDIR/NAME.c      tests/compile_bench/NAME.lean of the",
+   "#   GENDIR/lean        the toolchain's include/lean (lean.h), which the C",
+   "# TOOLCHAIN lean`, whatever ELAN_TOOLCHAIN, an override or a `lean` ahead",
+   "# The toolchain's own lean.h, never another installation's that a",
+   "# docs/TRACKER.md). Run from the repository. It runs the toolchain",
+   "# from lean's command-line interface: nothing was copied from Lean's",
+   "# record in tests/MANIFEST, so the C, lean.h and the runtime all come from",
+   "# scripts/tracker/packages/lean/emit.sh ROOT GENDIR NAME: the generation",
+   "# step of the tracker's Lean-emitted C rows (programs.toml `gen`,",
+   "# the revision the row names. LEAN_PATH is unset, so the modules",
+   "# unless its `lean --githash` is the commit of the [lean4-compile-bench]",
+   "case \"$name\" in *[!a-z0-9_]*|\"\") echo \"emit.sh: bad program name '$name'\" >&2; exit 2 ;; esac",
+   "echo \"emit.sh: $toolchain has no $a (looked for $lib/lean/$a)\" >&2",
+   "echo \"emit.sh: $toolchain has no include/lean/lean.h (looked in $prefix)\" >&2",
+   "echo \"emit.sh: $toolchain's lean is commit '$have', not the [lean4-compile-bench] record's '$want'\" >&2",
+   "have=$(\"${lean[@]}\" --githash)",
+   "if [ ! -f \"$lib/lean/$a\" ]; then",
+   "if [ ! -f \"$prefix/include/lean/lean.h\" ]; then",
+   "lean=(elan run \"$toolchain\" lean)",
+   "ln -s \"$prefix/include/lean\" \"$gen/lean\"",
+   "prefix=$(\"${lean[@]}\" --print-prefix)",
+   "rt=\"$lib/lean\"",
+   "unset LEAN_PATH",
+   "want=$(sed -n '/^\\[lean4-compile-bench\\]$/,/^$/s/^revision: git \\([0-9a-f]\\{40\\}\\) .*/\\1/p' tests/MANIFEST)"
+  ]
+ },
+ "scripts/tracker/packages/linux/gen-crc32table.sh": {
+  "digest": "259cbbad645687fbc13e67eaa22c5f244375ab2286bda0e24a010dc8aa1a2585",
+  "none": [
+   "# all of them; only lib/crc32.c itself is compiled by each compiler.",
+   "# docs/TRACKER.md). Builds the kernel's own table generator,",
+   "# generation step of the tracker's linux-lib row (programs.toml `gen`,",
+   "# in programs.toml's defs).",
+   "# lib/crc32.c includes, as the kernel's build does. The generator is built",
+   "# scripts/tracker/packages/linux/gen-crc32table.sh ROOT GENDIR: the"
   ]
  }
 }
