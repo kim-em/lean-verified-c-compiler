@@ -2119,7 +2119,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None, e
         name = p["name"]
         lc = ctime(p, "lean-cc", "-O1")
         cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
-                 theorem_cell(theorem_of(thms, p), results, repo, ext=exts.get(name, ())),
+                 theorem_cell(theorem_of(thms, p, results), results, repo, ext=exts.get(name, ())),
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
         # A runtime ratio links to its program page's account of what
@@ -2438,6 +2438,14 @@ def load_theorems(path=THEOREMS, root=REPO):
         programs_rows = {q.get("name"): q for q in tomlsubset.loads(f.read()).get("program", []) if isinstance(q, dict)}
     programs_bench = {n: q.get("bench") for n, q in programs_rows.items()}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
+    # The checkout's tests/MANIFEST, which pins a fetched record's files (a
+    # row of several units attaches only to a collection that verified its
+    # record against the same manifest; theorem_of_units).
+    try:
+        with open(os.path.join(root, "tests", "MANIFEST"), "rb") as f:
+            manifest_sha = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        manifest_sha = None
     out = {}
     for r in rows:
         if r["kind"] == theoremrows.GENERAL:
@@ -2479,7 +2487,8 @@ def load_theorems(path=THEOREMS, root=REPO):
         # first case), which a module of several units never is.
         units = None
         if theoremrows.several_units(programs_rows.get(prog)):
-            units = units_header(ast_text, ast, programs_rows[prog]) if ast_text is not None else None
+            units = (units_header(ast_text, ast, programs_rows[prog], prog, manifest_sha)
+                     if ast_text is not None else None)
             src = src_sha = defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
@@ -2526,17 +2535,21 @@ def built_file(x):
     return None
 
 
-def units_header(text, where, row):
+def units_header(text, where, row, name="", manifest_sha256=None):
     """The metadata a module of several units records (theorem-ast.py's
     units_module_text), read back: {"srcs": [file], "shas": [sha256],
     "incs": [file], "defs": [define], "inputs": [file], "input_shas":
-    [sha256], "record", "row"}, each file as header_file gives it, the
-    units in link order, each unit's command `lean-cc -O1 -std=gnu17
-    -I... -D/-U... -c -x c SRC` (SRC its Source line's path), the include
-    directories and defines the same for every unit; `record` the fetched
-    record the cache files are in ("repo" for none) and `row` the
-    programs.toml row's fields a build is compared with (theorem_of_units).
-    DataError if the module is not of that form."""
+    [sha256], "manifest_sha256", "row"}, each file as header_file gives
+    it, the units in link order, each unit's command `lean-cc -O1
+    -std=gnu17 -I... -D/-U... -c -x c SRC` (SRC its Source line's path),
+    the include directories and defines the same for every unit;
+    `manifest_sha256` the given digest of the checkout's tests/MANIFEST
+    (the record's files are those it pins) and `row` the programs.toml
+    row `row`'s (program `name`) fields a build is compared with
+    (theorem_of_units). DataError if the module is not of that form; None
+    if it is, but not the row's (theoremrows.units_recipe: its units,
+    their constants, include directories, defines or inputs differ, or
+    the row is refused), a stale module no result attaches to."""
     def bad(why):
         return DataError(f"{where}: {why}; regenerate it with scripts/tracker/theorem-ast.py")
     blocks = UNIT_BLOCK.findall(text)
@@ -2577,18 +2590,38 @@ def units_header(text, where, row):
     inputs = [header_file(uncomment(q)) for _, q in ins]
     if any(x is None or x[0] != "repo" for x in inputs):
         raise bad("an input it records is not a file of this repository")
-    recs = {x[1] for x in srcs + incs if x[0] == "record"}
-    if len(recs) > 1:
+    if len({x[1] for x in srcs + incs if x[0] == "record"}) > 1:
         raise bad("its units or include directories are in more than one record")
-    record = recs.pop() if recs else "repo"
-    stdin = row.get("stdin")
+    # The module is the row's as programs.toml gives it now
+    # (theoremrows.units_recipe, the rule theorem-ast.py checks it by): its
+    # units (constants and files, in link order), include directories,
+    # defines and inputs. A stale module (of an older row) is no theorem's
+    # evidence: None, so no result attaches.
+    try:
+        rec = theoremrows.units_recipe(name, row)
+    except ValueError:
+        return None
+
+    def file_of(base, path):
+        if base == "repo":
+            return ("repo", path)
+        top, _, rest = path.partition("/")
+        return ("record", top, os.path.normpath(rest) if rest else ".")
+    if ([c for c, *_ in blocks] != [c for c, _, _ in rec["units"]]
+            or srcs != [file_of(b, q) for _, b, q in rec["units"]]
+            or incs != [file_of(b, q) for b, q in rec["incs"]] or defs != rec["defs"]
+            or inputs != [file_of(b, q) for b, q in rec["inputs"]]
+            or any(x[0] == "record" and x[1] != rec["record"] for x in srcs + incs)):
+        return None
     return {"srcs": srcs, "shas": shas, "incs": incs, "defs": defs, "inputs": inputs,
-            "input_shas": [h for h, _ in ins], "record": record,
-            "row": {"kind": row.get("kind"), "record": row.get("record"),
+            "input_shas": [h for h, _ in ins], "manifest_sha256": manifest_sha256,
+            "row": {"kind": row.get("kind"), "record": rec["record"],
                     "driver": ([("repo", os.path.normpath(x)) for x in row.get("repo_srcs", [])]
                                if row.get("driver_calls") else []),
                     "driver_calls": row.get("driver_calls"), "args": list(row.get("args", [])),
-                    "stdin": ("repo", os.path.normpath(stdin)) if isinstance(stdin, str) and stdin else None,
+                    # A row with a standard input attaches to no result: its
+                    # bytes are not compared here (fail closed).
+                    "stdin": row.get("stdin"),
                     "unset_env": list(row.get("unset_env", [])),
                     "link": bool(row.get("link", False)), "run": bool(row.get("run", False))}}
 
@@ -2612,7 +2645,7 @@ def repo_recipe(b, t):
             and "driver_calls" in b and b["driver_calls"] is None)
 
 
-def theorem_of(thms, p):
+def theorem_of(thms, p, results=None):
     """The theorem of the result program `p`: its name's row, if `p` was
     built from that program's workloads (programs.toml's `bench`), or, for
     program that is no workload, a classic built from this repository's
@@ -2623,7 +2656,8 @@ def theorem_of(thms, p):
     records them) are the module's. A result without them shows none. A
     row of several units (theoremrows.several_units) matches only a
     result whose build is exactly the one its module records
-    (theorem_of_units), never by the one-unit rule."""
+    (theorem_of_units, given the results file `results` the result is
+    from), never by the one-unit rule."""
     t = thms.get(p.get("name"))
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
@@ -2647,10 +2681,10 @@ def theorem_of(thms, p):
           # result that records it was not (`defs_redacted` false) has
           # one; an older result, without the field, has none.
           and p.get("defs_redacted") is False)
-    return t if ok or (t is not None and theorem_of_units(t, p)) else None
+    return t if ok or (t is not None and theorem_of_units(t, p, results)) else None
 
 
-def theorem_of_units(t, p):
+def theorem_of_units(t, p, results):
     """Whether the result `p` is a build of the row of several units `t`
     (load_theorems' `units`, from its program module): a result of no
     workload, of the row's record and kind, whose recorded build
@@ -2661,30 +2695,44 @@ def theorem_of_units(t, p):
     module's Input lines, with their digests (`input_sha256`); its driver
     the row's repo_srcs; no FLAGS_STR, libraries, generation step or
     redacted argument; and its run the row's (link, run, args, stdin,
-    unset_env). A result that does not record one of these (an older
-    one, without `input_sha256`) has none."""
+    unset_env; a row with a standard input attaches to none). A row of a
+    fetched record's files attaches only if the results file says
+    bench/fetch.sh verified the cached inputs before and after the builds
+    (`inputs_checked`) against the manifest this checkout has
+    (`inputs.manifest_sha256`), which pins the record's headers too. Its
+    unit list (`units`) is its sources' (the page shows it). A result that
+    does not record one of these (an older one, without `input_sha256`)
+    has none."""
     u = t.get("units")
     b = p.get("build")
-    if not (isinstance(u, dict) and isinstance(b, dict)):
+    if not (isinstance(u, dict) and isinstance(b, dict) and isinstance(results, dict)):
         return False
     row = u["row"]
+    if row["stdin"] is not None:
+        return False
+    if row["record"] != "repo" and not (
+            results.get("inputs_checked") is True and isinstance(results.get("inputs"), dict)
+            and u["manifest_sha256"] is not None
+            and results["inputs"].get("manifest_sha256") == u["manifest_sha256"]):
+        return False
     srcs, incs, ins = b.get("sources"), b.get("incs"), b.get("inputs")
     if not (isinstance(srcs, list) and isinstance(incs, list) and isinstance(ins, list)
             and isinstance(b.get("driver"), list)):
         return False
-    stdin = b.get("stdin")
-    return (p.get("bench") == [] and p.get("record") == row["record"] == u["record"] and p.get("kind") == row["kind"]
+    return (p.get("bench") == [] and p.get("record") == row["record"] and p.get("kind") == row["kind"]
             and [built_file(x) for x in srcs] == u["srcs"]
+            and p.get("units") == [x.get("unit") for x in srcs]
             and p.get("unit_sha256") == u["shas"]
             and [built_file(x) for x in incs] == u["incs"]
             and b.get("defs") == u["defs"] and p.get("defs") == u["defs"] and p.get("defs_redacted") is False
             and [built_file(x) for x in ins] == u["inputs"] and p.get("input_sha256") == u["input_shas"]
-            and [built_file(x) for x in b["driver"]] == row["driver"] and b.get("driver_calls") == row["driver_calls"]
+            and [built_file(x) for x in b["driver"]] == row["driver"]
+            and "driver_calls" in b and b["driver_calls"] == row["driver_calls"]
             and b.get("flags_str") is False and b.get("libs") == [] and b.get("gen") == []
             and "gen_root" in b and b["gen_root"] is None and b.get("gen_inputs") == [] and b.get("redacted") == []
             and b.get("link") is row["link"] and b.get("run") is row["run"] and b.get("args") == row["args"]
-            # (Recorded, as none or a file: a build without the field has no theorem.)
-            and "stdin" in b and (built_file(stdin) if stdin is not None else None) == row["stdin"]
+            # (Recorded as none: a build without the field, or with a file, has no theorem.)
+            and "stdin" in b and b["stdin"] is None
             and b.get("unset_env") == row["unset_env"])
 
 
@@ -3132,8 +3180,8 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, size
         f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms, exts))
     for p in results.get("programs", []):
         with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
-            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p),
-                                 exts.get(p["name"], ())))
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo,
+                                 theorem_of(thms, p, results), exts.get(p["name"], ())))
     # GitHub Pages: serve the files as they are (no Jekyll).
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 

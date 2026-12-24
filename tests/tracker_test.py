@@ -3239,7 +3239,10 @@ try:
         return tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
                                       ["d0", "d1", "d2"], [("f" * 64, "/usr/include/stdio.h")], tu_shas_, ins_)
     tu_txt_ = tu_text_()
-    tu_u_ = gen.units_header(tu_txt_, "x", tu_row_)
+    tu_man_ = "9" * 64
+    tu_u_ = gen.units_header(tu_txt_, "x", tu_row_, "fx-units", tu_man_)
+    # The results file: its fetched inputs verified against this manifest.
+    tu_res_ = dict(inputs_checked=True, inputs=dict(manifest_sha256=tu_man_))
     tu_t_ = {"fx-units": dict(bench=None, src=None, src_sha=None, defs=None, units=tu_u_)}
     tu_prog_ = collect.Program(tu_row_, br, "/c/bench")
     tu_b_ = tu_prog_.describe()
@@ -3247,22 +3250,60 @@ try:
                  units=[collect.display_path(x_, tu_prog_.roots) for x_ in tu_prog_.srcs], unit_sha256=list(tu_shas_),
                  input_sha256=list(tu_ins_), defs=["-DSCALE=3"], defs_redacted=False, build=tu_b_)
 
-    def tu_of_(t_=tu_t_, **kw_):
+    def tu_of_(t_=tu_t_, res_=tu_res_, **kw_):
         b_ = dict(tu_b_, **kw_.pop("build", {}))
-        return gen.theorem_of(t_, dict(tu_p_, build=b_, **kw_)) is not None
+        return gen.theorem_of(t_, dict(tu_p_, build=b_, **kw_), res_) is not None
 
     def tu_drop_(k_):
-        return gen.theorem_of(tu_t_, {x_: v_ for x_, v_ in tu_p_.items() if x_ != k_}) is not None
+        return gen.theorem_of(tu_t_, {x_: v_ for x_, v_ in tu_p_.items() if x_ != k_}, tu_res_) is not None
 
     def tu_bdrop_(k_):
-        return gen.theorem_of(tu_t_, dict(tu_p_, build={x_: v_ for x_, v_ in tu_b_.items() if x_ != k_})) is not None
+        return gen.theorem_of(tu_t_, dict(tu_p_, build={x_: v_ for x_, v_ in tu_b_.items() if x_ != k_}),
+                              tu_res_) is not None
     tu_srcs_ = tu_b_["sources"]
     # The module without its Input line (a row whose inputs were added after
     # it was written), and one for a row with no inputs.
     tu_noin_rr_ = dict(tu_rr_, inputs=[])
     tu_noin_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_text_(tu_noin_rr_, []), "x",
-                                                                             dict(tu_row_, inputs=[])))}
+                                                                             dict(tu_row_, inputs=[]), "fx-units",
+                                                                             tu_man_))}
     tu_noin_b_ = collect.Program(dict(tu_row_, inputs=[]), br, "/c/bench").describe()
+    # A module of an older row (without the input the row now has, or with
+    # another define) is stale: no result attaches, an input-free one
+    # (from an older programs file) included.
+    tu_stale_ = [gen.units_header(tu_text_(tu_noin_rr_, []), "x", tu_row_, "fx-units", tu_man_),
+                 gen.units_header(tu_text_(dict(tu_rr_, defs=["-DSCALE=4"])), "x", tu_row_, "fx-units", tu_man_),
+                 gen.units_header(tu_text_(dict(tu_rr_, units=[tu_rr_["units"][1], tu_rr_["units"][0],
+                                                               tu_rr_["units"][2]])), "x", tu_row_, "fx-units",
+                                  tu_man_),
+                 gen.units_header(tu_txt_, "x", dict(tu_row_, inputs=["tests/tracker-units/include/other.h"]),
+                                  "fx-units", tu_man_)]
+    # A row of a record whose units are all this repository's (no cache
+    # path in its module) attaches by the row's record.
+    tu_ro_row_ = dict(name="fx-units", title="t", kind="software", record="fx", root="fx",
+                      repo_srcs=["tests/tracker-units/driver.c", "tests/tracker-units/second.c"],
+                      repo_incs=["tests/tracker-units/include"], inputs=["tests/tracker-units/include/cfg.h"],
+                      link=True, run=True, driver_calls="lib_scale once")
+    tu_ro_rr_ = theoremrows.units_recipe("fx-units", tu_ro_row_)
+    tu_ro_txt_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits",
+                                             recipe=tu_ro_rr_), ["d0", "d1"], [], tu_shas_[:2], tu_ins_)
+    tu_ro_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_ro_txt_, "x", tu_ro_row_, "fx-units",
+                                                                           tu_man_))}
+    tu_ro_prog_ = collect.Program(tu_ro_row_, br, "/c/bench")
+    tu_ro_p_ = dict(tu_p_, units=[collect.display_path(x_, tu_ro_prog_.roots) for x_ in tu_ro_prog_.srcs],
+                    unit_sha256=tu_shas_[:2], defs=[], build=tu_ro_prog_.describe())
+    # A row with no driver calls (not run), whose build records none: the
+    # field must be recorded all the same.
+    tu_nd_row_ = dict(tu_row_, run=False, driver_calls=None)
+    tu_nd_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_txt_, "x", tu_nd_row_, "fx-units",
+                                                                           tu_man_))}
+    tu_nd_b_ = collect.Program(tu_nd_row_, br, "/c/bench").describe()
+    # A row with a standard input attaches to no result (its bytes are not
+    # compared).
+    tu_si_row_ = dict(tu_row_, stdin="tests/tracker-units/include/cfg.h")
+    tu_si_t_ = {"fx-units": dict(tu_t_["fx-units"], units=gen.units_header(tu_txt_, "x", tu_si_row_, "fx-units",
+                                                                           tu_man_))}
+    tu_si_b_ = collect.Program(tu_si_row_, br, "/c/bench").describe()
     tu_neg_ = {
         "order": tu_of_(build=dict(sources=[tu_srcs_[1], tu_srcs_[0], tu_srcs_[2]]),
                         unit_sha256=[tu_shas_[1], tu_shas_[0], tu_shas_[2]]),
@@ -3299,6 +3340,24 @@ try:
         "input-missing-file": tu_of_(build=dict(inputs=[])),
         "input-extra-file": tu_of_(build=dict(inputs=tu_b_["inputs"] + [{"repo": "x.h"}]), input_sha256=tu_ins_ * 2),
         "input-line-missing": tu_of_(t_=tu_noin_t_),
+        "not-verified": tu_of_(res_=dict(tu_res_, inputs_checked=False)),
+        "verified-unrecorded": tu_of_(res_={k_: v_ for k_, v_ in tu_res_.items() if k_ != "inputs_checked"}),
+        "other-manifest": tu_of_(res_=dict(tu_res_, inputs=dict(manifest_sha256="8" * 64))),
+        "no-manifest": tu_of_(res_=dict(tu_res_, inputs={})),
+        "no-results": gen.theorem_of(tu_t_, tu_p_) is not None,
+        "module-no-manifest": tu_of_(t_={"fx-units": dict(tu_t_["fx-units"], units=dict(tu_u_, manifest_sha256=None))},
+                                     res_=dict(tu_res_, inputs=dict(manifest_sha256=None))),
+        "roster-missing": tu_of_(units=[]),
+        "roster-short": tu_of_(units=tu_p_["units"][:2]),
+        "roster-other": tu_of_(units=["x.c"] + tu_p_["units"][1:]),
+        "no-units": tu_drop_("units"),
+        "no-driver-calls-key": gen.theorem_of(tu_nd_t_, dict(tu_p_, build={k_: v_ for k_, v_ in tu_nd_b_.items()
+                                                                          if k_ != "driver_calls"}), tu_res_)
+        is not None,
+        "stdin-row": gen.theorem_of(tu_si_t_, dict(tu_p_, build=tu_si_b_), tu_res_) is not None,
+        "stdin-other": tu_of_(build=dict(stdin={"other": "data.txt"})),
+        "gen_root": tu_of_(build=dict(gen_root={"repo": "x"})),
+        "no-link": tu_of_(build=dict(link=False)),
         "bench": tu_of_(bench=["fx"]),
         "record": tu_of_(record="repo"),
         "kind": tu_of_(kind="classic"),
@@ -3313,7 +3372,9 @@ try:
           " link order with their digests, include directories, defines, driver and inputs with their digests, the"
           " row's run); a result that differs in any (another order, digest, unit, include directory or define, an"
           " extra flag, library, generation step or argument, another driver, input digest or input file, a module"
-          " without the input's line, no workload, record or kind of the row's, a field not recorded) has none"
+          " without the input's line or of an older row, no workload, record or kind of the row's, a field not"
+          " recorded, a unit list not its sources', a standard input, a collection that did not verify its record"
+          " against this checkout's manifest) has none"
           + "".join(f" [{k_}: attached]" for k_, v_ in tu_neg_.items() if v_),
           tu_of_() and not any(tu_neg_.values())
           and tu_u_["srcs"] == [("record", "fx", "src/lib.c"), ("record", "fx", "src/util.c"),
@@ -3322,8 +3383,26 @@ try:
           and tu_u_["inputs"] == [("repo", "tests/tracker-units/include/cfg.h")] and tu_u_["input_shas"] == tu_ins_
           and "\nInput: " + "e" * 64 + "  repo/tests/tracker-units/include/cfg.h\n" in tu_txt_
           # A row with no inputs: the result records none (an empty list).
-          and gen.theorem_of(tu_noin_t_, dict(tu_p_, input_sha256=[], build=tu_noin_b_)) is not None
-          and gen.theorem_of(tu_noin_t_, dict(tu_p_, build=tu_noin_b_)) is None)
+          and gen.theorem_of(tu_noin_t_, dict(tu_p_, input_sha256=[], build=tu_noin_b_), tu_res_) is not None
+          and gen.theorem_of(tu_noin_t_, dict(tu_p_, build=tu_noin_b_), tu_res_) is None
+          and tu_stale_ == [None] * 4
+          and gen.theorem_of(tu_ro_t_, tu_ro_p_, tu_res_) is not None
+          and gen.theorem_of(tu_ro_t_, dict(tu_ro_p_, record="repo"), tu_res_) is None
+          and gen.theorem_of(tu_nd_t_, dict(tu_p_, build=tu_nd_b_), tu_res_) is not None)
+    # collect.py refuses a '..' component in an include directory, the
+    # standard input or an input, as in a source: the path shown (and
+    # matched) could name another file than the one used.
+    def tu_dots_(**kw_):
+        try:
+            collect.Program(dict(tu_row_, **kw_), br, "/c/bench")
+            return None
+        except SystemExit as e:
+            return str(e)
+    tu_dots_got_ = [tu_dots_(repo_incs=["tests/x/../tracker-units/include"]), tu_dots_(incs=["../src"]),
+                    tu_dots_(stdin="tests/x/../in.txt"), tu_dots_(inputs=["tests/x/../cfg.h"])]
+    check("collect (#1534): an include directory, standard input or input with a '..' component is refused",
+          all(x_ is not None and "has a '..' component" in x_ for x_ in tu_dots_got_)
+          and tu_dots_(inputs=["tests/./cfg.h"]) is None)
     # A module that is not theorem-ast.py's form is a data error, not a
     # silent mismatch.
     tu_cmd_ = "    lean-cc -O1 -std=gnu17 -Irepo/tests/tracker-units/include -Icache/fx/src -DSCALE=3 -c -x c "
@@ -6060,6 +6139,24 @@ try:
                         tam_.units_reads_ok(mu_prec_rr_, {"source": {"lookups": [], "reads": ["repo/inc/a.h",
                                                                                               "cache/fx/src/x.h"]}},
                                             mu_cwd2_, mu_sd_, mu_fe_)]
+            # An input is a regular file of this repository (#1534): one
+            # resolving into the cache, outside the checkout, or a FIFO
+            # (whose read could block) is refused before it is hashed.
+            os.mkfifo(os.path.join(mu_frepo_, "inc", "fifo"))
+            os.symlink(os.path.join(mu_dir_, "host", "sdk.h"), os.path.join(mu_frepo_, "inc", "out.h"))
+
+            def mu_in_ok_(q_):
+                try:
+                    return tam_.input_shas(dict(mu_rr_, inputs=[("repo", q_)]))
+                except RuntimeError as e:
+                    return str(e)
+            mu_inputs_ = [mu_in_ok_(q_) for q_ in ("inc/a.h", "inc/rl.h", "inc/out.h", "inc/fifo", "inc")]
+            check("theorem-ast (#1534): a row's input is hashed only if it is a regular file of this repository; one"
+                  " that resolves into a fetched record or outside the checkout, a FIFO or a directory is refused",
+                  mu_inputs_[0] == [hashlib.sha256(b"\n").hexdigest()]
+                  and all(isinstance(x_, str) and "does not resolve to a file of this repository" in x_
+                          for x_ in mu_inputs_[1:3])
+                  and all(isinstance(x_, str) and "is not a regular file" in x_ for x_ in mu_inputs_[3:]))
             mu_prec_bad_ = [tam_.units_reads_ok(mu_prec_rr_, {"source": {"lookups": [], "reads": ["repo/inc/rl.h"]}},
                                                 mu_cwd2_, mu_sd_, mu_fe_),
                             tam_.unit_source_ok(mu_rr_, "repo", "inc/rl.h")]

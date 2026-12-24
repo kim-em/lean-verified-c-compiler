@@ -161,9 +161,11 @@ def units_recipe(name, p):
     plain Lean identifier, and no two units share one. ValueError if the
     row is not of that form (a generation step, libraries, or a key that
     is none of UNITS_KEYS and not an empty list). The one rule the replay
-    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply. A
-    row run through a driver (repo_srcs) needs collect.py's nonblank
-    driver_calls, and no path or define holds a NUL."""
+    (theorem-ast.py), the proof checker (theorem-proofs.py) and the page
+    (generate.py) apply. A row run through a driver (repo_srcs) needs
+    collect.py's nonblank driver_calls, and no path it returns (source,
+    include directory, input) or define holds a NUL; its stdin is not
+    checked here (theorem-proofs.py reads it)."""
     if not several_units(p):
         raise ValueError(f"{name}: not a row of several units (no bench, two or more of srcs and repo_srcs)")
     extra = sorted(k for k in set(p) - UNITS_KEYS if p[k] != [])

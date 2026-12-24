@@ -61,7 +61,9 @@ row's FAIL. The module lists
 each unit's command, source digest and document digest, the system
 headers of all the units' records, each once, and an `Input: SHA  PATH`
 line for each of the row's inputs, in order (PATH spelled through
-`repo`), whose digests generate.py compares with a result's. Its check
+`repo`; each a regular file resolving into this repository and to no
+fetched record's file, hashed around each compile), whose digests
+generate.py compares with a result's. Its check
 fails, before any SKIP, if the module is not the row's (its units in
 order, their commands, sources, inputs and namespace) or a unit or input
 of this repository is not the file it records; a record not in the bench cache is a SKIP (under --gate a FAIL,
@@ -983,19 +985,37 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     # header) could differ in the tracker's build with no digest showing it.
     declared = {os.path.realpath(unit_file("repo", q)) for _, b, q in rec["units"] if b == "repo"}
     declared |= {os.path.realpath(unit_file("repo", q)) for _, q in rec.get("inputs", [])}
-    bad = {x for x in reads if x.split("/", 1)[0] == "repo" and os.path.realpath(os.path.join(d, x)) not in declared}
-    bad |= {x for _, x in found if x.split("/", 1)[0] == "repo"
-            and os.path.realpath(os.path.join(d, x)) not in declared}
+    def undeclared(x):
+        return x.split("/", 1)[0] == "repo" and os.path.realpath(os.path.join(d, x)) not in declared
+    bad = {x for x in reads if undeclared(x)}
     if bad:
         return (f"a unit may read, of this repository's files, only the row's units and inputs (programs.toml's"
                 f" inputs), not {', '.join(sorted(bad))}")
+    bad = {(op, x) for op, x in found if undeclared(x)}
+    if bad:
+        return (f"a unit's __has_include, __has_include_next or __has_embed may find, of this repository's files,"
+                f" only the row's units and inputs (programs.toml's inputs), not"
+                f" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}")
     return None
 
 
 def input_shas(rec):
-    """The SHA-256 of each of the recipe `rec`'s inputs (files of this
-    repository), in its order."""
-    return [sha256_file(unit_file(b, q)) for b, q in rec.get("inputs", [])]
+    """The SHA-256 of each of the recipe `rec`'s inputs, in its order, each
+    first checked to be a file of this repository: resolving (realpath)
+    into it, to no fetched record's file, and a regular file (not a FIFO,
+    which could block the read). RuntimeError if one is not."""
+    out = []
+    repo_real = os.path.realpath(REPO)
+    for b, q in rec.get("inputs", []):
+        f = unit_file(b, q)
+        real = os.path.realpath(f)
+        if not under(real, repo_real) or fetched(q):
+            raise RuntimeError(f"the input {q} does not resolve to a file of this repository (it is outside it, or"
+                               " a fetched record's)")
+        if not os.path.isfile(real):
+            raise RuntimeError(f"the input {q} is not a regular file")
+        out.append(sha256_file(real))
+    return out
 
 
 def elaborate_units(row, lean_cc):
@@ -1043,6 +1063,11 @@ def elaborate_units(row, lean_cc):
             systems.update(system_files(r))
             if sha256_file(src) != sha:
                 raise RuntimeError(f"{spelled(base, path)} changed while lean-cc compiled it; run again")
+            # The inputs too, around each compile (an edit present during
+            # one unit's compile and undone before the last is seen).
+            if input_shas(rec) != ins:
+                raise RuntimeError(f"an input of the row changed while lean-cc compiled {spelled(base, path)}; run"
+                                   " again")
             docs.append(r["unit"]["document"])
             shas.append(sha)
     if input_shas(rec) != ins:
@@ -1310,7 +1335,7 @@ def units_row(r, a):
     # The row's inputs (files of this repository) too, whatever the host.
     try:
         ins = input_shas(rec)
-    except OSError as e:
+    except (OSError, RuntimeError) as e:
         say("FAIL", r["program"], f"cannot read an input of the row: {e}")
         return 1
     if units_skeleton(old) != units_skeleton(units_module_text(r, [""] * n, listed, shas, ins)):
@@ -1385,7 +1410,7 @@ def units_unchanged(r, path, old, shas, ins):
             same = f.read() == old
         same = same and [sha256_file(unit_file(b, p)) for _, b, p in r["recipe"]["units"]] == shas
         same = same and input_shas(r["recipe"]) == ins
-    except (OSError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError, RuntimeError):
         same = False
     if not same:
         say("FAIL", r["program"], f"{r['ast']}, one of its units' sources or one of its inputs changed during the check"

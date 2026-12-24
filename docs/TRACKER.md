@@ -974,12 +974,25 @@ link order (`repo/P` the build's `{"repo": P}`, `cache/R/P` its
 the result's, not redacted) those of the units' commands, its `inputs`
 the module's `Input` lines with their digests (`input_sha256`, which
 `collect.py` records for each of a row's `inputs`, sampled as the unit
-digests are), its driver the row's `repo_srcs`, no `FLAGS_STR`,
-libraries, generation step or redacted argument, and its run the row's
-(link, run, arguments, standard input and unset variables). A result
-that differs in any of these, or does not record one (an older results
-file, without `input_sha256`), shows none; the one-unit rule above never
-matches such a row.
+digests are, `null` for one missing or changed), its unit list its sources', its driver the row's
+`repo_srcs` (and its `driver_calls`, recorded), no `FLAGS_STR`,
+libraries, generation step, standard input or redacted argument, and its
+run the row's (link, run, arguments and unset variables). The module
+itself must be the row's as programs.toml gives it now
+(`theoremrows.units_recipe`: its units, include directories, defines
+and inputs), or no result attaches to it. A row of a fetched record's
+files also needs a results file whose `bench/fetch.sh` check passed
+before and after the builds (`inputs_checked`) against the
+`tests/MANIFEST` of the checkout generating the page
+(`inputs.manifest_sha256`), which pins the record's headers as well as
+its units. A row with a standard input attaches to no result (its bytes
+are not compared). A result that differs in any of these, or does not
+record one (an older results file, without `input_sha256`), shows none;
+the one-unit rule above never matches such a row. The digests are those
+collect.py samples (each input's also after the runs), so this is not a
+proof that the runner compiled the module's units: as for a row of one
+unit, a header reached by another route on the runner (another file
+first on the search path, a link retargeted) is not seen.
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
@@ -1297,7 +1310,9 @@ docs/LVCC-COMPILE.md, *The record*, `source`) is refused. A file of this
 repository that a unit reads, or a lookup finds, must also be one of
 the row's units or of its `inputs` (the same file, after links): an
 undeclared header fails the row, since no digest would show it changed
-in a build the page compares. When the bench cache contains
+in a build the page compares. Each input must itself be a regular file
+resolving into this repository and to no fetched record's file, checked
+before it is hashed. When the bench cache contains
 the checkout, the innermost of the two decides whether a file is the
 repository's, as in `collect.py`. The compiles, the search-list probe
 and `bench/fetch.sh` each get an environment built from nothing
@@ -1322,10 +1337,10 @@ inputs, its namespace) or a unit or input of this repository is not the
 file it records; a record not in the bench cache is a SKIP (under `--gate`, a
 FAIL as a missing prerequisite), and a record that does not verify, or
 whose sources are not the ones the module records, a FAIL. Whether such
-a module, which reproduces a fetched record's text, is committed, and the
-page's attachment of its theorem to a result (`generate.py`'s
-`theorem_of` shows none for a result of several units), are for later
-PRs (section 3.6's replay). The area
+a module, which reproduces a fetched record's text, is committed is for
+later PRs (section 3.6's replay; #1555 commits nauty's); the page
+attaches its theorem to a result by the rule above (`theorem_of_units`,
+#1534). The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
 place applied to the row's unit (or its units, above), its world and a fact, the same for both
