@@ -174,7 +174,7 @@ automatic object has a volatile subobject, so the example does not apply
 to a unit with volatile locals) is read only at the volatile entry steps
 of `statePT_step` (labels 17–19), for its parameter consequence
 (`def_noVolParam`), until c-2a-iii-2d. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt true true (srcL ps)) (hV : ObjsVolOK ps)
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
     (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))

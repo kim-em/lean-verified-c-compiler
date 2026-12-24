@@ -39,7 +39,7 @@ theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C
   | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
 
 /-- The memory invariant of a state's memory, from the progress invariant. -/
-theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt fl vo L s → memOf s = some m → C.MInv m
+theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false⟩ L s → memOf s = some m → C.MInv m
   | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
   | .wait .., _, h, hm => by cases hm; exact h.1
   | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm

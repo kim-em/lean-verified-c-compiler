@@ -417,7 +417,7 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
 /-- **`StatePT` along every C step.** -/
 theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
     (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P)
-    (hi : Progress.SInvAt fl vo L s) (hs : StatePT L s) : StatePT L s' := by
+    (hi : Progress.SInvAt ⟨fl, vo, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
   cases h
   -- Statements.
   case nullSeq => exact ⟨hs.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs' => hs.2.1.1 s (List.mem_cons_of_mem _ hs'),

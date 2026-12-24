@@ -74,7 +74,7 @@ theorem cfg_skip (K : Lc.Cont) : cfg .skip K = kflat K := by simp [cfg, flatS]
 /-- The continuations of a statement state of C, in the slice: no `do`
 or `for` loop. -/
 theorem InvAt.goodK {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k a stk m)) :
-    ∃ P B, Progress.GoodSAt fl vo P a B s ∧ (Progress.GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null)) := by
+    ∃ P B, Progress.GoodSAt ⟨fl, vo, false⟩ P a B s ∧ (Progress.GoodKAt ⟨fl, vo, false⟩ P a B k ∨ (k = .stop ∧ s = .null)) := by
   obtain ⟨-, -, P, B, -, hs, hk⟩ := hinv.sinv
   exact ⟨P, B, hs, hk⟩
 
@@ -83,7 +83,7 @@ theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
     ∃ P B, Progress.GoodS P a B s ∧ (Progress.GoodK P a B k ∨ (k = .stop ∧ s = .null)) :=
   InvAt.goodK hinv
 
-theorem goodK_seq {vo : Bool} {P a B rest k} (h : Progress.GoodKAt fl vo P a B (.seq rest k)) : Progress.GoodKAt fl vo P a B k := h.2
+theorem goodK_seq {vo : Bool} {P a B rest k} (h : Progress.GoodKAt ⟨fl, vo, false⟩ P a B (.seq rest k)) : Progress.GoodKAt ⟨fl, vo, false⟩ P a B k := h.2
 
 /-- **The end of a statement**, related by `StRAt.run`. -/
 theorem null_run {vo : Bool} (hS : SettingAt fl vo ps us) {n : Nat} (IH : StmtIHAt fl vo EM ps us E n)
