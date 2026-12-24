@@ -6013,6 +6013,15 @@ for t in "va-list-init-env:10" "va-list-init-null:7" "va-list-init-unread:8" "va
     pass "intake: $n.c is refused at its va_list's initialiser, line $ln (slice.va-list-init)"
   else fail "intake: $n.c: expected the va_list initialiser's refusal at line $ln; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# A static va_list is named by symbol (VarRef.global), never as a local,
+# so va_arg on one is refused at its operand (slice.va-arg-list, line 10),
+# not by slice.va-list-init, and that refusal alone: slice.va-list-init
+# needs to refuse automatic lists only. From the loop's run.
+f="$root/tests/intake/reject/va-arg-list-static.c"; e="$out/reject-va-arg-list-static.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && grep -F -- "$f:10:" "$e" | has -F -- "[slice.va-arg-list]"; then
+  pass "intake: va-arg-list-static.c is refused at its va_arg's operand alone (slice.va-arg-list)"
+else fail "intake: va-arg-list-static.c: expected the operand's refusal alone at line 10; got: $(head -3 "$e" 2>/dev/null)"; fi
 # The other refusals of two of those fixtures, each pinned at its own
 # site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
 # parameter's type (slice.va-list-ptr, Slice.typeReject), and
