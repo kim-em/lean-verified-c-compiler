@@ -1,6 +1,7 @@
 /* Outside the slice (original work, Apache-2.0): a va_list with an
-   initialiser beside a started one, though no va_arg reads it: every
-   initialiser of an automatic va_list is refused, C17 giving it none.
+   initialiser beside a started one, though no va_arg reads it. C17 allows
+   that initialiser (6.7.9); the slice refuses every initialiser of an
+   automatic va_list all the same, a blanket policy (slice.va-list-init).
    expect: slice.va-list-init */
 #include <stdarg.h>
 int f(int n, ...) {

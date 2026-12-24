@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "9b2730cdd11f9ca6edc2f4f7d13023a8497194dfdb582301f9bfd8ccbca23af6",
+  "digest": "0d7968050101370f4d037846faf699f7dead10a3b0f59ebe04ccf33e425c8f79",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",

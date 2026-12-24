@@ -7156,9 +7156,11 @@ C17 7.16p3 and its footnote), and a list another function wrote can
 hold its addresses as integer bytes, which the semantics may read
 ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc` restricts
 the references to the named object, not its writes: a list of the
-function's own that never escapes is written only by that function (its
-`va_start` and its `va_arg`; an initialiser is refused, `vaListInitMsg`),
-and no other function reaches its storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
+function's own that never escapes is written only by that function, and
+its usable cursor only by its `va_start` and its `va_arg` (its
+declaration otherwise zeroes it or leaves it indeterminate; an
+initialiser is refused, `vaListInitMsg`), and no other function reaches
+its storage. A `va_start` or `va_copy` elsewhere is matched by a `va_end` in
 its own function (C17 7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
   "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
@@ -7434,24 +7436,29 @@ def Stmt.vaArgReads (cs : Array Composite) (x : String) (s : Stmt) : Bool :=
     | .vaArg e => Expr.vaObj? cs e == some x
     | _ => false) s
 
-/-- The type is a `va_list` (`__builtin_va_list`): an array of the
-built-in `va_list` structure (`C.isVaListParam`), with any qualifiers. -/
+/-- The type is a `va_list` (`__builtin_va_list`): an array of one
+built-in `va_list` structure (`C.isVaListParam`, psABI §3.5.7), with any
+qualifiers on the array or its element; an array of another length is
+not one (`Expr.vaObj?` never names it). -/
 def vaListTy (cs : Array Composite) : QualType → Bool
-  | .mk (.array el _) _ _ => C.isVaListParam cs (.pointer el)
+  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)
   | _ => false
 
 /-- `Slice.checkVaUses`'s message for an automatic `va_list` object
-declared with an initialiser (code `slice.va-list-init`). Only
-`va_start` and `va_copy` initialise a `va_list` (C17 7.16.1.1p2: `va_arg`
-on any other is undefined), and C17 gives it no initialiser. The
-semantics reads a list by its bytes (`VaListGet`) and takes a slot in an
-area of the environment's without a record (`VaEnvArea`), so an
-initialiser that wrote a list whose `reg_save_area` names storage the
-environment owns (`va_list ap = {{0, 48, 0, argv[0]}};`) would make that
-`va_arg` defined (decision 72); the slice refuses every initialiser of
-one, as no portable program has one. -/
+declared with an initialiser (code `slice.va-list-init`). C17 allows an
+ordinary initialiser of a `va_list` object (6.7.9), but a list is fit
+for `va_arg` only once `va_start` or `va_copy` initialised it
+(7.16.1.1p2: `va_arg` on any other is undefined). The semantics reads a
+list by its bytes (`VaListGet`) and reads a slot in an area the units do
+not own without a record (`VaEnvArea`), so an initialiser can write a
+list whose `reg_save_area` or `overflow_arg_area` names storage the
+environment owns (`va_list ap = {{0, 48, 0, argv[0]}};`), on which a
+`va_arg` whose selected load succeeds is defined where C17 makes it
+undefined (decision 72). The slice refuses every such initialiser, of a
+list `va_arg` reads or not: a blanket policy, simpler than tracking
+where the list goes. -/
 def vaListInitMsg : String :=
-  "an automatic va_list object with an initialiser is outside the slice (only va_start and va_copy initialise a va_list, C17 7.16.1.1p2; the semantics would read a list an initialiser wrote, decision 72)"
+  "an automatic va_list object with an initialiser is outside the slice (an initialiser can write a list the semantics' va_arg accepts, though only va_start and va_copy make a list fit for va_arg, C17 7.16.1.1p2; decision 72)"
 
 /-- The restriction on `va_start` and `va_end`, and the checks of
 `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); at its
