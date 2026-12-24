@@ -345,7 +345,10 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
   | vlaFreeS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>

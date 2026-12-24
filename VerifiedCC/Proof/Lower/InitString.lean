@@ -229,7 +229,7 @@ theorem strH {vo : Bool} (hS : SettingAt fl vo ps us) : StrHAt fl vo ps us E := 
   have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
     rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
-  obtain ⟨off', sty', ek, qs, al, n', hsub₀, hsty, -, hnv, hva, hc, hn, hfit⟩ := Frontend.Typed.strStep_facts h₁
+  obtain ⟨off', sty', ek, qs, al, n', hsub₀, hsty, -, hnv, hva, hc, hn, hfit⟩ := Frontend.Typed.strStep_facts (Progress.vlaFree_typed h₁)
   rw [hT₀, hC₀, hE₀, hsub'] at hsub₀
   cases hsub₀
   rw [hC₀] at hva

@@ -501,8 +501,8 @@ theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'
     obtain ⟨h₁, h₂, x, lv, path, hx, hxb, hlv, hsub⟩ := h
     exact ⟨hu ▸ h₁, h₂, x, lv, path, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hsub⟩
   | vlaBound =>
-    obtain ⟨h₀, h₁, h₂, x, lv, hx, hxb, hlv, hty⟩ := h
-    exact ⟨h₀, hu ▸ h₁, h₂, x, lv, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩
+    obtain ⟨h₀, h₁, x, lv, hx, hxb, hlv, hty, hal⟩ := h
+    exact ⟨h₀, h₁, x, lv, hx, (hl x hx).trans hxb, by unfold Act.localVar at *; rw [hb]; exact hlv, hty, hu ▸ hal⟩
   | _ => exact h
 
 /-! ### Variables of the activation -/

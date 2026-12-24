@@ -206,7 +206,10 @@ theorem memGrow_step (hV : ObjsNoVol ps)
   | vlaFreeS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
     simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | alloca _ hb _ hpl =>
@@ -604,7 +607,10 @@ theorem stateLocals_step (hV : ObjsNoVol ps)
       (acts_ext rfl (List.mem_cons_self ..) (fun _ h => List.mem_cons_of_mem _ h) (fun x b hx => .inl hx))
     simp only [stLocals, stkLocals, List.flatMap_cons, frameLocals, List.mem_append] at hb ⊢
     grind
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   -- A returning activation with a result object has no internal caller (`InvAt.intRes`).

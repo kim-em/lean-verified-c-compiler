@@ -434,10 +434,12 @@ def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .initBF .. => False
   -- A declarator's bound being stored at the flag `va` (`Step.vlaBoundV`,
   -- `Step.vlaBoundUB`): into the block of a bound object of the
-  -- activation, of an integer type (`size_t`, `Typed.stmt`'s `vlaBound`).
+  -- activation, of an integer type (`size_t`, `Typed.stmt`'s `vlaBound`)
+  -- at the alignment of its access (`Typed.boundObjOk`).
   -- None without the flag.
-  | .vlaBound b ty => F.va = true ∧ (accessOf L.target (L.enums a.unit) ty).isSome ∧ (∃ kb, ty.ty = .int kb) ∧
-      ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
+  | .vlaBound b ty => F.va = true ∧ (∃ kb, ty.ty = .int kb) ∧
+      ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty ∧
+        (accessOf L.target (L.enums a.unit) ty).any (fun ca => lv.align == ca.2) = true
   -- A variable length array's allocation is VLA PR 3's (`Stmt.hasVlaStore`):
   -- no such context arises.
   | .vlaAlloc .. => False

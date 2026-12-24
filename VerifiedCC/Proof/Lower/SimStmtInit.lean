@@ -149,7 +149,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     have hPe : (Progress.ctxOf P₀ a).P.enums = X.E.P.enums := by
       rw [← enums_eq hA hX, CStep.enums_of_unit hP₀]; rfl
     cases fl <;>
-    · simp only [hT, ← hT', hPc, hPe, hsub, Bool.and_eq_true] at h₁
+    · simp only [hT, ← hT', hPc, hPe, hsub, Bool.not_false, Bool.true_or, Bool.true_and, Bool.and_eq_true] at h₁
       have h₂ := h₁.1.1.1
       first
         | exact sliceV_isSome_of_sliceAt (vo := vo) h₂

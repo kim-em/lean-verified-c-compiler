@@ -448,7 +448,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     simp [Progress.GoodSAt, Typed.stmt] at hg
   | vlaBoundV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
-    exact absurd hc.1 (by simp)
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
   | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
