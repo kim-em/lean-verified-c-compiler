@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Progress.Jumps
+import VerifiedCC.Proof.Progress.ResInv
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.Frontend.TypedFacts
 
@@ -37,7 +37,8 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s) :
+theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s)
+    (hr : RInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
@@ -57,12 +58,15 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
       by_cases hp : Passable m v
-      · obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
+      · have hrm := SInvAt.ret_notMem hs hr.1
+        obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
         obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
         obtain ⟨e₀, hpe₀⟩ := hpl (.val v fp.settleCall)
         obtain ⟨e', hpe⟩ := hpe₀.plugRet
-        exact ⟨_, _, .retInternal hp hpe⟩
+        -- An activation above an internal frame has no result object (`RInv`), so its result
+        -- is not returned in memory (`SInvAt.ret_notMem`).
+        exact ⟨_, _, .retInternal hrm hp hpe⟩
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
@@ -193,6 +197,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
         | initBF _ _ _ _ => exact (hc.resolve_right (by simp)).elim
         | vlaBound | vlaAlloc => exact (hc.resolve_right (by simp)).elim
         | initHold => exact ⟨_, _, .initHoldV⟩
+        | tmps => exact ⟨_, _, .tmpsEnd (by simp [RExpr.done])⟩
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩

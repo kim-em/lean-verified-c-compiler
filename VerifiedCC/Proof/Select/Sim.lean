@@ -180,6 +180,7 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
       · rw [he] at h'; cases h'
       · have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
+  | dynFault h0 _ _ | dynWrong h0 _ => cases i <;> simp [Instr.dynSizeReg] at h0 <;> simp [exec] at he
   | _ => simp [exec] at he
 
 /-! ### Facts about functions and blocks -/
@@ -187,17 +188,17 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
 theorem ARel.update {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) :
     ARel gs opt FL { fa with temps } { a with regs := ρ } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, h.vaOut⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, h.vaOut, h.mspStatic⟩
 
 theorem ARel.updateH {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {temps : FTemps} {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps temps) ρ) {hm hf : Flat.Heap}
     (hh : hm = hf) : ARel gs opt FL { fa with temps, heap := hf } { a with regs := ρ, heap := hm } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor, h.vaOut⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, hρ, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, hh, h.spFloor, h.vaOut, h.mspStatic⟩
 
 /-- The activations at a call with an overflow area of `n` bytes. -/
 theorem ARel.withVa {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) (n : Nat) :
     ARel gs opt FL { fa with vaOut := n } { a with vaOut := n } :=
-  ⟨⟨h.on.unit, h.on.base, h.on.frame, h.on.regs, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, rfl⟩
+  ⟨⟨h.on.unit, h.on.base, h.on.frame, h.on.regs, h.on.slots⟩, h.fn, h.mem, h.fl, h.top, h.lo, h.heap, h.spFloor, rfl, h.mspStatic⟩
 
 theorem ARel.withRegs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a)
     {ρ : Regs} (hρ : RegsOn (funcTemps fa.fn) (ofFTemps fa.temps) ρ) : ARel gs opt FL fa { a with regs := ρ } :=

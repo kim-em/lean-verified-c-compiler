@@ -811,7 +811,7 @@ theorem entry_core {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlVa
   have h16 := size_ge16 fn (E.al fn)
   have hlo := hC.stackLo
   have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hB] at hfit; omega
-  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; rw [hok.sp]; omega
   have hnd := hC.paramsNodup u un fn hu hfn
   have hpf : fn.pflt = args.map (·.flt) := argsFit_cls _ _ _ _ hargs
   generalize hM' : (pushed d RA).dmem = M'
@@ -824,7 +824,8 @@ theorem entry_core {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlVa
   have ha'fn : a'.fn = fn := by rw [← ha']; rfl
   have hok' : FrameOK E a' := by
     refine ⟨⟨un, by rw [← ha']; exact hu, by rw [ha'fn]; exact hfn⟩, by rw [← ha', ha'fn.symm.trans (by rw [← ha'])]; exact hfr', ?_, ?_⟩
-    · exact ⟨by rw [ha'b]; rw [← hB]; exact Nat.mul_mod_left _ _, by rw [← ha']; exact Nat.zero_le _⟩
+    · exact ⟨by rw [ha'b]; rw [← hB]; exact Nat.mul_mod_left _ _, by rw [← ha']; exact Nat.zero_le _,
+        by rw [← ha']; exact ⟨rfl, rfl⟩⟩
     · refine ⟨?_, ?_, ?_, hin.2.2.2⟩
       · rw [ha'sp]; rw [hB] at hfit; omega
       · rw [ha'b]; rw [← ha']; simp only [Mx.enter]; rw [hB] at hfit; omega
@@ -1001,7 +1002,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) (hstl : E.FL.stackLo = E.I.base.s
   have hok := hrest.frameOK
   have hin := hok.frameIn
   have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by omega
-  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; rw [hok.sp]; omega
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
   refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hco hhp.va0 ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp.sub⟩
@@ -1605,9 +1606,9 @@ theorem _root_.VerifiedCC.Backend.X64.Mx.Act.reserved_withVa {a : Mx.Act} (h0 : 
     ({ a with vaOut := n } : Mx.Act).reserved x =
       (a.reserved x && !(decide (Bridge.Flat.frameBase a.sp ≤ x ∧ x < Bridge.Flat.frameBase a.sp + n))) := by
   have h1 : a.inOut x = false := by simp [Mx.Act.inOut, h0]
-  show (decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x &&
+  show (decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inDyn x && !a.inVa x &&
       !decide (Bridge.Flat.frameBase a.sp ≤ x ∧ x < Bridge.Flat.frameBase a.sp + n)) =
-    ((decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inVa x && !a.inOut x) &&
+    ((decide (a.sp ≤ x) && decide (x < a.base) && !a.inSlot x && !a.inDyn x && !a.inVa x && !a.inOut x) &&
       !decide (Bridge.Flat.frameBase a.sp ≤ x ∧ x < Bridge.Flat.frameBase a.sp + n))
   rw [h1, Bool.not_false, Bool.and_true]
 
@@ -1833,7 +1834,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   have hok := hst.rest.frameOK
   have hin := hok.frameIn
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; rw [hok.sp]; omega
   have henv := hst.rest.envForeign
   have hk0 := hk
   have hc0 := hc
@@ -2338,7 +2339,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
   have hok := hst.rest.frameOK
   have hin := hok.frameIn
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
+  have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; rw [hok.sp]; omega
   have henv := hst.rest.envForeign
   have hex := hk.at_.exec
   rw [← addrOf_succ_eq hc] at hex

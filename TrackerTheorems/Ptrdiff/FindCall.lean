@@ -62,7 +62,7 @@ theorem fd_callStep (hL : FdLink L u bf) (hu : a.unit = u) (hok : MemOK m) (hb :
   have hcP : L.CompatTy a.unit u (.pointer tI) (.pointer tI) := by rw [hu]; exact hL.argCompatP
   have hcI : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [hu]; exact hL.argCompatI
   refine ⟨e'', hp', .internal hp' hvs (noConflict_reads hfps) rfl hblk hal hkd hL.defn fdDecl_variadic
-    (by rw [hu, fdDecl_type]; exact hL.compat) ?_ ?_ fdBody_hasVolParam (bindParams_fd hL.target hv hs)⟩
+    (by rw [hu, fdDecl_type]; exact hL.compat) ?_ ?_ fdBody_hasVolParam rfl (bindParams_fd hL.target hv hs)⟩
   · rw [hty, fdBody_incoming]
     exact .cons (.inl hcP) (.cons (.inl hcP) (.cons (.inl hcI) .nil))
   · intro w hw

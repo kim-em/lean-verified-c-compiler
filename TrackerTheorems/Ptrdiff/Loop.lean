@@ -367,7 +367,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
         .extRet (some (.mk 32 rv₂)) ops₂] ++ evs₃)) :=
       hPre ([j.digitChar] ++ [' '] ++ longText (reported j)) ['\n'] _ (by rw [hline]; simp) (WritesPre.done hw₃')
     simp only [List.append_assoc] at hPc
-    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; exact plDecl_noreturn L) h)
+    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact plDecl_noreturn L) h)
       (by simpa only [List.append_assoc] using hPc) ?_
     refine reach_of_rule exec_nullSeq (by simpa only [List.append_assoc] using hPc) ?_
     -- `putchar('\n');`

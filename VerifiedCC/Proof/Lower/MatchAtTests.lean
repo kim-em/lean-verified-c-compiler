@@ -46,7 +46,7 @@ open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests
 
 /-- An initialiser of a `double` subobject is one the slice stores only
 with the flag. -/
-example : initTy true dblTy = true ∧ initTy false dblTy = false := by decide
+example : initTy #[] true dblTy = true ∧ initTy #[] false dblTy = false := by decide
 
 /-- The lowering relates a floating value to the integer it branches on
 only at the flag (C gives it a truth value at either, `C.truth`). -/
@@ -83,7 +83,7 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn db
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
   obtain ⟨-, hsig, -, -, n, hb⟩ := func_inv h (by decide)
   refine ⟨⟨n, hb.noVol (by decide)⟩, ?_⟩
-  have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
+  have : sigOf? dblUnit.enums Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   rw [this] at hsig; rw [← Option.some.inj hsig]
 
 /-- An activation of the lowering at the flag of `dblFn`, related to
@@ -117,7 +117,7 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.v
   have hA := dbl_actR h us ρ σ
   refine ⟨exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl)), ?_⟩
   have hr := retR_start hA rfl (ret_tinv (vo := vo) m) (fun _ h => nomatch h) hl
-  have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
+  have : sigOf? dblUnit.enums Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   have hsig := (func_inv h (by decide)).2.1
   rw [this] at hsig
   exact hr.1.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
@@ -148,7 +148,7 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
     ¬ FullR G rt X (.init b off dblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
   intro h
   cases h with
-  | init _ ht => rw [hT] at ht; revert ht; decide
+  | init _ ht => rw [hT] at ht; simp [styOf?, dblTy, QualType.ty] at ht
 
 /-- `const double`, an initialised subobject `Typed.initStep` admits since
 #870 (`flt?` takes the slice's qualifiers, `sliceQuals`). -/
@@ -164,14 +164,15 @@ def vDblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
 the flag `const double` lowers (`styOf?`) and is admitted; `volatile
 double` lowers, but no initialiser's value of that type is related
 (`FullRAt.init`). -/
-example : styOf? Target.x86_64_linux cDblTy.ty true = some (.flt .f64) ∧ initTy true cDblTy = true ∧
-    styOf? Target.x86_64_linux vDblTy.ty true = some (.flt .f64) ∧ initTy true vDblTy = false := by decide
+example : styOf? #[] Target.x86_64_linux cDblTy.ty true = some (.flt .f64) ∧ initTy #[] true cDblTy = true ∧
+    styOf? #[] Target.x86_64_linux vDblTy.ty true = some (.flt .f64) ∧ initTy #[] true vDblTy = false := by decide
 
 example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} {b off ty₀ rest k} {v : Expr (.flt .f64)} {n tail B} :
     ¬ FullRAt true G rt X (.init b off vDblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
   intro h
   cases h with
-  | init _ _ _ _ _ _ hi => revert hi; decide
+  | init _ _ _ _ _ _ hi =>
+    revert hi; simp [initTy, vDblTy, VerifiedCC.Frontend.Slice.QualType.sliceV?, VerifiedCC.Frontend.Slice.QualType.flt?, VerifiedCC.Frontend.Slice.CType.sliceV?]; decide
 
 /-! ### A decided floating loop condition -/
 

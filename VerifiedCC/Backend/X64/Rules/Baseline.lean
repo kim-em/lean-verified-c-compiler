@@ -556,6 +556,30 @@ def vaStartRule : FixedRule .vaStart where
 /-- `va_end` has no code: the flat `va_end` changes nothing. -/
 def vaEndRule : FixedRule .vaEnd := { name := "vaEnd", lower := fun _ _ k => ([], k) }
 
+/-- The code of `va_copy` from the `va_list` object at `s` to the one at
+`d`, with scratch registers `k` to `k + 2`: its three eightbytes loaded
+in order, then stored in order, so that every byte stored is a byte the
+source held before the copy, whatever the two objects share. These are
+the flat `va_copy`'s 24 bytes, read whole and then written
+(`Select.vaCopy_flat`). -/
+def vaCopyCode (d s : Mx.Addr) (k : Nat) : List Mx.Instr :=
+  [.mov .b64 (tmpReg k) (.mem s),
+   .mov .b64 (tmpReg (k + 1)) (.mem { s with disp := s.disp + 8 }),
+   .mov .b64 (tmpReg (k + 2)) (.mem { s with disp := s.disp + 16 }),
+   .store .b64 d (.reg (tmpReg k)),
+   .store .b64 { d with disp := d.disp + 8 } (.reg (tmpReg (k + 1))),
+   .store .b64 { d with disp := d.disp + 16 } (.reg (tmpReg (k + 2)))]
+
+/-- `va_copy` (varargs-defs PR 3): the destination's pointer as an
+address, then the source's (`selAddr`, as `copy`'s operands are tiled in
+order), then `vaCopyCode`. -/
+def vaCopyRule : FixedRule .vaCopy where
+  name := "vaCopy"
+  lower := fun T (d, s) k =>
+    let (cd, ad, k₁) := selAddr T d k
+    let (cs, as, k₂) := selAddr T s k₁
+    (cd ++ cs ++ vaCopyCode ad as k₂, k₂ + 3)
+
 /-- The code of `va_arg` (psABI §3.5.7, one eightbyte) of type `t` for
 the `va_list` object at `a`, into register `d`, with scratch registers
 `k` to `k + 14`, each written once: branch-free, as `Cfg.fvaArgStep`
@@ -631,6 +655,7 @@ def fixedFor : (s : FSig) → FixedRule s
   | .vstore t => vstoreRule t
   | .vaStart => vaStartRule
   | .vaEnd => vaEndRule
+  | .vaCopy => vaCopyRule
   | .vaArg t => vaArgRule t
   | .dyn => dynRule
   | .expose => exposeRule

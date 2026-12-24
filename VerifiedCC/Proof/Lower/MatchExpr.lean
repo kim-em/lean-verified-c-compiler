@@ -243,9 +243,9 @@ structure OvfTail (G : Cfg.Ctx) (ρ : Cfg.Temps) (o : OverflowOp) (x y : Int) (q
 /-- The lowered arguments of a call have the types of its argument
 expressions: their slice types (`ValOk`), and with the flag also their
 floating types (`FltOk`). -/
-def ArgsTy : Bool → List Ast.Expr → List AExpr → Prop
-  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v)) args vs
-  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) args vs
+def ArgsTy (es : Array EnumInfo) : Bool → List Ast.Expr → List AExpr → Prop
+  | false, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt es true e.ty (some v)) args vs
+  | true, args, vs => Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt es true e.ty (some v) ∧ FltOk es e.ty (some v)) args vs
 
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
@@ -262,7 +262,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | valSet {fl v fp n t x n'} {e : Expr t} : e.eval G ρ = some v → TyOK t v → n ≤ x → x < n' →
       MRAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   -- Nodes with one operand.
-  | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
+  | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
       MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -277,7 +277,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.op (.conv .nullToPointer e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
   | ptrPtr {fl e ty k n code p n₁ cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.conv .pointerToPointer e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {fl e ty k n code p n₁ w s cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
+  | ptrToInt {fl e ty k n code p n₁ w s cf fe rp} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.P.enums X.T ty.ty fl = some (.int w s) →
       MRAt fl (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | intToPtr {fl e ty k n code w s v n₁ cf fe rp} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ →
@@ -285,12 +285,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | convInt {fl ck e ty k n code w s v n₁ w' s' cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
-      MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty fl = some (.int w' s') →
+      MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → styOf? X.P.enums X.T ty.ty fl = some (.int w' s') →
       MRAt fl (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
   | convPtr {fl ck e ty k n code p n₁ cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
-      MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some .ptr →
+      MRAt fl k n code (some ⟨.ptr, p⟩) n₁ → styOf? X.P.enums X.T ty.ty fl = some .ptr →
       MRAt fl (.op (.conv ck e cf fe rp) ty [k]) n code (some ⟨.ptr, p⟩) n₁
   | unary {fl op ak e ty k n code w s v n₁} : MRAt fl k n code (some ⟨.int w s, v⟩) n₁ → KindR ak (.int w s) →
       MRAt fl (.op (.unary op ak e) ty [k]) n
@@ -303,13 +303,16 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | vaStart {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaStart p)]) none n₁
   /-- `va_arg(ap, T)`: its operand, then the `vaArg`. -/
-  | vaArg {fl e ty k n code p n₁ t} : styOf? X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | vaArg {fl e ty k n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
       MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.vaArg e) ty [k]) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_va_end(ap)`: its operand, then the `vaEnd`. -/
   | vaEnd {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `__builtin_va_copy(dest, src)`: its operands, then the `vaCopy`. -/
+  | vaCopy {fl d s ty ks n ca pd ps n₁ nm fe} : MArgsAt fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      MRAt fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (ca ++ [.instr (.vaCopy pd ps)]) none n₁
   /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
   | trap {fl ty n nm fe} : MRAt fl (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) n [.trap] none n
   | logNot {fl e ty k n code v n₁ cc cv n₂} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
@@ -338,13 +341,13 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.op (.cmp op ck a b fe) ty [ka, kb]) n
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | ptrAdd {fl p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} : MRAt fl kp n cp (some ⟨.ptr, vp⟩) n₁ →
-      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt true i.ty (some vi) →
+      MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cp ki → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOkAt X.P.enums true i.ty (some vi) →
       MRAt fl (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (some ⟨.ptr, x⟩) n₃
   | ptrAddTail {fl p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ →
       ReadsBelow n₀ vp → PtrTail G ρ vp sz j sub code x → n₀ ≤ n₃ → WritesIn n₀ n₃ code → ReadsBelow n₃ x →
       MRAt fl (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code (some ⟨.ptr, x⟩) n₃
   | ptrDiff {fl a b sz ty ka kb n ca pa n₁ cb pb n₂} : MRAt fl ka n ca (some ⟨.ptr, pa⟩) n₁ →
-      MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.T ty.ty fl = some .offset →
+      MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.P.enums X.T ty.ty fl = some .offset →
       MRAt fl (.op (.ptrDiff a b sz) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)])
         (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)
   -- Sequenced operators.
@@ -387,14 +390,14 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl kb n₂ cb none n₃ →
       MRAt fl (.seqd (.cond cnd a b) ty fp kb) n cb none n₄
   | condVal {fl cnd a b ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void →
-      MRAt fl kc n cc (some vc) n₁ → CondRAt fl vc n₁ ct cv n₂ → styOf? X.T ty.ty fl = some t →
+      MRAt fl kc n cc (some vc) n₁ → CondRAt fl vc n₁ ct cv n₂ → styOf? X.P.enums X.T ty.ty fl = some t →
       LowRAt X fl a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowRAt X fl b n₃ cb (some ⟨t, eb⟩) n₄ →
       MRAt fl (.op (.cond cnd a b) ty [kc]) n
         (cc ++ ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
   | condValReady {fl cnd a b ty w fp n cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void → Ready G ρ m w cv → n ≤ n₂ →
-      styOf? X.T ty.ty fl = some t → LowRAt X fl a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowRAt X fl b n₃ cb (some ⟨t, eb⟩) n₄ →
+      styOf? X.P.enums X.T ty.ty fl = some t → LowRAt X fl a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowRAt X fl b n₃ cb (some ⟨t, eb⟩) n₄ →
       MRAt fl (.op (.cond cnd a b) ty [.val w fp]) n
         [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
@@ -410,18 +413,18 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.seqd (.comma a b) ty fp kb) n cb rb n₂
   | addrOf {fl e ty k n code a n₁} : MLAt fl k n code a n₁ → MRAt fl (.op (.addrOf e) ty [k]) n code (some ⟨.ptr, a⟩) n₁
   -- Stores.
-  | assign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
+  | assign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.P.enums X.T lv.ty.ty fl = some t →
       MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T X.P.enums lv.ty.ty = some al → lv.ty.quals.volatile = false →
       MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
   /-- A read through a volatile lvalue (`LowRAt.vload`), its designator
   unfolded: the designator's code, then the `vload` (`C.VolStep.load`). -/
-  | vload {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
+  | vload {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = true → volOk t (readKind X.T X.P.enums e.ty) = true →
       MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.vload (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- A simple assignment to a volatile lvalue (`LowRAt.vassign`), unfolded:
   the operands' code, left to right, then the `vstore` (`C.VolStep.store`). -/
-  | vassign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
+  | vassign {fl lv rv ty kl kr n cl a n₁ t cr v n₂ al} : MLAt fl kl n cl a n₁ → styOf? X.P.enums X.T lv.ty.ty fl = some t →
       MRAt fl kr n₁ cr (some ⟨t, v⟩) n₂ → Seq2 cl kr → C.alignOf X.T X.P.enums lv.ty.ty = some al → lv.ty.quals.volatile = true →
       volOk t (readKind X.T X.P.enums lv.ty) = true →
       MRAt fl (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.vstore a v al)]) (some ⟨t, v⟩) n₂
@@ -441,8 +444,8 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
         n (ce ++ [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) none n₂
   | compound {fl op ak lv rv ct tc fc ty kl kr n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
-      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
-      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
+      MLAt fl kl n cl a n₁ → MRAt fl kr n₁ cr (some vr) n₂ → Seq2 cl kr → styOf? X.P.enums X.T lv.ty.ty fl = some (.int wl sl) →
+      styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       MRAt fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
         (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
@@ -453,12 +456,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n cl a n₁ ci vi n₂ al cx x n₃} :
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T X.P.enums lv.ty.ty = some al →
-      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt true i.ty (some vi) →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOkAt X.P.enums true i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
         (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al fe} :
-      MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
+      MLAt fl kl n cl a n₁ → styOf? X.P.enums X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.P.enums X.T ct.ty fl = some (.int wc sc) →
       C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR ak (.int wc sc) →
       MRAt fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
@@ -480,7 +483,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | overflow {fl o a b p ty ks n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es nm fe} :
       C.ovfTarget [a, b, p] = some (k, pq) →
       MArgsAt fl ks n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
-      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T X.P.enums pq.ty = some al →
+      styOf? X.P.enums X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T X.P.enums pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
       MRAt fl (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) ty ks) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
@@ -488,7 +491,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   (`OvfTail`); C steps at the store. -/
   | ovfTail {fl o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i nm fe}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
-      C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty fl = some (.int wk sk) →
+      C.ovfTarget args.toList = some (k, pq) → styOf? X.P.enums X.T pq.ty fl = some (.int wk sk) →
       C.alignOf X.T X.P.enums pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
       MRAt fl (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
@@ -496,7 +499,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
   /-- `__builtin_memcpy(d, s, n)` of a constant size `v`: its operands, left
   to right, then the `copy`. -/
-  | memcpy {fl d s k ty ks n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+  | memcpy {fl d s k ty ks n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? X.P.enums k = some v →
       MArgsAt fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
       MRAt fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
         (some ⟨.ptr, pd⟩) n₁
@@ -504,8 +507,8 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- docs/design/FLOATS.md, *Status (floats PR 3b-2c)*).
   | fltConv {ck e ty k n code v n₁ t st cf fe rp} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
-      MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st → ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v) →
+      MRAt true k n code (some v) n₁ → styOf? X.P.enums X.T ty.ty true = some t → ty.ty ≠ .int .bool →
+      FltConvR v t n₁ st → ValOkAt X.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) →
       MRAt true (.op (.conv ck e cf fe rp) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n
@@ -522,7 +525,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
         (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.fcmp (cmpOf op) ea eb))]) (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | fcompound {op ak lv rv ct tc fc ty kl kr n cl a n₁ cr f er n₂ tl al o y z fe} :
       MLAt true kl n cl a n₁ → MRAt true kr n₁ cr (some ⟨.flt f, er⟩) n₂ → Seq2 cl kr →
-      styOf? X.T lv.ty.ty true = some tl → styOf? X.T ct.ty true = some (.flt f) → lv.ty.ty ≠ .int .bool →
+      styOf? X.P.enums X.T lv.ty.ty true = some tl → styOf? X.P.enums X.T ct.ty true = some (.flt f) → lv.ty.ty ≠ .int .bool →
       C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T ak = some f → fbinOf op = some o →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z →
       MRAt true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
@@ -531,8 +534,8 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
         (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | fincDec {pre inc lv ak ct ty kl n cl a n₁ f al fe} :
-      MLAt true kl n cl a n₁ → styOf? X.T lv.ty.ty true = some (.flt f) →
-      styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
+      MLAt true kl n cl a n₁ → styOf? X.P.enums X.T lv.ty.ty true = some (.flt f) →
+      styOf? X.P.enums X.T ct.ty true = some (.flt f) → C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
         (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T X.P.enums lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
@@ -541,12 +544,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
+      sigOf? X.P.enums X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy X.P.enums fl args.toList vs →
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
+      sigOf? X.P.enums X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy X.P.enums fl args.toList vs →
       CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -645,6 +648,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
   | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _ | _, _, _, _, _, .vaArg .., hc, _
+  | _, _, _, _, _, .vaCopy .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
@@ -847,6 +851,9 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | _, _, _, _, _, .vaStart h | _, _, _, _, _, .vaEnd h => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .vaCopy ha => by
+    obtain ⟨h₁, h₂, -⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .assignAgg _ hl he _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl

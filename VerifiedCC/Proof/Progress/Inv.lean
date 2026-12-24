@@ -100,10 +100,10 @@ spelling in one and not the other. The rules read and write at the
 lvalue's type only (`VolStep`). -/
 def VolOK (T : Target) (es : Array EnumInfo) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _ _, ty =>
-      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? e.ty = some τ) ∧
+      e.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es e.ty = some τ) ∧
         (accessOf T es e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
   | .assign l _, ty =>
-      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? ty = some τ ∧ Slice.QualType.sliceV? l.ty = some τ) ∧
+      l.ty.quals.volatile = true ∧ (∃ τ, Slice.QualType.sliceV? es ty = some τ ∧ Slice.QualType.sliceV? es l.ty = some τ) ∧
         (accessOf T es l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _, _ => False
 
@@ -333,7 +333,7 @@ def stepRefs : InitStep → List String
 the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
 floats slice at `true`). -/
 def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -349,7 +349,7 @@ def SEAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (e : 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
 def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt false false
@@ -403,14 +403,11 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
   -- `Step.initVolUB`), not of a complex type, whose initialisation by a
   -- value has no rule; none at `vol := false`. The intake refuses a
-  -- volatile complex object: `Typed.initStep`'s `.store`
-  -- (VerifiedCCSpec/Frontend/Typed.lean:773) asks a slice type at the
-  -- flag or a floating one, and `Slice.CType.sliceV?`
-  -- (VerifiedCCSpec/Frontend/Slice.lean:573) has no complex type
-  -- (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
+  -- volatile complex object: `Typed.initStep`'s `.store` case asks a
+  -- slice type at the flag or a floating one, and `Slice.CType.sliceV?`
+  -- has no complex type (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
   -- one of an automatic object of the activation in scope (`x ∈ B`), at
-  -- a path (`subobject`) from its declared type: `UnitsAt.noVolObj`
-  -- then gives it no `volatile`, from the intake.
+  -- a path (`subobject`) from its declared type.
   | .init b off ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧
       (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
       ∃ x lv path, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧
@@ -423,6 +420,9 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   | .initBF .. => False
   -- Variable length arrays are outside the slice: no such context arises.
   | .vlaBound .. | .vlaAlloc .. => False
+  -- A call returned in memory (`CallStep.internalMem`) is outside the
+  -- slice (`Slice.checkExpr`): no temporaries arise.
+  | .tmps .. => False
   | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt fl vo P a B ty sl) ∧
       GoodStepAt fl vo P a B ty (.store path e) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
@@ -554,7 +554,7 @@ typedef names and qualifiers (`CType.erase`; `Slice.checkFunction` at
 `true`). -/
 def IncomingOK (P : Program) : Prop :=
   ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+    Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
       p.incoming.ty.erase = p.var.type.ty.erase
 
@@ -603,7 +603,7 @@ structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   too). With the typing's parameter types, a variadic definition's named
   parameters then have a `va_list` layout (`vaFixed`). -/
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
-    Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type ∧
+    Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
   /-- The result facts of the definitions returning their result in
   memory (`MemResOK`). From the intake, whose admission of them
@@ -616,15 +616,6 @@ structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   received one is of the same kind. -/
   incomingTy : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     p.incoming.ty.erase = p.var.type.ty.erase
-  /-- No subobject of a parameter or an automatic object of a definition
-  is `volatile` (`AutoNoVol`): the intake refuses one at every flag `vo`,
-  so a volatile parameter's entry (`CallStep.internalVol`,
-  `CallStep.internalVa`'s `volEntry`, `Step.callInVol`) and a volatile
-  automatic object's initialisation (`Step.initVol`) do not occur, not
-  by the typing at `vol := false`. Automatic volatile objects and
-  volatile parameters stay refused through the first flip of `vol`
-  (c-2c PR 2, its ruling L2); c-2a-iii-2d lifts the refusal. -/
-  noVolObj : ∀ P ∈ L.units, AutoNoVol L.target P
 
 /-- `UnitsAt` without the floats slice, at `vol := false`. -/
 abbrev Units := UnitsAt false false

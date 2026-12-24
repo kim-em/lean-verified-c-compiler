@@ -43,24 +43,24 @@ theorem unitChecks_funcs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks u
     ∀ f ∈ un.funcs, regsFit f.pflt = true ∧
       ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved un i = true) ∧ retWidthOk f lb.2.term = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact fun f hf => ⟨(h.1.1.1.1.1 f hf).1.1, fun lb hlb => ⟨((h.1.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1.1 f hf).2 lb hlb).2⟩⟩
+  exact fun f hf => ⟨(h.1.1.1.1.1.1 f hf).1.1, fun lb hlb => ⟨((h.1.1.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1.1.1 f hf).2 lb hlb).2⟩⟩
 
 theorem unitChecks_dirs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ s ∈ ss, ∀ d ∈ s.dirs, dirPlaceable d = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.1.1.2
 
 theorem unitChecks_callArgs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callArgsOk i = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 /-- Every defined object's alignment is a positive power of two. -/
 theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ g ∈ un.globals, ∀ items, g.init = some items → 0 < g.align ∧ 2 ^ Nat.log2 g.align = g.align := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
   intro g hg items hi
-  have := h.1.2 g hg
+  have := h.1.1.2 g hg
   simp only [globalAlignOk, hi, Option.isNone_some, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq,
     beq_iff_eq] at this
   exact this
@@ -72,7 +72,7 @@ its result width and class (`callDeclared`). -/
 theorem unitChecks_callDeclared {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared un i = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.2
+  exact h.1.2
 
 /-- Every variadic function's initial offsets are its named
 parameters' (`vaFixedOk`). -/
@@ -80,9 +80,16 @@ theorem unitChecks_vaFixed {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks
     ∀ f ∈ un.funcs, ∀ v, f.va = some v → v = IR.fvaFix 0 C.vaGpEnd 0 f.sig.params := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
   intro f hf v hv
-  have := (h.1.1.1.1.1 f hf).1.2
+  have := (h.1.1.1.1.1.1 f hf).1.2
   simp only [vaFixedOk, hv, Option.all_some, beq_iff_eq] at this
   exact this
+
+/-- Every function with a `release` has a `dynAlloc` or an `alloca`
+(`releaseOk`). -/
+theorem unitChecks_releaseOk {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
+    ∀ f ∈ un.funcs, releaseOk f = true := by
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+  exact h.2
 
 /-- Unit `u` of a link of emitted units passed `unitChecks`. -/
 theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}

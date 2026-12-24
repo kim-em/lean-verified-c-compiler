@@ -38,22 +38,29 @@ theorem tyCompat_void_right {t : CType} (h : C.tyCompat t .void = true) : t = .v
   cases t <;> simp_all [C.tyCompat]
 
 /-- **Compatible types lower alike.** -/
-theorem styOf?_compat (T : Target) {fl : Bool} {t t' : CType} (h : C.tyCompat t t' = true) :
-    styOf? T t fl = styOf? T t' fl := by
+theorem styOf?_compat {es : Array EnumInfo} (T : Target) {fl : Bool} {t t' : CType} (h : C.tyCompat t t' = true) :
+    styOf? es T t fl = styOf? es T t' fl := by
   cases fl <;> cases t <;> cases t' <;> simp_all [C.tyCompat, styOf?]
   all_goals rename_i k k'
   all_goals first
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (cases k <;> cases k' <;> first | rfl | exact absurd h (by decide))
 
-theorem mapM_styOf?_compat (T : Target) {fl : Bool} :
+/-- **Compatible types lower alike** as parameters and results
+(`sigStyOf?`). -/
+theorem sigStyOf?_compat {es : Array EnumInfo} (T : Target) {fl : Bool} {t t' : CType} (h : C.tyCompat t t' = true) :
+    sigStyOf? es T t fl = sigStyOf? es T t' fl := by
+  cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
+    simp only [sigStyOf?] <;> exact styOf?_compat T h
+
+theorem mapM_styOf?_compat {es : Array EnumInfo} (T : Target) {fl : Bool} :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
-      ps.mapM (fun q => styOf? T q.ty fl) = ps'.mapM (fun q => styOf? T q.ty fl)
+      ps.mapM (fun q => sigStyOf? es T q.ty fl) = ps'.mapM (fun q => sigStyOf? es T q.ty fl)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompat, Bool.and_eq_true] at h
     rw [List.mapM_cons, List.mapM_cons, mapM_styOf?_compat T h.2]
-    simp only [QualType.ty, styOf?_compat T h.1]
+    simp only [QualType.ty, sigStyOf?_compat T h.1]
   | [], _ :: _, h => by simp [C.paramsCompat] at h
   | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
 
@@ -78,27 +85,27 @@ theorem map_isFnPtr_compat :
   | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
 
 /-- **Compatible prototyped function types have the same signature.** -/
-theorem sigOf?_compat (T : Target) {fl : Bool} {f g : FunType} (h : C.funCompat f g = true) (hf : f.prototyped = true)
-    (hg : g.prototyped = true) : sigOf? T f fl = sigOf? T g fl := by
+theorem sigOf?_compat {es : Array EnumInfo} (T : Target) {fl : Bool} {f g : FunType} (h : C.funCompat f g = true) (hf : f.prototyped = true)
+    (hg : g.prototyped = true) : sigOf? es T f fl = sigOf? es T g fl := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
   simp only [FunType.prototyped] at hf hg
   subst hf hg
   simp only [C.funCompat, C.qtCompat, Bool.and_eq_true, ite_true, Bool.true_and] at h
   obtain ⟨⟨-, hr⟩, -, hps⟩ := h
-  have hm := mapM_styOf?_compat T (fl := fl) hps
+  have hm := mapM_styOf?_compat (es := es) T (fl := fl) hps
   simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
   rw [hm, map_isFnPtr_compat hps]
   by_cases hv : r = .void
   · subst hv; rw [tyCompat_void_left hr]
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
-    have hs := styOf?_compat T (fl := fl) hr
+    have hs := sigStyOf?_compat (es := es) T (fl := fl) hr
     have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
 /-- **Compatible types lower alike**, at either flag. -/
-theorem styOf?_compatAt (T : Target) (fl : Bool) {t t' : CType} (h : C.tyCompat t t' = true) :
-    styOf? T t fl = styOf? T t' fl := by
+theorem styOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) {t t' : CType} (h : C.tyCompat t t' = true) :
+    styOf? es T t fl = styOf? es T t' fl := by
   cases fl
   · exact styOf?_compat T h
   · cases t <;> cases t' <;> simp_all [C.tyCompat, styOf?]
@@ -107,44 +114,47 @@ theorem styOf?_compatAt (T : Target) (fl : Bool) {t t' : CType} (h : C.tyCompat 
       | (obtain rfl := IntKind.eq_of_beq' h; rfl)
       | (cases k <;> cases k' <;> first | rfl | exact absurd h (by decide))
 
-theorem mapM_styOf?_compatAt (T : Target) (fl : Bool) :
+theorem mapM_styOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
-      ps.mapM (fun q => styOf? T q.ty fl) = ps'.mapM (fun q => styOf? T q.ty fl)
+      ps.mapM (fun q => sigStyOf? es T q.ty fl) = ps'.mapM (fun q => sigStyOf? es T q.ty fl)
   | [], [], _ => rfl
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
     simp only [C.paramsCompat, Bool.and_eq_true] at h
     rw [List.mapM_cons, List.mapM_cons, mapM_styOf?_compatAt T fl h.2]
-    simp only [QualType.ty, styOf?_compatAt T fl h.1]
+    simp only [QualType.ty, sigStyOf?_compat T h.1]
   | [], _ :: _, h => by simp [C.paramsCompat] at h
   | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
 
 /-- **Compatible prototyped function types have the same signature**, at
 either flag. -/
-theorem sigOf?_compatAt (T : Target) (fl : Bool) {f g : FunType} (h : C.funCompat f g = true)
-    (hf : f.prototyped = true) (hg : g.prototyped = true) : sigOf? T f fl = sigOf? T g fl := by
+theorem sigOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) {f g : FunType} (h : C.funCompat f g = true)
+    (hf : f.prototyped = true) (hg : g.prototyped = true) : sigOf? es T f fl = sigOf? es T g fl := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
   simp only [FunType.prototyped] at hf hg
   subst hf hg
   simp only [C.funCompat, C.qtCompat, Bool.and_eq_true, ite_true, Bool.true_and] at h
   obtain ⟨⟨-, hr⟩, -, hps⟩ := h
-  have hm := mapM_styOf?_compatAt T fl hps
+  have hm := mapM_styOf?_compatAt (es := es) T fl hps
   simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
   rw [hm, map_isFnPtr_compat hps]
   by_cases hv : r = .void
   · subst hv; rw [tyCompat_void_left hr]
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
-    have hs := styOf?_compatAt T fl hr
+    have hs := sigStyOf?_compat (es := es) T (fl := fl) hr
     have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
 /-! ### Across units, through a relation of composite entries (`C.tyCompatIn`)
 
 Across units an enumerated type is compatible with its compatible integer
-type (C17 6.7.2.2p4), which has a lowered type where the enumerated type
-has none. So a type of the slice (`styOf?` some) is compared with one
-read in its unit's table (`styOfK?`, an enumerated type lowered as its
-compatible integer type). -/
+type (C17 6.7.2.2p4). A signature of the slice holds no enumerated type
+(`Slice.sigPart?` and `Typed.sigTyOk` refuse one at any depth, until
+docs/design/ENUMS.md E3-ii; `sigStyOf?` itself refuses only a bare
+`.enum`, giving `.ptr` for `enum E *`), so a
+type of a signature (`sigStyOf?` some) is compared with one read in its
+unit's table (`styOfK?`, an enumerated type lowered as its compatible
+integer type). -/
 
 theorem tyCompatIn_void_left {R : Nat → Nat → Bool} {E : C.EnumCmp} {t : CType} (h : C.tyCompatIn R E .void t = true) : t = .void := by
   cases t <;> simp_all [C.tyCompatIn]
@@ -155,19 +165,40 @@ theorem tyCompatIn_void_right {R : Nat → Nat → Bool} {E : C.EnumCmp} {t : CT
 /-- The lowered type of `t` read with the compatible integer types `K` of
 its unit's enumerated types: an enumerated type's is its compatible
 type's (C17 6.7.2.2p4); any other type's is `styOf?`. -/
-def styOfK? (T : Target) (K : Nat → Option IntKind) (c : CType) (fl : Bool := false) : Option Sty :=
+def styOfK? (es : Array EnumInfo) (T : Target) (K : Nat → Option IntKind) (c : CType) (fl : Bool := false) : Option Sty :=
   match c with
-  | .enum e => (K e).bind fun k => styOf? T (.int k) fl
-  | t => styOf? T t fl
+  | .enum e => (K e).bind fun k => styOf? es T (.int k) fl
+  | t => styOf? es T t fl
 
-theorem styOfK?_of_styOf? {fl : Bool} (T : Target) (K : Nat → Option IntKind) {t : CType} {s : Sty} (h : styOf? T t fl = some s) :
-    styOfK? T K t fl = some s := by
-  cases fl <;> cases t <;> simp_all [styOfK?, styOf?]
+@[simp] theorem sigStyOf?_enum {es : Array EnumInfo} {T : Target} {fl : Bool} {e : Nat} :
+    sigStyOf? es T (.enum e) fl = none := rfl
+
+theorem sigStyOf?_notEnum {es : Array EnumInfo} {T : Target} {fl : Bool} {c : CType} (h : ∀ e, c ≠ .enum e) :
+    sigStyOf? es T c fl = styOf? es T c fl := by
+  cases c <;> first | exact absurd rfl (h _) | rfl
+
+/-- A parameter or result type lowers as `styOf?` does, and is not an
+enumerated type (`sigStyOf?`). -/
+theorem sigStyOf?_some {es : Array EnumInfo} {fl : Bool} {T : Target} {t : CType} {s : Sty}
+    (h : sigStyOf? es T t fl = some s) : styOf? es T t fl = some s ∧ ∀ e, t ≠ .enum e := by
+  cases t <;> simp only [sigStyOf?] at h <;> first | cases h | exact ⟨h, fun _ => nofun⟩
+
+/-- `styOf?` at a type that is not enumerated is `sigStyOf?`. -/
+theorem sigStyOf?_of_styOf? {es : Array EnumInfo} {fl : Bool} {T : Target} {t : CType} {s : Sty}
+    (h : styOf? es T t fl = some s) (hne : ∀ e, t ≠ .enum e) : sigStyOf? es T t fl = some s := by
+  cases t <;> first | exact absurd rfl (hne _) | exact h
+
+theorem styOfK?_of_styOf? {es : Array EnumInfo} {fl : Bool} (T : Target) (K : Nat → Option IntKind) {t : CType} {s : Sty} (h : sigStyOf? es T t fl = some s) :
+    styOfK? es T K t fl = some s := by
+  obtain ⟨h, hne⟩ := sigStyOf?_some h
+  cases t <;> first | exact absurd rfl (hne _) | exact h
 
 /-- **Compatible types lower alike**: a type of the slice and one
 compatible with it, read in its unit's table. -/
-theorem styOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType} {s : Sty}
-    (h : C.tyCompatIn R E t t' = true) (hs : styOf? T t fl = some s) : styOfK? T E.right t' fl = some s := by
+theorem styOfK?_compatIn_right {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType} {s : Sty}
+    (h : C.tyCompatIn R E t t' = true) (hs : sigStyOf? es T t fl = some s) : styOfK? es T E.right t' fl = some s := by
+  replace hs := sigStyOf?_some hs
+  obtain ⟨hs, hne⟩ := hs
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h
   all_goals first
     | (rename_i a b; cases a <;> cases b <;> first | exact hs | exact absurd h (by decide))
@@ -176,10 +207,13 @@ theorem styOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Boo
        cases hb : E.right b <;> simp only [hb, Option.any_none, Option.any_some, Bool.false_eq_true] at h
        obtain rfl := IntKind.eq_of_beq' h
        simpa only [styOfK?, hb, Option.bind_some] using hs)
+    | exact absurd rfl (hne _)
     | (cases fl <;> simp_all [styOf?])
 
-theorem styOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType} {s : Sty}
-    (h : C.tyCompatIn R E t' t = true) (hs : styOf? T t fl = some s) : styOfK? T E.left t' fl = some s := by
+theorem styOfK?_compatIn_left {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType} {s : Sty}
+    (h : C.tyCompatIn R E t' t = true) (hs : sigStyOf? es T t fl = some s) : styOfK? es T E.left t' fl = some s := by
+  replace hs := sigStyOf?_some hs
+  obtain ⟨hs, hne⟩ := hs
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h
   all_goals first
     | (rename_i a b; cases a <;> cases b <;> first | exact hs | exact absurd h (by decide))
@@ -188,16 +222,17 @@ theorem styOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool
        cases hb : E.left b <;> simp only [hb, Option.any_none, Option.any_some, Bool.false_eq_true] at h
        obtain rfl := IntKind.eq_of_beq' h
        simpa only [styOfK?, hb, Option.bind_some] using hs)
+    | exact absurd rfl (hne _)
     | (cases fl <;> simp_all [styOf?])
 
 /-- The signature of a prototyped function type read with the compatible
 integer types `K` of its unit's enumerated types (`styOfK?`). -/
-def sigOfK? (T : Target) (K : Nat → Option IntKind) (f : FunType) (fl : Bool := false) : Option Sig := do
-  let ps ← f.params.mapM fun q => styOfK? T K q.ty fl
+def sigOfK? (es : Array EnumInfo) (T : Target) (K : Nat → Option IntKind) (f : FunType) (fl : Bool := false) : Option Sig := do
+  let ps ← f.params.mapM fun q => styOfK? es T K q.ty fl
   let fns := fnMarks f.params
   match f.ret.ty with
   | .void => pure { params := ps, ret := none, fnParams := fns }
-  | t => pure { params := ps, ret := some (← styOfK? T K t fl), fnParams := fns, fnRet := isFnPtr t }
+  | t => pure { params := ps, ret := some (← styOfK? es T K t fl), fnParams := fns, fnRet := isFnPtr t }
 
 /-- Compatible types are pointers to functions alike (`isFnPtr`): a
 function type is compatible only with a function type. -/
@@ -222,9 +257,9 @@ theorem map_isFnPtr_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} :
   | [], _ :: _, hc => by simp [C.paramsCompatIn] at hc
   | _ :: _, [], hc => by cases ‹QualType› <;> simp [C.paramsCompatIn] at hc
 
-theorem mapM_styOfK?_of_styOf? {fl : Bool} (T : Target) (K : Nat → Option IntKind) :
-    ∀ {ps : List QualType} {ss : List Sty}, ps.mapM (fun q => styOf? T q.ty fl) = some ss →
-      ps.mapM (fun q => styOfK? T K q.ty fl) = some ss
+theorem mapM_styOfK?_of_styOf? {es : Array EnumInfo} {fl : Bool} (T : Target) (K : Nat → Option IntKind) :
+    ∀ {ps : List QualType} {ss : List Sty}, ps.mapM (fun q => sigStyOf? es T q.ty fl) = some ss →
+      ps.mapM (fun q => styOfK? es T K q.ty fl) = some ss
   | [], _, h => h
   | q :: qs, ss, h => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -232,9 +267,9 @@ theorem mapM_styOfK?_of_styOf? {fl : Bool} (T : Target) (K : Nat → Option IntK
     obtain ⟨s, hs, ss', hss, rfl⟩ := h
     exact ⟨s, styOfK?_of_styOf? T K hs, ss', mapM_styOfK?_of_styOf? T K hss, rfl⟩
 
-theorem mapM_styOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+theorem mapM_styOfK?_compatIn_right {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
     ∀ {ps ps' : List QualType} {ss : List Sty}, C.paramsCompatIn R E ps ps' = true →
-      ps.mapM (fun q => styOf? T q.ty fl) = some ss → ps'.mapM (fun q => styOfK? T E.right q.ty fl) = some ss
+      ps.mapM (fun q => sigStyOf? es T q.ty fl) = some ss → ps'.mapM (fun q => styOfK? es T E.right q.ty fl) = some ss
   | [], [], _, _, h => h
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', ss, hc, h => by
     simp only [C.paramsCompatIn, Bool.and_eq_true] at hc
@@ -245,9 +280,9 @@ theorem mapM_styOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat �
   | [], _ :: _, _, hc, _ => by simp [C.paramsCompatIn] at hc
   | _ :: _, [], _, hc, _ => by cases ‹QualType› <;> simp [C.paramsCompatIn] at hc
 
-theorem mapM_styOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+theorem mapM_styOfK?_compatIn_left {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
     ∀ {ps ps' : List QualType} {ss : List Sty}, C.paramsCompatIn R E ps' ps = true →
-      ps.mapM (fun q => styOf? T q.ty fl) = some ss → ps'.mapM (fun q => styOfK? T E.left q.ty fl) = some ss
+      ps.mapM (fun q => sigStyOf? es T q.ty fl) = some ss → ps'.mapM (fun q => styOfK? es T E.left q.ty fl) = some ss
   | [], [], _, _, h => h
   | .mk t _ _ :: qs, .mk t' _ _ :: qs', ss, hc, h => by
     simp only [C.paramsCompatIn, Bool.and_eq_true] at hc
@@ -258,20 +293,20 @@ theorem mapM_styOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat →
   | [], _ :: _, _, hc, _ => by cases ‹QualType› <;> simp [C.paramsCompatIn] at hc
   | _ :: _, [], _, hc, _ => by simp [C.paramsCompatIn] at hc
 
-theorem sigOfK?_of_sigOf? {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f : FunType} {s : Sig}
-    (h : sigOf? T f fl = some s) : sigOfK? T K f fl = some s := by
+theorem sigOfK?_of_sigOf? {es : Array EnumInfo} {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f : FunType} {s : Sig}
+    (h : sigOf? es T f fl = some s) : sigOfK? es T K f fl = some s := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   simp only [sigOf?, sigOfK?, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind,
     Option.bind_eq_some_iff] at h ⊢
   obtain ⟨ss, hss, h⟩ := h
   refine ⟨ss, mapM_styOfK?_of_styOf? T K hss, ?_⟩
-  cases fl <;> cases r <;> simp_all [styOfK?, styOf?]
+  cases r <;> (try dsimp only [sigStyOf?] at h) <;> cases fl <;> simp_all [styOfK?, styOf?]
 
 /-- **Compatible prototyped function types have the same signature**: one
 of the slice, and one compatible with it, read in its unit's table. -/
-theorem sigOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
+theorem sigOfK?_compatIn_right {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
     (h : C.funCompatIn R E f g = true) (hf : f.prototyped = true) (hg : g.prototyped = true) {s : Sig}
-    (hs : sigOf? T f fl = some s) : sigOfK? T E.right g fl = some s := by
+    (hs : sigOf? es T f fl = some s) : sigOfK? es T E.right g fl = some s := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
   simp only [FunType.prototyped] at hf hg
@@ -289,17 +324,17 @@ theorem sigOfK?_compatIn_right {fl : Bool} (T : Target) {R : Nat → Nat → Boo
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_right hr)
     have e1 : ∀ x, (match r with
         | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
-        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
-        ∃ y, styOf? T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
+        | t => do pure { params := ss, ret := some (← sigStyOf? es T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, sigStyOf? es T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
       intro x hx; cases r <;> first | exact absurd rfl hv | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
     obtain ⟨y, hy, rfl⟩ := e1 s hs
     have hy' := styOfK?_compatIn_right T hr hy
     have hfr := isFnPtr_compatIn hr
     cases r' <;> first | exact absurd rfl hv' | simp_all
 
-theorem sigOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
+theorem sigOfK?_compatIn_left {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
     (h : C.funCompatIn R E g f = true) (hf : f.prototyped = true) (hg : g.prototyped = true) {s : Sig}
-    (hs : sigOf? T f fl = some s) : sigOfK? T E.left g fl = some s := by
+    (hs : sigOf? es T f fl = some s) : sigOfK? es T E.left g fl = some s := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
   simp only [FunType.prototyped] at hf hg
@@ -317,8 +352,8 @@ theorem sigOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_left hr)
     have e1 : ∀ x, (match r with
         | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
-        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
-        ∃ y, styOf? T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
+        | t => do pure { params := ss, ret := some (← sigStyOf? es T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, sigStyOf? es T r fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r } := by
       intro x hx; cases r <;> first | exact absurd rfl hv | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
     obtain ⟨y, hy, rfl⟩ := e1 s hs
     have hy' := styOfK?_compatIn_left T hr hy
@@ -327,9 +362,9 @@ theorem sigOfK?_compatIn_left {fl : Bool} (T : Target) {R : Nat → Nat → Bool
 
 /-- Two compatible prototyped function types of the slice have the same
 signature. -/
-theorem sigOf?_compatIn {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
+theorem sigOf?_compatIn {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType}
     (h : C.funCompatIn R E f g = true) (hf : f.prototyped = true) (hg : g.prototyped = true) {s s' : Sig}
-    (hs : sigOf? T f fl = some s) (hs' : sigOf? T g fl = some s') : s = s' := by
+    (hs : sigOf? es T f fl = some s) (hs' : sigOf? es T g fl = some s') : s = s' := by
   have := (sigOfK?_compatIn_right T h hf hg hs).symm.trans (sigOfK?_of_sigOf? T _ hs')
   exact Option.some.inj this
 
@@ -378,10 +413,10 @@ private theorem mapM_length {α β : Type} {f : α → Option β} :
     simp [mapM_length hzs]
 
 /-- A lowered signature has a mark for every parameter (`Sig.fnParams`). -/
-theorem sigOf?_marks_length {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+theorem sigOf?_marks_length {es : Array EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? es T f fl = some s) :
     s.fnParams.length = s.params.length := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es T q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
@@ -395,11 +430,11 @@ theorem sigOf?_marks_length {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h 
 the call's signature has the parameters of `sigOf? T fty` first (for a
 variadic `fty`, the trailing arguments after them), and its result,
 with their marks of pointers to functions. -/
-theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array Expr} {sig : Sig}
-    (h : sigOf? T (Frontend.Slice.callType fty args) fl = some sig) :
-    ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+theorem sigOf?_callType {es : Array EnumInfo} {fl : Bool} {T : Target} {fty : FunType} {args : Array Expr} {sig : Sig}
+    (h : sigOf? es T (Frontend.Slice.callType fty args) fl = some sig) :
+    ∃ s, sigOf? es T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
       s.fnParams = sig.fnParams.take s.params.length ∧ s.fnRet = sig.fnRet := by
-  suffices h' : ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+  suffices h' : ∃ s, sigOf? es T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
       s.fnParams <+: sig.fnParams ∧ s.fnRet = sig.fnRet by
     obtain ⟨s, hs, hp, hr, hf, hfr⟩ := h'
     exact ⟨s, hs, hp, hr, by rw [← sigOf?_marks_length hs]; exact List.prefix_iff_eq_take.1 hf, hfr⟩
@@ -407,8 +442,8 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
   · obtain ⟨r, ps, v, p⟩ := fty
     simp only [Frontend.Slice.callType, hc, ite_true, FunType.params, FunType.ret] at h
     simp only [sigOf?, FunType.params, FunType.ret, List.mapM_append] at h ⊢
-    generalize ((args.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? T q.ty fl) = e at h
-    cases h1 : ps.mapM (fun q => styOf? T q.ty fl) with
+    generalize ((args.toList.drop ps.length).map (·.ty)).mapM (fun q => sigStyOf? es T q.ty fl) = e at h
+    cases h1 : ps.mapM (fun q => sigStyOf? es T q.ty fl) with
     | none => simp [h1] at h
     | some xs =>
       cases e with
@@ -419,7 +454,7 @@ theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array E
         · simp only [Option.some.injEq] at h
           subst h
           exact ⟨_, rfl, List.prefix_append _ _, rfl, by simp [fnMarks], rfl⟩
-        · cases h3 : styOf? T r.ty fl with
+        · cases h3 : sigStyOf? es T r.ty fl with
           | none => simp [h3] at h
           | some y =>
             simp only [h3, Option.bind_some, Option.some.injEq] at h ⊢
@@ -452,9 +487,9 @@ theorem funCompat_retOnly {f g : FunType} (h : C.funCompat f g = true) :
   simp only [C.funCompat, Bool.and_eq_true] at h
   simp only [retOnly, FunType.ret, C.funCompat, h.1, Bool.and_self, ite_true, beq_self_eq_true, C.paramsCompat]
 
-theorem sigOfK?_retOnly {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f : FunType} {s : Sig}
-    (h : sigOfK? T K f fl = some s) :
-    sigOfK? T K (retOnly f) fl = some { params := [], ret := s.ret, fnParams := [], fnRet := s.fnRet } := by
+theorem sigOfK?_retOnly {es : Array EnumInfo} {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f : FunType} {s : Sig}
+    (h : sigOfK? es T K f fl = some s) :
+    sigOfK? es T K (retOnly f) fl = some { params := [], ret := s.ret, fnParams := [], fnRet := s.fnRet } := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   simp only [sigOfK?, retOnly, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind,
     Option.bind_eq_some_iff, List.mapM_nil, Option.pure_def, Option.bind_some] at h ⊢
@@ -463,18 +498,18 @@ theorem sigOfK?_retOnly {fl : Bool} (T : Target) (K : Nat → Option IntKind) {f
   · subst hv; cases h; rfl
   · have key : ∀ (ps' : List Sty) (fm : List Bool), (match r with
         | .void => (some { params := ps', ret := none, fnParams := fm } : Option Sig)
-        | t => (styOfK? T K t fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr t }) =
-        (styOfK? T K r fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr r } := by
+        | t => (styOfK? es T K t fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr t }) =
+        (styOfK? es T K r fl).bind fun y => some { params := ps', ret := some y, fnParams := fm, fnRet := isFnPtr r } := by
       intro ps' fm; cases r <;> first | exact absurd rfl hv | rfl
     rw [key] at h ⊢
-    cases hy : styOfK? T K r fl with
+    cases hy : styOfK? es T K r fl with
     | none => simp [hy] at h
     | some y => simp only [hy, Option.bind_some, Option.some.injEq] at h ⊢; subst h; rfl
 
 /-- `sigOfK?_retOnly` for `sigOf?`: a type's result alone lowers to its
 signature's result and result mark, with no parameter. -/
-theorem sigOf?_retOnly {fl : Bool} (T : Target) {f : FunType} {s : Sig} (h : sigOf? T f fl = some s) :
-    sigOf? T (retOnly f) fl = some { params := [], ret := s.ret, fnParams := [], fnRet := s.fnRet } := by
+theorem sigOf?_retOnly {es : Array EnumInfo} {fl : Bool} (T : Target) {f : FunType} {s : Sig} (h : sigOf? es T f fl = some s) :
+    sigOf? es T (retOnly f) fl = some { params := [], ret := s.ret, fnParams := [], fnRet := s.fnRet } := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   simp only [sigOf?, retOnly, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind,
     Option.bind_eq_some_iff, List.mapM_nil, Option.pure_def, Option.bind_some] at h ⊢
@@ -487,8 +522,8 @@ theorem sigOf?_retOnly {fl : Bool} (T : Target) {f : FunType} {s : Sig} (h : sig
 
 /-- `sigOf?` reads no prototype or ellipsis: a type with no parameters
 lowers as its result alone does. -/
-theorem sigOf?_retOnly_of_nil {fl : Bool} (T : Target) {f : FunType} (h : f.params = []) :
-    sigOf? T f fl = sigOf? T (retOnly f) fl := by
+theorem sigOf?_retOnly_of_nil {es : Array EnumInfo} {fl : Bool} (T : Target) {f : FunType} (h : f.params = []) :
+    sigOf? es T f fl = sigOf? es T (retOnly f) fl := by
   obtain ⟨r, ps, v, p⟩ := f
   simp only [FunType.params] at h; subst h; rfl
 
@@ -542,17 +577,17 @@ types through its home unit's table as their compatible integer types:
 a prototyped declaration's signature and `fty`'s equal `t`'s `sigOfK?`
 signature, so they are one; a declaration without a prototype agrees
 with the call's signature on the result, all it fixes. -/
-theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
+theorem extSigOK_of_extCallOK {es : Array EnumInfo} {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
     (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) {args : Array Expr} {sig : Sig}
     (hp : fty.prototyped = true ∨ (fty.prototyped = false ∧ fty.params = [] ∧ argTys = [] ∧ args = #[]))
-    (hsig : sigOf? T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [], va := false })
+    (hsig : sigOf? es T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [], va := false })
     (hvt : (fty.prototyped = true → fty.variadic = false) → sig.vaTys = [])
     (hvb : (fty.prototyped = true → fty.variadic = false) → sig.va = false)
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ L.funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? es T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) :
     Lc.ExtSigOK decls sym sig := by
   intro ds hds d hdm hname
   obtain ⟨x, hx, hxp, hxs, hxv⟩ := hd ds hds d hdm hname
@@ -563,7 +598,7 @@ theorem extSigOK_of_extCallOK {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.
   -- `s`: `t`'s signature (read in its home's table), which starts the
   -- call's, and is the call's when `t` is not variadic.
   obtain ⟨s, e2, hpre, hret, hfpre, hfret, hfull⟩ :
-      ∃ s, sigOfK? T (L.enumRel h' u).left t fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+      ∃ s, sigOfK? es T (L.enumRel h' u).left t fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
         s.fnParams = sig.fnParams.take s.params.length ∧ s.fnRet = sig.fnRet ∧ (t.variadic = false → s = sig) := by
     rcases hp with hp | ⟨hfp, hfn, hat, ha⟩
     · obtain ⟨s, hs, hpre, hret, hfpre, hfret⟩ := sigOf?_callType hsig
@@ -638,7 +673,7 @@ parameter such a pointer too, so the two signatures agree
 /-- A pointer, not to a function. -/
 def PtrObj (c : CType) : Prop := (∃ x, c = .pointer x) ∧ isFnPtr c = false
 
-theorem PtrObj.styOf {T : Target} {fl : Bool} {c : CType} (h : PtrObj c) : styOf? T c fl = some .ptr := by
+theorem PtrObj.styOf {es : Array EnumInfo} {T : Target} {fl : Bool} {c : CType} (h : PtrObj c) : sigStyOf? es T c fl = some .ptr := by
   obtain ⟨⟨x, rfl⟩, -⟩ := h
   cases fl <;> rfl
 
@@ -698,13 +733,13 @@ theorem fnMarks_ptrObj {ps : List QualType} (h : ∀ q ∈ ps, PtrObj q.ty) :
 /-- **Two function types whose parameters are all pointers to object
 types or to `void`**, as many of them, with compatible results, have the
 same signature, the left one read through its unit's table. -/
-theorem sigOfK?_ptrs {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t g : FunType}
+theorem sigOfK?_ptrs {es : Array EnumInfo} {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t g : FunType}
     (hr : C.tyCompatIn R E t.ret.ty g.ret.ty = true) (hlen : t.params.length = g.params.length)
     (ht : ∀ q ∈ t.params, PtrObj q.ty) (hg : ∀ q ∈ g.params, PtrObj q.ty) {s : Sig}
-    (hs : sigOf? T g fl = some s) : sigOfK? T E.left t fl = some s := by
-  have h1 : t.params.mapM (fun q => styOfK? T E.left q.ty fl) = some (List.replicate t.params.length .ptr) :=
+    (hs : sigOf? es T g fl = some s) : sigOfK? es T E.left t fl = some s := by
+  have h1 : t.params.mapM (fun q => styOfK? es T E.left q.ty fl) = some (List.replicate t.params.length .ptr) :=
     mapM_const fun q hq => styOfK?_of_styOf? T _ (ht q hq).styOf
-  have h2 : g.params.mapM (fun q => styOf? T q.ty fl) = some (List.replicate g.params.length .ptr) :=
+  have h2 : g.params.mapM (fun q => sigStyOf? es T q.ty fl) = some (List.replicate g.params.length .ptr) :=
     mapM_const fun q hq => (hg q hq).styOf
   have hm := (fnMarks_ptrObj ht).trans ((congrArg (List.replicate · false) hlen).trans (fnMarks_ptrObj hg).symm)
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := t
@@ -719,8 +754,8 @@ theorem sigOfK?_ptrs {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.
   · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompatIn_void_right hr)
     have e1 : ∀ x, (match r' with
         | .void => (pure { params := ss, ret := none, fnParams := fns } : Option Sig)
-        | t => do pure { params := ss, ret := some (← styOf? T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
-        ∃ y, styOf? T r' fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r' } := by
+        | t => do pure { params := ss, ret := some (← sigStyOf? es T t fl), fnParams := fns, fnRet := isFnPtr t }) = some x →
+        ∃ y, sigStyOf? es T r' fl = some y ∧ x = { params := ss, ret := some y, fnParams := fns, fnRet := isFnPtr r' } := by
       intro x hx; cases r' <;> first | exact absurd rfl hv' | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx; obtain ⟨y, hy, rfl⟩ := hx; exact ⟨y, hy, rfl⟩)
     obtain ⟨y, hy, rfl⟩ := e1 s hs
     have hy' := styOfK?_compatIn_left T hr hy
@@ -728,8 +763,8 @@ theorem sigOfK?_ptrs {fl : Bool} (T : Target) {R : Nat → Nat → Bool} {E : C.
     cases r <;> first | exact absurd rfl hv | simp_all
 
 /-- A type that lowers through its unit's table is not atomic. -/
-theorem nonAtomic_of_styOfK? {T : Target} {K : Nat → Option IntKind} {fl : Bool} {c : CType}
-    (h : (styOfK? T K c fl).isSome = true) : c.nonAtomic = c := by
+theorem nonAtomic_of_styOfK? {es : Array EnumInfo} {T : Target} {K : Nat → Option IntKind} {fl : Bool} {c : CType}
+    (h : (styOfK? es T K c fl).isSome = true) : c.nonAtomic = c := by
   cases c <;> first | rfl | (cases fl <;> simp [styOfK?, styOf?] at h)
 
 
@@ -753,16 +788,16 @@ theorem mapM_some_mem {α β : Type} {f : α → Option β} :
 at arguments that are pointers to object types or to `void`
 (`Slice.unprotoIndirectOk`), against the definition type `t`
 (`C.ExtCallOK`: its parameters then such pointers, `argsOK_ptrObj`). -/
-theorem extSigOK_of_extCallOK_ptr {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
+theorem extSigOK_of_extCallOK_ptr {es : Array EnumInfo} {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {args : Array Expr} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
     (h : C.ExtCallOK L E m u sym fty (args.toList.map (·.ty.ty)) vs h' t knr) (hpro : fty.prototyped = false)
     (hp0 : fty.params = []) (hfv : fty.variadic = false) (hpa : ∀ a ∈ args.toList, PtrObj a.ty.ty)
-    {sig : Sig} (hsig : sigOf? T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [], va := false })
+    {sig : Sig} (hsig : sigOf? es T (Frontend.Slice.callType fty args) fl = some { sig with vaTys := [], va := false })
     (hvt : fty.variadic = false → sig.vaTys = []) (hvb : fty.variadic = false → sig.va = false)
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ L.funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? es T x.2.type fl = some d.sig ∧ d.variadic = declVariadic x.2.type) :
     Lc.ExtSigOK decls sym sig := by
   intro ds hds d hdm hname
   obtain ⟨x, hx, hxp, hxs, hxv⟩ := hd ds hds d hdm hname
@@ -815,8 +850,8 @@ theorem extSigOK_of_extCallOK_ptr {fl : Bool} {L : C.Linked} {E : C.EnvSpec} {m 
   -- is such a pointer.
   have hts : ∀ q ∈ t.params, PtrObj q.ty := by
     intro q hq
-    have hsm : (styOfK? T (L.enumRel x.1 h').right q.ty fl).isSome = true := by
-      cases hm : t.params.mapM (fun q => styOfK? T (L.enumRel x.1 h').right q.ty fl) with
+    have hsm : (styOfK? es T (L.enumRel x.1 h').right q.ty fl).isSome = true := by
+      cases hm : t.params.mapM (fun q => styOfK? es T (L.enumRel x.1 h').right q.ty fl) with
       | none => simp [sigOfK?, hm] at e1
       | some ys => exact mapM_some_mem hm q hq
     have := hpi _ (List.mem_map_of_mem (f := (·.ty.nonAtomic)) hq)
