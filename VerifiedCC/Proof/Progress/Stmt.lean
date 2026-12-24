@@ -217,8 +217,16 @@ theorem stepListRefs_mem : ∀ {st : List InitStep} {s : InitStep}, s ∈ st →
 /-! ### Statement forms -/
 
 theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) : Typed.stmt X ret (.expr e) fl false vo = Typed.expr X e fl false vo := by
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) :
+    Typed.stmt X ret (.expr e) fl false vo = (Typed.expr X e fl false vo || Typed.memStmt X e fl vo) := by
   rw [Typed.stmt]; split <;> simp_all
+
+/-- A typed expression statement that is not a memory statement
+(`Typed.memStmt`) is a typed expression. -/
+theorem typed_stmt_expr_of {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (hm : Typed.memStmt X e fl vo = false) :
+    Typed.stmt X ret (.expr e) fl false vo = Typed.expr X e fl false vo := by
+  rw [typed_stmt_expr_none hn, hm, Bool.or_false]
 
 theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt} {vo : Bool}
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) :
@@ -233,10 +241,11 @@ theorem scS_expr_some {es : Array EnumInfo} {B : List String} {e : Ast.Expr} {bo
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) : scS es B (.expr e) = scSs es B body := by
   rw [scS]; split <;> simp_all
 
-theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl vo P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none) :
+theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt fl vo P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none)
+    (hm : Typed.memStmt (ctxOf P a) e fl vo = false) :
     Typed.expr (ctxOf P a) e fl false vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
-  exact ⟨by rwa [typed_stmt_expr_none hn] at h₁, by rwa [scS_expr_none hn] at h₂, by simpa [stmtRefs] using h₅⟩
+  exact ⟨by rwa [typed_stmt_expr_of hn hm] at h₁, by rwa [scS_expr_none hn] at h₂, by simpa [stmtRefs] using h₅⟩
 
 theorem GoodSAt.ret {e : Ast.Expr} (h : GoodSAt fl vo P a B (.ret (some e)))
     (hr : ∀ c, a.fn.type.ret.ty ≠ .composite c) :

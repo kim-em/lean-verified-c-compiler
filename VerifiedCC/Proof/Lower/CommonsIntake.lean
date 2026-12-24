@@ -90,6 +90,49 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
+theorem lvalue_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
+    lvalue (ctxRw N X) e fl vl vo = lvalue X e fl vl vo := by
+  have hd := declLinkage_rewriteProg N X.P
+  induction e, fl, vl, vo using lvalue.induct
+    (motive_1 := fun e fl vl vo => expr (ctxRw N X) e fl vl vo = expr X e fl vl vo)
+    (motive_2 := fun ty n vl vo => nodeF (ctxRw N X) ty n vl vo = nodeF X ty n vl vo)
+    (motive_4 := fun ty n fl vl vo => node' (ctxRw N X) ty n fl vl vo = node' X ty n fl vl vo)
+    (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
+    (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
+  all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
+    calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
+    rewriteProg_functions, *])
+  next =>
+    rename_i _ b _ _ _ _ _ _ h1 h2 ih
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
+
+theorem argList_ctxRw (N : List String) (X : Ctx) (es : List Expr) (qs : List QualType) (fl vl vo : Bool) :
+    argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo := by
+  have hd := declLinkage_rewriteProg N X.P
+  induction es, qs, fl, vl, vo using argList.induct
+    (motive_1 := fun e fl vl vo => expr (ctxRw N X) e fl vl vo = expr X e fl vl vo)
+    (motive_2 := fun ty n vl vo => nodeF (ctxRw N X) ty n vl vo = nodeF X ty n vl vo)
+    (motive_3 := fun e fl vl vo => lvalue (ctxRw N X) e fl vl vo = lvalue X e fl vl vo)
+    (motive_4 := fun ty n fl vl vo => node' (ctxRw N X) ty n fl vl vo = node' X ty n fl vl vo)
+    (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
+  all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
+    calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
+    rewriteProg_functions, *])
+  next =>
+    rename_i _ b _ _ _ _ _ _ h1 h2 ih
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
+
+theorem memStmt_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vo : Bool) :
+    memStmt (ctxRw N X) e fl vo = memStmt X e fl vo := by
+  have hd := declLinkage_rewriteProg N X.P
+  unfold memStmt memCallOk
+  split
+  · simp only [expr_ctxRw, argList_ctxRw, callee, calleeCompat_ctxRw, enums_ctxRw, T_ctxRw, ctxRw, rewriteProg_composites,
+      rewriteProg_enums, rewriteProg_functions, *]
+  · split <;> simp only [expr_ctxRw, lvalue_ctxRw, argList_ctxRw, callee, calleeCompat_ctxRw, enums_ctxRw, T_ctxRw, ctxRw,
+      rewriteProg_composites, rewriteProg_enums, rewriteProg_functions, *]
+  · rfl
+
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
     initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
   cases st <;> cases fl <;> cases vl <;> simp only [initStep, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
@@ -119,7 +162,7 @@ theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl v
   case case1 _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
   case case2 _ _ _ _ h =>
-    rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
+    rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw, memStmt_ctxRw]
   all_goals (intros; first
     | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
         find_rewriteProg, Option.any_map, vmStatic_rewriteCommon, *]; done)

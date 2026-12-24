@@ -599,16 +599,44 @@ theorem memStmt?_view {X : ECtx} {e : Ast.Expr} {ms} (h : memStmt? X e = some ms
   unfold memStmt? at h
   split at h <;> first | rfl | cases h
 
-/-- A typed expression statement is no `MemStmt`. -/
-theorem typed_stmt_memStmt? {X : ECtx} {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.expr e) fl false vo = true) : memStmt? X e = none := by
-  cases hm : memStmt? X e with
-  | none => rfl
-  | some ms =>
-    rw [Typed.stmt] at h
-    split at h
-    · next hv => rw [memStmt?_view hm] at hv; cases hv
-    · rw [typed_memStmt? h] at hm; cases hm
+/-- `Lower.noEffect` is `Typed.noEffect`. -/
+theorem noEffect_eq (e : Ast.Expr) : Lower.noEffect e = Typed.noEffect e := rfl
+
+/-- A call `memCallOk` admits has its result returned in memory. -/
+theorem memCallOk_retInMem {Y : Typed.Ctx} {fn args fty ty} {fl vo : Bool}
+    (h : Typed.memCallOk Y fn args fty ty fl vo = true) : C.retInMem Y.T Y.P.composites Y.P.enums fty.ret.ty = true := by
+  simp only [Typed.memCallOk, Bool.and_eq_true] at h; exact h.1.1.1.1.2
+
+/-- **A memory statement of the typing is a `MemStmt` of the lowering**,
+in a lowering context of the typing's target and tables. -/
+theorem memStmt?_of_typed {X : ECtx} {Y : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (hT : X.T = Y.T)
+    (hc : X.P.composites = Y.P.composites) (he : X.P.enums = Y.P.enums) (h : Typed.memStmt Y e fl vo = true) :
+    ∃ ms, memStmt? X e = some ms := by
+  unfold Typed.memStmt at h
+  split at h
+  · exact ⟨_, by simp only [memStmt?, hT, hc, he, memCallOk_retInMem h, ↓reduceIte]; rfl⟩
+  · split at h
+    · rename_i l fn args fty _ rty _ _ _ _ _ _ c hl
+      have hr : Typed.memCallOk Y fn args fty rty fl vo = true := by
+        revert h; simp only [Bool.and_eq_true]; intro h; exact h.1.1.1.2
+      exact ⟨.assign l c fn args fty, by simp only [memStmt?, hl, hT, hc, he, memCallOk_retInMem hr, ↓reduceIte]⟩
+    · cases h
+  · cases h
+
+/-- A typed expression statement that is no `MemStmt` is a typed
+expression. -/
+theorem typed_stmt_expr {X : ECtx} {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (hT : X.T = Y.T) (hc : X.P.composites = Y.P.composites) (he : X.P.enums = Y.P.enums)
+    (hv : Frontend.Stmt.voidStmtExpr? (.expr e) = none) (hm : memStmt? X e = none)
+    (h : Typed.stmt Y ret (.expr e) fl false vo = true) : Typed.expr Y e fl false vo = true := by
+  rw [Typed.stmt] at h
+  split at h
+  · next hv' => rw [hv] at hv'; cases hv'
+  · simp only [Bool.or_eq_true, Bool.not_false, Bool.true_and] at h
+    rcases h with h | h
+    · exact h
+    · obtain ⟨ms, hms⟩ := memStmt?_of_typed hT hc he h
+      rw [hm] at hms; cases hms
 
 theorem succ_sigOf {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed.funTypeOk es f fl vo = true) :
     Succ (sigOf es T f fl) (fun sig => f.params.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some sig.params) := by

@@ -169,10 +169,10 @@ inductive TestSAt (fl : Bool) (X : SCtx) : Ast.Expr → Nat → St → Nat → P
 /-- `TestSAt` without the floats slice. -/
 abbrev TestS := TestSAt false
 
-/-- `memCall X fn args fty`: the callee, the arguments, of no effect,
-then the `callMem`, whose result temporary is `n₂`. -/
+/-- `memCall X fn args fty`: the callee and the arguments, all of no
+effect, then the `callMem`, whose result temporary is `n₂`. -/
 inductive MemCallAt (X : ECtx) (fl : Bool) : Ast.Expr → Array Ast.Expr → FunType → Nat → List St → Temp .ptr → Nat → Prop
-  | mk {fn args fty n cc callee n₁ ca vs n₂ sig sz al} : (∀ x ∈ args.toList, noEffect x = true) →
+  | mk {fn args fty n cc callee n₁ ca vs n₂ sig sz al} : (∀ x ∈ args.toList, noEffect x = true) → noEffect fn = true →
       CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → vaCallOf fty = false →
       sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
@@ -323,8 +323,10 @@ theorem run_need {b : Bool} {msg s u s'} (h : (need b msg).run s = .ok (u, s')) 
 theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty fl).run s = .ok (p, s')) :
     ∃ code, Em s s' code ∧ MemCallAt X fl fn args fty s.next code p s'.next := by
   unfold memCall at h
-  obtain ⟨u, s₀, h₀, k₀⟩ := run_bind h
-  obtain ⟨hne, rfl⟩ := run_need h₀
+  obtain ⟨u, sA, hA, kA⟩ := run_bind h
+  obtain ⟨hne, rfl⟩ := run_need hA
+  obtain ⟨u, s₀, h₀, k₀⟩ := run_bind kA
+  obtain ⟨hnf, rfl⟩ := run_need h₀
   obtain ⟨cal, s₁, h₁, k₁⟩ := run_bind k₀
   have hcal : ∃ cc, Em s₀ s₁ cc ∧ CalleeRAt X fl fn s₀.next cc cal s₁.next := by
     unfold calleeOf at h₁
@@ -361,7 +363,7 @@ theorem run_memCall {X : ECtx} {fn args fty s p s'} (h : (memCall X fn args fty 
       obtain ⟨rfl, rfl⟩ := run_pure k₆
       refine ⟨_, (hemc.trans hema).trans (Em.push (by rw [ho₆, ho₅])), ?_⟩
       rw [hn₆, hn₅]
-      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) hlc hla (by simpa using hva) hsig hsz hal
+      exact .mk (fun x hx => List.all_eq_true.1 hne x hx) (by simpa using hnf) hlc hla (by simpa using hva) hsig hsz hal
     · exact (run_fail k₄).elim
   · exact (run_fail k₄).elim
 
