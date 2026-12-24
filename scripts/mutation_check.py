@@ -3593,8 +3593,10 @@ MUTATIONS += [
     dict(id="redecl-shape-params",
          what="Slice.checkRedeclShape: a definition's parameter may differ from its composite type's in having a prototype",
          file=SLICE,
-         hunks=[("    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>",
-                 "    (if false && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>")],
+         hunks=[("    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>\n"
+                  "        QualType.protoShape pa.var.type == QualType.protoShape q) then",
+                 "    (if false && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>\n"
+                  "        QualType.protoShape pa.var.type == QualType.protoShape q) then")],
          test=(INTAKE_TESTS, "redecl_shape_checked")),
     dict(id="redecl-shape-result",
          what="Slice.checkRedeclShape: a definition returning a pointer to a function may have other declarations",

@@ -6192,6 +6192,10 @@ mutants.
 | `eii-enumshape-enum` | Frontend/Slice | CType.enumShape: an enumerated leaf is recorded as none | IntakeTests `eii_redecl_enum_param` | not measured |
 | `eii-redecl-ret` | Frontend/Slice | checkRedeclShape: a result holding an enumerated type with a block-scope declaration is in | IntakeTests `eii_redecl_enum_ret` | not measured |
 
+Re-anchor note (E3-ii, Codex round 1): `redecl-shape-params`'s hunk now
+spans its condition's two lines, since the enumerated-type guard after it
+starts with the same first line; the condition and site are unchanged.
+
 Re-anchor note (E3-ii): `unproto-indirect-msg` (the general message, now
 in `checkUnprotoCall`'s indirect arm directly, the enum-specific arm gone)
 and `typed1-callee-compat` (`calleeCompat` now `C.funCompatIn` within the
