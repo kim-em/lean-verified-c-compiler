@@ -1281,6 +1281,8 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .dynAlloc sl n dims => .dynAlloc sl n dims
   | .dynFree ss => .dynFree ss
   | .alloca x n => .alloca x n
+  | .callMem dst f sig n al args => .callMem dst f sig n al args
+  | .endFull => .endFull
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do

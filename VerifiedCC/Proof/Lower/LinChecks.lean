@@ -66,7 +66,7 @@ def Stmt.Every (s : Stmt) (PD : Prop := False) : Prop :=
   | .goto _ _ => True
   -- The compare chain's tests (`Linearise.caseTest`) branch on `e`.
   | .switch e b => (PC (.cmp .eq e e) ∧ ∀ lo hi, PC (Compile.Linearise.caseTest e lo hi)) ∧ b.Every PD
-  | .dynAlloc .. | .dynFree _ | .alloca .. => PD
+  | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => PD
   | .dynExit _ j => PD ∧ j.Every PD
 end
 
@@ -86,7 +86,7 @@ theorem Stmt.Every.and (s : Stmt) (h : s.Every PI PC PR) (h' : s.Every PI' PC' P
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h h'
   | goto => trivial
   | switch e b ih => exact ⟨⟨⟨h.1.1, h'.1.1⟩, fun lo hi => ⟨h.1.2 lo hi, h'.1.2 lo hi⟩⟩, ih h.2 h'.2⟩
-  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynAlloc | dynFree | alloca | callMem | endFull => exact h.elim
   | dynExit => exact h.1.elim
 
 theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (.int w s)), PC c → PC' c)
@@ -101,7 +101,7 @@ theorem Stmt.Every.mono (hI : ∀ i, PI i → PI' i) (hC : ∀ {w s} (c : Expr (
   | label _ b ih | case _ _ _ b ih | dflt _ b ih => exact ih h
   | goto => trivial
   | switch e b ih => exact ⟨⟨hC _ h.1.1, fun lo hi => hC _ (h.1.2 lo hi)⟩, ih h.2⟩
-  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynAlloc | dynFree | alloca | callMem | endFull => exact h.elim
   | dynExit => exact h.1.elim
 
 /-- A statement with every item as given is static: `Every` refuses the
@@ -114,7 +114,7 @@ theorem Stmt.Every.isStatic {s : Stmt} (h : s.Every PI PC PR) : s.isStatic = tru
   | block b ih | loop b ih | scope _ b ih | label _ b ih | case _ _ _ b ih | dflt _ b ih =>
     simp only [Stmt.isStatic]; exact ih h
   | switch e b ih => simp only [Stmt.isStatic]; exact ih h.2
-  | dynAlloc | dynFree | alloca => exact h.elim
+  | dynAlloc | dynFree | alloca | callMem | endFull => exact h.elim
   | dynExit => exact h.1.elim
 
 /-- A static `Lc.Ok` body (`Stmt.check`): calls agree with their
@@ -143,6 +143,7 @@ theorem Stmt.Every.of_check {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat}, s
     intro _ h _ e he; subst he
     simp only [Stmt.check, beq_iff_eq, Option.map_some] at h; exact h
   | dynAlloc | dynFree | dynExit | alloca => intro _ _ hs; simp [Stmt.isStatic] at hs
+  | callMem | endFull => intro _ h _; simp [Stmt.check] at h
 
 /-- An `Lc.Ok` body (`Stmt.check`), its dynamic statements allowed: calls
 agree with their signatures, returned values have the result type. -/
@@ -151,6 +152,7 @@ theorem Stmt.Every.of_check_dyn {ret : Option Sty} (s : Stmt) : ∀ {depth : Nat
   induction s with
   | skip | exit _ | trap | dynAlloc | dynFree | alloca => intros; trivial
   | instr _ => intro _ h; exact h
+  | callMem | endFull => intro _ h; simp [Stmt.check] at h
   | seq a b iha ihb =>
     intro _ h; simp only [Stmt.check, Bool.and_eq_true] at h
     exact ⟨iha h.1, ihb h.2⟩
@@ -354,6 +356,7 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
     · exact kb.1 i hi
   | .ret v, _, _, _, h, _, hs => ⟨tailEvery_ret h, hs⟩
   | .trap, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
+  | .callMem .., _, _, _, _, _, hs | .endFull, _, _, _, _, _, hs => ⟨And.intro (fun _ hx => nomatch hx) trivial, hs⟩
   | .dynAlloc .., _, k, _, h, hk, hs | .alloca .., _, k, _, h, hk, hs => by
     refine ⟨⟨fun i hi => ?_, hk.2⟩, hs⟩
     rcases List.mem_cons.1 hi with rfl | hi

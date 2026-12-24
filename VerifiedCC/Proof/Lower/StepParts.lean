@@ -406,9 +406,10 @@ theorem ExprAtAt.stepAct {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps]
 theorem ExprAtAt.stepActNC {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
     (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ stk'' m''}
-    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk'' m'')) :
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk'' m''))
+    (hcm : ∀ d f sg n al args, S ≠ .callMem d f sg n al args := by intro _ _ _ _ _ _; nofun) :
     ActRAt fl ps us P a { a' with temps := ρ } :=
-  hx.act.temps ρ (hx.act.step_resTemp hx.res hst hnc)
+  hx.act.temps ρ (hx.act.step_resTemp hx.res hst hnc hcm)
 
 /-- `ExprAtAt` without the floats slice. -/
 abbrev ExprAt := ExprAtAt false

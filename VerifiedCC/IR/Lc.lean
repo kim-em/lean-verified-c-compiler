@@ -118,6 +118,23 @@ inductive Stmt where
   `vlaBytes n` bytes, aligned to 16, whose lifetime ends when the
   activation returns (`Cont.addBase`). -/
   | alloca (x : Temp .ptr) (n : Expr .size)
+  -- Quake Q5 PR C2-low: a call whose result is returned in memory
+  -- (`C.retInMem`, psABI §3.2.3).
+  /-- `f(args)` for a function whose result is returned in memory, of
+  `n` bytes at alignment `al` (C's `CallStep.internalMem` and
+  `externalMem`): the call allocates the result object, storage with no
+  declared type, after the arguments are evaluated (and for a call out
+  shared and placed), as C does; `dst` gets its address, which the
+  callee receives first (`Func.resParam`; a call out, as INTEGER bits),
+  and the activation keeps it among the full expression's objects
+  (`Act.tmps`) until `endFull`. The callee's returned pointer or bits
+  are not read: the caller copies the result from the object at `dst`.
+  `sig` is the callee's entry signature (`Lower.entryType`: a pointer
+  first and as the result). -/
+  | callMem (dst : Temp .ptr) (f : Callee) (sig : Sig) (n al : Nat) (args : List AExpr)
+  /-- The end of a full expression (C's `Step.tmpsEnd`): the objects of
+  the calls of `callMem` since the last `endFull` (`Act.tmps`) die. -/
+  | endFull
   deriving Repr
 
 /-! ### Jumps
@@ -209,13 +226,13 @@ def Stmt.cands (sw : Bool) : Stmt → List (List PathFrame × Stmt)
   | .loop b => (Stmt.cands sw b).map (fun p => (.loop b :: p.1, p.2))
   | .scope ss b => (Stmt.cands sw b).map (fun p => (.scope ss :: p.1, p.2))
   | .switch _ b => if sw then (Stmt.cands sw b).map (fun p => (.block :: p.1, p.2)) else []
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap
+  | .skip | .instr _ | .callMem .. | .endFull | .exit _ | .ret _ | .goto _ _ | .trap
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => []
 
 /-- The statement has no jump and no label (`switch`, `goto` and the
 labels). -/
 def Stmt.jumpFree : Stmt → Bool
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
+  | .skip | .instr _ | .callMem .. | .endFull | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
   | .seq a b | .ite _ a b => Stmt.jumpFree a && Stmt.jumpFree b
   | .block b | .loop b | .scope _ b | .dynExit _ b => Stmt.jumpFree b
   | .label .. | .case .. | .dflt .. | .goto .. | .switch .. => false
@@ -279,7 +296,7 @@ def Stmt.gotosOk (body : Stmt) (S : List SlotId) : Stmt → Bool
   | .seq a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
   | .ite _ a b => Stmt.gotosOk body S a && Stmt.gotosOk body S b
   | .dynExit _ t => Stmt.gotosOk body S t
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
+  | .skip | .instr _ | .callMem .. | .endFull | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => true
 
 /-- A function definition. The parameters are slots, allocated and
 initialised from the arguments at entry (C11 6.9.1p10). -/
@@ -538,6 +555,8 @@ def Stmt.slotRefs : Stmt → List SlotId
   | .switch e b => e.slotRefs ++ b.slotRefs
   | .dynAlloc _ n dims => n.slotRefs ++ dims.flatMap (·.slotRefs)
   | .alloca _ n => n.slotRefs
+  | .callMem _ f _ _ _ args => f.slotRefs ++ args.flatMap (·.2.slotRefs)
+  | .endFull => []
   | .dynFree _ => []
   | .dynExit _ j => j.slotRefs
 
@@ -554,12 +573,14 @@ def Stmt.temps : Stmt → List (Nat × Sty)
   | .switch e b => e.temps ++ b.temps
   | .dynAlloc _ n dims => n.temps ++ dims.flatMap (·.temps)
   | .alloca x n => (x.idx, .ptr) :: n.temps
+  | .callMem dst f _ _ _ args => (dst.idx, .ptr) :: f.temps ++ args.flatMap (·.2.temps)
+  | .endFull => []
   | .dynFree _ => []
   | .dynExit _ j => j.temps
 
 /-- The slots the statement's `scope`s allocate, each occurrence. -/
 def Stmt.binders : Stmt → List SlotId
-  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
+  | .skip | .exit _ | .ret _ | .instr _ | .callMem .. | .endFull | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
   | .seq a b | .ite _ a b => a.binders ++ b.binders
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .dynExit _ b => b.binders
   | .scope ss b => ss ++ b.binders
@@ -586,6 +607,8 @@ def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .ret v => v.map (·.1) == ret
   | .goto _ _ | .trap => true
   | .dynAlloc .. | .dynFree _ | .alloca .. => true
+  -- Not yet linearised (Quake Q5 PR C2-low-2).
+  | .callMem .. | .endFull => false
   | .dynExit _ j => j.isJump && j.check ret depth
 
 /-- The dynamic slots a statement's `dynAlloc`, `dynFree` and `dynExit`
@@ -596,7 +619,7 @@ def Stmt.dynSlots : Stmt → List SlotId
   | .dynExit ss j => ss ++ j.dynSlots
   | .seq a b | .ite _ a b => a.dynSlots ++ b.dynSlots
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => b.dynSlots
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .alloca .. => []
+  | .skip | .instr _ | .callMem .. | .endFull | .exit _ | .ret _ | .goto _ _ | .trap | .alloca .. => []
 
 /-- The declaration facts of the dynamic slots (docs/design/VLA.md
 section 4.1): the identifiers of `slots` and `dyns` are distinct
@@ -637,14 +660,14 @@ def Func.check (f : Func) : Bool :=
 /-- A statement has no dynamic statement of milestone 9 (`dynAlloc`,
 `dynFree`, `dynExit`, `alloca`) inside it. -/
 def Stmt.isStatic : Stmt → Bool
-  | .skip | .exit _ | .ret _ | .instr _ | .goto _ _ | .trap => true
+  | .skip | .exit _ | .ret _ | .instr _ | .callMem .. | .endFull | .goto _ _ | .trap => true
   | .seq a b | .ite _ a b => a.isStatic && b.isStatic
   | .block b | .loop b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b | .scope _ b => b.isStatic
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => false
 
 /-- A static statement names no dynamic slot. -/
 theorem Stmt.dynSlots_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSlots = []
-  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .goto _ _, _ | .trap, _ => rfl
+  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .callMem .., _ | .endFull, _ | .goto _ _, _ | .trap, _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Stmt.isStatic, Bool.and_eq_true] at h
     simp [Stmt.dynSlots, dynSlots_of_static h.1, dynSlots_of_static h.2]
@@ -747,7 +770,7 @@ def Stmt.switchStacks (Λ : Nat → List SlotId) (Δ : List SlotId) (b : Stmt) :
 /-- **The dynamic stack discipline**: the stack where `s` falls through,
 from `Δ`, or `none` (see the section's description). -/
 def Stmt.dyn (Λ : Nat → List SlotId) : List (List SlotId) → List SlotId → Stmt → Option (List SlotId)
-  | _, Δ, .skip | _, Δ, .instr _ | _, Δ, .trap => some Δ
+  | _, Δ, .skip | _, Δ, .instr _ | _, Δ, .callMem .. | _, Δ, .endFull | _, Δ, .trap => some Δ
   | T, Δ, .seq a b => (a.dyn Λ T Δ).bind fun Δ₁ => b.dyn Λ T Δ₁
   | T, Δ, .ite _ a b => if a.dyn Λ T Δ = some Δ ∧ b.dyn Λ T Δ = some Δ then some Δ else none
   | T, Δ, .block b | T, Δ, .loop b => if b.dyn Λ (Δ :: T) Δ = some Δ then some Δ else none
@@ -928,7 +951,7 @@ where
       simp only [Stmt.dynOut, Stmt.dynOut_static a h.1, Stmt.dynOut_static b h.2]
     | .label _ b, h | .case _ _ _ b, h | .dflt _ b, h => by
       simp only [Stmt.dynOut]; exact Stmt.dynOut_static b h
-    | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .goto _ _, _ | .trap, _ | .ite .., _ | .block _, _
+    | .skip, _ | .instr _, _ | .callMem .., _ | .endFull, _ | .exit _, _ | .ret _, _ | .goto _ _, _ | .trap, _ | .ite .., _ | .block _, _
     | .loop _, _ | .scope .., _ | .switch .., _ => rfl
     | .dynAlloc .., h | .dynFree _, h | .dynExit .., h | .alloca .., h => by simp [Stmt.isStatic] at h
 
@@ -938,7 +961,7 @@ empty stack. -/
 theorem Stmt.dyn_static {Λ : Nat → List SlotId} (hΛ : ∀ l, Λ l = []) :
     ∀ (s : Stmt) {r : Option Sty} (T : List (List SlotId)), (∀ Δ ∈ T, Δ = []) → s.isStatic = true →
       s.check r T.length = true → s.dyn Λ T [] = some []
-  | .skip, _, _, _, _, _ | .instr _, _, _, _, _, _ | .trap, _, _, _, _, _ | .ret _, _, _, _, _, _ => rfl
+  | .skip, _, _, _, _, _ | .instr _, _, _, _, _, _ | .callMem .., _, _, _, _, _ | .endFull, _, _, _, _, _ | .trap, _, _, _, _, _ | .ret _, _, _, _, _, _ => rfl
   | .goto l _, _, _, _, _, _ => by simp [Stmt.dyn, hΛ]
   | .exit n, _, T, hT, _, hc => by
     simp only [Stmt.check, decide_eq_true_eq] at hc
@@ -981,7 +1004,7 @@ theorem lookup_mem' {β : Type} : ∀ {xs : List (Nat × β)} {l : Nat} {b : β}
 
 /-- A static statement has no allocation site. -/
 theorem Stmt.dynSites_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSites = []
-  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .goto _ _, _ | .trap, _ => rfl
+  | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .callMem .., _ | .endFull, _ | .goto _ _, _ | .trap, _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Stmt.isStatic, Bool.and_eq_true] at h
     simp [Stmt.dynSites, dynSites_of_static h.1, dynSites_of_static h.2]

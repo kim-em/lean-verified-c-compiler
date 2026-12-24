@@ -37,8 +37,8 @@ def stWrites : St → List Nat
   | .seq a b | .ite _ a b => stWrites a ++ stWrites b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => stWrites b
   | .dynExit _ b => stWrites b
-  | .alloca x _ => [x.idx]
-  | .skip | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ => []
+  | .alloca x _ | .callMem x .. => [x.idx]
+  | .endFull | .skip | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ => []
 
 /-- `code` sets only temporaries numbered from `lo` to below `hi`. -/
 def WritesIn (lo hi : Nat) (code : List St) : Prop := ∀ c ∈ code, ∀ i ∈ stWrites c, lo ≤ i ∧ i < hi

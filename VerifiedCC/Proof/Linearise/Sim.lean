@@ -1473,6 +1473,7 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
       | allocUB hd hno =>
         exact Goal.bad (.scopeUB hd fun ⟨σ', m', bs, h⟩ => hno ⟨σ', m', bs, allocSlots_iff.2 h⟩)
     | ret r => exact absurd ⟨_, _, rfl⟩ hret
+    | callMem | endFull => exact absurd hs.check (by simp [Lc.Stmt.check])
     | trap =>
       have ht : (go .trap env kt st).1 = ([], .trap) := rfl
       rw [ht] at hstep

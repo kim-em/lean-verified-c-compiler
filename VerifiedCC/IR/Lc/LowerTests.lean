@@ -119,6 +119,8 @@ def tags : Lc.Stmt → List String
   | .dynFree ss => [s!"dynFree {ss}"]
   | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
   | .alloca .. => ["alloca"]
+  | .callMem .. => ["callMem"]
+  | .endFull => ["endFull"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -1969,7 +1971,7 @@ def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
   | .seq a b | .ite _ a b => callArgs a ++ callArgs b
   | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
   | .label _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => callArgs b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => []
 
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/

@@ -53,6 +53,11 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
     | block => exact ⟨_, _, .skipBlock⟩
     | loop => exact ⟨_, _, .skipLoop⟩
     | scope => exact ⟨_, _, .skipScope⟩
+  | callMem dst f sig n al args =>
+    by_cases h : ∃ l s, Lc.CallMemStep us log a K stk m dst f sig n al args l s
+    · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .callMem h⟩
+    · exact ⟨_, _, .callMemUB h⟩
+  | endFull => exact ⟨_, _, .endFull⟩
   | instr i =>
     cases hi : Cfg.isCall i with
     | true =>

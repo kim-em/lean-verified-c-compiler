@@ -490,6 +490,11 @@ theorem ActRes.call {fn : Lc.Func} {dst f sig args K} (h : ActRes fn (.instr (.c
   subst hd
   simp [stWrites, Instr.dst, he]
 
+/-- The caller of a `callMem` keeps the invariant as a frame, with no
+destination. -/
+theorem ActRes.callMem {fn : Lc.Func} {dst f sig n al args K} (h : ActRes fn (.callMem dst f sig n al args) K) :
+    FrameRes fn none K := fun hm => ⟨(h hm).1, by simp⟩
+
 theorem actRes_goto {a : Lc.Act} {l : Nat} {k : Lc.Cont} {fs t k₁ rest} (hs : Lc.seek (.label l) a.fn.body = some (fs, t))
     (hk : Lc.keptPart a k.scopes fs k.base = (k₁, rest)) :
     MemBody a.fn → ∀ i, i ∈ contWrites k₁ ∨ i ∈ pathWrites rest → i ≠ resTemp.idx := by
@@ -507,7 +512,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     exact ⟨h.1.plain (fun hk hs => by simp_all [stWrites, contWrites]), h.2⟩
   case skipStop => exact ⟨fun _ => by simp [contWrites], h.2⟩
   case seq => exact ⟨h.1.seq, h.2⟩
-  case instr | dynAlloc | dynFree => exact ⟨h.1.skip id, h.2⟩
+  case instr | dynAlloc | dynFree | endFull => exact ⟨h.1.skip id, h.2⟩
   case vol => exact ⟨h.1.skip id, framesRes_recordEv _ h.2⟩
   case alloca => exact ⟨h.1.skip (by rw [contWrites_addBase]; exact id), h.2⟩
   case switchSkip => exact ⟨h.1.skip id, h.2⟩
@@ -521,6 +526,12 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     cases hc
     · exact ⟨fun hm => ⟨by simp [contWrites], hm⟩, h.1.call, h.2⟩
     · exact ⟨h.1.call, h.2⟩
+    · trivial
+  case callMem hc =>
+    cases hc
+    · exact ⟨fun hm => ⟨by simp [contWrites], hm⟩, h.1.callMem, h.2⟩
+    · exact ⟨h.1.callMem, h.2⟩
+    · trivial
     · trivial
   case switchV hsel he =>
     rw [(enter_writes he).2.1]
@@ -559,7 +570,8 @@ theorem volInstrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' 
 (whose callee has its own temporaries). -/
 theorem lcStep_resTemp {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {S K a stk m l S' K' a' stk' m'}
     (hst : Lc.Step us E log (.stmt S K a stk m) l (.stmt S' K' a' stk' m'))
-    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) (hS : resTemp.idx ∉ stWrites S) :
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) (hS : resTemp.idx ∉ stWrites S)
+    (hcm : ∀ d f sg n al args, S ≠ .callMem d f sg n al args := by intro _ _ _ _ _ _; nofun) :
     a'.temps ⟨.ptr, resTemp⟩ = a.temps ⟨.ptr, resTemp⟩ := by
   have h0 : resTemp.idx = 0 := rfl
   rw [h0] at hS
@@ -575,6 +587,7 @@ theorem lcStep_resTemp {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} 
   | call hc =>
     cases hc
     exact absurd (hnc _ rfl) (by simp [Cfg.isCall])
+  | callMem => exact absurd rfl (hcm _ _ _ _ _ _)
   | @alloca x _ _ _ _ _ _ _ _ =>
     refine (AgreeBelow.set (hi := 1) _ ?_ _ ⟨.ptr, resTemp⟩ (by rw [h0]; decide)).symm
     have : x.idx ≠ 0 := fun e => hS (by simp [stWrites, e])
@@ -589,7 +602,18 @@ theorem lcStep_resTemp {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} 
 theorem lcStep_resTemp_stk {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {S K a stk m l S' K' a' m'}
     (hst : Lc.Step us E log (.stmt S K a stk m) l (.stmt S' K' a' stk m')) (hS : resTemp.idx ∉ stWrites S) :
     a'.temps ⟨.ptr, resTemp⟩ = a.temps ⟨.ptr, resTemp⟩ := by
-  refine lcStep_resTemp hst (fun i hi => ?_) hS
+  refine lcStep_resTemp hst (fun i hi => ?_) hS ?_
+  rotate_left
+  · rintro d f sg n al args rfl
+    generalize ht : Lc.State.stmt S' K' a' stk m' = t at hst
+    cases hst with
+    | callMem hc =>
+      cases hc with
+      | internal =>
+        injection ht with _ _ _ h4
+        exact List.cons_ne_self _ _ h4.symm
+      | _ => cases ht
+    | _ => cases ht
   subst hi
   cases i with
   | call dst f sig args =>
