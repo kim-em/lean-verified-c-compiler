@@ -419,9 +419,9 @@ theorem vaArgRead_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' 
   cases h with
   | reg h1 h2 h3 h4 h5 h6 =>
     refine ⟨_, .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
-    rintro ⟨⟨bo, oo, u, t, sf, ⟨hc, hs, hk⟩ | he'⟩, hsh⟩
-    · exact ⟨⟨bo, oo, u, t, sf, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩, hsh⟩
-    · exact ⟨⟨bo, oo, u, t, sf, .inr he'⟩, hsh⟩
+    rintro ⟨⟨ovf', bo, oo, u, t, sf, ⟨hg, hc, hs, hk⟩ | he'⟩, hsh⟩
+    · exact ⟨⟨ovf', bo, oo, u, t, sf, .inl ⟨hg, hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩, hsh⟩
+    · exact ⟨⟨ovf', bo, oo, u, t, sf, .inr he'⟩, hsh⟩
   | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
     refine ⟨_, .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
     rintro ⟨⟨u, t, sf, hs, hk⟩ | he', hsh⟩
@@ -429,9 +429,9 @@ theorem vaArgRead_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' 
     · exact ⟨.inr he', hsh⟩
   | sse h1 h2 h3 h4 h5 h6 =>
     refine ⟨_, .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
-    rintro ⟨bo, oo, u, t, sg, ⟨hc, hs, hk⟩ | he'⟩
-    · exact ⟨bo, oo, u, t, sg, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩
-    · exact ⟨bo, oo, u, t, sg, .inr he'⟩
+    rintro ⟨ovf', bo, oo, u, t, sg, ⟨hg, hc, hs, hk⟩ | he'⟩
+    · exact ⟨ovf', bo, oo, u, t, sg, .inl ⟨hg, hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩
+    · exact ⟨ovf', bo, oo, u, t, sg, .inr he'⟩
   | sseOvf h1 h2 h3 h4 h5 h6 =>
     refine ⟨_, .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
     rintro (⟨u, t, sg, hs, hk⟩ | he')

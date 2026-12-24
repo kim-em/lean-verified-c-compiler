@@ -143,7 +143,7 @@ example : IR.NoVolHit mem2 1 4 4 :=
 
 Slot 0 is block 1 of `mem2`, a plain local; block 0 is the volatile
 global. The initialisation sites take `LocalNoVol` of the local's block
-(`InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`), which
+(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`), which
 holds though the memory has a volatile byte. -/
 
 /-- Slot 0 is block 1. -/

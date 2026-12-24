@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # Progress of the source semantics for the first slice
 
-`C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
+`C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false⟩` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
@@ -56,7 +56,7 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice, from a startup memory up to recorded placement facts
 (`InitMemUpTo`, the statements' pinned initial memory). -/
-theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl vo L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, false⟩ L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with

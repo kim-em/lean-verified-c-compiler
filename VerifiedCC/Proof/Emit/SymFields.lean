@@ -642,7 +642,7 @@ theorem pieces_meets {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Piece
 
 section fields
 
-variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
@@ -809,7 +809,7 @@ theorem comm_meets {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
 
 section disjoint
 
-variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
@@ -947,7 +947,7 @@ theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (
 
 section footprint
 
-variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
@@ -1005,7 +1005,7 @@ end footprint
 
 /-- **`LayoutGaps` but for `globalAlign`** (the section alignment of the
 units' objects, proved apart). -/
-theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)

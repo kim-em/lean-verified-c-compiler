@@ -253,6 +253,10 @@ checked restriction, `eval_errors` (on the merge path) refuses every line
 of a root-package `.lean` file that holds one of the raw substrings
 `run_cmd`, `run_elab`, `run_meta` or `#eval`, comments and strings
 included, except the lines `EVAL_EXEMPT` lists, each with its reason.
+An entry names its file and the line's exact text, not its number, and
+must match exactly one line of that file holding one of those
+substrings: one that matches none, or two or more (none of which is
+then exempt), is an error.
 Today it lists five `#eval`s and one `run_meta` (#351's table check),
 all of which only check and throw. A new one fails the merge path until
 it is listed or moved. `run_tac`, which also
@@ -3899,7 +3903,10 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `va_end_step` and `va_end_live` (`scripts/mutation_check.py
 va-end-poison va-end-unlive`: 2/2 killed by their named test; the
 *Also rejected by* column, not measured, is whether other tests also
-reject them).
+reject them). #1491 added `va-arg-read-one-decoding` and
+`va-arg-sse-read-one-decoding` (`scripts/mutation_check.py
+va-arg-read-one-decoding va-arg-sse-read-one-decoding`: 2/2 killed by
+their named test).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3979,6 +3986,8 @@ reject them).
 | `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
 | `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
 | `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-arg-read-one-decoding` | C/Expr | VaArgRead.reg: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_amb_any_decoding` | not measured |
+| `va-arg-sse-read-one-decoding` | C/Expr | VaArgRead.sse: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_sse_amb_any_decoding` | not measured |
 
 ## GNU extended inline assembly (the C semantics)
 
@@ -9059,9 +9068,10 @@ first; these mutate the record routes. Registered and run once on the PR.
 
 The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
 the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
-decision-72 refusals of a type naming a structure or union,
-`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
-could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+decision-72 refusal of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and the completeness limit on a
+list another function could write, `Expr.vaObj?`, `Stmt.vaEsc` and
+`vaTainted`, `slice.va-arg-list`) and
 `Typed`'s `vaArg` arms.
 Registered and run once on the PR.
 

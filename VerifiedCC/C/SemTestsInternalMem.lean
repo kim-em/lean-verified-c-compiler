@@ -12,7 +12,7 @@ import VerifiedCC.C.SemTestsRetMemRefused
 call allocates the result object itself, a fresh block with no declared
 type, makes it the callee's result object (`Act.resDest`), records it
 as a temporary of the caller's full expression (`ExprCont.addTmp`) and
-in the caller's base (`Cont.addBase`); docs/C-SEMANTICS.md, c17-C2-1.
+in the caller's base (`Cont.addBase`); docs/C-SEMANTICS.md, c17-1544-1.
 
 * **The call** (`call_mem`): from `mGood` (blocks 0 and 1), the call of
   `s` allocates block 2, of 24 bytes aligned to 8, `.untyped`, alive, and

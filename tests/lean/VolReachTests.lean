@@ -374,9 +374,9 @@ theorem invAt_init {m₀ : C.Mem} (hm₀ : C.InitMem S m₀) : InvAt true true [
     (fun m h => by cases h; exact (volDeclOK_init hS.wf hk hA hm.1 : VolDeclOK { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
-    by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
+    by simp [StateDesig], by simp [StatePT], hS.wf,
     fun m h => by cases h; exact (CStep.expAddr_init hm.1 : CStep.ExpAddr { m₀ with constraints := [] }),
-    (fun m h => by cases h; exact fun _ h => nomatch h), trivial⟩
+    (fun m h => by cases h; exact fun _ h => nomatch h), trivial, fun _ h => nomatch h⟩
 
 /-- **The read is reached, and its block is `v`'s object**: from any
 startup memory, the environment's call of `f` runs through the volatile
