@@ -99,7 +99,7 @@ theorem exported_env_fn_bytes :
     initBytes LEnvFn 0 (tabDef 1 #[.addr "printf" 0]) 8 = some (frags 1 0) ∧
       LEnvFn.syms[1]? = some ⟨none, "printf"⟩ ∧ LEnvFn.funDefs ⟨none, "printf"⟩ = [] := by decide
 
-/-- `extern int f(void); int (*tab[1])(void) = { f };`, with `f` defined by a second unit, and a
+/-- `int f(void); int (*tab[1])(void) = { f };` (a declaration only), with `f` defined by a second unit, and a
 `static int f;` of a third unit, another symbol (C17 6.2.2p2, p3). -/
 def fExtDecl : FunctionDecl := { fd "f" .external .none none with type := mainTy }
 def LOther : Linked :=
