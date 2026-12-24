@@ -28,10 +28,10 @@ a change of either.
 
 The first comes from the designation invariant (`InvAt.volAcc`, by
 `volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
-`InvAt.novol`, see `OrdAccess`), the second from the activations' and
-scopes' blocks having no volatile bit (`InvAt.locals`: the `LocalNoVol`
-lemmas `InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`,
-Rel.lean). Besides, the
+`InvAt.novol`, see `OrdAccess`), the second from the activations' blocks'
+declared types (`InvAt.localTys`: the `LocalNoVol` lemmas
+`LocalTys.noVol`, `InvAt.stmtNoVol`, `InvAt.initNoVol`, Rel.lean,
+`InvAt.zeroNoVol`, InitZero.lean, `InvAt.stringNoVol`, InitString.lean). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/
@@ -129,13 +129,15 @@ theorem ctx {K : C.RExpr → C.RExpr} (hK : IsCtx K) {x : C.RExpr} {m : C.Mem} (
 
 end VolAccAt
 
-/-- **A block with no volatile byte**: of the blocks of the scopes of a
-state (`InvAt.scopeNoVol`) and of the object an initialisation
-initialises (`InvAt.initRestNoVol`, `InvAt.initNoVol`), for the
-initialisations of an automatic object, which are steps of C's
-statements rather than redexes. The one definition here that reads
-which bits of a block are volatile (`Block.VolatileAt`, of its declared
-type). -/
+/-- **A block with no volatile byte**: a property of the block alone
+(no bit of it is volatile, `Block.VolatileAt`, of its declared type; the
+one definition here that reads which bits of a block are volatile). The
+plain initialisations of an automatic object, which are steps of C's
+statements rather than redexes, need it of the object they initialise
+(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`). They obtain
+it by `LocalTys.noVol` from the admitted-object premise `ObjsVolOK` (the
+object has `TyNoVol` or is `AutoVolTy`) and the typing's exclusion of
+`AutoVolTy` for that initialisation. -/
 def LocalNoVol (m : C.Mem) (b : C.BlockId) : Prop := ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 theorem LocalNoVol.of_blocks {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hb : m'.blocks = m.blocks) :
