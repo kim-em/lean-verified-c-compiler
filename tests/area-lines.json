@@ -47,7 +47,8 @@
    "[[ \"$k\" == bench || \"$k\" == tool ]] || die \"tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'\"",
    "[[ -n \"${kind_of[$w]:-}\" ]] || die \"no record [$w] in tests/MANIFEST\"",
    "# (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file",
-   "echo \"fetch.sh: all checksums verified\""
+   "echo \"fetch.sh: all checksums verified\"",
+   "wait \"$!\" || die \"$name: cannot list the record directory $dir, so a file not in tests/MANIFEST may be hidden in it (make every directory in it readable)\""
   ]
  },
  "bench/micro/measure.py": {
@@ -743,7 +744,10 @@
    "else fail \"fetch.sh symlinked record: wrong diagnostic: $(tail -2 \"$t/reclink-fetch.log\")\"; fi",
    "bench/fetch.sh --verify-only sqlite > /dev/null 2>&1 \\\n&& fail \"fetch.sh: unlisted file in a symlinked record directory accepted\" \\\n|| pass \"fetch.sh: unlisted file in a symlinked record directory refused\"",
    "# ownership against, and have fetch.sh verify, the same directory: a",
-   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1"
+   "timeout 120 env PATH=\"$t/dl/bin:$PATH\" STUB_LOG=\"$t/dl/log\" STUB_BODY=$'payload\\n' BENCH_CACHE=\"$t/dl/cache\" \\\nBENCH_MANIFEST=\"$t/dl/MANIFEST\" \"$@\" > \"$t/dl/out.log\" 2>&1",
+   "elif { grep -q \"demo: cannot list the record directory\" \"$t/v.log\" || { [ \"$(id -u)\" = 0 ] && grep -q \"unexpected file\" \"$t/v.log\"; }; } \\\n&& ! grep -q \"all checksums verified\" \"$t/v.log\"; then pass \"fetch.sh --verify-only refuses a record directory it cannot list (a stray file unseen)\"",
+   "else fail \"fetch.sh --verify-only, unreadable record directory: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "if bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then fail \"fetch.sh --verify-only must refuse a record directory it cannot list\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
