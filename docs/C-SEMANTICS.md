@@ -2581,8 +2581,10 @@ outside the slice whatever its objects' initialisers store), members of
 a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
 since docs/design/ENUMS.md E3-i a member may be of a multi-byte
 enumerated type of the slice, an array of one or a pointer to one; a
-one-byte, bit-precise, 128-bit or incomplete enumerated type, an
-enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
+one-byte, bit-precise, 128-bit or incomplete enumerated type, a GNU one
+with a constant outside `int` and no fixed underlying type
+(`Slice.gnuWideEnum`, which has an access but no slice kind until E3b),
+an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
 the zeroing and padding rules, and those paths have not been checked
@@ -2952,7 +2954,8 @@ destination's padding through a character type is defined. Indeterminate member 
   assigning such a structure from the missing value of a call is
   undefined, with no bytes to lay out (`Step.initAggUB`, `AggNodeIn`;
   `init_enum_missing_wrong`, `assign_enum_missing_node`). The intake
-  refuses enumerated members. The missing value is undefined in the
+  admits multi-byte enumerated members since docs/design/ENUMS.md E3-i,
+  but refuses copying a structure with one (`Slice.copyTyOk`, until E4). The missing value is undefined in the
   same way for a structure or union with a volatile part, before any
   volatile store would be made (`init_vol_missing_wrong`,
   `assign_vol_missing_node`); a value assigned to one has no step
@@ -3030,7 +3033,10 @@ destination's padding through a character type is defined. Indeterminate member 
   one without (one-byte or of a bit-precise kind) has no step, as above. A
   `.member` selection from the missing value of a call is undefined
   whatever the member (`AggNodeIn`); a `.bitField` one is outside the
-  domain too. The intake refuses bit-field and enumerated members.
+  domain too. The intake refuses bit-field members, and enumerated
+  members outside the slice (one-byte, bit-precise, 128-bit, incomplete
+  or GNU-wide ones, `Slice.memberEnumOk`); a multi-byte enumerated member
+  is in since docs/design/ENUMS.md E3-i.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
 * A store to a member of a union, of structure type as of scalar type,
@@ -11523,14 +11529,18 @@ startup memory holds them like any other static initialiser.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say): for an automatic one (an `InitStep.string`) see
-  `C.Step.initString`; for a standalone static one see
-  `C.Linked.WF.defTypes` and `C.objSize`. <a id="c17-139"></a>*Less defined than C17
-  (6.7.9p15, 6.7.2.2p4), for these two: kept out by* `slice.type` (the
-  array of enumerations, at file scope or automatic) and, for an
-  automatic one, `slice.init` (tests/lean/IntakeTests.lean, `enum E a[]
-  = U"ab"`). A member of a static structure has startup bytes in the
-  semantics (see `C.initBytes`); the intake refuses its type, an intake
-  restriction (see `Slice.checkCompObj`).
+  `C.Step.initString`, whose raw string step takes a raw integer element
+  type. A static one, standalone or a member, has startup bytes in the
+  semantics (`C.initBytes`; its layout is `C.objSize`'s since
+  docs/design/ENUMS.md E1b). <a id="c17-139"></a>*Less defined than C17
+  (6.7.9p15, 6.7.2.2p4), for the automatic one; an intake restriction
+  for the static ones: kept out by* `slice.init` (`Slice.strArrOk` for an
+  automatic array, `Slice.checkGlobalEnumStr` for a static object that
+  is or holds one; tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`).
+  A string the frontend has expanded into scalar code-unit initialisers
+  (a later designator overriding one of its elements) is a list of
+  scalar stores at the enumerated type, which the semantics defines, and
+  is in.
 * A literal as an expression in a function body is in the intake: the
   compiler gives each of a unit's `StringData` entries that survive
   `Slice.prune` a read-only object of the unit (`Lower.strGlobal`, of
@@ -12073,7 +12083,10 @@ differ for the same constants only with GCC's `packed` attribute or
 `-fshort-enums`. A multi-byte enumerated object has its compatible
 integer type's access (`C.chunkOf`); a one-byte, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
-lvalue reads a member's representation, 6.5p7; *Restrictions*). A complex member has
+lvalue reads a member's representation, 6.5p7; *Restrictions*). A
+multi-byte GNU enumeration with a constant outside `int` and no fixed
+underlying type has an access but stays outside the intake until
+docs/design/ENUMS.md E3b (`Slice.gnuWideEnum`). A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
 (*Atomics*), but complex and atomic types stay outside the intake,
@@ -12096,7 +12109,16 @@ slice (`Slice.enumSigReject`, `Slice.sigPart?`, until docs/design/ENUMS.md
 E3-ii): within one unit the semantics compares a call's function types
 with `C.funCompat`, which has no enum table, so `enum e *` and its
 compatible `unsigned int *` would differ there although C17 6.7.2.2p4
-makes them compatible. The member-type guard is a
+makes them compatible. For the same reason the intake refuses an
+implicit conversion between pointers to types compatible only through an
+enumerated type (`Slice.enumPtrCompat`: `p == q`, `q = p`, a
+conditional's arms, an argument or a return, for `enum e *p` and
+`unsigned int *q`), until E3-ii: C17 converts no value there, but the
+frontend marks one (`pointerToPointer`), which `C.Red.convQualImplicit`
+keeps only between pointers to the same type, so the semantics would
+take it as `C.Conv.ptrToPtr`, whose alignment premises make a misaligned
+pointer's comparison undefined. A cast between them is C17 6.3.2.3p7's
+conversion and is in. The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
 `wfCore` checks soundly but not completely. An unused declaration is
 not refused. That leaves a gap: two units whose unused declarations of
@@ -14555,7 +14577,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
-| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: automatic (see `C.Step.initString`): `slice.init` (`Slice.strArrOk`); static, standalone or a member (an intake restriction): `slice.init` (`Slice.checkGlobalEnumStr`) (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
@@ -18329,8 +18351,9 @@ refusal.
   environment is not covered (`DefCovered`) and is its violation,
   `callInUncovered`. A parameter whose enumerated type has a chunk
   (complete, wider than a byte, not bit-precise) is bound (ENUMS.md E2c, *Enumerated types at the
-  boundary*). The intake refuses enumerated types, so no compiled
-  program meets it; stage E5 of docs/design/ENUMS.md, which gives the
+  boundary*). The intake refuses enumerated parameters and results
+  (`Slice.enumSigReject`, until E3-ii; their objects are in since
+  docs/design/ENUMS.md E3-i), so no compiled program meets it; stage E5 of docs/design/ENUMS.md, which gives the
   remaining enumerated objects their rules, lifts it.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,

@@ -2155,7 +2155,10 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
       simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true]
       have hxq := hfree (by decide) (by decide)
       simp only [Slice.volFreeOperand, Bool.and_eq_true] at hxq
-      refine ⟨⟨⟨hxe, ?_⟩, hxq.2⟩, hvV.volOk⟩
+      have hep : (fc || !Slice.enumPtrCompat x.ty ty) = true := by
+        simp only [checkNode, rej_append, isEmpty_append] at hn
+        revert hn; cases fc <;> cases Slice.enumPtrCompat x.ty ty <;> simp (config := { decide := true }) [reject_ne]
+      refine ⟨⟨⟨⟨hxe, hep⟩, ?_⟩, hxq.2⟩, hvV.volOk⟩
       rcases ptrToPtr_nf (ptrToPtr_of (n := Slice.nullVoidConst x) hk) with ⟨hna, hnb⟩ | ⟨hfa, hfb⟩
       · obtain ⟨τ, hτ⟩ := ptrV_of hxv hxp
         obtain ⟨σ, hσ⟩ := ptrV_of hvV hTp
@@ -4022,6 +4025,19 @@ theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true)
     rfl
   · cases h
 
+/-- No conversion to `void *` differs through an enumerated type
+(`Slice.enumPtrCompat`). -/
+theorem enumPtrCompat_voidPtr (s : QualType) {d : QualType} (hd : Slice.isVoidPtrTy d = true) :
+    Slice.enumPtrCompat s d = false := by
+  unfold Slice.enumPtrCompat
+  split
+  · rename_i b _ hb
+    obtain ⟨t, q, w⟩ := d
+    simp only [QualType.ty] at hb; subst hb
+    obtain ⟨bt, bq, bw⟩ := b
+    cases bt <;> first | (simp [Slice.isVoidPtrTy] at hd; done) | simp [QualType.ty]
+  · rfl
+
 /-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
 pointer of the slice converted to `void *` or `const void *`. -/
 theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr X.P.enums loc a true).rejections.isEmpty = true)
@@ -4065,7 +4081,7 @@ theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr X.P.enu
           have hnv : Slice.volPointee p.ty = false ∧ Slice.volPointee aty = false := by
             revert hnvp; cases Slice.volPointee p.ty <;> cases Slice.volPointee aty <;> simp
           have h1 : Typed.isPtr X.P.enums p = true := isPtr_of hpv hpp hnf
-          simp [hnv, hpe, h1, qIsVoidPtr_of hvp]
+          simp [hnv, hpe, h1, qIsVoidPtr_of hvp, enumPtrCompat_voidPtr p.ty hvp]
       · simp [reject_ne] at hd
     all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
   all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd

@@ -1315,14 +1315,18 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
       ++ volRestTy es loc what q floats
   else checkObjTy es loc what q floats
 
-/-- The refusal of a parameter, result or argument of enumerated type
-(docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
-passing and returning, after E2c's entry values), at the top level of the
-type: a pointer to an enumerated type is a pointer of the slice. -/
+/-- The refusal of a parameter, result or argument whose type is or
+holds an enumerated type through pointers, arrays and atomics
+(`CType.enumHeld`: `enum E`, `enum E *`, `enum E (*)[2]`;
+docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
+passing and returning, after E2c's entry values). The semantics compares
+function types without the enum table (`C.funCompat`), so a signature
+holding one is refused at any depth; a pointer to an enumerated type is
+still an object of the slice. -/
 def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
   if CType.enumHeld q.ty then
     reject "slice.type" loc
-      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers and arrays, are a later item (docs/design/ENUMS.md, E3-ii)"
+      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers, arrays and atomics, are a later item (docs/design/ENUMS.md, E3-ii)"
   else ok
 
 /-- A parameter or argument type of a function without a prototype (a
@@ -1457,6 +1461,27 @@ def ptrToPtrConv (es : Array EnumInfo) (src dst : QualType) : Bool :=
   | some (.ptr (.fn _ _)), some (.ptr (.fn _ _)) => true
   | some (.ptr (.fn _ _)), _ | _, some (.ptr (.fn _ _)) => false
   | some (.ptr _), some (.ptr _) => true
+  | _, _ => false
+
+/-- An implicit pointer conversion (`cst = false`) between pointers to
+object types that are compatible only through an enumerated type: the
+pointees differ (not `C.qualsOnly`), neither is `void`, and one holds an
+enumerated type (`CType.enumHeld`): `unsigned *q = p` for `enum E *p`,
+`p == q`, a conditional's arms, an argument or a returned value, with
+`enum E` compatible with `unsigned int` (C17 6.7.2.2p4). C17 converts no
+value there (6.5.9p2, 6.5.15p6, 6.5.16.1p1), but the semantics takes the
+frontend's `pointerToPointer` as a conversion between different pointer
+types (`C.Conv.ptrToPtr`, whose alignment premises make a misaligned
+pointer's comparison undefined): `C.Red.convQualImplicit` asks for the
+same pointee type (`CType.same`), with no enum table. So the slice
+refuses it until docs/design/ENUMS.md E3-ii; a cast (`cst = true`) is
+C17 6.3.2.3p7's conversion, whose alignment requirement the semantics
+has. -/
+def enumPtrCompat (src dst : QualType) : Bool :=
+  match src.ty, dst.ty with
+  | .pointer a, .pointer b =>
+    (CType.enumHeld a.ty || CType.enumHeld b.ty) && !VerifiedCC.C.qualsOnly src.ty dst.ty &&
+      !(a.ty matches .void) && !(b.ty matches .void)
   | _, _ => false
 
 /-- A pointer-to-integer conversion (C17 6.3.2.3p6) from a pointer to
@@ -2709,7 +2734,11 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode â†
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _ _, fl => checkConv es loc .functionDecay e.ty ty fl ++ checkFnDesignator es loc e fl
-  | .conv k e _ _ _, fl => checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)
+  | .conv k e cst _ _, fl =>
+    (if k == .pointerToPointer && !cst && enumPtrCompat e.ty ty then
+      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: C17 converts no value there (6.7.2.2p4, 6.5.9p2, 6.5.16.1p1), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; convert with a cast, or use one pointer type"
+    else ok) ++
+    checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr es e
@@ -2860,7 +2889,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) : ExprNode â†
           "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
        else
         reject "slice.expr" loc
-          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+          "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice (an enumerated one of the slice included), not volatile; other constant expressions, such as 1 + 1, are refused")
   | .builtin .memcpy .., _ => reject "slice.expr" loc "__builtin_memcpy with other than three operands"
   -- The byte swap, the bit counts, `__builtin_unreachable`,
   -- `__builtin_trap` and the overflow-checking builtins
@@ -4479,6 +4508,19 @@ def enumArrHeld (cs : Array Composite) (q : QualType) : Bool :=
     | some c => !deepAll cs (fun d => d.members.all fun m => !CType.enumArr m.type.ty) c
     | none => false
 
+/-- The first array of an enumerated type that `q` is or holds by value
+(`enumArrHeld`), for a refusal's message only; `fuel` bounds the depth
+(`cs.size + 1` reaches every entry of an acyclic table). -/
+def enumArrIn? (cs : Array Composite) : Nat â†’ QualType â†’ Option QualType
+  | 0, _ => none
+  | fuel + 1, q =>
+    if CType.enumArr q.ty then some q else
+    match QualType.heldComp? q with
+    | some c => match cs[c]? with
+      | some d => d.members.toList.findSome? (fun m => enumArrIn? cs fuel m.type)
+      | none => none
+    | none => none
+
 /-- A static object holding an array of an enumerated type
 (`enumArrHeld`) initialised in part from a string literal (C17 6.7.9p15,
 for an enumerated type compatible with `wchar_t`, `char16_t` or
@@ -4487,11 +4529,18 @@ integer element type, so the slice refuses it for static objects, as
 `strArrOk` does for automatic ones (docs/design/ENUMS.md section 4;
 c17-139). Conservatively, the object's whole initialiser is asked: a
 string initialising another member of a structure that also holds an
-enumerated array is refused too. -/
+enumerated array is refused too. The refusal is for the raw string step
+alone: a string the frontend has expanded into scalar code-unit
+initialisers (a later designator overriding one of its elements,
+`.a = U"ab", .a[1] = A`) is a list of scalar stores at the enumerated
+type, which the semantics defines, and is in. -/
 def checkGlobalEnumStr (cs : Array Composite) (es : Array EnumInfo) (g : GlobalVar) : Result :=
   match g.init with
   | some i => if enumArrHeld cs g.type && StaticInit.hasString i.typed then
-      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show es g.type}', which holds an array of an enumerated type, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+      let held := match enumArrIn? cs (cs.size + 1) g.type with
+        | some q => if CType.enumArr g.type.ty then "" else s!" ('{QualType.show es q}')"
+        | none => ""
+      reject "slice.init" g.loc s!"a string initialiser of the global '{g.name}', of type '{QualType.show es g.type}', which holds an array of an enumerated type{held}, is outside the slice (only arrays of a known length of a non-enumerated integer type)"
     else ok
   | none => ok
 
@@ -4723,7 +4772,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer types other than the enumerated ones (until docs/design/ENUMS.md E4), pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -4733,7 +4782,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice, an explicitly aligned or misaligned member, or such a structure or union inside) is outside the slice"
 
 /-- Member `i` of the structure or union `c` (which `.member` accesses):
 in a structure or union of the slice (`compOk`), and at an offset below
@@ -4763,7 +4812,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit or incomplete, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -4875,7 +4924,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void (not to one holding an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
 /-- The refusal of a call without a prototype through a pointer that
 `unprotoIndirectOk` takes but for its number of arguments: the bound on
@@ -4893,7 +4942,7 @@ def unprotoMsg : String :=
 /-- The refusal of a call without a prototype that `unprotoCallOk`
 does not take, naming the merged-prototype restriction when that is the
 reason. -/
-def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
+def checkUnprotoCall (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
     Result :=
   if unprotoCallOk fs fn fty args then ok else
     reject "slice.call" loc (match fn with
@@ -4912,7 +4961,11 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
       | _ =>
         if !fty.variadic && fty.params.isEmpty && args.all (fun a => unprotoPtrArg a.ty) then
           unprotoIndirectCountMsg args.size
-        else unprotoIndirectMsg)
+        else match args.toList.find? (fun a => CType.enumHeld a.ty.ty) with
+          -- An argument whose type holds an enumerated type: the call is
+          -- typed at its arguments' types (`unprotoPtrArg`).
+          | some a => s!"a call without a prototype through a pointer to a function, with an argument of type '{QualType.show es a.ty}', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed at its arguments' types, and a function type of the slice holds no enumerated type (the semantics compares function types without the enum table)"
+          | none => unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, or to an array (of
@@ -5002,7 +5055,7 @@ def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDe
   | .cond c a b => compExpr cs es fs c ++ compExpr cs es fs a ++ compExpr cs es fs b
   -- A direct call's callee is a decay of the named function, not its
   -- address taken (`unprotoDeclAddr`).
-  | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
+  | .call fn args fty _ => checkUnprotoCall es fs loc fn fty args ++
       (if calleeDirect fn then ok else compExpr cs es fs fn) ++ compArgs cs es fs args
   | .builtin _ args _ _ => compArgs cs es fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
@@ -5309,7 +5362,7 @@ def checkCompInit (cs : Array Composite) (es : Array EnumInfo) (fb : FunctionBod
       let nm := if v.source.isEmpty then v.name else v.source
       if !deepAll cs (fun d => !d.isUnion || unionFull es d) c then
         reject "slice.init" v.loc
-          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, a pointer type, float or double; such an object needs an initialiser in this step"
+          s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, an enumerated type of the slice, a pointer type, float or double; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
         reject "slice.init" v.loc
           s!"'{nm}' in '{fn}' is a structure or union (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
@@ -5366,7 +5419,7 @@ def checkLinkReach (p : Program) (used : String â†’ Bool) : Result :=
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
     match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
     | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with

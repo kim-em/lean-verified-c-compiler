@@ -272,7 +272,7 @@ theorem node_convPtr {cf fe : Bool} {rp} {ty : QualType} {e} (ih : IH X Y e fl v
     Succ (rvalueNode X ty (.conv .pointerToPointer e cf fe rp) fl) (ValOkAt Y.P.enums vo ty) := by
   simp only [Typed.node', Bool.and_eq_true] at h
   replace h := h.1.1
-  obtain ⟨he, h⟩ := h
+  obtain ⟨⟨he, -⟩, h⟩ := h
   rw [rvalueNode]
   rcases Bool.or_eq_true_iff.1 h with h | h
   · simp only [Bool.and_eq_true] at h

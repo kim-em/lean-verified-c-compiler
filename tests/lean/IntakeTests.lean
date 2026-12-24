@@ -4583,13 +4583,13 @@ another C name of an `__asm__`-labelled symbol, get the general message;
 a call through a pointer (no named callee) gets the indirect one, which
 the software tracker credits to calls through function pointers. -/
 theorem unproto_call_message :
-    ((checkUnprotoCall #[] (at_ "t.c") vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
-      (checkUnprotoCall #[{ knrFn [intQ] (linkage := .external) with body := none, definition := .none }] (at_ "t.c")
+    ((checkUnprotoCall #[] #[] (at_ "t.c") vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] #[{ knrFn [intQ] (linkage := .external) with body := none, definition := .none }] (at_ "t.c")
         vaFn unprotoTy #[i0]).rejections.toList.map (·.message),
-      (checkUnprotoCall #[] (at_ "t.c")
+      (checkUnprotoCall #[] #[] (at_ "t.c")
         (.mk (.conv .functionDecay (.mk (.var (.global "g" (some "h"))) intQ .lvalue (at_ "t.c")) false false [])
           intQ .rvalue (at_ "t.c")) unprotoTy #[i0]).rejections.toList.map (·.message),
-      (checkUnprotoCall #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
+      (checkUnprotoCall #[] #[] (at_ "t.c") (.mk (.var (.global "p" none)) intQ .rvalue (at_ "t.c")) unprotoTy
         #[i0]).rejections.toList.map (·.message)) =
     ([unprotoMsg], [unprotoMsg], [unprotoMsg], [unprotoIndirectMsg]) := by
   decide +kernel
@@ -4696,8 +4696,8 @@ theorem unproto_callee_walked :
 -- Refused only for its number of arguments: the call-argument bound,
 -- not fn-ptr F3e's restriction on their types (`unprotoIndirectCountMsg`).
 theorem unproto_indirect_count_msg :
-    ((checkUnprotoCall #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) (argOf vpQ)).toArray)).rejections.toList.map (·.message),
-      (checkUnprotoCall #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) i0).toArray)).rejections.toList.map (·.message)) =
+    ((checkUnprotoCall #[] #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) (argOf vpQ)).toArray)).rejections.toList.map (·.message),
+      (checkUnprotoCall #[] #[] (at_ "t.c") pE unprotoTy ((List.replicate (maxCallArgs + 1) i0).toArray)).rejections.toList.map (·.message)) =
     ([unprotoIndirectCountMsg (maxCallArgs + 1)], [unprotoIndirectMsg]) := by
   decide +kernel
 
@@ -6211,8 +6211,8 @@ pointers only, and none to an enumerated type until E3-ii
 (`unprotoPtrArg`), refused by its own message; a pointer to `int` meets
 it, and is refused only by `checkIndirectRigid` (#1404). -/
 theorem ei_unproto_enum_ptr_arg_refused : True := by
-  run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }" "each a pointer to an object type or to void") (some true)
-  run_tac expectEqI (anyMsg? "int f(int (*g)()) { int x = 0; return g(&x); }" "each a pointer to an object type or to void") (some false)
+  run_tac expectEqI (anyMsg? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }" "which holds an enumerated type") (some true)
+  run_tac expectEqI (anyMsg? "int f(int (*g)()) { int x = 0; return g(&x); }" "which holds an enumerated type") (some false)
   trivial
 
 /-- An enumerated member two bytes wide (a packed enumeration with an

@@ -1025,8 +1025,9 @@ theorem flexLevelB_sound {L : Linked} (h : flexLevelB L = true) :
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
-refuses, as the intake does, enumerated, complex and atomic members of
-structures and unions a linked symbol's declarations reach. It is
+refuses, as the intake does, enumerated members outside the slice
+(`Slice.memberEnumOk`), complex and atomic members of structures and
+unions a linked symbol's declarations reach. It is
 stricter than `C.Linked.WF` on thread-local objects, which it refuses
 (`symOK`) where `C.Linked.WF` only asks the declarations to agree
 (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the compiler's slice has no
@@ -1332,7 +1333,7 @@ type outside the slice, or a complex or atomic type
 (`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- The first static initialiser of `P` whose typed form names a
@@ -1469,8 +1470,9 @@ def linkedOf (units : List (Profile × Program)) : Linked :=
 
 /-- Why the units `units` (`linkedOf`) do
 not pass the link check (`wfCheck`), if they do not: they do not link
-(`wfCore`), or link but a declaration reaches an enumerated, complex or
-atomic member, outside the slice (`enumOK`); the message names the
+(`wfCore`), or link but a declaration reaches an enumerated member
+outside the slice (`Slice.memberEnumOk`), or a complex or atomic member
+(`enumOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
 initialised object and the thread-local one; units at different levels

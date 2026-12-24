@@ -441,7 +441,10 @@ def qIsVPtr (es : Array EnumInfo) (q : QualType) : Bool :=
 
 /-- `q` is `size_t` on the target `T` (the type of a hidden bound object,
 of a canonical size and of a stride). -/
-def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool := QualType.slice? es q == some (.int T.sizeT)
+def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
+  -- An integer type itself, not an enumerated one compatible with it:
+  -- `C.Red.vlaBoundL` and `C.Red.vlaSizeof` match `.int` (docs/design/ENUMS.md E3-i).
+  (q.ty matches .int _) && QualType.slice? es q == some (.int T.sizeT)
 
 /-- `q` is a promoted integer type (C17 6.3.1.1p2): `int`, `long`, `long
 long` or their unsigned types, the type of a VLA bound expression. -/
@@ -459,6 +462,9 @@ def sameValV (es : Array EnumInfo) (a b : QualType) : Bool :=
 views of the parameters. -/
 def funTypeOkV (es : Array EnumInfo) (f : FunType) (floats : Bool) : Bool :=
   !f.variadic && f.prototyped &&
+    -- No enumerated type held in the signature, as `sigTyOk` (until
+    -- docs/design/ENUMS.md E3-ii).
+    f.params.all (fun q => !Slice.CType.enumHeld q.ty) && !Slice.CType.enumHeld f.ret.ty &&
     f.params.all (fun q => (Slice.QualType.vmSlice? es q).isSome || floats && (QualType.flt? q).isSome) &&
     ((QualType.slice? es f.ret).isSome || floats && (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
@@ -603,10 +609,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- Not of or to a pointer to an object with a volatile part other than
   -- a pointer to volatile (`Slice.volPtrTy`, #1190 (a); c-2c:
   -- `Slice.volPointee`).
-  | .conv .pointerToPointer e _ _ _, fl, false, vo => expr X e fl false vo &&
+  -- Not implicitly between pointers to types compatible only through an
+  -- enumerated type (`Slice.enumPtrCompat`, until docs/design/ENUMS.md E3-ii).
+  | .conv .pointerToPointer e cst _ _, fl, false, vo => expr X e fl false vo && (cst || !Slice.enumPtrCompat e.ty ty) &&
       (isPtr X.P.enums e vo && (qIsPtr X.P.enums ty vo || qIsVoidPtr ty) || isFnPtrE X.P.enums e vo && qIsFnPtr X.P.enums ty vo) &&
       (!Slice.volPointee e.ty || vo && Slice.volPtrTy e.ty) && (!Slice.volPointee ty || vo && Slice.volPtrTy ty)
-  | .conv .pointerToPointer e _ _ _, fl, true, vo => expr X e fl true vo && isVPtr X.P.enums e && (qIsVPtr X.P.enums ty || qIsVoidPtr ty && !Slice.volPointee ty)
+  | .conv .pointerToPointer e cst _ _, fl, true, vo => expr X e fl true vo && (cst || !Slice.enumPtrCompat e.ty ty) && isVPtr X.P.enums e && (qIsVPtr X.P.enums ty || qIsVoidPtr ty && !Slice.volPointee ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar X.P.enums e vo && qIsBool X.P.enums ty vo
   -- A pointer to an object type of the slice to an integer type other
@@ -749,7 +757,7 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .vmPtrAdd p i sz _, fl, true, vo => expr X p fl true vo && expr X i fl true vo && expr X sz fl true vo && isVPtr X.P.enums p &&
       isIntTy X.P.enums i vo && qIsSizeT X.P.enums X.T sz.ty && Slice.QualType.vmSlice? X.P.enums ty == vtyOf X.P.enums p
   | .vmPtrDiff a b sz, fl, true, vo => expr X a fl true vo && expr X b fl true vo && expr X sz fl true vo && isVPtr X.P.enums a &&
-      isVPtr X.P.enums b && qIsSizeT X.P.enums X.T sz.ty && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == some (.int .long)
+      isVPtr X.P.enums b && qIsSizeT X.P.enums X.T sz.ty && (ty.ty matches .int _) && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == some (.int .long)
   | .vmPtrCompoundAssign l i sz _, fl, true, vo => lvalue X l fl true vo && isVPtr X.P.enums l && expr X i fl true vo && isIntTy X.P.enums i vo &&
       expr X sz fl true vo && qIsSizeT X.P.enums X.T sz.ty && Slice.QualType.vmSlice? X.P.enums ty == vtyOf X.P.enums l
   | .vmPtrIncDec _ _ l sz, fl, true, vo => lvalue X l fl true vo && isVPtr X.P.enums l && expr X sz fl true vo &&
@@ -1278,8 +1286,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     vars.all (fun v => 0 < v.align && decide (16 % v.align = 0) &&
       if (Slice.QualType.vlaObject? P.enums v.type).isSome then !bv.contains v.name
       else (C.objSize T P.composites P.enums v.type.ty).any (0 < ·)) &&
-    b.params.toList.all (fun p =>
-      (Slice.QualType.vmSlice? P.enums p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome) &&
+    b.params.toList.all (fun p => !Slice.CType.enumHeld p.var.type.ty &&
+      ((Slice.QualType.vmSlice? P.enums p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome)) &&
     b.params.toList.map (fun p => Slice.QualType.vmSlice? P.enums p.var.type) ==
       (Slice.defType f b).params.map (Slice.QualType.vmSlice? P.enums) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
