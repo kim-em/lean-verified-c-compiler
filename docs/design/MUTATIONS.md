@@ -6615,17 +6615,17 @@ and `C.ExprCont.asmConflict`; see their definitions. The seven mutations
 below, of a premise, a case or a result, are not yet run (the weekly
 hosted run takes them). Each changes a rule that one assertion of
 `VerifiedCC/C/SemTestsInternalMem.lean` or `VerifiedCC/C/SemTestsAsm.lean`
-rejects. The same PR re-laid out `Step.retInternal`'s premises and
-`CallStep.internalMem`'s, so that the hunks of `c-r1-call-settle`,
+rejects. The same PR re-laid out the premises of `Step.retInternal`,
+`CallStep.internalMem` and `CallStep.internalMemVol`, so that the hunks of `c-r1-call-settle`,
 `c-r1-call-identical`, `c-r1-dangling-arg`, `va-internal-variadic`,
 `va-internalvol-variadic`, `cc-retinternal-bycall`,
 `cc-retinternal-plugret` and `atom-param-nonatomic` again match once,
-with unchanged tests.
+with their tests kept (adapted to the new premises).
 
 | Mutation | Module | Change | Test | Kill |
 |---|---|---|---|---|
-| `q5-c2-tmpsend-free` | C/Step | Step.tmpsEnd: the temporaries are not freed | C/SemTestsInternalMem `call_ret_end` | not measured |
-| `q5-c2-tmpsend-base` | C/Step | Step.tmpsEnd: the temporaries stay in the activation's base | C/SemTestsInternalMem `call_ret_end` | not measured |
+| `q5-c2-tmpsend-free` | C/Step | Step.tmpsEnd: the temporaries are not freed | C/SemTestsInternalMem `tmps_end` | not measured |
+| `q5-c2-tmpsend-base` | C/Step | Step.tmpsEnd: the temporaries stay in the activation's base | C/SemTestsInternalMem `tmps_end` | not measured |
 | `q5-c2-internalmem-tmp` | C/Step | CallStep.internalMem: the result object is no temporary of the full expression | C/SemTestsInternalMem `call_mem` | not measured |
 | `q5-c2-retmem-nostore` | C/Step | Step.retInternalMem: the caller resumes from the memory before the store | C/SemTestsInternalMem `ret_mem_stores` | not measured |
 | `q5-c2-retinternal-any` | C/Step | Step.retInternal: a result returned in memory may be returned directly | C/SemTestsInternalMem `ret_mem_only` | not measured |

@@ -2027,8 +2027,9 @@ assumes of the other code in the process:
   abandons that full expression, until the caller returns). The return
   into the caller is chosen by the returning function's result type,
   as the call is: `C.Step.retInternalMem` stores a result returned in
-  memory into that object, and `C.Step.retInternal` returns any other
-  directly. The intake admits the supported
+  memory into that object (`C.Step.retInternalMemMissing`, for a
+  definition that reached its closing brace without a value, stores
+  nothing), and `C.Step.retInternal` returns any other directly. The intake admits the supported
   memory-result structure definitions for calls in from the environment
   only (docs/C-SEMANTICS.md, [c17-PR4-1](C-SEMANTICS.md#c17-PR4-1)). The
   slice refuses every call with a structure or union result in the

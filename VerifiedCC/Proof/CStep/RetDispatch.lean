@@ -19,7 +19,7 @@ false), the `Step.retInternalMem` family (`retInternalMem`,
 * **The two never both apply** (`ret_notMem_steps`, `ret_mem_steps`): with
   `retInMem` false every step of the return is `retInternal`'s or
   undefined; with it true every step is the memory path, at a result
-  object, or undefined.
+  object, refused there, or undefined.
 * **The memory path always has its result object** (`RetDests.star`):
   in every state reachable in the open semantics (`openInit`, `Star`),
   every activation, the current one and every suspended frame's, whose
@@ -221,9 +221,9 @@ theorem RetDests.star {E : EnvSpec} {c₀ c : State × List Event} {tr : List Ev
   | step h₁ _ ih => exact ih (RetDests.step h₁.1 hi)
 
 /-- **A reachable return into a caller of the units whose function
-returns its result in memory has a result object**: the case
-`Step.retInternalMem`'s family needs, and the only one it leaves without
-a step, is never reached. -/
+returns its result in memory has a result object**, which
+`Step.retInternalMem`'s family needs: a return with `retInMem` true and
+no result object is never reached. -/
 theorem ret_internal_dest {E : EnvSpec} {c₀ : State × List Event} {tr : List Event} {log : List Event}
     {v : Val} {k : Cont} {a : Act} {e : RExpr} {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem}
     (h₀ : openInit L c₀) (h : Star (openLTS L E) c₀ tr (.ret v k a (.internal e c k' a' :: stk) m, log))
@@ -252,8 +252,9 @@ theorem ret_notMem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {
 
 /-- **With the result returned in memory, a return into a caller of the
 units is the memory path or undefined**: `retInternal` does not apply
-(it needs `retInMem` false); every other step stores into, or refuses
-at, the result object. -/
+(it needs `retInMem` false); every other step stores into the result
+object, refuses at it, or (`retInternalMemMissing`, for the missing
+value) resumes the caller without a store. -/
 theorem ret_mem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {a : Act} {e : RExpr}
     {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true)

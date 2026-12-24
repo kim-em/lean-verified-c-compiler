@@ -3183,16 +3183,18 @@ destination's padding through a character type is defined. Indeterminate member 
   accept these units.
 * <a id="c17-C2-1"></a>**The result object of an internal call returned
   in memory, and its lifetime (C17 6.2.4p8; Quake Q5 PR C2).** A call of
-  a definition of the units whose result `retInMem` puts in memory
-  (`CallStep.internalMem`, `internalMemVol`) allocates the result object
+  a non-variadic definition of the units whose result `retInMem` puts in
+  memory (`CallStep.internalMem`, `internalMemVol`; a variadic one is
+  outside the domain, `VaCallOut`) allocates the result object
   at the call, after the arguments are evaluated and before the
   parameters are bound: a fresh block of the result's size and
   alignment, storage with no declared type (`.untyped`, as the temporary
   of a call out, `CallStep.externalMem`), so that the callee's return
   can store every byte of the result, a `const` member's too. No access
   of the source reaches the object, so it is not observable that it has
-  no declared type. A future rule for a member of a call's value
-  (`f().a`) must revisit the choice. Its
+  no declared type. A future rule for an array member of a call's value
+  (`f().a`; scalar and structure members already have `Red.memberVal`
+  and `Red.memberValAgg`, on the value) must revisit the choice. Its
   address is the callee's result destination (`Act.resDest`), call
   metadata as for a call in ([c17-1504-1](#c17-1504-1)); no construct
   of the source names the object; the callee's return stores into it

@@ -13,8 +13,9 @@ An activation directly above an internal frame (`Frame.internal`) has no
 result object (`Act.resDest = none`): the slice admits no internal call
 of a function whose result is returned in memory (`CallStep.internalMem`
 is ruled out by `internal_retNotComp`), so only a call in from the
-environment (`Step.callIn`) enters an activation with one, and the
-environment's frames (`Frame.pending`, `Frame.asm`) sit below it. A
+environment (`Step.callIn`, `Step.callInVol`) enters an activation with
+one: a nested call in has an environment frame (`Frame.pending`,
+`Frame.asm`) below it, and a top-level one starts over the empty stack. A
 waiting stack (`State.wait`) has no internal frame on top. `RInv.step`
 keeps the invariant, given `SInvAt`; `SInvAt.progress` uses it, with
 `SInvAt.ret_notMem`, for the premise of `Step.retInternal` (a result not

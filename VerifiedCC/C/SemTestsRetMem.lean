@@ -380,7 +380,8 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
 /-- **An ordinary unit-internal call starts an activation with no result
 object**: `BindParams` from `Act.start` (as `CallStep.internal` binds the
 parameters; `CallStep.internalMem` starts from `Act.startIn` instead) keeps
-`resDest = none`, so the return is
+`resDest = none`. (That its return is not the memory path also needs
+the return's guard, `retInMem` false: `Step.retInternal`.) So the return is
 never the memory path: a normal one is `retInternal`, as before (the
 other outcomes: `internal_ret_steps`). -/
 theorem internal_call_no_dest {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {m : Mem}

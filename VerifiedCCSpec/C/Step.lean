@@ -2396,8 +2396,9 @@ inductive Step : State → Option Event → State → Prop
   expression ... ends"), and they leave the activation's base
   (`Cont.dropBase`, undoing `CallStep.internalMem`'s `Cont.addBase`),
   before the value goes on to the full expression's own continuation. A
-  value or a location (`RExpr.done`): an operand of an `asm` statement,
-  a full expression of its own (6.8p4), may be an lvalue. -/
+  value or a location (`RExpr.done`): an operand of an `asm` statement
+  (GCC, *Extended Asm*), which the model gives its own lifetime boundary
+  for temporaries, may be an lvalue. -/
   | tmpsEnd {r bs c k a stk m} : r.done.isSome →
       Step (.expr r (.tmps bs c) k a stk m) none (.expr r c (k.dropBase bs) a stk (m.freeAll bs))
   | discardL {p fp k a stk m} : Step (.expr (.loc p fp) .discard k a stk m) none (.stmt .null k a stk m)
