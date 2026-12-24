@@ -9001,3 +9001,22 @@ Registered and run on the PR.
 | `ic-extsyms-reader-empty` | Target/ImageCommons | modelCommons: an evidence component lists no external names, not its input's | ImageCommonsTests `extSyms_read` | not measured |
 | `ic-extsyms-unchecked` | Target/ImageCommons | extSymsProblems: a component's external names are not compared with its input's | ImageCommonsTests `extSyms_checked` | not measured |
 | `ic-extsyms-image-ours` | Target/ImageCheck | imageExtSyms: a relocation in our pieces counts as a foreign reference | ImageCommonsTests `extSyms_read` | not measured |
+
+## Quake Q5 PR 4a: the intake admits memory-result definitions
+
+`Slice.retMemDefOk` admits a definition whose structure result is
+returned in memory, `checkStmt` its `return x;` only in such a
+definition (`memRes`), and `Bounds` counts the result's address among
+its INTEGER parameters. Two mutations drop conjuncts of the admission
+(`copyOk`, `retInMem`) and one its qualifier check; one drops the guard
+of the return, two the count. Each is killed by its named test in
+tests/lean/IntakeTests.lean. Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-retmem-guard` | Frontend/Slice | checkStmt: return x; of a structure admitted outside a retMemDefOk definition | IntakeTests `retmem_return_guard` | not measured |
+| `q5-retmem-copyok` | Frontend/Slice | retMemDefOk: the result need not be one copyOk admits | IntakeTests `retmem_admission` | not measured |
+| `q5-retmem-retinmem` | Frontend/Slice | retMemDefOk: a structure result returned in registers that copyOk admits passes the predicate, so its result and return are not checked (its independent slice.abi refusal stays) | IntakeTests `retmem_return_guard` | not measured |
+| `q5-retmem-quals` | Frontend/Slice | retMemDefOk: a result with a recorded qualifier passes | IntakeTests `retmem_quals` | not measured |
+| `q5-bounds-hidden` | Frontend/Bounds | tooMany: the result's address not counted | IntakeTests `retmem_bounds_hidden` | not measured |
+| `q5-bounds-hidden-def` | Frontend/Bounds | check: a memory-result definition passes no hidden parameter | IntakeTests `retmem_bounds_hidden` | not measured |

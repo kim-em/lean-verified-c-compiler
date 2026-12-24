@@ -2851,6 +2851,42 @@ theorem funCompat_of_erase {f g : FunType} (hf : Typed.sliceSig f true true = tr
 
 /-! ### Calls -/
 
+/-- A type compatible with a structure or union is one. -/
+theorem compatible_comp {T : Target} {P : Program} {a b : CType} (h : Compatible T P a b) {c : Nat}
+    (hb : b = .composite c) : ∃ c', a = .composite c' := by
+  cases h with
+  | same h => subst hb; exact ⟨c, erase_eq_comp (by simpa [CType.erase] using h)⟩
+  | linkedTag _ => exact ⟨_, rfl⟩
+  | _ => cases hb
+
+/-- A function type compatible with one whose result is no structure or
+union has no such result either. -/
+theorem compatible_fun_ret {T : Target} {P : Program} {f g : FunType} (h : Compatible T P (.function f) (.function g))
+    (hf : ∀ c, f.ret.ty ≠ .composite c) : ∀ c, g.ret.ty ≠ .composite c := by
+  intro c hc
+  cases h with
+  | same h =>
+    obtain ⟨⟨t, q, w⟩, ps, v, p⟩ := f
+    obtain ⟨⟨t', q', w'⟩, ps', v', p'⟩ := g
+    simp only [QualType.ty] at hc hf; subst hc
+    simp only [CType.erase, FunType.erase, QualType.erase, CType.function.injEq, FunType.mk.injEq,
+      QualType.mk.injEq] at h
+    exact hf _ (erase_eq_comp h.1.1)
+  | funProto _ hr _ | funOld _ hr | funProtoOld _ hr _ | funOldProto _ hr _ =>
+    obtain ⟨c', hc'⟩ := compatible_comp hr hc
+    exact hf c' hc'
+
+/-- Function types equal up to typedef names agree in having a structure
+or union result. -/
+theorem ret_notComp_of_erase {f g : FunType} (h : f.erase = g.erase) (hg : ∀ c, g.ret.ty ≠ .composite c) :
+    ∀ c, f.ret.ty ≠ .composite c := by
+  intro c hc
+  obtain ⟨⟨t, q, w⟩, ps, v, p⟩ := f
+  obtain ⟨⟨t', q', w'⟩, ps', v', p'⟩ := g
+  simp only [QualType.ty] at hc hg; subst hc
+  simp only [FunType.erase, QualType.erase, CType.erase, FunType.mk.injEq, QualType.mk.injEq] at h
+  exact hg _ (erase_eq_comp h.1.1.symm)
+
 theorem ite_not_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
     (h : (if b = true then Slice.reject id loc msg else Slice.ok).rejections.isEmpty = true) : b = false := by
   cases b
@@ -2861,16 +2897,17 @@ theorem funType_parts {loc : SrcPos} {name : String} {f : FunType}
     (h : (Slice.checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true true = true :=
   checkFunType_sliceSig h
 
-theorem funType_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} (h : (Slice.checkFunction es f true).rejections.isEmpty = true) :
-    (Slice.checkFunType f.loc f.name f.type true).rejections.isEmpty = true := by
+theorem funType_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {mr : Bool}
+    (h : (Slice.checkFunction es f true mr).rejections.isEmpty = true) :
+    (Slice.checkFunType f.loc f.name f.type true mr).rejections.isEmpty = true := by
   unfold Slice.checkFunction at h
   simp only [rej_append, isEmpty_append] at h
   exact h.1.1.1.1.1.1
 
 /-- **A checked variadic definition has a prototype** (`Slice.checkFunction`:
 a function declarator with an identifier list has no ellipsis, C17 6.7.6p1). -/
-theorem variadicProto_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (Slice.checkFunction es f true).rejections.isEmpty = true) :
+theorem variadicProto_of_checkFunction {es : Array LeanCFrontend.Ast.EnumInfo} {f : FunctionDecl} {b : FunctionBody} {mr : Bool}
+    (hb : f.body = some b) (h : (Slice.checkFunction es f true mr).rejections.isEmpty = true) :
     (f.type.prototyped || !f.type.variadic) = true := by
   unfold Slice.checkFunction at h
   simp only [hb, rej_append, isEmpty_append] at h
@@ -3442,7 +3479,12 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           | varFunction hC'' hcat'' hf hfs hq hcomp =>
             rw [hft'] at hcomp
             have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf
-            have hfc := funType_parts (funType_of_checkFunction (hS.funChecked _ hf' (hfs ▸ hfu)))
+            -- The callee returns no structure or union (`ret_notComp_of_erase`,
+            -- `compatible_fun_ret`), so it is no definition `retMemDefOk` admits.
+            have hdn := Lower.SliceCheck.retMemDefOk_of_notComp (p := X.P) (compatible_fun_ret (hS.prog ▸ hcomp)
+              (ret_notComp_of_erase hfe (Lower.SliceCheck.checkFunType_notComp hft)))
+            have hfc := funType_parts (funType_of_checkFunction (by
+              have := hS.funChecked _ hf' (hfs ▸ hfu); rw [hdn] at this; exact this))
             have hfind := find_symbol_eq hS.funSyms hf'
             rw [hfs] at hfind
             have huc := ite_ok hc.1.1

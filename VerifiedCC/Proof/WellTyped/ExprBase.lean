@@ -61,7 +61,7 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The functions and objects the unit uses pass the slice's checks
   (`Slice.check`, `SliceRefs.used_refs`). -/
   funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
-    (Slice.checkFunction X.P.enums d true).rejections.isEmpty = true
+    (Slice.checkFunction X.P.enums d true (Slice.retMemDefOk X.P d)).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
     (Slice.checkGlobal X.P.enums g true).rejections.isEmpty = true
   /-- The unit's string literals are as the compiler emits them
@@ -844,6 +844,9 @@ theorem ValTy.slice {q : QualType} (h : ValTy q) (hv : q.ty ≠ .void) (hf : (Sl
   · rw [hf] at h; cases h
 
 theorem erase_eq_void {t : CType} (h : t.erase = .void) : t = .void := by
+  cases t <;> simp_all [CType.erase]
+
+theorem erase_eq_comp {t : CType} {c : Nat} (h : t.erase = .composite c) : t = .composite c := by
   cases t <;> simp_all [CType.erase]
 
 theorem isPointerTy_erase (t : CType) : Check.isPointerTy t.erase = Check.isPointerTy t := by
