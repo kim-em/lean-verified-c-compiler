@@ -15883,7 +15883,8 @@ over-approximation, and refuses more than the programs it is for:
   outputs `asmKindAt`), which conflicts with nothing
   ([c17-1519-1](#c17-1519-1)); bit-fields, whose direct accesses keep
   their kind (`bfTouch`), are refused (`slice.expr`). With the address
-  admitted, a comparison or difference (`==`, `!=`, `<`, `-`) of which
+  admitted, a comparison or difference (`==`, `!=`, `<`, `>`, `<=`, `>=`,
+  `-`) of which
   an operand's value comes, within the expression, from a union member's
   address, moved or not,
   through conversions, pointer arithmetic, `&*`, an element or member of
@@ -18238,18 +18239,20 @@ refusal.
   semantics has them equal: a comparison of them can steer the program
   to an outcome C17 excludes. Telling them apart needs the pointer to
   record the object it designates (docs/design/SUBOBJECT-PTR.md). <a id="c17-1594-1"></a>*Less
-  defined than C17 (6.5.9p6): kept out by* `slice.union-addr` where an
-  operand of the comparison is a union member's address within the
-  expression, moved or not, through conversions, arithmetic, `&*`, an
-  assignment's value, a comma or a conditional's arms (`Slice.unionCmp`,
-  `Slice.Expr.unionPtrVia`, tests/intake/reject/union-addr-ptrcmp.c);
-  *not yet kept out* for such pointers stored in an object first and
-  compared later (`q = u.a.x + 2; ... q == r`), passed through a call,
-  or converted to an integer that is stored or computed on before it is
-  converted back (a direct round trip, `(int *)(long)(u.a.x + 2)`, is
-  followed), nor for the route without a
-  member address, a converted pointer to the whole union
-  (`((struct A *)&u)->x + 2`, 6.7.2.1p16).
+  defined than C17 (6.5.9p6): kept out by* `slice.union-addr` where
+  either operand of the comparison is a union member's address within
+  the expression, moved or not, through conversions, arithmetic, `&*`,
+  an assignment's value, a comma's right operand or a conditional's arms
+  (`Slice.unionCmp`, `Slice.Expr.unionPtrVia`,
+  tests/intake/reject/union-addr-ptrcmp.c); *not yet kept out* where
+  neither operand is so traced, as for pointers stored in an object
+  first and compared later (`q = u.a.x + 2; ... q == r` with `r` also
+  stored; `q == u.b.y + 1` is refused at its right operand), passed
+  through a call, or converted to an integer that is stored or computed
+  on before it is converted back (a direct round trip, `(int *)(long)(u.a.x
+  + 2)`, is followed), or for the route without a member address, a
+  converted pointer to the whole union (`((struct A *)&u)->x + 2`,
+  6.7.2.1p16).
 * **The frontend interpreter's unsequenced-access check is stricter.**
   lean-c-frontend's interpreter (`checkUnseq`, pinned in
   `lake-manifest.json`) reports any two unsequenced accesses with
