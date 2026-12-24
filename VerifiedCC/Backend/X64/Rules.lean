@@ -573,7 +573,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -888,6 +888,11 @@ inductive FSig where
   it is a fixed rule given them; `va_end` has no code. -/
   | vaStart
   | vaEnd
+  /-- `va_copy` (`IR.Instr.vaCopy`; varargs-defs PR 3): both pointers'
+  addresses, then the 24 bytes moved as three eightbytes, all loaded
+  before any is stored (`Rules.vaCopyCode`), which no table pattern
+  describes. -/
+  | vaCopy
   /-- `va_arg` of type `t` (`IR.Instr.vaArg`; varargs-defs PR 2-ii): a
   branch-free sequence of loads, arithmetic and stores over the
   `va_list` fields (`Rules.vaArgCode`), which no table pattern
@@ -994,6 +999,7 @@ instance : HasSig IR.Instr where
     | .vstore (t := t) .. => .fixed (.vstore t)
     | .vaStart _ => .fixed .vaStart
     | .vaEnd _ => .fixed .vaEnd
+    | .vaCopy .. => .fixed .vaCopy
     | .vaArg (t := t) .. => .fixed (.vaArg t)
     | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
     | .exposeFrags .. => .fixed .expose
@@ -1061,7 +1067,7 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd] ++ Sty.all.map .vaArg ++ [.dyn, .expose]
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .vaCopy] ++ Sty.all.map .vaArg ++ [.dyn, .expose]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
@@ -1103,13 +1109,14 @@ def FSig.Node : FSig → Type
   | .vstore t => Expr .ptr × Expr t
   | .vaStart => Expr .ptr × Option (Nat × Nat × Nat)
   | .vaEnd => Unit
+  | .vaCopy => Expr .ptr × Expr .ptr
   | .vaArg t => Temp t × Expr .ptr
   | .dyn | .expose => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaArg _ | .dyn | .expose => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaCopy | .vaArg _ | .dyn | .expose => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

@@ -384,6 +384,21 @@ theorem inv_vaEnd {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
   rw [hn₂]
   exact .vaEnd hl
 
+theorem inv_vaCopy {nm : String} {fe : Bool} {d s ty c l} (ihd : RInvAt X fl d) (ihs : RInvAt X fl s) :
+    RInvAt X fl (.mk (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cd, pd, s₁, hemd, hld, k₁⟩ := bindRP ihd h
+  obtain ⟨cs, ps, s₂, hems, hls, k₂⟩ := bindRP ihs k₁
+  obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+  obtain ⟨rfl, rfl⟩ := run_pure k₃
+  refine ⟨_, (hemd.trans hems).trans (Em.push ho₃), ?_⟩
+  rw [hn₃]
+  have := LowRAt.vaCopy (X := X) (ty := ty) (c := c) (l := l) (nm := nm) (fe := fe)
+    (.cons hld (.cons hls .nil))
+  simpa using this
+
 theorem inv_vaArg {e ty c l} (ih : RInvAt X fl e) : RInvAt X fl (.mk (.vaArg e) ty c l) := by
   intro st r st' h
   rw [rvalue, rvalueNode] at h
@@ -1417,6 +1432,10 @@ theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (ihx : RInvAt X f
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
     | _ :: _ :: _ => exact inv_fail (fun _ _ h => by
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
+  case vaCopy =>
+    match tail with
+    | [] => exact inv_vaCopy ihx ihy
+    | _ :: _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   case memcpy =>
     match tail with
     | [p] => exact inv_memcpy ihx ihy

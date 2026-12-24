@@ -174,7 +174,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact valOkAt_some fun τ hτ => by rw [h1, hres τ hτ]
-    | vaStart _ | vaEnd _ =>
+    | vaStart _ | vaEnd _ | vaCopy _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact valOkAt_none (sliceAt_void ht.2)
     | unreachable =>
@@ -649,7 +649,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact ⟨valOkAt_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSomeAt_flt? (vo := vo) hsome)⟩
-    | vaStart _ | vaEnd _ =>
+    | vaStart _ | vaEnd _ | vaCopy _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
       exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | unreachable =>

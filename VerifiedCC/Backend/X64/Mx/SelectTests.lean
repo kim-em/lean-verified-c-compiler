@@ -487,6 +487,18 @@ theorem vaStart_temp : selInstr Rules.opt (some (8, 48, 0)) (.vaStart (.temp pt)
       .lea (tmpReg 4) { base := .regSave },
       .store .b64 { base := .reg (tempReg pt), disp := 16 } (.reg (tmpReg 4))], 5) := by decide +kernel
 
+/-- `va_copy` (varargs-defs PR 3) from a slot into a pointer
+temporary, from scratch index 3: the three eight-byte words of the source
+are loaded into scratch registers 3, 4 and 5 before any is stored, so the
+copy is right however the two lists overlap, and the next free index is 6. -/
+theorem vaCopy_slot_temp : selInstr Rules.opt none (.vaCopy (.temp pt) (.slot 0)) 3 =
+    ([.mov .b64 (tmpReg 3) (.mem { base := .slot 0 }),
+      .mov .b64 (tmpReg 4) (.mem { base := .slot 0, disp := 8 }),
+      .mov .b64 (tmpReg 5) (.mem { base := .slot 0, disp := 16 }),
+      .store .b64 { base := .reg (tempReg pt) } (.reg (tmpReg 3)),
+      .store .b64 { base := .reg (tempReg pt), disp := 8 } (.reg (tmpReg 4)),
+      .store .b64 { base := .reg (tempReg pt), disp := 16 } (.reg (tmpReg 5))], 6) := by decide +kernel
+
 /-- No code for `va_start` outside a variadic function, nor for `va_end`. -/
 theorem va_empty : selInstr Rules.opt none (.vaStart (.slot 0)) 2 = ([], 2) ∧
     selInstr Rules.opt (some (16, 64, 32)) (.vaEnd (.slot 0)) 2 = ([], 2) := by decide +kernel

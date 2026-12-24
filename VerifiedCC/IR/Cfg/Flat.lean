@@ -694,6 +694,21 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   the mark and commits the pointer's resolution (`IR.InstrStep.vaEnd`,
   `MemInv.vaEnd`), so the flat bytes stay related to them. -/
   | .vaEnd _ => pure (a.temps, m)
+  /- `va_copy` (varargs-defs PR 3): the 24 bytes at `s` read, then written
+  at `d` as a program store, so that a source overlapping the destination
+  is read whole first, as the block rule copies `Mem.getBytes` of the
+  source (`IR.InstrStep.vaCopy`). Undefined where either object's 24
+  bytes run past `2 ^ 64`, as for `va_start`: selection moves the three
+  eightbytes separately, each at its address modulo `2 ^ 64`
+  (`Rules.vaCopyCode`). -/
+  | .vaCopy d s => do
+      let dv ← a.eval FL d
+      let sv ← a.eval FL s
+      if dv.toNat + 24 ≤ 2 ^ 64 ∧ sv.toNat + 24 ≤ 2 ^ 64 then
+        let bs ← loadBytes R m sv.toNat 24
+        let m' ← storeBytes R W m dv.toNat bs
+        pure (a.temps, m')
+      else none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

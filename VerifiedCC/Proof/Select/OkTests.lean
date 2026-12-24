@@ -344,6 +344,15 @@ def vaArgOnly : Cfg.Func := fn1 [.op (.vaArg (t := .cint) ⟨1⟩ (.slot 0) fals
 
 theorem vaArg_accepted : ShapeExtra.check (unitOf vaArgOnly) = true := by decide
 
+/-- `va_copy` (varargs PR 3): selection lowers it by its fixed rule
+(`Rules.vaCopyRule`), so its premise accepts it too. -/
+def vaCopyOnly : Cfg.Func :=
+  { fn1 [.op (.vaCopy (.slot 0) (.slot 1))] ret7 with
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 },
+      { id := 1, size := 8, align := 8, type := slotTy 8 }] }
+
+theorem vaCopy_accepted : ShapeExtra.check (unitOf vaCopyOnly) = true := by decide
+
 /-! ### Volatile accesses (volatile part (c))
 
 Selection lowers a volatile access by its fixed rule (`Rules.vloadRule`,
