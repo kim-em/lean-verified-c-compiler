@@ -2068,7 +2068,8 @@ assumes of the other code in the process:
   callback in the same expression, the temporary is a live shared
   object, and the contracts of those calls are judged on views that
   include it. Before PR C2-ext the temporary was dead after the return,
-  and any such access was a violation of the premise. The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
+  and any such access was a violation of the premise. The relation is
+  unchanged (`Abi.AbiMatch`). The environment cannot free
   the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
   also has what the semantics does not check: the callee returns the
   temporary's address (psABI §3.2.3), and the semantics reads the
