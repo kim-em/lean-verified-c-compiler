@@ -923,8 +923,9 @@ code = "slice.va-arg-comp"
 unblocker = "varargs-defs"
 
 # A va_arg of a list another function could write (Slice.vaArgListMsg:
-# not an automatic va_list object of the function named directly, or one
-# whose address escapes) is varargs-defs, which owns admitting such lists
+# not an automatic va_list object of the function named directly, one
+# whose address escapes, or one into which va_copy copies such a list,
+# transitively, Slice.vaTainted) is varargs-defs, which owns admitting such lists
 # (va_list parameters, va_arg through pointers, shared and static lists).
 [[rule]]
 code = "slice.va-arg-list"

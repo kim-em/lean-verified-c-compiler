@@ -3899,7 +3899,10 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `va_end_step` and `va_end_live` (`scripts/mutation_check.py
 va-end-poison va-end-unlive`: 2/2 killed by their named test; the
 *Also rejected by* column, not measured, is whether other tests also
-reject them).
+reject them). #1491 added `va-arg-read-one-decoding` and
+`va-arg-sse-read-one-decoding` (`scripts/mutation_check.py
+va-arg-read-one-decoding va-arg-sse-read-one-decoding`: 2/2 killed by
+their named test).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3979,6 +3982,8 @@ reject them).
 | `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
 | `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
 | `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-arg-read-one-decoding` | C/Expr | VaArgRead.reg: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_amb_any_decoding` | not measured |
+| `va-arg-sse-read-one-decoding` | C/Expr | VaArgRead.sse: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_sse_amb_any_decoding` | not measured |
 
 ## GNU extended inline assembly (the C semantics)
 
@@ -8855,9 +8860,10 @@ first; these mutate the record routes. Registered and run once on the PR.
 
 The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
 the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
-decision-72 refusals of a type naming a structure or union,
-`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
-could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+decision-72 refusal of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and the completeness limit on a
+list another function could write, `Expr.vaObj?`, `Stmt.vaEsc` and
+`vaTainted`, `slice.va-arg-list`) and
 `Typed`'s `vaArg` arms.
 Registered and run once on the PR.
 
@@ -8875,7 +8881,6 @@ Registered and run once on the PR.
 | `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
 | `va-arg-operand-unchecked` | Slice | checkNode: va_arg's operand is not checked as an expression | LowerTests `va_arg_operand_checked` | not measured |
 | `va-arg-scoped` | Scoped | scN: the operand of a va_arg is not scoped | ScopeTests `scN_vaArg` | not measured |
-| `va-arg-read-one-decoding` | C/Expr | VaArgRead.reg: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_amb_any_decoding` | not measured |
 | `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
 | `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |

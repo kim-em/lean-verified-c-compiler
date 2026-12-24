@@ -3340,4 +3340,108 @@ theorem vaArg_amb_any_decoding (Ck : Prop) (h : VaArgRead X envM ap longTy Ck) :
   | sse h1 => exact absurd h1 (by decide)
   | sseOvf h1 => exact absurd h1 (by decide)
 
+/-- The reading of `envM`'s list through the zero-size object's pair. -/
+theorem envM_get_zero_pair : VaListGet envM ap 0 0 envM.bumpAmb 0 (.amb 4 3 0 .whole) (.blk 1 0 .whole) := by
+  have hb : envM.blocks 0 = some { blkOf vaListTy 24 8 16 with contents := fun i => envListBytes.getD i .undef } := rfl
+  have h := VaListGet.mk (m := envM) (p := ap) (gp := intOfBytes false (bytesOfInt 4 0)) (resolve_of hb ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) hb
+    (m₁ := envM) (by
+      rw [getBytes_at hb, show bytesAt envM 0 0 4 = (bytesOfInt 4 0).map .int from by decide]
+      exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
+    (vaPtrField_of_int
+      (by rw [getBytes_at hb, Nat.zero_add, show bytesAt envM 0 8 8 = (bytesOfInt 8 0x1010).map .int from by decide]; exact envM_ovf_ints)
+      (fun M => by rw [getBytes_at hb, Nat.zero_add, show bytesAt envM 0 8 8 = (bytesOfInt 8 0x1010).map .int from by decide]; exact intBytes_ints M _)
+      envM_zero_pair.1)
+    (by rw [getBytes_at hb, Nat.zero_add, show bytesAt envM 0 16 8 = ptrFrags (.blk 1 0 .whole) from by decide]; exact field_of rfl)
+  exact h
+
+/-- The `long` 7 in the first register's slot of `envM`. -/
+theorem envM_load : (envM.bumpAmb.commitAdd (.blk 1 0 .whole) 0).Load (.int 8 true) 8 (.blk 1 0 .whole) 1 0
+    envM.bumpAmb (.int 7) := by
+  rw [commitAdd_blk]
+  exact load_of (bytesOfInt 8 7) 7 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide)
+
+/-- **The reading through the zero-size object's pair exists**: its
+pointer member, offsets, register slot and load all decode, so
+`vaArg_amb_any_decoding` covers a reading whose own cursor no record
+matches (`envM_zero_pair`). -/
+theorem envM_zero_reading : ∃ Ck, VaArgRead X envM ap longTy Ck :=
+  ⟨_, .reg (w := 1) (ovf := .amb 4 3 0 .whole) rfl rfl envM_get_zero_pair (by decide)
+    (ptrAdd_of 0 rfl ⟨rfl, rfl⟩ (by decide)) envM_load⟩
+
+/-- **And `va_arg(ap, long)` on `envM` steps**, reading 7 through the
+first two objects' decoding (`Red.vaArgReg`). -/
+theorem vaArg_amb_steps : ∃ m', Red X (.op (.vaArg apE) longTy [.val (.ptr ap) []]) envM (.val (.int 7) []) m' :=
+  ⟨_, .vaArgReg (w := 1) (ovf := .amb 2 3 0 .whole) rfl rfl envM_get_first_two (by decide)
+    (ptrAdd_of 0 rfl ⟨rfl, rfl⟩ (by decide)) envM_load
+    (.inl ⟨.ambLo (b₂ := 3) (i := 0) (s := .whole) rfl, rfl, .inl (Linked.compatTy_none rfl)⟩) rfl (by writable_bytes) rfl
+    (by va_shape)⟩
+
+/-- The SSE counterpart of `envM`: the same list (`fp_offset` 48), the
+`double` 2.5 in the first vector register's slot (block 1 at 48),
+recorded with `overflow_arg_area` at the end of block 2. -/
+def envMF : Mem :=
+  { envM with
+    blocks := fun b => if b = 1 then some { blkOf .untyped 176 16 128 with
+        contents := fun i => if 48 ≤ i then (l25.map .int).getD (i - 48) .undef else .undef }
+      else envM.blocks b,
+    vaSlots := fun b o => if b = 1 ∧ o = 48 then some (0, dTy.ty, 0, 48, 2, 16) else none }
+
+/-- `0x1010` decodes in `envMF` as the pair of the first two objects. -/
+theorem envMF_first_two : Mem.IntToPtr envMF (bytesAddr (bytesOfInt 8 0x1010)) (.amb 2 3 0 .whole) :=
+  .two (by decide) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+    (by decide) (by decide)
+
+/-- What an SSE `va_arg` reads of `envMF`'s list: `fp_offset` 48 and the
+register save area, past one decoding of `overflow_arg_area`. -/
+theorem envMF_getFp {b off m₁ fo ovf reg} (h : VaListGetFp envMF ap b off m₁ fo ovf reg) :
+    b = 0 ∧ off = 0 ∧ fo = 48 ∧ m₁ = envMF.bumpAmb ∧ reg = .blk 1 0 .whole := by
+  cases h with
+  | mk hR hb hd₁ hd₂ hd₃ =>
+    cases hR
+    rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 4 4 = (bytesOfInt 4 48).map .int from by decide] at hd₁
+    rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 8 8 = (bytesOfInt 8 0x1010).map .int from by decide] at hd₂
+    rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 16 8 = ptrFrags (.blk 1 0 .whole) from by decide] at hd₃
+    obtain ⟨rfl, v₁⟩ := decode_ints hd₁
+    simp only [Val.int.injEq] at v₁
+    subst v₁
+    rcases vaPtrField_int envM_ovf_ints (fun M => intBytes_ints M _) hd₂ with ⟨rfl, -⟩ | ⟨-, -, hn⟩
+    · obtain ⟨rfl, rfl⟩ := field_frags_eq hd₃
+      exact ⟨rfl, rfl, by decide, rfl, rfl⟩
+    · exact absurd envMF_first_two (hn _)
+
+/-- The SSE reading of `envMF`'s list through the first two objects. -/
+theorem envMF_getFp_first_two :
+    VaListGetFp envMF ap 0 0 envMF.bumpAmb 48 (.amb 2 3 0 .whole) (.blk 1 0 .whole) := by
+  have hb : envMF.blocks 0 = some { blkOf vaListTy 24 8 16 with contents := fun i => envListBytes.getD i .undef } := rfl
+  have h := VaListGetFp.mk (m := envMF) (p := ap) (fo := intOfBytes false (bytesOfInt 4 48))
+    (resolve_of hb ⟨rfl, rfl⟩ (by decide) (by decide) (Nat.dvd_zero 8)) hb
+    (m₁ := envMF) (by
+      rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 4 4 = (bytesOfInt 4 48).map .int from by decide]
+      exact .int (noFrags _ _ (by simp [isFrag])) (intBytes_ints _ _))
+    (vaPtrField_of_int
+      (by rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 8 8 = (bytesOfInt 8 0x1010).map .int from by decide]; exact envM_ovf_ints)
+      (fun M => by rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 8 8 = (bytesOfInt 8 0x1010).map .int from by decide]; exact intBytes_ints M _)
+      envMF_first_two)
+    (by rw [getBytes_at hb, Nat.zero_add, show bytesAt envMF 0 16 8 = ptrFrags (.blk 1 0 .whole) from by decide]; exact field_of rfl)
+  exact h
+
+/-- **Every reading of `va_arg(ap, double)` on `envMF` passes the
+checks** (the SSE counterpart of `vaArg_amb_any_decoding`): a reading
+through the zero-size object's pair has its checks hold through the
+first two objects (`VaArgRead.sse`'s `ovf'`). -/
+theorem vaArg_sse_amb_any_decoding (Ck : Prop) (h : VaArgRead X envMF ap dTy Ck) : Ck := by
+  cases h with
+  | reg h1 => rw [show vaWords X.L.target dTy.ty = none from rfl] at h1; cases h1
+  | ovf h1 => rw [show vaWords X.L.target dTy.ty = none from rfl] at h1; cases h1
+  | sse h1 h2 h3 h4 h5 h6 =>
+    rw [show chunkOf X.L.target (X.L.enums X.act.unit) dTy.ty = some (.flt .f64) from rfl] at h2; cases h2
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := envMF_getFp h3
+    cases h5 with
+    | blk =>
+      obtain ⟨rfl, rfl, hs, -⟩ := load_at rfl h6
+      exact ⟨.amb 2 3 0 .whole, 2, 16, 0, dTy.ty, 0, .inl ⟨envMF_getFp_first_two,
+        .ambLo (b₂ := 3) (i := 0) (s := .whole) rfl, by rw [hs]; rfl, .inl (Linked.compatTy_none rfl)⟩⟩
+  | sseOvf h1 h2 h3 h4 =>
+    obtain ⟨-, -, rfl, -⟩ := envMF_getFp h3
+    exact absurd h4 (by decide)
 end VerifiedCC.C.SemTestsVarargs

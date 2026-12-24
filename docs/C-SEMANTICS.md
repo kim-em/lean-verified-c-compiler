@@ -7521,10 +7521,13 @@ checks of the rule they select: no next argument of `T` there
 (7.16.1.1p2). The reads, and so the checks, are the same at every
 placement for a list of `OrdList`'s shape whose argument slot meets
 `SlotOK` (`vaArgBad_harmless`, C/VaArgBadHarmless.lean; then `vaArgBad`
-holds only where the redex has no `Red` step). The checks are the same
-at every placement, too, for a list the environment wrote as integer
-bytes (`EnvList`) with such a slot, in a memory with a consistent
-placement (`vaArgBad_harmless_env`). `OrdList` asks for
+holds only where the redex has no `Red` step). For a list the
+environment wrote as integer bytes (`EnvList`) with such a slot, a
+`Red` step of the redex implies that every reading at every placement
+passes its check, given that the memory has a consistent placement, no
+live block records a death and every exposed block has an address
+(`EnvPlaced`), and that the type's chunks have nonzero size
+(`vaArgBad_harmless_env`). `OrdList` asks for
 integer bytes in `gp_offset` and `fp_offset`, a whole pointer into a
 block in `overflow_arg_area` and a whole pointer in `reg_save_area`.
 `SlotOK` asks that a slot whose record has an integer type hold no piece
@@ -7548,21 +7551,28 @@ bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
 `.two`, e.g. next to a zero-size block). The checks of the register
 rules accept any decoding of it that the same reading of the structure
 admits (`VaArgRead`'s `ovf'`), and in the overflow rules every decoding
-with a load reads the same slot: `Mem.PtrAdd` and `Mem.Resolve` take an
-ambiguous pointer's upper block, a zero-size upper block gives no load,
-and in a memory with a consistent placement (`Mem.Consistent`) no two
-live objects of nonzero size share an address. So the judgement depends
-on the placement only, as `placed`'s does. *Caveat:* in a memory with no
-consistent placement, the decoding of `reg_save_area` can still differ
-between readings, and `vaArgBad` may judge one that `Red` does not take
-(`vaArgBad_harmless_env` assumes a consistent placement). For example,
+with a load reads the same slot: of an ambiguous cursor (`VaCursor`)
+only the upper block can be loaded from, since a load of nonzero size at
+or beyond the lower block's end (`vaOvfOff`, `Mem.Resolve`) is out of
+bounds, a zero-size upper block gives no load, and in a memory with a
+consistent placement (`Mem.Consistent`) in which no live block records a
+death, no two live objects of nonzero size share an address. So the
+judgement depends on the placement only, as `placed`'s does.
+*Caveat:* in a memory with no consistent placement, or with a live block
+that records a death, either pointer member (`overflow_arg_area` or
+`reg_save_area`) can decode to two upper blocks of nonzero size at one
+address, which can read different slots, and `vaArgBad` may judge one
+that `Red` does not take (`vaArgBad_harmless_env` assumes neither).
+For example,
 integer bytes `0x1010` as `overflow_arg_area`, with a 16-byte block at
 `0x1000`, a 16-byte one at `0x1010` and a zero-size one at `0x1010`,
 decode for `Red` as the first two (the cursor at the end of the first,
 as the slot record expects), and for `VaArgRead` also as the last two, a
 cursor no record matches; that reading's checks still hold through the
-first decoding (`ovf'`), so the redex steps and is not undefined
-(`SemTestsVarargs.vaArg_amb_any_decoding`). No compiled `va_arg` reads
+first decoding (`ovf'`), so the redex steps
+(`SemTestsVarargs.vaArg_amb_steps`) and `vaArgBad` does not hold at
+that placement (`vaArg_amb_any_decoding`, and `vaArg_sse_amb_any_decoding`
+for a `double`). No compiled `va_arg` reads
 such a list, a completeness limit:
 `slice.va-arg-list` (`Slice.vaArgListMsg`: `va_arg` reads only an
 automatic `va_list` object of its function, named directly, used
@@ -7838,8 +7848,9 @@ it, say, is refused), when its operand is a pointer to the `va_list`
 structure (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
 object of the function, named directly, used only as the operand of
-`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a completeness
-limit), and its type is `int`, `unsigned int`, `long`,
+`va_start`, `va_end`, `va_copy` and `va_arg`, into which `va_copy`
+copies only such objects, transitively (`Slice.vaTainted`;
+`slice.va-arg-list`, a completeness limit), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types

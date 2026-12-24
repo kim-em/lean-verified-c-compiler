@@ -1527,19 +1527,20 @@ types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
 The list restriction keeps out every list another function could have
 written, a completeness limit: such a list may hold its addresses as
-integer bytes, which the semantics reads by any of their decodings
-(`C.VaArgRead`; docs/C-SEMANTICS.md, *Variadic functions*), and
-admitting it waits for `va_list` parameters and `va_arg` through
-pointers. A file-scope or static list,
+integer bytes; the register checks then accept any decoding of
+`overflow_arg_area`, with the reading's `reg_save_area` fixed
+(`C.VaArgRead`; docs/C-SEMANTICS.md, *Variadic functions*, and its
+caveat). Each admission is deferred on its own: `va_list` parameters,
+`va_arg` through pointers, and shared or static lists. A file-scope or static list,
 or one reached through a pointer or a member, could have been written
 by a foreign function that `va_copy`s into it and calls back before its
 `va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
 function); a list whose address or decay is passed on could have been
 read by `va_arg` through it (7.16p3 and its footnote), and a copy of
 such a list holds what that function wrote. A `va_list`
-parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
-deferred design) or lifting the list restriction must first close that
-departure (the any-reading rule).
+parameter is refused by `slice.abi`. The any-reading rule is in place
+(#1491); admitting such lists needs their own designs, and the caveat
+of docs/C-SEMANTICS.md, *Variadic functions*, still applies to them.
 
 The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
 (`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of

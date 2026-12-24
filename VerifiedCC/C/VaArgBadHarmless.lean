@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Step
 
 /-!
-# `RedUB.vaArgBad` adds no undefined behaviour for an ordinary list or an environment's
+# `RedUB.vaArgBad` adds no undefined behaviour for an ordinary list or a list of integer bytes
 
 `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some placement
 of the addresses its reads reveal (`Mem.RevealMore m m₁`), the reads
@@ -38,19 +38,24 @@ block owners (`VaEnvArea`), `Mem.vaSlots`, the overflow offset
 (`vaOvfOff`, by the alignment) and `VaShape` agree; and a slot of
 addressed fragments decodes to the same integer.
 
-That is case (i), lists with whole-pointer members. Case (ii) is a list
-the environment wrote, whose 24 bytes are integer bytes (`EnvList`):
-its pointer members are decoded through `Mem.IntToPtr`, and `IntToPtr.two`
-may pick different pairs of candidates (a zero-size candidate at the
-address, beside the blocks that end and start there). The candidates
-are the same at every placement when exposed blocks have addresses;
-the register rules' checks accept any decoding of `overflow_arg_area`
-(`VaArgRead`'s `ovf'`); and every other decoding that reaches a slot
-reaches the same one, the upper block at the address, in a memory with
-a consistent placement (`EnvPlaced`, with `Mem.Consistent`: in a memory
-with none, two live objects could share an address and the decodings
-of `reg_save_area` read different slots). So `vaArgBad_harmless_env`
-holds under those hypotheses.
+That is case (i), lists with whole-pointer members. Case (ii) is the
+subset of lists an environment wrote whose 24 bytes are all integer
+bytes (`EnvList`; an environment may leave a member it does not use
+unwritten, and such a list is not covered here). Its pointer members are
+decoded through `Mem.IntToPtr`, and `IntToPtr.two` may pick different
+pairs of candidates (a zero-size candidate at the address, beside the
+blocks that end and start there). The theorem has the hypotheses of
+case (i) on the slot (`SlotOK`), that the type's chunks have nonzero
+size, and `EnvPlaced`: the memory has a consistent placement
+(`Mem.Consistent`), no live block records a death, and every exposed
+block has an address. Then the candidates are the same at every
+placement; the register rules' checks accept any decoding of
+`overflow_arg_area` (`VaArgRead`'s `ovf'`); and where two decodings are
+ambiguous pointers whose accesses load, they load from the same block,
+the upper block at the address (the lower one ends there). In a memory
+without `EnvPlaced`, two live objects of nonzero size could share an
+address, and the decodings of either pointer member could read different
+slots. So `vaArgBad_harmless_env` holds under those hypotheses.
 -/
 
 namespace VerifiedCC.C.VaArgBadHarmless
@@ -858,8 +863,10 @@ theorem vaArgBad_harmless {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {f
 
 /-! ### Case (ii): a list the environment wrote as integer bytes
 
-A list an external variadic function started holds its pointer members
-as integer bytes, which `Mem.IntToPtr` decodes. Its candidates are the
+This covers lists whose 24 bytes are all integer bytes (`EnvList`), a
+subset of the lists an external variadic function can leave (it may
+leave a member it does not use unwritten). Their pointer members are
+integer bytes, which `Mem.IntToPtr` decodes. Its candidates are the
 exposed live objects at the address. A placement (`Mem.RevealMore`)
 gives addresses only to blocks without one, and those are not exposed
 when every exposed block has an address (`ExposedAddr`), so the
@@ -867,11 +874,12 @@ candidates, and the decodings, are the same at `m` and at every
 placement (`intToPtr_fwd`, `intToPtr_bwd`). Two decodings can still
 pick different pairs of candidates (`IntToPtr.two`). The register
 rules' checks accept any decoding of `overflow_arg_area` (`VaArgRead`'s
-`ovf'`), and every other decoding that reaches a slot reaches the same
-one: an access through an ambiguous pointer is to its upper block, at
-the address, with room for the access, and in a memory with a
-consistent placement (`Mem.Consistent`) two live objects with room at
-one address are one (`upper_eq`).
+`ovf'`), and where two decodings differ, both ambiguous, an access
+through either that loads is to its upper block, at the address, with
+room for the access (a unique `.one` decoding is the same in both and
+may point into a block), and in a memory with a consistent placement
+(`Mem.Consistent`) in which no live block records a death, two live
+objects with room at one address are one (`upper_eq`).
 -/
 
 /-- `M` is `m` with more addresses revealed (`Keep`), the same blocks
@@ -937,7 +945,8 @@ theorem exposedAddr_of_blocks (hb : m'.blocks = m.blocks) (h : ExposedAddr m) : 
 
 /-- The facts about `m` that case (ii) uses: a consistent placement
 (`Mem.Consistent`), live blocks that have not died, and exposed blocks
-with addresses. Every memory an execution reaches has them. -/
+with addresses. These are explicit hypotheses of case (ii); nothing
+here derives them from an execution (`Step` takes a memory as given). -/
 structure EnvPlaced (m : Mem) : Prop where
   consistent : ∃ pl, Mem.Consistent m pl
   died : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none
@@ -1106,8 +1115,10 @@ theorem ptrField_env {a A a' A' : Mem} {bs : List AByte} {r r' : Ptr} (hX : Keep
   · exact absurd (intToPtr_bwd hX he hp') (hn _)
   · exact ⟨hX, rfl, rfl, h', .inl rfl⟩
 
-/-- The bytes of a `va_list` structure an external variadic function
-wrote: all 24 are integer bytes (its offsets and its two addresses). -/
+/-- The bytes of a `va_list` structure are all integer bytes (its
+offsets and its two addresses): the lists an external variadic function
+wrote in full as integers. One that left a member unwritten is not
+covered. -/
 def EnvList (blk : Block) (off : Nat) : Prop := IntBytes (Mem.getBytes blk off vaListSize)
 
 theorem envList_sub {blk : Block} {off : Nat} (h : EnvList blk off) {o n : Nat} (h₁ : off ≤ o)
@@ -1421,13 +1432,13 @@ theorem reg_swap (hP : EnvPlaced m) {m₁ M₁ : Mem} (hK : Keep m₁ M₁) (hb�
 /-! #### The theorem for case (ii) -/
 
 /-- **A `va_arg` step at `m` makes the checks hold at every placement,
-for a list the environment wrote** (case (ii)): a list whose 24 bytes
-are integer bytes (`EnvList`), as an external variadic function writes
-it, in a memory with a consistent placement (`EnvPlaced`, with
-`Mem.Consistent`: in a memory with none, two live objects could share an
-address), a slot as `SlotOK` has it, and a type whose chunk has bytes:
-the checks `Ck` of the reads `VaArgRead` at any `Mem.RevealMore`
-placement of `m` hold. -/
+for a list of integer bytes** (case (ii)): for a list whose 24 bytes
+are integer bytes (`EnvList`), in a memory with `EnvPlaced` (a
+consistent placement, no live block that records a death, exposed
+blocks with addresses: without them, two live objects could share an
+address), a slot as `SlotOK` has it, and a type whose chunk has bytes,
+if the redex has a `Red` step at `m` then the checks `Ck` of every
+reading `VaArgRead` at any `Mem.RevealMore` placement of `m` hold. -/
 theorem vaArgBad_ck_env {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m' M} {Ck : Prop}
     (hlist : ∀ b off blk, m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → EnvList blk off)
     (hP : EnvPlaced m) (hslot : SlotOK X m p ty)

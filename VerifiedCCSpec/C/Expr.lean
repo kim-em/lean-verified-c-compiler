@@ -3675,7 +3675,8 @@ For the register rules the slot's record is matched by any decoding of
 (`ovf'`): a list the environment wrote as integer bytes may decode
 ambiguously (`Mem.IntToPtr`'s `.two`), and the step needs only one
 decoding to match (`Red.vaArgReg` picks it), so the checks fail only when
-every decoding fails. -/
+every decoding of it fails, with the reading's decoding of
+`reg_save_area` fixed. -/
 inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
@@ -4007,10 +4008,13 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
   `.two`). The checks of the register rules accept any decoding of it
   (`VaArgRead`), and in the overflow rules every decoding with a load
-  reads the same slot (in a memory with a consistent placement, no two
-  live objects of nonzero size share an address), so this rule judges
-  only the placement, not the decoding (docs/C-SEMANTICS.md, *Variadic
-  functions*). -/
+  reads the same slot (in a memory with a consistent placement in which
+  no live block records a death, no two live objects of nonzero size
+  share an address), so this rule then judges only the placement, not
+  the decoding (`vaArgBad_harmless_env`, under those hypotheses). In a
+  memory without them, either pointer member can decode to two such
+  objects at one address, and this rule may judge a reading `Red` does
+  not take (docs/C-SEMANTICS.md, *Variadic functions*, the caveat). -/
   | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
       RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
       RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m

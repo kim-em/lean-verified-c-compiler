@@ -25305,6 +25305,12 @@ MUTATIONS += [
          hunks=[("        ((∃ ovf' bo oo u t sf, (VaListGet m p b off m₁ gp ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧\n",
                  "        ((∃ ovf' bo oo u t sf, (ovf' = ovf ∧ VaCursor m₁ ovf' bo oo ∧\n")],
          test=(VA_TESTS, "vaArg_amb_any_decoding")),
+    dict(id="va-arg-sse-read-one-decoding",
+         what="VaArgRead.sse: the slot's record is matched only through the reading's own decoding of overflow_arg_area",
+         file=C_EXPR,
+         hunks=[("        (∃ ovf' bo oo u t sg, (VaListGetFp m p b off m₁ fo ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧\n",
+                 "        (∃ ovf' bo oo u t sg, (ovf' = ovf ∧ VaCursor m₁ ovf' bo oo ∧\n")],
+         test=(VA_TESTS, "vaArg_sse_amb_any_decoding")),
 ]
 
 MUTATIONS += [
