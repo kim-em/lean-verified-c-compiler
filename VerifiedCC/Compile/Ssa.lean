@@ -560,6 +560,12 @@ end Ssa
 /-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
 def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
 
+/-- **SSA construction of the functions `q` selects**, the others left
+as they are: what a pass whose rewriting breaks SSA form applies to the
+functions it rewrote (docs/design/SSA.md, 3.6). -/
+def ssaSel (q : IR.Cfg.Func → Bool) (g : IR.Cfg.Unit) : IR.Cfg.Unit :=
+  { g with funcs := g.funcs.map fun f => if q f then Ssa.func f else f }
+
 /-- A function through the middle end: linearised, pruned
 (`Cfg.pruneFunc`), then in SSA form. -/
 def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (IR.Cfg.pruneFunc (lineariseFunc f))
