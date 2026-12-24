@@ -487,6 +487,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
   cases h with
   | instr hi => cases hi
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
+  | vaArgPlacedUB hv => cases hv
   | vol hv => cases hv
   | volUB hv => cases hv
   | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hvt hvb hft hal hcd hcx hA.unit (argList_snap a m₁ hal) hinfo) hno

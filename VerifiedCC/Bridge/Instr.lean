@@ -985,7 +985,9 @@ theorem MemInv.not_exposeFails (hI : MemInv ta m f) (ev : {t : Sty} → Expr t �
   exact hno ⟨m', hE⟩
 
 /-- **Instructions.** Whenever the source can execute an instruction
-other than a call or a volatile access (`vol_instr_sim`), the flat machine executes it, and the source can make
+other than a call or a volatile access (`vol_instr_sim`), an atomic
+operation or a `va_arg` (`Bridge.instr_sim_va`, Bridge/VaArgSim.lean, which
+covers it), the flat machine executes it, and the source can make
 a related step. -/
 theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
@@ -995,7 +997,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       ∀ i, i < blk.size → W (x + i) = false)
     (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) (hnva : i.isVaArg = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -1349,6 +1351,9 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   -- The atomic operations: excluded (`hat`, from `ProgOk.static`) until
   -- docs/design/ATOMICS.md's PR A2.
   | aload | astore | armw | afence => simp [Instr.isAtomic] at hat
+  -- `va_arg`: `Bridge.vaArg_sim` (Bridge/VaArgSim.lean, after the
+  -- placement lemmas this file's lemmas build), by `instr_sim_va`.
+  | vaArgReg | vaArgOvf | vaArgSse | vaArgSseOvf => simp [Instr.isVaArg] at hnva
   -- `va_start`: a store of the related `va_list` bytes (`vaListBytes_rel`).
   | @vaStart p _ q vf b off blk hvf hp hres hb hwr hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp

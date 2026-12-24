@@ -98,7 +98,7 @@ def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
   let defs₀ : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal p.enums g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction p.enums f floats (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok
   let usedAll : List String := C.usedSyms p ++ defs₀.refs.toList
   let defs : Result := defs₀ ++
     p.functions.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok

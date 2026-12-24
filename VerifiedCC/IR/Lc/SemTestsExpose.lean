@@ -163,6 +163,7 @@ theorem expose_refused_not_wrong {E : EnvSpec} {log : List Event} {k : Cont} {st
   | call hc => cases hc
   | callUB hc => cases hc
   | volUB hv => cases hv
+  | vaArgPlacedUB hva => cases hva
 
 /-- **An operand failure is undefined** (`Step.instrUB`): the range past
 the object's end. -/
@@ -353,6 +354,7 @@ theorem rAll_memF (E : EnvSpec) (log : List Event) :
   | exposeRefused => rfl
   | vol hv => cases hv
   | volUB hv => cases hv
+  | vaArgPlacedUB hva => cases hva
 
 /-- **At the shared rules** (`Cfg.lts`'s `instrSem`), the exposure of
 `memF` refuses, and every step it has is the refusal: no continuation
@@ -369,6 +371,7 @@ theorem cfg_memF_refused (E : EnvSpec) (log : List Event) :
   | exposeRefused => rfl
   | vol hv => cases hv
   | volUB hv => cases hv
+  | vaArgPlacedUB hva => cases hva
 
 /-- At the shared rules, the range past the end goes wrong, and does not
 refuse. -/
@@ -454,6 +457,7 @@ theorem lc_live_refused :
   | call hc => cases hc
   | callUB hc => cases hc
   | volUB hv => cases hv
+  | vaArgPlacedUB hva => cases hva
 
 /-- At the shared rules of Cfg, the refusal is its only step. -/
 theorem cfg_live_refused (E : EnvSpec) (log : List Event) :
@@ -468,6 +472,7 @@ theorem cfg_live_refused (E : EnvSpec) (log : List Event) :
   | exposeRefused => rfl
   | vol hv => cases hv
   | volUB hv => cases hv
+  | vaArgPlacedUB hva => cases hva
 
 /-! ### A successful exposure records an address
 

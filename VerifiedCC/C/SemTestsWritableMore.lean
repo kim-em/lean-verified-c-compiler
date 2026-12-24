@@ -174,7 +174,7 @@ theorem tlsInstance_constAt {L : Linked} {m₀ : Mem} {b : BlockId} {t : Nat} {b
 /-! ### A memory output of `asm` -/
 
 /-- A write-only memory output (`"=m"`) of type `int`, at `p`. -/
-def itM (p : Ptr) : AsmItem := { output := true, rw := false, reg := false, ty := intTy, res := .loc p [], repr := false }
+def itM (p : Ptr) : AsmItem := { output := true, rw := false, reg := false, ty := intTy, res := .loc p [], repr := false, rooted := true }
 
 theorem s1Sh_al (off : Nat) (h : 4 ∣ off) : Mem.Aligned (mem1 s1Sh) (.blk 0 off .whole) 4 :=
   SemTestsR1.aligned_of _ _ _ off 4 rfl (Nat.dvd_refl 4) h

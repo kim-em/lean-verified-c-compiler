@@ -1066,20 +1066,20 @@ def ProgressStatement : Prop :=
 /-- Lane A's progress (`C.progress`, `Proof/Progress/Main.lean`) at the
 source the link resolves (`srcAt`), for the open semantics with the
 trace: from a startup memory, with the empty trace, at `.wait [] m₀`, for
-units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and `C.NoSret`.
-`Intake` gives `Typed` and `Scoped` directly, and `IncomingOK` and
-`C.NoSret` through its `InSlice` (`Lower.SliceCheck.incomingOK_of_inSlice`
-and `Lower.SliceCheck.noSret_of_check`; `C.NoSret` until Quake Q5 PR
-C1b-ii-b's fourth PR); `InSlice` alone gives no `Scoped`
-(`ScopeTests.checkGap`). `Main.progressUnits` (`Main/Theorems.lean`) proves
-it from `C.progress`: the commons' rewrites keep each of the four
+units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and
+`Proof.Progress.MemResOK`. `Intake` gives `Typed` and `Scoped` (`InSlice`
+alone does not give `Scoped`: `ScopeTests.checkGap`), and its `InSlice`
+conjunct the other two (`Lower.SliceCheck.incomingOK_of_inSlice` and
+`Lower.SliceCheck.memRes_of_check`). `Main.progressUnits` (`Main/Theorems.lean`) proves it from
+`C.progress`: the commons' rewrites keep each of the four
 (`Proof.Lower.unitsAt_srcAt`). The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
 statements' pinned initial memory is. -/
 def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (m₀ : C.Mem),
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
-    (∀ u ∈ units, Proof.Progress.IncomingOK u.2) → (∀ u ∈ units, C.NoSret u.2) →
+    (∀ u ∈ units, Proof.Progress.IncomingOK u.2) →
+    (∀ u ∈ units, Proof.Progress.MemResOK Target.x86_64_linux u.2) →
     Proof.Progress.InitMemUpTo (srcAt .x86_64_linux units foreign) m₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcAt .x86_64_linux units foreign) E) (.wait [] m₀, []) (.stuck tr)
 
@@ -1101,7 +1101,7 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
       | step hs _ => exact wrong_no_step hs.1
   · exact h E units foreign m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2)
       (fun u hu => Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1)
-      (fun u hu => Proof.Lower.SliceCheck.noSret_of_check (hin u hu).1) hm₀ tr hb
+      (fun u hu => Proof.Lower.SliceCheck.memRes_of_check (hin u hu).1) hm₀ tr hb
 
 /-- **Theorem 2' from the chain and source progress.** Like
 `Chain.refines`, proved for any schedule whose passes meet the contract

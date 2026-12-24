@@ -350,6 +350,7 @@ def ppI : Instr → String
   | .afence o => s!"afence {ctor (reprStr o)}"
   | .vaStart p => s!"vaStart {ppE p}"
   | .vaEnd p => s!"vaEnd {ppE p}"
+  | .vaArg (t := t) x p fn => s!"t{x.idx}:{tyS t} := vaArg {ppE p} fn {fn}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

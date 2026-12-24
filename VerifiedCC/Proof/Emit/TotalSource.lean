@@ -171,6 +171,14 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
         simp only [Mx.Instr.refSyms, Mx.Opnd.refSyms, e, List.append_nil] at hg <;>
         first | exact ha.2.2 g hg | simp [Mx.Addr.refSyms] at hg
     | vaEnd p => rw [selInstr_vaEnd]; exact MxSyms.nil
+    | vaArg x p fn =>
+      rw [selInstr_vaArg]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      intro y hy
+      obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
+      refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]

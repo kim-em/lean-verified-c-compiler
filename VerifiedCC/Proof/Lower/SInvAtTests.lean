@@ -76,8 +76,7 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
-  noSret := dblUnit_noSret
-  memRes := fun P hP => Progress.memRes_of_noSret (dblUnit_noSret P hP)
+  memRes := fun P hP d hd b hb hr => by rw [dblUnit_retInMem P hP d hd b hb] at hr; cases hr
   incomingTy := by
     intro P hP d hd b hb p hp
     simp only [List.mem_singleton] at hP; subst hP
@@ -122,7 +121,7 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
-  have hns := (dblUnit_unitsAt (vo := true)).noSret P (List.mem_of_getElem? hP) _ hd _ hbd
+  have hns := dblUnit_retInMem P (List.mem_of_getElem? hP) _ hd _ hbd
   rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
   have hnv : C.hasVolParam body = false := by
     have hPm := List.mem_of_getElem? hP

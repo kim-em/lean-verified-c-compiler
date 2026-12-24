@@ -100,6 +100,12 @@ theorem noVolMem_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' 
   | known => exact hp
   | @fresh blk _ hb => exact noVolMem_update hp (hp _ blk hb)
 
+theorem noVolMem_vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : VaOvfNext m b o m' np)
+    (hp : NoVolMem m) : NoVolMem m' := by
+  cases h with
+  | inBlock => exact hp
+  | past _ _ hr => exact noVolMem_reveal hr hp
+
 theorem noVolMem_revealPtr {m m' : Mem} {q : Ptr} (h : RevealPtr m q m') (hp : NoVolMem m) : NoVolMem m' := by
   cases h with
   | blk hr => exact noVolMem_reveal hr hp
@@ -385,12 +391,12 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
     exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit (noVolMem_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGet hg hp) _ _)) _ _ _
-  | vaArgOvf _ _ hg _ _ _ _ _ hl =>
-    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGet hg hp) _ _)) _ _ _
+  | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
+    exact noVolMem_setAt (noVolMem_vaOvfNext hn (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
-  | vaArgSseOvf _ _ hg _ _ hl =>
-    exact noVolMem_setAt (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ _ hl _ _ _ _ hn =>
+    exact noVolMem_setAt (noVolMem_vaOvfNext hn (noVolMem_load hl (noVolMem_commit (noVolMem_vaListGetFp hg hp) _ _))) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact noVolMem_store hs (noVolMem_conv hc₂ (noVolMem_conv hc₁ (noVolMem_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact noVolMem_store hs (noVolMem_loadV hl hp)

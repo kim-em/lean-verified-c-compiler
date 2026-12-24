@@ -156,6 +156,7 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps 
     (fun m h => by cases h; exact (globalTys_init hm.1 : GlobalTys _ { m₀ with constraints := [] })),
     (fun m h => by cases h; exact (volSyms_init hS.wf hk hA hm.1 : VolSyms _ { m₀ with constraints := [] })),
     by simp [StateLocals, LocalNoVolAt, stkLocals], by simp [StateDesig], by simp [StatePT], hS.wf,
+    fun m h => by cases h; exact (CStep.expAddr_init hm.1 : CStep.ExpAddr { m₀ with constraints := [] }),
     (fun m h => by cases h; exact fun _ h => nomatch h), trivial⟩
 
 /-- **The setting at the flag `fl`, from the lowering**: units that
@@ -167,8 +168,8 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
-    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb, fun P hP => SF.noSretAt hl hP,
-    fun P hP => Progress.memRes_of_noSret (SF.noSretAt hl hP),
+    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb,
+    fun P hP => SF.memResAt hl hP,
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩, hD, hR, hO, hwf,
     ⟨objsNoVol_of_lower hl, bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP),
       autoNoVol_of_lower hl⟩⟩
