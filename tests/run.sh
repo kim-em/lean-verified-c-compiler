@@ -2799,6 +2799,30 @@ done
 "$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
   && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
   && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
+#     Compare-and-branch (OPT.md B3): a branch whose condition is a
+#     comparison (a switch with no case label tests its value against
+#     itself) is selected as the comparison and a branch on its own
+#     condition at -O1: in f, a cmpl straight before the cmovne that
+#     picks the target (before B2 a branch is emitted through a cmov), and
+#     no setcc. At -O0 it is the baseline: the comparison's sete, then a
+#     compare of that 0/1 value with 0 and a cmove. The program runs alike
+#     at both levels.
+printf 'int f(int a) {\n  switch (a) { default: return a + 3; }\n}\nint main(void) { return f(4) == 7 ? 0 : 1; }\n' > "$lv/cb.c"
+fn_f() {  # FILE.s OUT: f's lines (from its label to main's) into OUT, which must not be empty
+  awk '/^f:/{p=1;next} /^main:/{p=0} p' "$1" > "$2" && [ -s "$2" ]
+}
+#     cmp_then FILE CMOV: some cmpl is followed, as the next instruction, by CMOV
+cmp_then() {
+  awk -v c="$2" '$1 == "cmpl" {k=1; next} k && $1 == c {f=1} {k=0} END {exit !f}' "$1"
+}
+if "$cc" -O0 -S "$lv/cb.c" -o "$lv/cb0.s" && "$cc" -O1 -S "$lv/cb.c" -o "$lv/cb1.s" \
+   && fn_f "$lv/cb0.s" "$lv/cb0.f" && fn_f "$lv/cb1.s" "$lv/cb1.f" \
+   && grep -qE '^[[:space:]]+sete ' "$lv/cb0.f" && cmp_then "$lv/cb0.f" cmove \
+   && ! grep -qE '^[[:space:]]+set[a-z]+ ' "$lv/cb1.f" && cmp_then "$lv/cb1.f" cmovne \
+   && "$cc" -O0 "$lv/cb.c" -o "$lv/cb0" && timeout --kill-after=10 60 "$lv/cb0" \
+   && "$cc" -O1 "$lv/cb.c" -o "$lv/cb1" && timeout --kill-after=10 60 "$lv/cb1"; then
+  pass "level: a branch on a comparison is a sete, a compare with 0 and a cmove at -O0, and at -O1 the compare and a cmovne on its condition with no setcc; both run"
+else fail "level: compare-and-branch at -O1 (or the -O0 baseline) of a branch on a comparison"; fi
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
@@ -2830,6 +2854,19 @@ check_lv() {
   elif [ "$want" = mismatch ] && grep -q "the linked image does not match the model" "$out/stage.err"; then pass "level: $name"
   else fail "level: $name: $(head -3 "$out/stage.err")"; fi
 }
+#     Compare-and-branch per unit: each unit's zero-fill loop (the rest of
+#     `int z[40] = {k}`, C17 6.7.9p21) branches on a comparison, so it is
+#     selected by each unit's own level; links in both orders are checked
+#     from the records, each replayed at its unit's level.
+printf 'int za(int k, int i) {\n  int z[40] = {k};\n  return z[i];\n}\n' > "$lv/cba.c"
+printf 'int za(int k, int i);\nint zb(int k, int i) {\n  int z[40] = {k};\n  return z[i];\n}\nint main(void) {\n  return za(3, 0) + zb(4, 0) + za(5, 39) + zb(6, 20) == 7 ? 0 : 1;\n}\n' > "$lv/cbb.c"
+if "$cc" -O0 -c "$lv/cba.c" -o "$lv/cba0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/cbb.c" -o "$lv/cbb1.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -c "$lv/cba.c" -o "$lv/cba1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/cbb.c" -o "$lv/cbb0.o" 2>>"$out/stage.err"; then
+  lv_link "compare-and-branch: an -O0 and an -O1 unit with zero-fill loops" "$lv/cb01" "$lv/cba0.o" "$lv/cbb1.o"
+  lv_link "compare-and-branch: an -O1 and an -O0 unit with zero-fill loops" "$lv/cb10" "$lv/cba1.o" "$lv/cbb0.o"
+  check_lv "compare-and-branch: --check-image replays each zero-fill unit at its level" ok "$lv/cb01"
+  check_lv "compare-and-branch: --check-image of the other order" ok "$lv/cb10"
+else fail "level: compare-and-branch: the zero-fill units do not compile: $(head -3 "$out/stage.err")"; fi
 if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b1.o" 2>>"$out/stage.err" \
    && "$cc" -O1 -c "$lv/a.c" -o "$lv/a1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/b.c" -o "$lv/b0.o" 2>>"$out/stage.err"; then
   lv_link "an -O0 object and an -O1 object, replayed from their records at each unit's level" "$lv/app01" "$lv/a0.o" "$lv/b1.o"

@@ -179,13 +179,13 @@ end
 
 /-! ### The setting -/
 
-variable {os : List Opts} {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {O : Nat → List Rules.Rule} {objs : List Obj}
+variable {os : List Opts} {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj}
 
 omit [Profiles ps] in
 /-- Unit `u` of the allocated selected units, with its source and lowering. -/
 theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
     (hu : ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un) :
-    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = prepare (selectWith (O u) (middleAt (optsAt os u) U)) := by
+    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U)) := by
   obtain ⟨U, hU, rfl⟩ := ms_get hu
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
@@ -234,7 +234,7 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   obtain ⟨hlk, rfl⟩ := symOf_none hs
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
-  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (postFunc (optsAt os u) U lf)))
+  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u).1 (O u).2 (postFunc (optsAt os u) U lf)))
     (by rw [(unit_select_middleAt _ U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
   simp [selFunc_post, (func_name hfn), cfg_symOfRef_refOf, hlk, C.symOf] at this
