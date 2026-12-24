@@ -5330,7 +5330,8 @@ end
 /-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
 array's decay, when `e` is a member of a union or a subobject of one
 (`Expr.unionPath`) and its syntax does not name it from a declared object
-(`C.rootedLv`: `&p->u.a`, `&a[i].u.b`, `&f()->u.c` are refused; `&u.a`,
+(`C.rootedLv`: `&p->u.a`, `&a[i].u.b` for a pointer `a`, `&f()->u.c` are
+refused; `&u.a`,
 `&s.u.b[1]`, `u.c` decayed are not). A rooted lvalue's root is a
 variable or a compound literal, whose block has the declared layout of
 its type (`Linked.declTy`, `Step.allocLocals`, `InitBlock`). An access
@@ -5343,9 +5344,9 @@ members of the union share, `TouchKind.opaque`
 nothing (docs/C-SEMANTICS.md, `c17-1519-1`): the access is not taken for
 another member's, where C17 has distinct objects (6.2.5p20). Direct
 bit-field accesses (`bfTouch`) keep their kind, and bit-fields are
-refused (`slice.expr`). `Expr.unionPath` itself is unchanged: its other
-uses (`unionWrite`, `Expr.mayOverlap`) concern member accesses, not
-addresses. -/
+refused (`slice.expr`). `Expr.unionPath` itself is unchanged: its uses
+by the access checks (`unionWrite`, `Expr.mayOverlap`) concern member
+accesses, not addresses. -/
 def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   if Expr.unionPath cs e && !VerifiedCC.C.rootedLv e then
     reject "slice.union-addr" loc
@@ -5391,10 +5392,14 @@ subobject starts, compare equal, where C17 has them unequal (6.5.9p6:
 distinct objects, neither at the beginning of the other, and not arrays
 one of which immediately follows the other), and the comparison could
 steer the program where C17 does not (docs/C-SEMANTICS.md, *Pointer
-equality across union members*, issue #1506). Relational comparisons
-and differences of pointers into distinct objects are undefined in C17
-(6.5.8p5, 6.5.6p9) and refused alike, conservatively. A pointer stored
-first and compared later is that recorded imprecision. -/
+equality across union members*, issue #1506). The refusal is
+conservative: it also takes in equalities C17 defines as the semantics
+does (`&u.a` and `&u.a.x` converted to `void *`, `x` at the beginning of
+`a`), relational comparisons (6.5.8p5 orders members of one union
+alike) and differences (6.5.6p9). Only pointer comparisons are checked
+(`CmpKind.pointer`; `d72Node`): an integer comparison of converted
+addresses compares integers (6.3.2.3p6). A pointer stored first and
+compared later is that recorded imprecision. -/
 def unionCmp (cs : Array Composite) (loc : SrcPos) (a b : Expr) : Result :=
   if Expr.unionPtrVia cs a || Expr.unionPtrVia cs b then
     reject "slice.union-addr" loc
@@ -6241,9 +6246,9 @@ def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPo
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs conf e
-  | .cmp _ _ a b _ | .ptrDiff a b _ => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b
+  | .cmp _ .pointer a b _ | .ptrDiff a b _ => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b
   | .vmPtrDiff a b e => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b ++ d72Expr cs conf e
-  | .arith _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b
+  | .cmp _ _ a b _ | .arith _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>

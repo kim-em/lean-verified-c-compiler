@@ -6328,6 +6328,8 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-cmp-right` | Frontend/Slice | Slice.unionCmp: only the left operand is checked | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-cmp-elem` | Frontend/Slice | Expr.unionPtrVia: a pointer below &* (an element, a converted pointer) is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-cmp-moved` | Frontend/Slice | Expr.unionPtrVia: a member address under pointer arithmetic is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-comma` | Frontend/Slice | Expr.unionPtrVia: a comma's right operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-cond` | Frontend/Slice | Expr.unionPtrVia: a conditional's third operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-cmp-assign` | Frontend/Slice | Expr.unionPtrVia: an assignment's value is not followed to its right operand | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |

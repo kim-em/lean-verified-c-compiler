@@ -1161,8 +1161,10 @@ refused even from the declared object, since the semantics compares
 equal the addresses of two members' subobjects at one offset, where C17
 has distinct objects compare unequal (6.5.9p6) — moved by arithmetic or
 not, inside `&*` and through a conversion there, through an element's
-member, as an assignment's value, on either side; a pointer loaded from
-an object, and a pointer to the whole union, compare. -/
+member, as an assignment's value, a comma's right operand, either arm of
+a conditional, through a cast to an integer and back, on either side; a
+pointer or integer loaded from an object, a pointer to the whole union,
+and an integer comparison of a converted address compare. -/
 theorem d72_union_cmp : True := by
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return u.a.x + 2 == u.b.y + 1; }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; long f(void) { return (u.a.x + 2) - u.b.y; }") (some ["slice.union-addr"])
@@ -1174,6 +1176,12 @@ theorem d72_union_cmp : True := by
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return p == u.b.y + 1; }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "struct E { int f; }; struct A { struct E s[2]; }; union U { struct A a; long n[2]; } u; int f(long *p) { return p == (long *)&u.a.s[1].f; }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "struct A { int pad; int x; }; struct B { unsigned pad; int y; }; union U { struct A a; struct B b; } u; int f(void) { return &u.a.x == &u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return (0, u.a.x + 2) == p; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int k, int *p, int *q) { return (k ? u.a.x + 2 : p) == q; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int k, int *p, int *q) { return (k ? p : u.a.x + 2) == q; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return (int *)(unsigned long)(u.a.x + 2) == p; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; unsigned long n; int f(int *p) { n = (unsigned long)(u.a.x + 2); return (int *)n == p; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(unsigned long n) { return (unsigned long)&u.a.x[1] == n; }") (some [])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p, int *q) { return p == q; }") (some [])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { int *p = u.a.x, *q = u.b.y; return *p + *q; }") (some [])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(union U *p) { return p == &u; }") (some [])

@@ -15303,8 +15303,9 @@ over-approximation, and refuses more than the programs it is for:
   directly there. Since UA2′ the address of a member of a *declared*
   union named by its syntax is admitted (`&g.b[0]`, `g.b` as a value,
   `&g.s.a`, `&s.u.b[1]`, a static initialiser's `&g.b[1]`;
-  tests/intake/accept/union-addr-rooted.c): the root is a variable or a
-  compound literal, whose block has the declared layout of its type, and
+  tests/intake/accept/union-addr-rooted.c): the root is a variable (or,
+  in the semantics, a compound literal, which the intake refuses on its
+  own, `slice.expr`), whose block has the declared layout of its type, and
   every access through a pointer made from the address is either rooted
   again (`*&g.c`, `(&g.s)->a`, designating exactly as the member does)
   or not rooted, and then `TouchKind.opaque` on bytes two members of the
@@ -15319,11 +15320,15 @@ over-approximation, and refuses more than the programs it is for:
   conditional's arm (`&u.a.x == &u.b.y`, `u.a.x + 2 == u.b.y + 1`,
   `&u.a.x[2] == &u.b.y[1]`, `(q = u.a.x + 2) == r`;
   `Slice.Expr.unionPtrVia`), is refused under the same identifier
-  (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c): the
-  semantics compares addresses within a block, so pointers into two
-  members' subobjects at one address compare equal, where C17 has
-  distinct objects compare unequal (6.5.9p6; *Known imprecisions*,
-  *Pointer equality across union members*). The rest of this entry is
+  (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c; pointer
+  comparisons only, `CmpKind.pointer`): the semantics compares addresses
+  within a block, so pointers to two members' subobjects at one offset
+  (`&u.a.x` and `&u.b.y` above), or one past one member's array where
+  another's ends, compare equal, where C17 has them unequal (6.5.9p6;
+  *Known imprecisions*, *Pointer equality across union members*). The
+  refusal is conservative: it also takes in comparisons C17 defines as
+  the semantics does, such as two pointers to the beginning of one
+  member. The rest of this entry is
   about the addresses still refused, written through a pointer `gp` to
   a union `g`, which are exempt when dereferenced directly there
   (`gp->b[k]`, `*(&gp->b[0] + 1)`, `(&*gp)->b[2]`, `*&gp->c`, which
@@ -17537,7 +17542,9 @@ refusal.
   `Slice.Expr.unionPtrVia`, tests/intake/reject/union-addr-ptrcmp.c);
   *not yet kept out* for such pointers stored in an object first and
   compared later (`q = u.a.x + 2; ... q == r`), passed through a call,
-  or converted to an integer and back, nor for the route without a
+  or converted to an integer that is stored or computed on before it is
+  converted back (a direct round trip, `(int *)(long)(u.a.x + 2)`, is
+  followed), nor for the route without a
   member address, a converted pointer to the whole union
   (`((struct A *)&u)->x + 2`, 6.7.2.1p16).
 * **The frontend interpreter's unsequenced-access check is stricter.**
