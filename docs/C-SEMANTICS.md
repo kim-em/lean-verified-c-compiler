@@ -6021,7 +6021,14 @@ typedef that sets no bound (*Excluded* below).
   negative is undefined (6.7.6.2p5: "each time it is evaluated it shall
   have a value greater than zero"; `vla_bound_zero_ub`,
   `vla_bound_neg_ub`), as is an indeterminate one (*Uninitialised
-  reads*; `vla_bound_indet_ub`).
+  reads*; `vla_bound_indet_ub`). The store of a positive value has no
+  rule if it fails. `Frontend.Typed` checks the bound object's exact
+  layout: `size_t`, at exactly the alignment of its access
+  (`Typed.boundObjOk`; the frontend's synthesised bound objects have it,
+  a reserved-name object declared with `_Alignas` need not, and is
+  refused), rather than make the failed store undefined (decision 72).
+  The store into a live object allocated at that layout then succeeds
+  once the value checks above pass.
 * **Allocation** (`Step.vlaAllocS`, `vlaAllocV`). The size is evaluated
   as a full expression, and a new block of that many bytes is
   allocated and given to the array in the activation (6.2.4p7: the
@@ -6201,7 +6208,12 @@ typedef that sets no bound (*Excluded* below).
   indeterminate has no step either, a restriction of the model (C17 asks
   `size_t` to hold the result of `sizeof`, 6.5.3.4p4, not the bound).
   The node is a redex of the slice, so each is undefined
-  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`). The node's value is `rest`'s, an
+  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`), as is any
+  other case where `Red.vlaBoundL` cannot store, such as a dead target
+  block (`Step.exprUB`). `Frontend.Typed` checks the bound object's
+  layout here too (`Typed.boundObjOk`, as at a declarator, *Bounds*
+  above), which rules out a layout failure for a live object allocated
+  at that layout. The node's value is `rest`'s, an
   rvalue, with the size's accesses kept in its footprint
   (`vla_bound_expr_value`). For a type name the frontend emits the node
   exactly when the type name has a bound of its own to evaluate: for a
