@@ -221,7 +221,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
     fun evs₂ M₇ a' hw₂ hfn hk₂ hok₂ hext₂ => ?_
   have hi₇ := hi₆.keepsE hk₂ hok₂ hext₂
   have hPb : P (log₀ ++ evs₁ ++ evs₂) := hPl _ ((WritesPre.done hw₂).append _)
-  refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; exact prDecl_noreturn L) h) hPb ?_
+  refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact prDecl_noreturn L) h) hPb ?_
   refine reach_of_rule exec_nullSeq hPb ?_
   -- `putchar('\n');`
   refine only_exprS.reach hPb ?_

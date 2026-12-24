@@ -93,7 +93,7 @@ theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Pro
     obtain ⟨⟨rfl, -⟩, -⟩ := hv'
     simp [Mem.norm] at hnorm; subst hnorm
     rw [hblk] at hb'; cases hb'
-    exact ⟨u, "hanoi", hanoiDecl, hanoiBody, hkd, hL.defn, hanoiDecl_variadic, hanoiBody_hasVolParam⟩
+    exact ⟨u, "hanoi", hanoiDecl, hanoiBody, hkd, hL.defn, hanoiDecl_variadic, hanoiBody_hasVolParam, rfl⟩
   have hvk' : VerifiedCC.C.valsOf (.val (.ptr (.blk bh 0 .whole)) [] :: kas) =
       some (.ptr (.blk bh 0 .whole) :: [(n : Int), (s : Int), (d : Int), (v : Int)].map Val.int, [] :: fps) := by
     simp [VerifiedCC.C.valsOf, hvk]
@@ -104,7 +104,7 @@ theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Pro
     (noConflict_reads (by simpa using ⟨reads_nil, hfps⟩)) (by simp [Mem.norm]; rfl) hblk hal hkd hL.defn hanoiDecl_variadic
     (by rw [ha]; exact hL.compat) (by rw [hty, hpi]; exact .cons (.inl hc) (.cons (.inl hc) (.cons (.inl hc)
       (.cons (.inl hc) .nil)))) (by intro w hw; simp at hw; rcases hw with rfl | rfl | rfl | rfl <;>
-        simp [Passable, Val.Indet]) hanoiBody_hasVolParam (bindParams_hanoi (u := u) hT hp.slot hr)⟩ ?_
+        simp [Passable, Val.Indet]) hanoiBody_hasVolParam rfl (bindParams_hanoi (u := u) hT hp.slot hr)⟩ ?_
   intro st hst
   obtain ⟨-, fn, args, fty, gen, ty, kids, e', p, vs, fps', b', blk', u', sym, dd, body, a', m'', bs, hplug, hv',
     hnorm, hb', hkd', hdef, hbind, rfl⟩ := callStep_internal hint hst
@@ -119,7 +119,7 @@ theorem exec_hanoiCall (hL : Link L u bh bm bk N) [E.PreTrue] {Q : State → Pro
   obtain ⟨rfl, rfl, rfl⟩ := bindParams_hanoi_inv hT hr hbind
   refine (ih m pl Y _ s d v A C hp hs hd hv hA hC hcm hck).bind ?_
   rintro _ ⟨k, m₂, rfl, hend⟩
-  exact exec_retVoid (hanoiDecl_noreturn L) (hk _ hend)
+  exact exec_retVoid rfl (hanoiDecl_noreturn L) (hk _ hend)
 end
 
 end TrackerTheorems.Hanoi

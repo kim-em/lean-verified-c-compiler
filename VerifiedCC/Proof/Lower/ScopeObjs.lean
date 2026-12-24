@@ -309,8 +309,8 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | litZeroBF _ _ _ _ _ hw => exact funBack_bfWrite hw
   | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaEnd => exact (funBack_commit _ _ _).trans (.of_blocks rfl)
-  | vaCopy _ hg =>
-    exact (funBack_vaListGet hg).trans (((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl))
+  | vaCopy =>
+    exact (funBack_commit _ _ _).trans (((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl))
   | vaArgReg _ _ hg _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>
@@ -675,6 +675,43 @@ theorem mem_scopes_addBase {b x : BlockId} {k : Cont} (h : x ∈ (k.addBase b).s
       · exact .inr h
   | _ => rename_i ih; simp only [Cont.addBase, Cont.scopes] at h ⊢; exact ih h
 
+/-- The scopes after the end of a full expression drops its temporaries
+from the outermost frame (`Step.tmpsEnd`). -/
+theorem mem_scopes_dropBase {bs : List BlockId} {x : BlockId} {k : Cont} (h : x ∈ (k.dropBase bs).scopes) :
+    x ∈ k.scopes := by
+  induction k with
+  | stop => simp [Cont.dropBase, Cont.scopes] at h
+  | endBlock bs' k ih =>
+    cases k with
+    | stop =>
+      simp only [Cont.dropBase, Cont.scopes, List.mem_append, List.mem_filter] at h ⊢
+      rcases h with h | h
+      · exact .inl h.1
+      · exact .inr h
+    | _ =>
+      simp only [Cont.dropBase, Cont.scopes, List.mem_append] at h ih ⊢
+      rcases h with h | h
+      · exact .inl h
+      · exact .inr (ih h)
+  | stmtExpr bs' _ _ _ _ k ih =>
+    simp only [Cont.dropBase, Cont.scopes, List.mem_append] at h ⊢
+    rcases h with h | h
+    · exact .inl h
+    · exact .inr (ih h)
+  | _ => rename_i ih; simp only [Cont.dropBase, Cont.scopes] at h ⊢; exact ih h
+
+/-- A fresh object block is an object (`CallStep.internalMem`'s result
+object). -/
+theorem alloc_objs_eq {m m' : Mem} {n al ty w o rl b} (h : m.alloc n al ty (.object w) o rl = (m', b)) :
+    ScopeObjs m' [b] := by
+  intro x hx blk hblk
+  simp only [List.mem_singleton] at hx
+  subst hx
+  have h1 : m' = (m.alloc n al ty (.object w) o rl).1 := by rw [h]
+  have h2 : x = (m.alloc n al ty (.object w) o rl).2 := by rw [h]
+  subst h1 h2
+  rw [alloc_blocks, ite_eq_left (by simp)] at hblk; cases hblk; rfl
+
 variable {L : Linked} {E : EnvSpec} {log : List Event}
 
 /-- Entering a variadic function (`CallStep.internalVa`): the parameters'
@@ -738,12 +775,26 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs (funBack_atomicVolStep hv)
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       obtain ⟨hk, hn⟩ := bindParams_objs hb
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes] using hn.append (ScopeObjs.back hs hk)
     | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
       simpa [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_assoc] using
         stateObjs_vaEntry (by simpa [StateObjs] using hs) hb
+    | internalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hb | internalMemVol _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hb =>
+      obtain ⟨hk, hn⟩ := bindParams_objs hb
+      simp only [StateObjs] at hs
+      have h1 := ((hs.back (funBack_allocEq hal)).append (alloc_objs_eq hal)).back hk
+      simp only [StateObjs, Cont.scopes, stkScopes_cons, Frame.scopes, List.append_nil]
+      intro x hx blk hblk
+      rcases List.mem_append.1 hx with hx | hx
+      · exact hn x hx blk hblk
+      · refine h1 x ?_ blk hblk
+        rcases List.mem_append.1 hx with hx | hx
+        · rcases mem_scopes_addBase hx with hx | rfl
+          · exact List.mem_append_left _ (List.mem_append_left _ hx)
+          · exact List.mem_append_right _ (List.mem_singleton_self _)
+        · exact List.mem_append_left _ (List.mem_append_right _ hx)
     | placeRefused => trivial
     | placeMemRefused => trivial
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ =>
@@ -766,6 +817,18 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
+  | retInternalMem _ _ _ _ _ _ hst hf _ =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact (hs.back ((funBack_storeAgg hst).trans (funBack_exposeFrags hf))).leave _
+  | retInternalMemMissing =>
+    simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
+    exact hs.leave _
+  | tmpsEnd =>
+    simp only [StateObjs] at hs ⊢
+    exact (hs.sub fun x hx => by
+      rcases List.mem_append.1 hx with hx | hx
+      · exact List.mem_append_left _ (mem_scopes_dropBase hx)
+      · exact List.mem_append_right _ hx).back (funBack_freeAll _ _)
   | retOut _ _ hr hx hrs =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx)

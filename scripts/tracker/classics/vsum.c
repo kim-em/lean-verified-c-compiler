@@ -5,7 +5,8 @@
  * integers, read by va_arg (software tracker, docs/TRACKER.md).
  *
  * The varargs-defs demo until varargs-defs PR 2 admitted va_arg, which
- * lean-cc now compiles; vcopy.c (va_copy) is the demo now.
+ * lean-cc now compiles; vpoints.c (a va_arg of a structure pointer) is
+ * the demo now.
  */
 #include <stdarg.h>
 #include <stdio.h>

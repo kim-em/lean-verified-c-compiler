@@ -203,6 +203,28 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       refine ⟨_, _, Step.callIndWrong ?_⟩
       simp only [symAt_unit, callInd_target hpos hrg, findDef_unit, Option.map_eq_none_iff, declFits_unit]
       exact h
+    | @dynAlloc _ d mk n _ _ _ _ h1 h2 =>
+      have hn : dynBytes a' n = dynBytes a n := by
+        unfold dynBytes; rw [hpos.uses hrg n (by simp [Mx.Instr.uses])]
+      exact ⟨_, _, Step.dynAlloc (a := a') (by rw [hn]; exact h1) (by rw [hn, hs.sp, hs.frame]; exact h2)⟩
+    | @alloca _ d n _ _ _ _ h1 h2 =>
+      have hn : dynBytes a' n = dynBytes a n := by
+        unfold dynBytes; rw [hpos.uses hrg n (by simp [Mx.Instr.uses])]
+      exact ⟨_, _, Step.alloca (a := a') (by rw [hn]; exact h1) (by rw [hn, hs.sp, hs.frame]; exact h2)⟩
+    | @dynFault _ _ _ _ _ _ n h0 h1 h2 =>
+      have hn : dynBytes a' n = dynBytes a n := by
+        unfold dynBytes; rw [hpos.uses hrg n (Proof.Alloc.Instr.dynSizeReg_uses h0)]
+      exact ⟨_, _, Step.dynFault (a := a') h0 (by rw [hn]; exact h1) (by rw [hn, hs.sp, hs.frame]; exact h2)⟩
+    | @dynWrong _ _ _ _ _ _ n h0 h1 =>
+      have hn : dynBytes a' n = dynBytes a n := by
+        unfold dynBytes; rw [hpos.uses hrg n (Proof.Alloc.Instr.dynSizeReg_uses h0)]
+      exact ⟨_, _, Step.dynWrong (a := a') h0 (by rw [hn]; exact h1)⟩
+    | @release _ mk _ _ _ _ rest m' h1 h2 =>
+      have hv := hpos.uses hrg mk (by simp [Mx.Instr.uses])
+      exact ⟨_, _, Step.release (a := a') (by rw [hv, hs.dyn]; exact h1) (by rw [hv, hs.sp]; exact h2)⟩
+    | @releaseWrong _ mk _ _ _ _ h1 =>
+      have hv := hpos.uses hrg mk (by simp [Mx.Instr.uses])
+      exact ⟨_, _, Step.releaseWrong (a := a') (by rw [hv, hs.dyn]; exact h1)⟩
 
 /-- **In a waiting state, the destructed units step where the original
 does.** -/

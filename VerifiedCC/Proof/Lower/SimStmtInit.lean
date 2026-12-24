@@ -99,11 +99,11 @@ theorem initNil_init {vo : Bool} {EM : EMatch} (hS : SettingAt fl vo ps us) {n :
 slice's scalar types with `volatile` admitted and, at `true`, `float`
 and `double` with the qualifiers `flt?` admits, of default alignment) are
 not structures or unions. -/
-theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀ c, q.ty ≠ .composite c := by
-  have hv : (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome = true → ∀ c, q.ty ≠ .composite c := by
+theorem initTy_notComp {es : Array EnumInfo} {fl : Bool} {q : QualType} (h : initTy es fl q = true) : ∀ c, q.ty ≠ .composite c := by
+  have hv : (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome = true → ∀ c, q.ty ≠ .composite c := by
     intro h c hc
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
-    have hn : VerifiedCC.Frontend.Slice.QualType.sliceV? q = none := sliceAt_comp (vo := true) hc
+    have hn : VerifiedCC.Frontend.Slice.QualType.sliceV? es q = none := sliceAt_comp (es := es) (vo := true) hc
     rw [hn] at hτ; cases hτ
   cases fl with
   | false => exact hv h
@@ -117,7 +117,7 @@ theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀
       simp [VerifiedCC.Frontend.Slice.QualType.flt?] at h
 
 /-- A subobject type the typing initialises (`initTy`) is not atomic. -/
-theorem notAtomic_of_initTy {fl : Bool} {q : QualType} (h : initTy fl q = true) : q.ty.isAtomic = false := by
+theorem notAtomic_of_initTy {es : Array EnumInfo} {fl : Bool} {q : QualType} (h : initTy es fl q = true) : q.ty.isAtomic = false := by
   cases fl
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
     exact notAtomic_of_sliceAt (vo := true) hτ
@@ -135,7 +135,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
-    (ht : styOf? X.E.T sty.ty.nonAtomic fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
+    (ht : styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
@@ -150,7 +150,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
-  have hsl : initTy fl sty = true := by
+  have hsl : initTy X.E.P.enums fl sty = true := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1

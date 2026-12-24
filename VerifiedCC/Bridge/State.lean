@@ -274,7 +274,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
     (hVs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → FL.volB (x + i) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
+    (hi : isCall i = false) (hv : isVol i = false)
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -298,7 +298,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁ with
+      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hs₁ with
         ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
       rotate_left
       · exact .inl (placed hva hrm hno)
@@ -311,7 +311,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁ with
+      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hs₁ with
         ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
       · rw [hf] at heq; cases heq
       · exact .inl (placed hva hrm hno)

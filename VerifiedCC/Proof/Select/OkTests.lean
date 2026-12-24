@@ -269,7 +269,7 @@ def selRegs (p q : BitVec 64) : Mx.Regs := fun r =>
 
 def selAct (p q : BitVec 64) : Mx.Act :=
   { unit := 0, fn := selFn, base := 0x20000, frame := { size := 16, outArea := 0, slotOff := fun _ => none }, outSP := 0x20000,
-    regs := selRegs p q, heap := [] }
+    regs := selRegs p q, heap := [], sp := 0x20000 - 16 }
 
 /-- The selected code of `t3 := (t1 - t2) / 4` (`selInstr`), run on the
 `Mx` machine; its result read from `t3`'s register. -/
@@ -295,9 +295,9 @@ theorem ptrDiff_select_floor :
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
-Until PR A4 selection refuses each atomic operation (`scaleOkB`), and
-until PR A2 the bridge's premise excludes it (`StaticInst`); a plain
-load of the same object is accepted by both. -/
+Until PR A4 selection refuses each atomic operation (`scaleOkB`); since
+PR A2 the bridge's premise accepts it (`StaticInst`), as it accepts a
+plain load of the same object, which both accept. -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
@@ -310,13 +310,12 @@ theorem atomic_refused :
       ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
       ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
 
-theorem atomic_not_progOk :
-    ¬ Bridge.ProgOk [unitOf aloadOnly] ∧ ¬ Bridge.ProgOk [unitOf astoreOnly] ∧
-      ¬ Bridge.ProgOk [unitOf armwOnly] ∧ ¬ Bridge.ProgOk [unitOf afenceOnly] ∧
-      Bridge.StaticFn plainLoadOnly := by
-  refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, IR.Instr.isAtomic, IR.Instr.isVaArg, IR.Instr.isVa, aloadOnly,
-      astoreOnly, armwOnly, afenceOnly, plainLoadOnly, fn1, ret7]
+theorem atomic_static :
+    Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧
+      Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, aloadOnly, astoreOnly, armwOnly, afenceOnly,
+      plainLoadOnly, fn1, ret7]
 
 /-! ### The varargs builtins (varargs PR 1b-ii)
 
@@ -324,7 +323,7 @@ Selection lowers `vaStart` and `vaEnd` by their fixed rules
 (`Rules.vaStartRule`, `vaEndRule`; `Mx/SelectTests.lean` shows the code),
 so its premise accepts both, as it accepts a plain load through the same
 pointer (`plainLoadOnly`); the bridge's premise accepts all three
-(`StaticInst` reads only `Instr.isAtomic`). -/
+(`StaticInst` refuses only the dynamic allocations). -/
 
 def vaStartOnly : Cfg.Func := fn1 [.op (.vaStart (.slot 0))] ret7
 def vaEndOnly : Cfg.Func := fn1 [.op (.vaEnd (.slot 0))] ret7
@@ -336,7 +335,7 @@ theorem va_accepted :
 theorem va_static :
     Bridge.StaticFn vaStartOnly ∧ Bridge.StaticFn vaEndOnly ∧ Bridge.StaticFn plainLoadOnly := by
   refine ⟨?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVaArg,
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isVaArg,
       vaStartOnly, vaEndOnly, plainLoadOnly, fn1, ret7]
 
 /-- `va_arg` (varargs PR 2-ii): selection lowers it by its fixed rule
@@ -344,6 +343,15 @@ theorem va_static :
 def vaArgOnly : Cfg.Func := fn1 [.op (.vaArg (t := .cint) ⟨1⟩ (.slot 0) false)] ret7
 
 theorem vaArg_accepted : ShapeExtra.check (unitOf vaArgOnly) = true := by decide
+
+/-- `va_copy` (varargs PR 3): selection lowers it by its fixed rule
+(`Rules.vaCopyRule`), so its premise accepts it too. -/
+def vaCopyOnly : Cfg.Func :=
+  { fn1 [.op (.vaCopy (.slot 0) (.slot 1))] ret7 with
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 },
+      { id := 1, size := 8, align := 8, type := slotTy 8 }] }
+
+theorem vaCopy_accepted : ShapeExtra.check (unitOf vaCopyOnly) = true := by decide
 
 /-! ### Volatile accesses (volatile part (c))
 

@@ -29,7 +29,7 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
 - `void f(volatile int p) { }` is typed at `vol := true` and not at
   `vol := false`, and its entry (`C.volEntry`, the parameter's
   initialisation from its binding) is typed at `vol := true`
-  (`volEntry_typed`, `tinv_volEntry`), and every step from the waiting
+  (`Progress.volEntry_typed`, `tinv_volEntry`), and every step from the waiting
   state of its unit, the call in among them, keeps `TInvAt` at
   `vol := true` (`TInvAt.cstep`);
 - the initialisation context of a `volatile int` object is `GoodCAt` at
@@ -47,7 +47,7 @@ open VerifiedCC.IR.Lc.LowerTests
 scoped instance (ps : List Program) : Profiles ps := { profile := fun _ => C.Profile.base }
 
 /-- A floating condition is a controlling expression only with the flag. -/
-example : condTy true oneD = true ∧ condTy false oneD = false := by decide
+example : condTy #[] true oneD = true ∧ condTy #[] false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
 example {vo : Bool} : TypedKAt ctxPv voidTy true vo (.loopWhile oneD .null .stop) := by
@@ -186,11 +186,11 @@ theorem volUnit_checkAt : (Typed.checkAt false volUnit false true, Typed.checkAt
   decide +kernel
 
 /-- Its entry (`C.volEntry`: the parameter's initialisation from its
-binding, then the body) is typed at `vol := true` (`volEntry_typed`). -/
+binding, then the body) is typed at `vol := true` (`Progress.volEntry_typed`). -/
 example : Typed.stmt { T := Target.x86_64_linux, P := volUnit, vars := [volParam.var] } volFn.type.ret
     (C.volEntry volBody) false false true = true := by
   have h : Typed.func Target.x86_64_linux volUnit volFn volBody false false true = true := by decide +kernel
-  simpa [volBody] using volEntry_typed h
+  simpa [volBody] using Progress.volEntry_typed h
 
 /-- Entering `f` (`tinv_volEntry`), from the unit's typing at
 `vol := true`, gives an activation of `f` its entry's typing. -/

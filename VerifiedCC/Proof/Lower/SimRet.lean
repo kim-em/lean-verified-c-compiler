@@ -80,31 +80,32 @@ as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
 def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ (u : Nat) P d body fn, ps[u]? = some P → C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false →
-    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
+    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt (unitEnums ps u) fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
 
 /-- **A lowered function's result type**, at either flag, on x86-64. -/
-theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
-    RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
+theorem retTyR_ofAt {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es Target.x86_64_linux f fl = some sig) :
+    RetTyRAt es fl Target.x86_64_linux f.ret sig.ret := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es Target.x86_64_linux q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
-    · cases hs : styOf? Target.x86_64_linux f.ret.ty fl with
+    · cases hs : sigStyOf? es Target.x86_64_linux f.ret.ty fl with
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noAbiTy_of_styOfAt hs⟩
+        have hs' := (sigStyOf?_some hs).1
+        exact .inr ⟨t, rfl, hs', noAbiTy_of_styOfAt hs'⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ d b _ _ hm hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
+  fun _ _ d b _ hP hm hf => unitEnums_of hP ▸ Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -162,7 +163,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
       obtain ⟨e', hpl⟩ := hpl₀.plugRet
-      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 hinv.intRes.1) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)

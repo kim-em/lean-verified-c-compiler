@@ -280,13 +280,29 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
     · exact JF.recordEv (fun f hf => h f (List.mem_cons_of_mem _ hf)) ev f hf
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
-/-- A function of the units has its jumps inside loops. -/
+/-- A function of the units has its jumps where `Typed.jumps` puts them:
+every `continue` inside a loop of the body, every `break` inside a loop
+or a `switch` of it (C17 6.8.6.2p1, 6.8.6.3p1). `goto` is checked
+separately (`func_gotos`). -/
 theorem fun_jumps (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false body.body = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   exact func_jumps (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+
+/-- So does its entry statement (`entryS`), with the same guarantee:
+`C.volEntry`'s initialisations have no `break` or `continue`
+(`jumps_volEntry`). -/
+theorem fun_jumpsE (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false (entryS body) = true := by
+  unfold entryS; split
+  · rw [jumps_volEntry]; exact fun_jumps hU hdef
+  · exact fun_jumps hU hdef
+
+theorem fun_jumpsV (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+    (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false (volEntry body) = true := by
+  rw [jumps_volEntry]; exact fun_jumps hU hdef
 
 /-- Preservation of the jump invariant from a state of `SInvGR`. -/
 theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
@@ -375,7 +391,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
@@ -386,12 +402,17 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
-    -- vol := false: generalised by c-2a-iii-2d
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv => rw [def_noVolParam hU hdef] at hv; cases hv
-    -- vol := false: generalised by c-2a-iii-2d
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hs
+      rw [internal_retNotComp hp he hcmp] at hr; cases hr
+    | internalVol _ _ _ _ _ _ _ hdef =>
+      exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumpsV hU hdef, trivial, fun f hf => by
+        rcases List.mem_cons.1 hf with rfl | hf
+        · exact ⟨hj.1, hj.2.1⟩
+        · exact hj.2.2 f hf⟩
     | internalVa _ _ _ _ _ _ _ hdef =>
-      rw [def_noVolParam hU hdef]
-      exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, fun f hf => by
+      exact ⟨by simpa [Cont.inLoop, Cont.inBrk, entryS] using fun_jumpsE hU hdef, trivial, fun f hf => by
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
@@ -434,9 +455,13 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | initBFUB => trivial
   | initAggV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initAggUB | exprAggUB => trivial
-  | retInternal =>
+  | retInternal | retInternalMem | retInternalMemMissing =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
   | retIndetUB => trivial
   | retOut | retOutMem | retOutMemMissing => exact JF.recordEv hj _
   | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
@@ -447,17 +472,16 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | asmNext | asmEnter => simp [SInvGR, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmConflictTmpsUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
   | callIn _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, JF.recordEv hj _⟩
-  -- vol := false: generalised by c-2a-iii-2d
-  | callInVol _ ht _ _ _ hv =>
+  | callInVol _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
-    rw [def_noVolParam hU hdef] at hv; cases hv
+    exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumpsV hU hdef, trivial, JF.recordEv hj _⟩
   | callInUB => trivial
   | exit | abort => trivial
   | envIdle => exact hj

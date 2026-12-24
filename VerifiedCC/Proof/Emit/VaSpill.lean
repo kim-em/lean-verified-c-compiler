@@ -406,7 +406,7 @@ theorem VaByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (
   have L := ofFunc_layout a.fn (E.al a.fn)
   have := L.spillBase
   have hsz' : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
-  have hsp : a.sp = a.base - (Frame.ofFunc a.fn (E.al a.fn)).size := by unfold Mx.Act.sp; rw [hsz']
+  have hsp : a.sp = a.base - (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.sp, hsz']
   have hoff : (fctx E a).fr.spillOff k =
       (Frame.ofFunc a.fn (E.al a.fn)).size - ((Frame.ofFunc a.fn (E.al a.fn)).spillBase + 8 * (k + 1)) :=
     spillOff_eq k

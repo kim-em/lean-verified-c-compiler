@@ -75,13 +75,13 @@ theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
 floating type. A `switch`'s selector is an integer (6.8.4.2p1,
 `succ_switchVal`). -/
 def CondOk (Y : Typed.Ctx) (fl vo : Bool) (c : Ast.Expr) : Prop :=
-  Typed.expr Y c fl false vo = true ∧ (Typed.isScalar c vo = true ∨ (fl = true ∧ Typed.isFlt c = true))
+  Typed.expr Y c fl false vo = true ∧ (Typed.isScalar Y.P.enums c vo = true ∨ (fl = true ∧ Typed.isFlt c = true))
 
 /-- The typing facts of an `if` or a loop with its controlling
 expression, at either flag. -/
 theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
-    (h0 : fl = false → (Typed.expr Y c false false vo = true ∧ Typed.isScalar c vo = true) ∧ P)
-    (h1 : fl = true → (Typed.expr Y c true false vo = true ∧ (Typed.isScalar c vo || Typed.isFlt c) = true) ∧ P) :
+    (h0 : fl = false → (Typed.expr Y c false false vo = true ∧ Typed.isScalar Y.P.enums c vo = true) ∧ P)
+    (h1 : fl = true → (Typed.expr Y c true false vo = true ∧ (Typed.isScalar Y.P.enums c vo || Typed.isFlt c) = true) ∧ P) :
     CondOk Y fl vo c ∧ P := by
   cases fl
   · obtain ⟨⟨h, hs⟩, hp⟩ := h0 rfl; exact ⟨⟨h, .inl hs⟩, hp⟩
@@ -158,11 +158,14 @@ theorem succ_strStores (s : SlotId) : ∀ (N : Nat) (off : Nat) (bs : List (BitV
 
 /-- The scalar types of the slice have sizes the lowering stores zeros
 of. -/
-theorem scalarSize_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+theorem scalarSize_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? es q = some τ) :
     ∃ wd, C.scalarSize Target.x86_64_linux es q.ty = some wd ∧ (bitsOf (8 * wd)).isSome = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
+  rcases ctype_slice ht with ⟨k, hk, rfl | ⟨e, rfl, hes⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
+  · refine ⟨(Target.x86_64_linux.intLayout k).size, by
+      simp [C.scalarSize, QualType.ty, Frontend.Slice.enumSliceKind?_enumKind hes], ?_⟩
+    cases k <;> simp [Slice.intKindOk] at hk <;> rfl
   · exact ⟨8, rfl, rfl⟩
 
 /-- A zero initialisation's shape exists for an object with a size, and
@@ -247,7 +250,7 @@ theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
 /-- A store of a scalar or floating value, with the flag. -/
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
     (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
-  simp only [Typed.initStep] at h
+  simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
   rw [hc.T] at h
   split at h
@@ -260,8 +263,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
       rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
-      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
         Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
@@ -287,7 +290,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   | store path e =>
     cases fl
     case true => exact succ_initStoreT hc h
-    simp only [Typed.initStep] at h
+    simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
@@ -299,8 +302,8 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       dsimp only
       -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
       rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
-      refine Succ.bind (succ_styOfAt rfl hτ) fun t ht => ?_
-      refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
+      refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
+      refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
         Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
@@ -408,8 +411,8 @@ recognises it: a result type of the first slice (`slice?`), `void`,
 and, with the flag, a floating result type that `flt?` recognises; and
 the result is no structure or union (so `Typed.retMem` holds of no
 return, `typed_retMem_of_notComp`). -/
-def RetOk (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
-  (∀ τ, Slice.QualType.sliceAt? vo ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
+def RetOk (es : Array EnumInfo) (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
+  (∀ τ, Slice.QualType.sliceAt? es vo ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
     ∀ k, ret.ty ≠ .composite k
 
@@ -423,7 +426,7 @@ def RetMemOk (Y : Typed.Ctx) (ret : QualType) (sret : Option Sty) : Prop :=
 /-- The return facts of either lowering of a definition: `RetOk` for
 `Lower.funcScalar`, `RetMemOk` for `Lower.funcMem`. -/
 def RetKind (Y : Typed.Ctx) (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
-  RetOk vo fl ret sret ∨ RetMemOk Y ret sret
+  RetOk Y.P.enums vo fl ret sret ∨ RetMemOk Y ret sret
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
@@ -534,7 +537,7 @@ theorem SOk.of_stOk {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt}
 /-- The controlling expression of a `switch` of an integer type `k` is
 lowered to code and a value of `k`'s lowered type. -/
 theorem succ_switchVal {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
-    (h : Typed.expr Y e fl false vo = true) {k : IntKind} (hk : Slice.QualType.sliceAt? vo e.ty = some (.int k)) :
+    (h : Typed.expr Y e fl false vo = true) {k : IntKind} (hk : Slice.QualType.sliceAt? Y.P.enums vo e.ty = some (.int k)) :
     Succ (switchVal X e fl) (fun r => StOk r.1 ∧ r.2.1 = kbits k ∧ r.2.2.1 = Target.x86_64_linux.isSigned k) := by
   unfold switchVal
   exact Succ.mono (succ_sub' (P := fun r => r.1 = kbits k ∧ r.2.1 = Target.x86_64_linux.isSigned k)
@@ -595,23 +598,23 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
     (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
-  have h1 : Slice.QualType.sliceAt? vo e.ty = none := sliceAt_comp hk
+  have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? e.ty = none := by
     revert hk; generalize e.ty = q; obtain ⟨t, q, a⟩ := q
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   cases fl
   · obtain ⟨-, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
-        (Slice.QualType.sliceAt? vo ret).isSome = true ∧ Typed.tyOf e vo = Slice.QualType.sliceAt? vo ret := by
+        (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∧ Typed.tyOf Y.P.enums e vo = Slice.QualType.sliceAt? Y.P.enums vo ret := by
       cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Bool.and_eq_true,
         and_assoc, beq_iff_eq] at h <;> exact h
     rw [← hte, tyOf_eq, h1] at hs; cases hs
   · obtain ⟨-, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
-        ((Slice.QualType.sliceAt? vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
-        Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo ret ∧
+        ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
+        Slice.QualType.sliceAt? Y.P.enums vo e.ty = Slice.QualType.sliceAt? Y.P.enums vo ret ∧
         (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
       cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.sameVal,
         Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
-    have he' : Slice.QualType.sliceAt? vo ret = none := hts.symm.trans h1
+    have he' : Slice.QualType.sliceAt? Y.P.enums vo ret = none := hts.symm.trans h1
     have hf' : Slice.QualType.flt? ret = none := by
       rw [h2] at htf; revert htf; cases Slice.QualType.flt? ret <;> simp
     simp [he', hf'] at hs
@@ -624,16 +627,16 @@ fails, so such a return is not typed at all. -/
 theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
     (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
     Typed.retMem Y ret e = true := by
-  have h1 : Slice.QualType.sliceAt? vo ret = none := sliceAt_comp hk
+  have h1 : Slice.QualType.sliceAt? Y.P.enums vo ret = none := sliceAt_comp hk
   have h2 : Slice.QualType.flt? ret = none := by
     revert hk; obtain ⟨t, q, a⟩ := ret; intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   cases fl
-  · have : (Typed.expr Y e false false vo && (Slice.QualType.sliceAt? vo ret).isSome &&
-        Typed.tyOf e vo == Slice.QualType.sliceAt? vo ret || Typed.retMem Y ret e) = true := by
+  · have : (Typed.expr Y e false false vo && (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome &&
+        Typed.tyOf Y.P.enums e vo == Slice.QualType.sliceAt? Y.P.enums vo ret || Typed.retMem Y ret e) = true := by
       cases vo <;> simp only [Typed.stmt] at h <;> exact h
     simpa [h1] using this
-  · have : (Typed.expr Y e true false vo && ((Slice.QualType.sliceAt? vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
-        Typed.sameVal e.ty ret vo || Typed.retMem Y ret e) = true := by
+  · have : (Typed.expr Y e true false vo && ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
+        Typed.sameVal Y.P.enums e.ty ret vo || Typed.retMem Y ret e) = true := by
       cases vo <;> simp only [Typed.stmt] at h <;> exact h
     simpa [h1, h2] using this
 
@@ -893,7 +896,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
       cases fl
       · obtain ⟨he, hs, hte⟩ : Typed.expr Y e false false vo = true ∧
-            (Slice.QualType.sliceAt? vo ret).isSome = true ∧ Typed.tyOf e vo = Slice.QualType.sliceAt? vo ret := by
+            (Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∧ Typed.tyOf Y.P.enums e vo = Slice.QualType.sliceAt? Y.P.enums vo ret := by
           cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Bool.and_eq_true,
             and_assoc, beq_iff_eq] at h <;> exact h
         obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -901,8 +904,8 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
           obtain ⟨v', rfl, hv'⟩ := hv τ ((tyOf_eq e vo).symm.trans (hte.trans hτ))
           exact ⟨v', rfl, by rw [hv', hr.1 τ hτ]⟩
       · obtain ⟨he, hs, hts, htf⟩ : Typed.expr Y e true false vo = true ∧
-            ((Slice.QualType.sliceAt? vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
-            Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo ret ∧
+            ((Slice.QualType.sliceAt? Y.P.enums vo ret).isSome = true ∨ (Slice.QualType.flt? ret).isSome = true) ∧
+            Slice.QualType.sliceAt? Y.P.enums vo e.ty = Slice.QualType.sliceAt? Y.P.enums vo ret ∧
             (Slice.QualType.flt? e.ty == Slice.QualType.flt? ret) = true := by
           cases vo <;> simp only [Typed.stmt, C.typed_retMem_of_notComp hr.2.2.2, Bool.or_false, Typed.sameVal,
             Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h <;> exact h
@@ -950,7 +953,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     simp only [Typed.stmt, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨⟨he, hint⟩, hb⟩, hcases⟩ := h
     simp only [Typed.jumps] at hj
-    obtain ⟨k, hk⟩ : ∃ k, Slice.QualType.sliceAt? vo e.ty = some (.int k) := intTyAt_of hint
+    obtain ⟨k, hk⟩ : ∃ k, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some (.int k) := intTyAt_of hint
     have hkok : Slice.intKindOk k = true := by
       obtain ⟨t, qs, w, -, ⟨k', hk', -, h2⟩ | ⟨_, _, _, h2⟩⟩ := sliceAt_shape hk
       · cases h2; exact hk'

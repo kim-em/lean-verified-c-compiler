@@ -74,6 +74,9 @@ def Instr.vregs : Instr → List VReg
   | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2.2)).toList
   | .vload _ d a => d :: a.vregs
   | .vstore _ a s => a.vregs ++ s.vregs
+  | .dynAlloc d mk n => [d, mk, n]
+  | .alloca d n => [d, n]
+  | .release mk => [mk]
 
 def Edge.vregs (e : Edge) : List VReg := e.args
 

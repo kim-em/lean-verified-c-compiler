@@ -137,7 +137,7 @@ theorem SaveByte.range {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h 
   have := L.edgeEnd; rw [L.edgeBase] at this
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
   have hin := hok.2.2.2.2.1
-  unfold Mx.Act.sp; omega
+  simp only [hok.sp]; omega
 
 /-- A save slot is apart from every spill slot. -/
 theorem SaveByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} (h : SaveByte E a y) {k : Nat}
@@ -151,7 +151,7 @@ theorem SaveByte.not_spill {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat}
   have L := ofFunc_layout a.fn (E.al a.fn)
   have := L.edgeEnd; rw [L.edgeBase] at this
   have := spill_in (a := E.al a.fn) hk
-  unfold Mx.Act.sp; simp only [fctx, Frame.spillOff, Frame.rspOff] at hd hs ⊢
+  simp only [hok.sp]; simp only [fctx, Frame.spillOff, Frame.rspOff] at hd hs ⊢
   omega
 
 /-- Below the save area's start, no byte is in the register save area
@@ -176,7 +176,7 @@ theorem FrameOK.sp_mod16 {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) : a.sp % 16
   have h16 := size_mod16 a.fn (E.al a.fn)
   have hb := hok.2.2.1.1
   have hin := hok.2.2.2.2.1
-  unfold Mx.Act.sp; omega
+  simp only [hok.sp]; omega
 
 /-- The return address's bytes are in no register save area. -/
 theorem FrameOK.inVa_false_top {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat}
@@ -227,8 +227,9 @@ theorem SaveByte.reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {y : Nat} 
     have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
     have L := ofFunc_layout a.fn (E.al a.fn)
     have := L.outEnd; rw [L.edgeBase] at this
-    unfold Mx.Act.sp; omega)
-  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
+    simp only [hok.sp]; omega)
+  simp only [Mx.Act.reserved, Mx.Act.inDyn, hok.dyn, List.any_nil, Bool.not_false, Bool.and_true, Bool.and_eq_true,
+    decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
   refine ⟨⟨hr.1, by omega⟩, ?_⟩
   simp only [Mx.Act.inSlot, List.any_eq_false]
   intro d _
@@ -286,7 +287,7 @@ theorem FrameOK.size8 {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : 8 ≤ a.frame.
   rw [h.2.1, frameOf_size]; exact size_ge8 _ _
 
 theorem sp_le_ra {E : ECtx} {a : Mx.Act} (h : FrameOK E a) : a.sp ≤ a.base - 8 := by
-  have := h.size8; unfold Mx.Act.sp; omega
+  have := h.size8; rw [h.sp]; omega
 
 theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) : FrameOK E a := by
@@ -414,12 +415,13 @@ theorem spill_reserved {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (hin : FrameI
   have L := ofFunc_layout a.fn (E.al a.fn)
   have hva : a.inVa x = false := hok.inVa_false (by
     have := L.edgeEnd; have := L.edgeBase; have := L.spillBase
-    unfold Mx.Act.sp at h1 h2; omega)
+    simp only [hok.sp] at h1 h2; omega)
   have hvo : a.inOut x = false := hok.inOut_false (by
     have := L.outEnd; rw [L.edgeBase] at this
-    unfold Mx.Act.sp at h1 h2 ⊢; omega)
-  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
-  unfold Mx.Act.sp at h1 h2 ⊢
+    simp only [hok.sp] at h1 h2 ⊢; omega)
+  simp only [Mx.Act.reserved, Mx.Act.inDyn, hok.dyn, List.any_nil, Bool.not_false, Bool.and_true, Bool.and_eq_true,
+    decide_eq_true_eq, Bool.not_eq_true', hva, hvo, and_true]
+  simp only [hok.sp] at h1 h2 ⊢
   refine ⟨⟨by omega, by omega⟩, ?_⟩
   simp only [Mx.Act.inSlot, List.any_eq_false]
   intro d _
@@ -444,7 +446,7 @@ theorem spill_below {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
   have hb := hok.2.2.2.2.1
   refine ⟨?_, fun hs => hs.not_spill hok hlt ⟨h1, h2⟩⟩
   simp only [fctx, Frame.spillOff, Frame.rspOff] at h1 h2
-  unfold Mx.Act.sp at h1 h2; omega
+  simp only [hok.sp] at h1 h2; omega
 
 /-- A home register of the activation's function is saved by its frame. -/
 theorem saved_of_home {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {v : Mx.VReg}
@@ -470,7 +472,7 @@ theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → 
 (`Mx.Step.retInt` clears `vaOut`). -/
 theorem FrameOK.withVa0 {E : ECtx} {a : Mx.Act} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (hok : FrameOK E a) :
     FrameOK E { a with regs := r, heap := hp, vaOut := 0 } :=
-  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, Nat.zero_le _⟩, hok.2.2.2⟩
+  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, Nat.zero_le _, hok.2.2.1.2.2⟩, hok.2.2.2⟩
 
 theorem Rest.withRegsHeapVa0 {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
@@ -481,7 +483,7 @@ theorem Rest.withRegsHeapVa0 {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 �
 
 theorem FrameOK.withVa {E : ECtx} {a : Mx.Act} {n : Nat} (hok : FrameOK E a) (hn : n ≤ outAreaOf a.fn) :
     FrameOK E { a with vaOut := n } :=
-  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, hn⟩, hok.2.2.2⟩
+  ⟨hok.1, hok.2.1, ⟨hok.2.2.1.1, hn, hok.2.2.1.2.2⟩, hok.2.2.2⟩
 
 theorem Rest.withVa {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} {n : Nat} (hn : n ≤ outAreaOf a.fn) (h : Rest E M a ρ stk ctl) :
@@ -521,7 +523,7 @@ theorem match_after_dst {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : Li
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
   have hfit : HomesFit (fctx E a) (s.data.regs.get64 .rsp) a.fn.vregs := by
     refine homesFit_of_valid (hV.of hok) ?_
-    rw [hsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
+    rw [hsp, ← hsz]; simp only [hok.sp]; have := hin.2.1; have := hin.2.2; omega
   have hrsp : e.regs.get64 .rsp = s.data.regs.get64 .rsp := hpost.rsp hfit.safe hdst
   -- the bytes `e` changed are in `dst`'s spill slot
   have hout : ∀ x, (∀ j, (E.al a.fn).loc dst = .spill j →
@@ -686,6 +688,7 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
   | callInd => exact absurd rfl (hci _ _ _)
   | vload => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
   | vstore => exact ((allI_ldOp _ _ _ _).append (allI_addr _ _)).append (allI_storeAt _)
+  | dynAlloc | alloca | release => exact AllI.nil
   | fbin f op =>
     exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
       (allI_stV _ _ _)
@@ -990,7 +993,7 @@ theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
         rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [hrsp, ← BitVec.ofNat_add]
       congr 1
-      unfold Mx.Act.sp; have := hin.2.1; omega
+      simp only [hok.sp]; have := hin.2.1; omega
     | regSave =>
       rw [hx] at hbv
       simp only [Mx.baseVal] at hbv
@@ -1010,7 +1013,7 @@ theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
         rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [hrsp, ← BitVec.ofNat_add]
       congr 1
-      unfold Mx.Act.sp; have := hin.2.1; omega
+      simp only [hok.sp]; have := hin.2.1; omega
     | inArgs =>
       rw [hx] at hbv
       simp only [Mx.baseVal, Option.some.injEq] at hbv
@@ -1024,7 +1027,7 @@ theorem addrVal_of_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
         rw [← hbody.2.1, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       rw [hrsp, ← BitVec.ofNat_add]
       congr 1
-      unfold Mx.Act.sp; have := hin.2.1; omega
+      simp only [hok.sp]; have := hin.2.1; omega
     | sym g =>
       rw [hx] at hbv
       simp only [Mx.baseVal] at hbv
@@ -1119,7 +1122,7 @@ theorem Inv.stored {E : ECtx} (hV : AlValid E) {d e : MachineData} {a : Mx.Act} 
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
   have hfit : HomesFit (fctx E a) (d.regs.get64 .rsp) a.fn.vregs := by
     refine homesFit_of_valid (hV.of hok) ?_
-    rw [hv.rsp, ← hsz]; unfold Mx.Act.sp; have := hin.2.1; have := hin.2.2; omega
+    rw [hv.rsp, ← hsz]; simp only [hok.sp]; have := hin.2.1; have := hin.2.2; omega
   have hrsp : e.regs.get64 .rsp = d.regs.get64 .rsp := hpost.rsp hfit.safe hdst
   have hout : ∀ x, (∀ j, (E.al a.fn).loc dst = .spill j →
       ¬ (a.sp + (fctx E a).fr.spillOff j ≤ x ∧ x < a.sp + (fctx E a).fr.spillOff j + 8)) →

@@ -225,6 +225,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
+  | vaCopy => exact (commit _ _ _).trans ((commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl)))
   | vaArgReg _ _ hg _ _ hL => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ hL _ _ _ _ hn =>
     exact (vaListGet hg).trans ((commit _ _ _).trans ((load hL).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
