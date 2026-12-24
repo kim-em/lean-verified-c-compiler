@@ -1329,13 +1329,14 @@ def calleeOf (X : ECtx) (fn : Ast.Expr) (fl : Bool) : LM Callee :=
   | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
 
 /-- A call whose result is returned in memory: the callee, evaluated
-first, then the arguments, which must have no effect (`noEffect`; the
-callee is not checked), then `Lc.Stmt.callMem`, which
+first, then the arguments; neither may have an effect (`noEffect`), so
+that nothing before the call suspends or stores. Then `Lc.Stmt.callMem`, which
 allocates the result object, of the result type's size and alignment,
 and puts its address in a fresh temporary, the value. Not through a
 variadic prototype. -/
 def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (fl : Bool) : LM (Temp .ptr) := do
   need (args.toList.all noEffect) "a call returned in memory with an argument that has an effect"
+  need (noEffect fn) "a call returned in memory through a callee that has an effect"
   let callee ← calleeOf X fn fl
   let vs ← rvalueArgs X args fl
   need (!vaCallOf fty) "a call through a variadic prototype whose result is returned in memory"
