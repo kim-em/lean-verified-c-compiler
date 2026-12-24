@@ -317,10 +317,15 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
         · exact h
         · rw [hf] at h'; cases h'
       refine vaArg_goodOrBad (hin _ _) (.reg hw1 hc hg (by simpa using hgp) hadd hl) fun ⟨hd, hsh⟩ => ?_
-      obtain ⟨bo, oo, u, t', sf, hd⟩ := hd
-      have hR := C.Red.vaArgReg (X := ⟨L, a⟩) (ap := ap) (fp := fp) hw1 hc hg (by simpa using hgp) hadd hl hd hbk hw hvl hsh
-      try simp only [Nat.mul_one] at hR
-      exact CUm.red hR (valR_set (aload_tyOK hl))
+      obtain ⟨ovf', bo, oo, u, t', sf, ⟨hg', hd⟩ | he⟩ := hd
+      · have hR := C.Red.vaArgReg (X := ⟨L, a⟩) (ap := ap) (fp := fp) hw1 hc hg' (by simpa using hgp) hadd hl
+          (.inl hd) hbk hw hvl hsh
+        try simp only [Nat.mul_one] at hR
+        exact CUm.red hR (valR_set (aload_tyOK hl))
+      · have hR := C.Red.vaArgReg (X := ⟨L, a⟩) (ap := ap) (fp := fp) (bo := 0) (oo := 0) (u := 0) (t := .void) (sf := 0)
+          hw1 hc hg (by simpa using hgp) hadd hl (.inr he) hbk hw hvl hsh
+        try simp only [Nat.mul_one] at hR
+        exact CUm.red hR (valR_set (aload_tyOK hl))
     | @vaArgOvf _ _ _ _ _ q b off m₁ gp ovf reg bo oo bq oq m₂ v blk m₃ np hf hp hg hgp hcur hl _ hbk hw _ hn =>
       have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_
@@ -356,9 +361,11 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
         · rw [hf] at h'; cases h'
         · exact h
       refine vaArg_goodOrBad (hin _ _) (.sse hcs hc hg hgp hadd hl) fun hd => ?_
-      obtain ⟨bo, oo, u, t', sg, hd⟩ := hd
-      exact CUm.red (C.Red.vaArgSse (X := ⟨L, a⟩) (ap := ap) (fp := fp) hcs hc hg hgp hadd hl hd hbk hw hvl)
-        (valR_set (aload_tyOK hl))
+      obtain ⟨ovf', bo, oo, u, t', sg, ⟨hg', hd⟩ | he⟩ := hd
+      · exact CUm.red (C.Red.vaArgSse (X := ⟨L, a⟩) (ap := ap) (fp := fp) hcs hc hg' hgp hadd hl (.inl hd) hbk hw hvl)
+          (valR_set (aload_tyOK hl))
+      · exact CUm.red (C.Red.vaArgSse (X := ⟨L, a⟩) (ap := ap) (fp := fp) (bo := 0) (oo := 0) (u := 0) (t := .void)
+          (sg := 0) hcs hc hg hgp hadd hl (.inr he) hbk hw hvl) (valR_set (aload_tyOK hl))
     | @vaArgSseOvf _ _ _ _ _ q b off m₁ fo ovf reg bo oo bq oq m₂ v blk m₃ np hf hp hg hgp hcur hl _ hbk hw _ hn =>
       have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_

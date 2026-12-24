@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Step
 
 /-!
-# `RedUB.vaArgBad` adds no undefined behaviour for an ordinary list
+# `RedUB.vaArgBad` adds no undefined behaviour for an ordinary list or an environment's
 
 `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some placement
 of the addresses its reads reveal (`Mem.RevealMore m m₁`), the reads
@@ -38,14 +38,19 @@ block owners (`VaEnvArea`), `Mem.vaSlots`, the overflow offset
 (`vaOvfOff`, by the alignment) and `VaShape` agree; and a slot of
 addressed fragments decodes to the same integer.
 
-Only lists with whole-pointer members (case (i)) are covered. A list whose
-pointer members are integer bytes, as the environment writes them, is
-decoded through `Mem.IntToPtr`, and `IntToPtr.two` may pick different
-pairs of candidates (a zero-size candidate at the address, or blocks that
-overlap). That case (ii) is a known imprecision (ledger 214 C;
-docs/C-SEMANTICS.md, *Known imprecisions*, `ki-va-env-list`), kept out of
-the compiled programs by `slice.va-arg-list`, `slice.abi` and
-`CallInTarget`.
+That is case (i), lists with whole-pointer members. Case (ii) is a list
+the environment wrote, whose 24 bytes are integer bytes (`EnvList`):
+its pointer members are decoded through `Mem.IntToPtr`, and `IntToPtr.two`
+may pick different pairs of candidates (a zero-size candidate at the
+address, beside the blocks that end and start there). The candidates
+are the same at every placement when exposed blocks have addresses;
+the register rules' checks accept any decoding of `overflow_arg_area`
+(`VaArgRead`'s `ovf'`); and every other decoding that reaches a slot
+reaches the same one, the upper block at the address, in a memory with
+a consistent placement (`EnvPlaced`, with `Mem.Consistent`: in a memory
+with none, two live objects could share an address and the decodings
+of `reg_save_area` read different slots). So `vaArgBad_harmless_env`
+holds under those hypotheses.
 -/
 
 namespace VerifiedCC.C.VaArgBadHarmless
@@ -755,8 +760,10 @@ theorem vaArgBad_ck {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r 
         (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
       refine ⟨?_, shape_of hK hsl h11⟩
       rcases h7 with ⟨hc, hs, ho⟩ | he
-      · exact ⟨_, _, _, _, _, ck_cur hK1 hsl hv (.inl ⟨hc, hs, ho⟩)⟩
-      · exact ⟨0, 0, 0, .void, 0, .inr (vaEnvArea_keep hK1 he)⟩
+      · rcases ck_cur hK1 hsl hv (.inl ⟨hc, hs, ho⟩) with ⟨hc', hs', ho'⟩ | he'
+        · exact ⟨_, _, _, _, _, _, .inl ⟨g3, hc', hs', ho'⟩⟩
+        · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr he'⟩
+      · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr (vaEnvArea_keep hK1 he)⟩
     | ovf g1 g2 g3 g4 =>
       rw [h1] at g1; cases g1
       obtain ⟨-, -, -, -, rfl, -⟩ := listGet_det hK hlist h3 g3
@@ -805,8 +812,10 @@ theorem vaArgBad_ck {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r 
       have hv := hv_of (by rw [commitAdd_blocks, commit_blocks]) (by rw [commitAdd_slots, commit_slots]) hs₂ hval
         (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
       rcases h7 with ⟨hc, hs, ho⟩ | he
-      · exact ⟨_, _, _, _, _, ck_cur hK1 hsl hv (.inl ⟨hc, hs, ho⟩)⟩
-      · exact ⟨0, 0, 0, .void, 0, .inr (vaEnvArea_keep hK1 he)⟩
+      · rcases ck_cur hK1 hsl hv (.inl ⟨hc, hs, ho⟩) with ⟨hc', hs', ho'⟩ | he'
+        · exact ⟨_, _, _, _, _, _, .inl ⟨g3, hc', hs', ho'⟩⟩
+        · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr he'⟩
+      · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr (vaEnvArea_keep hK1 he)⟩
     | sseOvf g1 g2 g3 g4 =>
       obtain ⟨-, -, -, -, rfl, -⟩ := listGetFp_det hK hlist h3 g3
       omega
@@ -846,5 +855,704 @@ theorem vaArgBad_harmless {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {f
     (hslot : SlotOK X m p ty) (hM : Mem.RevealMore m m₁) (hread : VaArgRead X m₁ p ty Ck) (hn : ¬ Ck) :
     ¬ ∃ r m', Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m' :=
   fun ⟨_, _, hred⟩ => hn (vaArgBad_ck hlist hslot hred hM hread)
+
+/-! ### Case (ii): a list the environment wrote as integer bytes
+
+A list an external variadic function started holds its pointer members
+as integer bytes, which `Mem.IntToPtr` decodes. Its candidates are the
+exposed live objects at the address. A placement (`Mem.RevealMore`)
+gives addresses only to blocks without one, and those are not exposed
+when every exposed block has an address (`ExposedAddr`), so the
+candidates, and the decodings, are the same at `m` and at every
+placement (`intToPtr_fwd`, `intToPtr_bwd`). Two decodings can still
+pick different pairs of candidates (`IntToPtr.two`). The register
+rules' checks accept any decoding of `overflow_arg_area` (`VaArgRead`'s
+`ovf'`), and every other decoding that reaches a slot reaches the same
+one: an access through an ambiguous pointer is to its upper block, at
+the address, with room for the access, and in a memory with a
+consistent placement (`Mem.Consistent`) two live objects with room at
+one address are one (`upper_eq`).
+-/
+
+/-- `M` is `m` with more addresses revealed (`Keep`), the same blocks
+exposed and the same next ambiguity, as `Mem.RevealMore` gives. -/
+structure KeepX (m M : Mem) : Prop where
+  keep : Keep m M
+  exposed : ∀ b blk blk', m.blocks b = some blk → M.blocks b = some blk' → blk'.exposed = blk.exposed
+  next : M.ambNext = m.ambNext
+
+theorem KeepX.refl (m : Mem) : KeepX m m :=
+  ⟨Keep.refl m, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl, rfl⟩
+
+theorem KeepX.trans (h₁ : KeepX m m') (h₂ : KeepX m' m'') : KeepX m m'' := by
+  refine ⟨h₁.keep.trans h₂.keep, fun b blk blk'' hb hb'' => ?_, h₂.next.trans h₁.next⟩
+  obtain ⟨blk', hb', -⟩ := h₁.keep.get hb
+  rw [h₂.exposed b blk' blk'' hb' hb'', h₁.exposed b blk blk' hb hb']
+
+theorem keepX_update {b : BlockId} {blk : Block} {x : Option Nat} (hb : m.blocks b = some blk)
+    (hk : Keep m (m.update b { blk with addr := x })) : KeepX m (m.update b { blk with addr := x }) := by
+  refine ⟨hk, fun b' y y' hy hy' => ?_, rfl⟩
+  simp only [Mem.update] at hy'
+  split at hy'
+  · subst b'; rw [hb] at hy; cases hy; cases hy'; rfl
+  · rw [hy] at hy'; cases hy'; rfl
+
+theorem revealMore_keepX (h : Mem.RevealMore m m') : KeepX m m' := by
+  induction h with
+  | refl => exact KeepX.refl _
+  | step hr _ ih =>
+    refine KeepX.trans ?_ ih
+    have hk := reveal_keep hr
+    cases hr with
+    | known => exact KeepX.refl _
+    | fresh hb => exact keepX_update hb hk
+  | dead hd _ ih =>
+    refine KeepX.trans ?_ ih
+    have hk := revealDead_keep hd
+    cases hd with
+    | fresh hb => exact keepX_update hb hk
+    | _ => exact KeepX.refl _
+
+theorem commit_next (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).ambNext = m.ambNext := by
+  cases p with
+  | amb => simp only [Mem.commit]; split <;> rfl
+  | _ => rfl
+
+theorem KeepX.commit (h : KeepX m M) (p : Ptr) (s : Bool) : KeepX (m.commit p s) (M.commit p s) :=
+  ⟨h.keep.commit p s, fun b blk blk' hb hb' =>
+    h.exposed b blk blk' (by rwa [commit_blocks] at hb) (by rwa [commit_blocks] at hb'),
+    by rw [commit_next, commit_next, h.next]⟩
+
+theorem KeepX.bump (h : KeepX m M) : KeepX m.bumpAmb M.bumpAmb :=
+  ⟨⟨h.keep.blocks, h.keep.addr, h.keep.choice, h.keep.rep, h.keep.slots⟩, h.exposed,
+    by simp only [Mem.bumpAmb, h.next]⟩
+
+/-- Every exposed block has an address (`Mem.Expose` reveals a block
+before it exposes it). -/
+def ExposedAddr (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.exposed = true → blk.addr.isSome = true
+
+theorem exposedAddr_of_blocks (hb : m'.blocks = m.blocks) (h : ExposedAddr m) : ExposedAddr m' :=
+  fun b blk hb' => h b blk (by rw [← hb]; exact hb')
+
+/-- The facts about `m` that case (ii) uses: a consistent placement
+(`Mem.Consistent`), live blocks that have not died, and exposed blocks
+with addresses. Every memory an execution reaches has them. -/
+structure EnvPlaced (m : Mem) : Prop where
+  consistent : ∃ pl, Mem.Consistent m pl
+  died : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none
+  exposed : ExposedAddr m
+
+theorem strip_isObject {blk blk' : Block} (hs : strip blk' = strip blk) : blk'.isObject = blk.isObject := by
+  have := congrArg Block.isObject hs; exact this
+
+theorem cand_fwd (h : KeepX m M) {v : Nat} {b : BlockId} {blk : Block} {a : Nat} (hc : Mem.Cand m v b blk a) :
+    ∃ blk', Mem.Cand M v b blk' a ∧ strip blk' = strip blk := by
+  obtain ⟨hb, hal, hob, hex, ha, h1, h2⟩ := hc
+  obtain ⟨blk', hb', hs⟩ := h.keep.get hb
+  exact ⟨blk', ⟨hb', by rw [strip_alive hs]; exact hal, by rw [strip_isObject hs]; exact hob,
+    by rw [h.exposed b blk blk' hb hb']; exact hex, (h.keep.addr b blk blk' hb hb').1 a ha, h1,
+    by rw [strip_size hs]; exact h2⟩, hs⟩
+
+theorem cand_bwd (h : KeepX m M) (he : ExposedAddr m) {v : Nat} {b : BlockId} {blk' : Block} {a : Nat}
+    (hc : Mem.Cand M v b blk' a) : ∃ blk, Mem.Cand m v b blk a ∧ strip blk' = strip blk := by
+  obtain ⟨hb', hal, hob, hex, ha, h1, h2⟩ := hc
+  obtain ⟨blk, hb, hs⟩ := h.keep.get' hb'
+  have hex' : blk.exposed = true := by rw [← h.exposed b blk blk' hb hb']; exact hex
+  obtain ⟨a₀, ha₀⟩ := Option.isSome_iff_exists.1 (he b blk hb hex')
+  have e := (h.keep.addr b blk blk' hb hb').1 a₀ ha₀
+  rw [ha] at e; cases e
+  exact ⟨blk, ⟨hb, by rw [← strip_alive hs]; exact hal, by rw [← strip_isObject hs]; exact hob, hex', ha₀, h1,
+    by rw [← strip_size hs]; exact h2⟩, hs⟩
+
+theorem intToPtr_fwd (h : KeepX m M) (he : ExposedAddr m) {v : BitVec 64} {r : Ptr} (hi : Mem.IntToPtr m v r) :
+    Mem.IntToPtr M v r := by
+  cases hi with
+  | none hn => exact .none fun b blk a hc => by obtain ⟨_, hc', -⟩ := cand_bwd h he hc; exact hn _ _ _ hc'
+  | one hc hu =>
+    obtain ⟨_, hc', -⟩ := cand_fwd h hc
+    exact .one hc' fun b' blk' a' hc'' => by obtain ⟨_, h3, -⟩ := cand_bwd h he hc''; exact hu _ _ _ h3
+  | two hne c₁ c₂ e₁ e₂ =>
+    obtain ⟨_, c₁', hs₁⟩ := cand_fwd h c₁
+    obtain ⟨_, c₂', -⟩ := cand_fwd h c₂
+    have := Mem.IntToPtr.two hne c₁' c₂' (by rw [strip_size hs₁]; exact e₁) e₂
+    rwa [h.next] at this
+
+theorem intToPtr_bwd (h : KeepX m M) (he : ExposedAddr m) {v : BitVec 64} {r : Ptr} (hi : Mem.IntToPtr M v r) :
+    Mem.IntToPtr m v r := by
+  cases hi with
+  | none hn => exact .none fun b blk a hc => by obtain ⟨_, hc', -⟩ := cand_fwd h hc; exact hn _ _ _ hc'
+  | one hc hu =>
+    obtain ⟨_, hc', -⟩ := cand_bwd h he hc
+    exact .one hc' fun b' blk' a' hc'' => by obtain ⟨_, h3, -⟩ := cand_fwd h hc''; exact hu _ _ _ h3
+  | two hne c₁ c₂ e₁ e₂ =>
+    obtain ⟨_, c₁', hs₁⟩ := cand_bwd h he c₁
+    obtain ⟨_, c₂', -⟩ := cand_bwd h he c₂
+    have := Mem.IntToPtr.two (m := m) hne c₁' c₂' (by rw [← strip_size hs₁]; exact e₁) e₂
+    rwa [← h.next] at this
+
+/-- Integer bytes. -/
+def IntBytes (bs : List AByte) : Prop := ∀ x ∈ bs, ∃ y, x = AByte.int y
+
+theorem wholePtr_int {bs : List AByte} (h : IntBytes bs) : Mem.wholePtr bs = none := by
+  cases bs with
+  | nil => rfl
+  | cons x xs => obtain ⟨y, rfl⟩ := h x List.mem_cons_self; rfl
+
+theorem revealFrags_int {a a' : Mem} {bs : List AByte} (h : IntBytes bs) (hr : Mem.RevealFrags a bs a') :
+    a' = a := by
+  induction hr with
+  | nil => rfl
+  | fragLive => exact absurd (h _ List.mem_cons_self) (by rintro ⟨_, h⟩; cases h)
+  | fragDead => exact absurd (h _ List.mem_cons_self) (by rintro ⟨_, h⟩; cases h)
+  | other _ _ ih => exact ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+theorem revealFrags_int_mk {a : Mem} : ∀ {bs : List AByte}, IntBytes bs → Mem.RevealFrags a bs a
+  | [], _ => .nil
+  | x :: xs, h => by
+    obtain ⟨y, rfl⟩ := h x List.mem_cons_self
+    exact .other (fun p i e => by cases e) (revealFrags_int_mk fun z hz => h z (List.mem_cons_of_mem _ hz))
+
+theorem intBytes_int : ∀ {bs : List AByte}, IntBytes bs → ∃ ints, ∀ M : Mem, M.intBytes bs = some ints
+  | [], _ => ⟨[], fun _ => rfl⟩
+  | x :: xs, h => by
+    obtain ⟨y, rfl⟩ := h x List.mem_cons_self
+    obtain ⟨ys, hys⟩ := intBytes_int fun z hz => h z (List.mem_cons_of_mem _ hz)
+    exact ⟨y :: ys, fun M => by simp only [Mem.intBytes] at hys ⊢; rw [List.mapM_cons, hys M]; rfl⟩
+
+/-- The address integer bytes spell (`Decode.ptrInts`). -/
+def bytesAddr (ints : List (BitVec 8)) : BitVec 64 := BitVec.ofNat 64 (natOfBytes ints)
+
+theorem vaPtrField_int {a a' : Mem} {bs : List AByte} {r : Ptr} {ints : List (BitVec 8)} (h : IntBytes bs)
+    (hi : ∀ M : Mem, M.intBytes bs = some ints) (hf : VaPtrField a bs a' r) :
+    (a' = a.bumpAmb ∧ Mem.IntToPtr a (bytesAddr ints) r) ∨
+      (a' = a ∧ r = .addr 0 ∧ ∀ q, ¬ Mem.IntToPtr a (bytesAddr ints) q) := by
+  cases hf with
+  | dec hd =>
+    cases hd with
+    | ptrWhole hw => rw [wholePtr_int h] at hw; cases hw
+    | ptrInts _ hr hi' hp =>
+      obtain rfl := revealFrags_int h hr
+      rw [hi] at hi'; cases hi'
+      exact .inl ⟨rfl, hp⟩
+  | none hn =>
+    exact .inr ⟨rfl, rfl, fun q hq => hn _ _ (.ptrInts (wholePtr_int h) (revealFrags_int_mk h) (hi a) hq)⟩
+
+theorem vaPtrField_of_int {a : Mem} {bs : List AByte} {r : Ptr} {ints : List (BitVec 8)} (h : IntBytes bs)
+    (hi : ∀ M : Mem, M.intBytes bs = some ints) (hp : Mem.IntToPtr a (bytesAddr ints) r) :
+    VaPtrField a bs a.bumpAmb r :=
+  .dec (.ptrInts (wholePtr_int h) (revealFrags_int_mk h) (hi a) hp)
+
+/-- The live blocks `b₁` and `b₂` of an ambiguous pointer, the upper one
+at `x`. -/
+def Upper (m : Mem) (x : Nat) (b₁ b₂ : BlockId) : Prop :=
+  (∃ blk, m.blocks b₁ = some blk ∧ blk.alive = true) ∧
+    ∃ blk, m.blocks b₂ = some blk ∧ blk.alive = true ∧ blk.addr = some x
+
+theorem upper_of_blocks {a : Mem} {x : Nat} {b₁ b₂ : BlockId} (hb : a.blocks = m.blocks) (h : Upper a x b₁ b₂) :
+    Upper m x b₁ b₂ := by
+  unfold Upper at *; rw [hb] at h; exact h
+
+/-- Two decodings of a pointer member, judged by the blocks of `m`: the
+same pointer, or two ambiguous pointers of one identifier whose upper
+blocks are at one address. -/
+def PtrAltB (m : Mem) (r r' : Ptr) : Prop :=
+  r' = r ∨ ∃ b₁ b₂ b₁' b₂' i x, r = .amb b₁ b₂ i .whole ∧ r' = .amb b₁' b₂' i .whole ∧
+    Upper m x b₁ b₂ ∧ Upper m x b₁' b₂'
+
+theorem intToPtr_alt {a : Mem} {v : BitVec 64} {r r' : Ptr} (h : Mem.IntToPtr a v r) (h' : Mem.IntToPtr a v r') :
+    PtrAltB a r r' := by
+  cases h with
+  | none hn =>
+    cases h' with
+    | none => exact .inl rfl
+    | one hc => exact absurd hc (hn _ _ _)
+    | two _ hc => exact absurd hc (hn _ _ _)
+  | one hc hu =>
+    cases h' with
+    | none hn => exact absurd hc (hn _ _ _)
+    | one hc' =>
+      have e := hu _ _ _ hc'
+      subst e
+      obtain ⟨hb, -, -, -, ha, -⟩ := hc
+      obtain ⟨hb', -, -, -, ha', -⟩ := hc'
+      rw [hb] at hb'; cases hb'; rw [ha] at ha'; cases ha'; exact .inl rfl
+    | two hne c₁ c₂ => exact absurd ((hu _ _ _ c₁).trans (hu _ _ _ c₂).symm) hne
+  | two hne c₁ c₂ _ e₂ =>
+    cases h' with
+    | none hn => exact absurd c₁ (hn _ _ _)
+    | one _ hu => exact absurd ((hu _ _ _ c₁).trans (hu _ _ _ c₂).symm) hne
+    | two _ c₁' c₂' _ e₂' =>
+      exact .inr ⟨_, _, _, _, _, v.toNat, rfl, rfl, ⟨⟨_, c₁.1, c₁.2.1⟩, _, c₂.1, c₂.2.1, by rw [e₂]; exact c₂.2.2.2.2.1⟩,
+        ⟨⟨_, c₁'.1, c₁'.2.1⟩, _, c₂'.1, c₂'.2.1, by rw [e₂']; exact c₂'.2.2.2.2.1⟩⟩
+
+theorem ptrAltB_of_blocks {a : Mem} (hb : a.blocks = m.blocks) {r r' : Ptr} (h : PtrAltB a r r') : PtrAltB m r r' := by
+  rcases h with h | ⟨_, _, _, _, _, _, h₁, h₂, u, u'⟩
+  · exact .inl h
+  · exact .inr ⟨_, _, _, _, _, _, h₁, h₂, upper_of_blocks hb u, upper_of_blocks hb u'⟩
+
+/-- A pointer member of integer bytes, read at `a` and at `A` (`KeepX`):
+the read at `a` is one at `A` too, and the two decode alike or
+alternatively (`PtrAltB`). -/
+theorem ptrField_env {a A a' A' : Mem} {bs : List AByte} {r r' : Ptr} (hX : KeepX a A) (he : ExposedAddr a)
+    (hb : IntBytes bs) (h : VaPtrField a bs a' r) (h' : VaPtrField A bs A' r') :
+    KeepX a' A' ∧ a'.blocks = a.blocks ∧ a'.vaSlots = a.vaSlots ∧ VaPtrField A bs A' r ∧ PtrAltB a r r' := by
+  obtain ⟨ints, hi⟩ := intBytes_int hb
+  rcases vaPtrField_int hb hi h with ⟨rfl, hp⟩ | ⟨rfl, rfl, hn⟩ <;>
+    rcases vaPtrField_int hb hi h' with ⟨rfl, hp'⟩ | ⟨rfl, rfl, hn'⟩
+  · exact ⟨hX.bump, rfl, rfl, vaPtrField_of_int hb hi (intToPtr_fwd hX he hp),
+      intToPtr_alt hp (intToPtr_bwd hX he hp')⟩
+  · exact absurd (intToPtr_fwd hX he hp) (hn' _)
+  · exact absurd (intToPtr_bwd hX he hp') (hn _)
+  · exact ⟨hX, rfl, rfl, h', .inl rfl⟩
+
+/-- The bytes of a `va_list` structure an external variadic function
+wrote: all 24 are integer bytes (its offsets and its two addresses). -/
+def EnvList (blk : Block) (off : Nat) : Prop := IntBytes (Mem.getBytes blk off vaListSize)
+
+theorem envList_sub {blk : Block} {off : Nat} (h : EnvList blk off) {o n : Nat} (h₁ : off ≤ o)
+    (h₂ : o + n ≤ off + vaListSize) : IntBytes (Mem.getBytes blk o n) := fun x hx => by
+  obtain ⟨i, hi, rfl⟩ := mem_getBytes.1 hx
+  exact h _ (mem_getBytes.2 ⟨o - off + i, by omega, congrArg blk.contents (by omega)⟩)
+
+theorem listGet_env {p : Ptr} (hX : KeepX m M) (he : ExposedAddr m)
+    (hL : ∀ b off blk, m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → EnvList blk off)
+    {b b' : BlockId} {off off' gp gp' : Nat} {m₁ M₁ : Mem} {ovf reg ovf' reg' : Ptr}
+    (h : VaListGet m p b off m₁ gp ovf reg) (h' : VaListGet M p b' off' M₁ gp' ovf' reg') :
+    b' = b ∧ off' = off ∧ gp' = gp ∧ KeepX m₁ M₁ ∧ m₁.blocks = m.blocks ∧ m₁.vaSlots = m.vaSlots ∧
+      VaListGet M p b off M₁ gp ovf reg' ∧ PtrAltB m ovf ovf' ∧ PtrAltB m reg reg' := by
+  cases h with
+  | mk hr hb hd hf₁ hf₂ =>
+  cases h' with
+  | mk hr' hb' hd' hf₁' hf₂' =>
+  have hr'0 := hr'
+  rw [hX.keep.norm] at hr'
+  obtain ⟨rfl, rfl⟩ := resolve_det hr hr'
+  have hE := hL _ _ _ hr hb
+  obtain ⟨blk'', hb'', hs⟩ := hX.keep.get hb
+  rw [hb'] at hb''; cases hb''
+  have hd'0 := hd'
+  rw [getBytes_strip hs] at hd' hf₁' hf₂'
+  obtain ⟨rfl, ints, hi, hv⟩ := decode_allInt (envList_sub hE (Nat.le_refl _) (by unfold vaListSize; omega)) hd
+  obtain ⟨rfl, ints', hi', hv'⟩ := decode_allInt (envList_sub hE (Nat.le_refl _) (by unfold vaListSize; omega)) hd'
+  have : ints' = ints := by have := (hi' m).symm.trans (hi m); exact Option.some.inj this
+  subst this
+  cases hv; cases hv'
+  have hX1 := hX.commit p true
+  have he1 : ExposedAddr (m.commit p true) := exposedAddr_of_blocks (commit_blocks _ _ _) he
+  obtain ⟨hX2, hb2, hs2, hf₁M, halt₁⟩ :=
+    ptrField_env hX1 he1 (envList_sub hE (by omega) (by unfold vaListSize; omega)) hf₁ hf₁'
+  obtain ⟨hX3, hb3, hs3, -, halt₂⟩ :=
+    ptrField_env hX2 (exposedAddr_of_blocks hb2 he1) (envList_sub hE (by omega) (by unfold vaListSize; omega)) hf₂ hf₂'
+  have hbm : (m.commit p true).blocks = m.blocks := commit_blocks _ _ _
+  refine ⟨rfl, rfl, rfl, hX3, hb3.trans (hb2.trans hbm), hs3.trans (hs2.trans (commit_slots _ _ _)),
+    .mk hr'0 hb' hd'0 (by rw [getBytes_strip hs]; exact hf₁M) (by rw [getBytes_strip hs]; exact hf₂'),
+    ptrAltB_of_blocks hbm halt₁, ptrAltB_of_blocks (hb2.trans hbm) halt₂⟩
+
+theorem listGetFp_env {p : Ptr} (hX : KeepX m M) (he : ExposedAddr m)
+    (hL : ∀ b off blk, m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → EnvList blk off)
+    {b b' : BlockId} {off off' fo fo' : Nat} {m₁ M₁ : Mem} {ovf reg ovf' reg' : Ptr}
+    (h : VaListGetFp m p b off m₁ fo ovf reg) (h' : VaListGetFp M p b' off' M₁ fo' ovf' reg') :
+    b' = b ∧ off' = off ∧ fo' = fo ∧ KeepX m₁ M₁ ∧ m₁.blocks = m.blocks ∧ m₁.vaSlots = m.vaSlots ∧
+      VaListGetFp M p b off M₁ fo ovf reg' ∧ PtrAltB m ovf ovf' ∧ PtrAltB m reg reg' := by
+  cases h with
+  | mk hr hb hd hf₁ hf₂ =>
+  cases h' with
+  | mk hr' hb' hd' hf₁' hf₂' =>
+  have hr'0 := hr'
+  rw [hX.keep.norm] at hr'
+  obtain ⟨rfl, rfl⟩ := resolve_det hr hr'
+  have hE := hL _ _ _ hr hb
+  obtain ⟨blk'', hb'', hs⟩ := hX.keep.get hb
+  rw [hb'] at hb''; cases hb''
+  have hd'0 := hd'
+  rw [getBytes_strip hs] at hd' hf₁' hf₂'
+  obtain ⟨rfl, ints, hi, hv⟩ := decode_allInt (envList_sub hE (by omega) (by unfold vaListSize; omega)) hd
+  obtain ⟨rfl, ints', hi', hv'⟩ := decode_allInt (envList_sub hE (by omega) (by unfold vaListSize; omega)) hd'
+  have : ints' = ints := by have := (hi' m).symm.trans (hi m); exact Option.some.inj this
+  subst this
+  cases hv; cases hv'
+  have hX1 := hX.commit p true
+  have he1 : ExposedAddr (m.commit p true) := exposedAddr_of_blocks (commit_blocks _ _ _) he
+  obtain ⟨hX2, hb2, hs2, hf₁M, halt₁⟩ :=
+    ptrField_env hX1 he1 (envList_sub hE (by omega) (by unfold vaListSize; omega)) hf₁ hf₁'
+  obtain ⟨hX3, hb3, hs3, -, halt₂⟩ :=
+    ptrField_env hX2 (exposedAddr_of_blocks hb2 he1) (envList_sub hE (by omega) (by unfold vaListSize; omega)) hf₂ hf₂'
+  have hbm : (m.commit p true).blocks = m.blocks := commit_blocks _ _ _
+  refine ⟨rfl, rfl, rfl, hX3, hb3.trans (hb2.trans hbm), hs3.trans (hs2.trans (commit_slots _ _ _)),
+    .mk hr'0 hb' hd'0 (by rw [getBytes_strip hs]; exact hf₁M) (by rw [getBytes_strip hs]; exact hf₂'),
+    ptrAltB_of_blocks hbm halt₁, ptrAltB_of_blocks (hb2.trans hbm) halt₂⟩
+
+/-! #### Accesses through alternative decodings reach one block -/
+
+/-- Two live objects at one address, each with room, are one. -/
+theorem upper_eq (hP : EnvPlaced m) {b b' : BlockId} {blk blk' : Block} {x : Nat}
+    (hb : m.blocks b = some blk) (hb' : m.blocks b' = some blk') (hal : blk.alive = true) (hal' : blk'.alive = true)
+    (ha : blk.addr = some x) (ha' : blk'.addr = some x) (hs : 0 < blk.size) (hs' : 0 < blk'.size) : b' = b := by
+  refine Classical.byContradiction fun hne => ?_
+  obtain ⟨pl, hc⟩ := hP.consistent
+  have e := (hc.1 b blk hb).2.2.2 x ha
+  have e' := (hc.1 b' blk' hb').2.2.2 x ha'
+  have := hc.2.1 b b' blk blk' (Ne.symm hne) hb hb'
+    (by unfold Mem.lifetimesOverlap; rw [hP.died b' blk' hb' hal']; trivial)
+    (by unfold Mem.lifetimesOverlap; rw [hP.died b blk hb hal]; trivial)
+  rw [e, e'] at this; omega
+
+theorem aliveB_of {a : Mem} {b : BlockId} {blk : Block} (hb : a.blocks b = some blk) (h : blk.alive = true) :
+    a.aliveB b = true := by
+  simp [Mem.aliveB, hb, h]
+
+theorem blockSize_of {a : Mem} {b : BlockId} {blk : Block} (hb : a.blocks b = some blk) : a.blockSize b = blk.size := by
+  simp [Mem.blockSize, hb]
+
+theorem norm_amb_live {a : Mem} {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (h₁ : a.aliveB b₁ = true)
+    (h₂ : a.aliveB b₂ = true) :
+    a.norm (.amb b₁ b₂ i s) = match a.choiceOf i with
+      | some false => .blk b₁ (a.blockSize b₁) .whole
+      | some true => .blk b₂ 0 s
+      | none => .amb b₁ b₂ i s := by
+  cases hc : a.choiceOf i with
+  | none => simp only [Mem.norm, hc, h₁, h₂, ↓reduceIte]
+  | some x => cases x <;> simp only [Mem.norm, hc]
+
+theorem commit_amb (m : Mem) (b₁ b₂ b₁' b₂' : BlockId) (i : Nat) (s s' : PtrSub) (x : Bool) :
+    m.commit (.amb b₁ b₂ i s) x = m.commit (.amb b₁' b₂' i s') x := rfl
+
+theorem commitAdd_amb (m : Mem) (b₁ b₂ b₁' b₂' : BlockId) (i : Nat) (s s' : PtrSub) (k : Int) :
+    m.commitAdd (.amb b₁ b₂ i s) k = m.commitAdd (.amb b₁' b₂' i s') k := by
+  unfold Mem.commitAdd; split <;> rfl
+
+/-- The live blocks of `Upper` at a memory with `m`'s blocks, and at one
+`Keep` relates to it. -/
+theorem upper_alive {a A : Mem} {x : Nat} {b₁ b₂ : BlockId} (hb : a.blocks = m.blocks) (hK : Keep a A)
+    (h : Upper m x b₁ b₂) : a.aliveB b₁ = true ∧ a.aliveB b₂ = true ∧ A.aliveB b₁ = true ∧ A.aliveB b₂ = true := by
+  obtain ⟨⟨B₁, hB₁, hl₁⟩, B₂, hB₂, hl₂, -⟩ := h
+  have a₁ := aliveB_of (a := a) (by rw [hb]; exact hB₁) hl₁
+  have a₂ := aliveB_of (a := a) (by rw [hb]; exact hB₂) hl₂
+  exact ⟨a₁, a₂, by rw [hK.aliveB]; exact a₁, by rw [hK.aliveB]; exact a₂⟩
+
+/-- An overflow cursor of an ambiguous pointer whose blocks are live,
+with room after it, is at the start of the upper block. -/
+theorem cursor_amb {a : Mem} {b₁ b₂ : BlockId} {i : Nat} {bo : BlockId} {oo : Nat}
+    (h₁ : a.aliveB b₁ = true) (h₂ : a.aliveB b₂ = true) (h : VaCursor a (.amb b₁ b₂ i .whole) bo oo)
+    (hr : oo < a.blockSize bo) : bo = b₂ ∧ oo = 0 := by
+  cases h with
+  | blk e =>
+    rw [norm_amb_live h₁ h₂] at e
+    split at e
+    · simp only [Ptr.blk.injEq] at e; obtain ⟨rfl, rfl, -⟩ := e; omega
+    · simp only [Ptr.blk.injEq] at e; obtain ⟨rfl, rfl, -⟩ := e; exact ⟨rfl, rfl⟩
+    · cases e
+  | ambLo => omega
+  | ambHi e =>
+    rw [norm_amb_live h₁ h₂] at e
+    split at e
+    · cases e
+    · cases e
+    · simp only [Ptr.amb.injEq] at e; obtain ⟨-, rfl, -⟩ := e; exact ⟨rfl, rfl⟩
+
+/-- Cursors of alternative decodings of `overflow_arg_area` (`PtrAltB`)
+with room after them are at one place, and commit alike. -/
+theorem ovf_swap (hP : EnvPlaced m) {m₁ M₁ : Mem} (hK : Keep m₁ M₁) (hb₁ : m₁.blocks = m.blocks)
+    {ovf ovf' : Ptr} {bo bo' : BlockId} {oo oo' : Nat}
+    (halt : PtrAltB m ovf ovf') (hc : VaCursor m₁ ovf bo oo) (hr : oo < m₁.blockSize bo)
+    (gc : VaCursor M₁ ovf' bo' oo') (gr : oo' < M₁.blockSize bo') :
+    bo' = bo ∧ oo' = oo ∧ M₁.commit ovf' true = M₁.commit ovf true := by
+  rcases halt with rfl | ⟨b₁, b₂, b₁', b₂', i, x, rfl, rfl, u, u'⟩
+  · have hn := hK.norm
+    have : bo' = bo ∧ oo' = oo := by
+      cases hc with
+      | blk e =>
+        cases gc with
+        | blk e' => rw [hn, e] at e'; cases e'; exact ⟨rfl, rfl⟩
+        | ambLo => omega
+        | ambHi e' => rw [hn, e] at e'; cases e'
+      | ambLo => omega
+      | ambHi e =>
+        cases gc with
+        | blk e' => rw [hn, e] at e'; cases e'
+        | ambLo => omega
+        | ambHi e' => rw [hn, e] at e'; cases e'; exact ⟨rfl, rfl⟩
+    exact ⟨this.1, this.2, rfl⟩
+  · obtain ⟨a₁, a₂, -, -⟩ := upper_alive hb₁ hK u
+    obtain ⟨-, -, A₁, A₂⟩ := upper_alive hb₁ hK u'
+    obtain ⟨rfl, rfl⟩ := cursor_amb a₁ a₂ hc hr
+    obtain ⟨rfl, rfl⟩ := cursor_amb A₁ A₂ gc gr
+    obtain ⟨-, B₂, hB₂, hl₂, ha₂⟩ := u
+    obtain ⟨-, B₂', hB₂', hl₂', ha₂'⟩ := u'
+    rw [hK.blockSize, blockSize_of (by rw [hb₁]; exact hB₂')] at gr
+    rw [blockSize_of (by rw [hb₁]; exact hB₂)] at hr
+    exact ⟨upper_eq hP hB₂ hB₂' hl₂ hl₂' ha₂ ha₂' hr gr, rfl, commit_amb _ _ _ _ _ _ _ _ _⟩
+
+/-- A read at an offset of a block pointer has room there. -/
+theorem room {a : Mem} {c : Chunk} {al : Nat} {bo : BlockId} {o : Nat} {bq : BlockId} {oq : Nat} {a₂ : Mem}
+    {v : Val} (hpos : 0 < c.size) (h : a.Load c al (.blk bo o .whole) bq oq a₂ v) :
+    ∃ blk, a.blocks bo = some blk ∧ o < blk.size := by
+  cases h with
+  | mk hr _ _ =>
+    cases hr with
+    | blk hb _ _ hle _ => exact ⟨_, hb, by omega⟩
+
+theorem vaOvfOff_ge (blk : Block) (w o : Nat) : o ≤ vaOvfOff blk w o := by
+  unfold vaOvfOff roundUp16
+  split
+  · split <;> omega
+  · exact Nat.le_refl _
+
+theorem load_swap {A : Mem} {c : Chunk} {al : Nat} {q q' : Ptr} {bq : BlockId} {oq : Nat} {A₂ : Mem} {v : Val}
+    (hn : ∀ n bq oq, Mem.Resolve A (A.norm q') n al bq oq → Mem.Resolve A (A.norm q) n al bq oq)
+    (hc : A.commit q' true = A.commit q true) (h : A.Load c al q' bq oq A₂ v) : A.Load c al q bq oq A₂ v := by
+  cases h with
+  | mk hr hb hd => exact .mk (hn _ _ _ hr) hb (by rw [← hc]; exact hd)
+
+/-- The upper blocks of two alternative decodings, each with room, are
+one. -/
+theorem upper_same (hP : EnvPlaced m) {m₁ M₁ : Mem} (hK : Keep m₁ M₁) (hb₁ : m₁.blocks = m.blocks)
+    {b₁ b₂ b₁' b₂' : BlockId} {x : Nat} (u : Upper m x b₁ b₂) (u' : Upper m x b₁' b₂') {B B' : Block}
+    (hB : m₁.blocks b₂ = some B) (hs : 0 < B.size) (hB' : M₁.blocks b₂' = some B') (hs' : 0 < B'.size) :
+    b₂' = b₂ := by
+  obtain ⟨-, B₂, hB₂, hl₂, ha₂⟩ := u
+  obtain ⟨-, B₂', hB₂', hl₂', ha₂'⟩ := u'
+  obtain ⟨C, hC, hCs⟩ := hK.get' hB'
+  rw [hb₁] at hB hC
+  rw [hB] at hB₂; cases hB₂
+  rw [hB₂'] at hC; cases hC
+  exact upper_eq hP hB hB₂' hl₂ hl₂' ha₂ ha₂' hs (by rw [strip_size hCs] at hs'; exact hs')
+
+/-- A read through a block pointer has room in that block. -/
+theorem roomC (c : Chunk) {a : Mem} {p : Ptr} {K : Int} {b : BlockId} {o : Nat} {bq : BlockId} {oq : Nat}
+    {a₂ : Mem} {v : Val} (h : (a.commitAdd p K).Load c 8 (.blk b o .whole) bq oq a₂ v) :
+    ∃ blk, a.blocks b = some blk ∧ o + c.size ≤ blk.size := by
+  cases h with
+  | mk hr _ _ =>
+    cases hr with
+    | blk hb _ _ hle _ => rw [commitAdd_blocks] at hb; exact ⟨_, hb, hle⟩
+
+/-- A read through an unresolved ambiguous pointer whose blocks are live
+is of its upper block, which has room. -/
+theorem roomA (c : Chunk) (i : Nat) {a : Mem} {b₁ b₂ : BlockId} {bq : BlockId} {oq : Nat} {a₂ : Mem} {v : Val}
+    (hc : a.choiceOf i = none) (h₁ : a.aliveB b₁ = true) (h₂ : a.aliveB b₂ = true)
+    (h : a.Load c 8 (.amb b₁ b₂ i .whole) bq oq a₂ v) : ∃ blk, a.blocks b₂ = some blk ∧ c.size ≤ blk.size := by
+  cases h with
+  | mk hr _ _ =>
+    rw [norm_amb_live h₁ h₂] at hr
+    simp only [hc] at hr
+    cases hr with
+    | amb hb _ _ hle _ => exact ⟨_, hb, hle⟩
+
+/-- Reads through alternative decodings of `reg_save_area` (`PtrAltB`)
+read one slot: the read through the alternative is one through the
+first decoding. -/
+theorem reg_swap (hP : EnvPlaced m) {m₁ M₁ : Mem} (hK : Keep m₁ M₁) (hb₁ : m₁.blocks = m.blocks)
+    {reg reg' q q' : Ptr} {k : Nat} {c : Chunk} {bq bq' : BlockId} {oq oq' : Nat} {m₂ M₂ : Mem} {v v' : Val}
+    (hpos : 0 < c.size) (halt : PtrAltB m reg reg')
+    (hP' : m₁.PtrAdd (m₁.norm reg) k q) (hL : (m₁.commitAdd reg k).Load c 8 q bq oq m₂ v)
+    (gP : M₁.PtrAdd (M₁.norm reg') k q') (gL : (M₁.commitAdd reg' k).Load c 8 q' bq' oq' M₂ v') :
+    (M₁.commitAdd reg k).Load c 8 q bq' oq' M₂ v' := by
+  rcases halt with rfl | ⟨b₁, b₂, b₁', b₂', i, x, rfl, rfl, u, u'⟩
+  · rw [hK.norm] at gP
+    obtain rfl := ptrAdd_det hK hP' gP
+    exact gL
+  · rw [commitAdd_amb M₁ b₁' b₂' b₁ b₂ i .whole .whole] at gL
+    have same := @upper_same _ hP _ _ hK hb₁ _ _ _ _ _ u u'
+    obtain ⟨a₁, a₂, -, -⟩ := upper_alive hb₁ hK u
+    obtain ⟨-, -, A₁, A₂⟩ := upper_alive hb₁ hK u'
+    obtain ⟨-, B₂, hB₂, hl₂, ha₂⟩ := u
+    obtain ⟨-, B₂', hB₂', hl₂', ha₂'⟩ := u'
+    have hch : M₁.choiceOf i = m₁.choiceOf i := congrFun hK.choiceOf i
+    rw [norm_amb_live a₁ a₂] at hP'
+    rw [norm_amb_live A₁ A₂, hch] at gP
+    have roomB := @roomC c
+    generalize hk : (k : Int) = K at hP' gP hL gL
+    cases hc : m₁.choiceOf i with
+    | some x =>
+      cases x with
+      | false =>
+        simp only [hc] at hP'
+        cases hP' with
+        | blk hb _ _ _ _ h₂ =>
+          obtain ⟨B, hB, hle⟩ := roomB hL
+          rw [hb] at hB; cases hB
+          rw [blockSize_of hb] at h₂ hle
+          omega
+      | true =>
+        simp only [hc] at hP' gP
+        cases hP' with
+        | blk =>
+          cases gP with
+          | blk =>
+            obtain ⟨B, hB, hs⟩ := roomB hL
+            obtain ⟨B', hB', hs'⟩ := roomB gL
+            obtain rfl := same hB (by omega) hB' (by omega)
+            exact gL
+    | none =>
+      simp only [hc] at hP' gP
+      cases hP' with
+      | ambZero _ =>
+        cases gP with
+        | ambZero _ =>
+          have hk0 : k = 0 := by omega
+          subst hk0
+          simp only [Mem.commitAdd, ↓reduceIte] at hL gL ⊢
+          -- Both reads are through ambiguous pointers, to the upper block.
+          have rA := @roomA c i
+          obtain ⟨B, hB, hs⟩ := rA hc a₁ a₂ hL
+          obtain ⟨B', hB', hs'⟩ := rA (by rw [hch]; exact hc) A₁ A₂ gL
+          obtain rfl := same hB (by omega) hB' (by omega)
+          refine load_swap (q' := Ptr.amb b₁' _ i .whole) (fun n bq oq hr => ?_) (commit_amb _ _ _ _ _ _ _ _ _) gL
+          rw [norm_amb_live A₁ A₂] at hr
+          rw [norm_amb_live (by rw [hK.aliveB]; exact a₁) A₂]
+          simp only [hch, hc] at hr ⊢
+          cases hr with
+          | amb hb h1 h2 h3 h4 => exact .amb hb h1 h2 h3 h4
+        | ambUp _ _ h => omega
+        | ambDown _ _ h => omega
+      | ambUp _ _ h₀ _ =>
+        cases gP with
+        | ambZero _ => omega
+        | ambUp =>
+          obtain ⟨B, hB, hs⟩ := roomB hL
+          obtain ⟨B', hB', hs'⟩ := roomB gL
+          obtain rfl := same hB (by omega) hB' (by omega)
+          exact gL
+        | ambDown _ _ h => omega
+      | ambDown _ _ h _ => omega
+
+/-! #### The theorem for case (ii) -/
+
+/-- **A `va_arg` step at `m` makes the checks hold at every placement,
+for a list the environment wrote** (case (ii)): a list whose 24 bytes
+are integer bytes (`EnvList`), as an external variadic function writes
+it, in a memory with a consistent placement (`EnvPlaced`, with
+`Mem.Consistent`: in a memory with none, two live objects could share an
+address), a slot as `SlotOK` has it, and a type whose chunk has bytes:
+the checks `Ck` of the reads `VaArgRead` at any `Mem.RevealMore`
+placement of `m` hold. -/
+theorem vaArgBad_ck_env {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m r m' M} {Ck : Prop}
+    (hlist : ∀ b off blk, m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → EnvList blk off)
+    (hP : EnvPlaced m) (hslot : SlotOK X m p ty)
+    (hcs : ∀ c, chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c → 0 < c.size)
+    (hred : Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m') (hM : Mem.RevealMore m M)
+    (hread : VaArgRead X M p ty Ck) : Ck := by
+  have hX := revealMore_keepX hM
+  have hK := hX.keep
+  cases hred with
+  | vaArgReg h1 h2 h3 h4 h5 h6 h7 _ _ _ h11 =>
+    have hl := VaArgLoad.reg h1 h2 h3 h4 h5 h6
+    cases hread with
+    | reg g1 g2 g3 g4 g5 g6 =>
+      rw [h1] at g1; cases g1; rw [h2] at g2; cases g2
+      obtain ⟨rfl, rfl, rfl, hX1, hb1, hs1, hgM, -, halt₂⟩ := listGet_env hX hP.exposed hlist h3 g3
+      have g6' := reg_swap hP hX1.keep hb1 (hcs _ h2) halt₂ h5 h6 g5 g6
+      obtain ⟨rfl, rfl, hs₂, hS₂, hval⟩ := load_det (hX1.keep.commitAdd _ _) h6 g6'
+      have hsl := hS₂.trans ((hX1.keep.commitAdd _ _).slots.trans hs₂.symm)
+      have hv := hv_of (by rw [commitAdd_blocks, hb1]) (by rw [commitAdd_slots, hs1]) hs₂ hval
+        (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
+      refine ⟨?_, shape_of hK hsl h11⟩
+      rcases h7 with ⟨hc, hs, ho⟩ | he
+      · rcases ck_cur hX1.keep hsl hv (.inl ⟨hc, hs, ho⟩) with ⟨hc', hs', ho'⟩ | he'
+        · exact ⟨_, _, _, _, _, _, .inl ⟨hgM, hc', hs', ho'⟩⟩
+        · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr he'⟩
+      · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr (vaEnvArea_keep hX1.keep he)⟩
+    | ovf g1 g2 g3 g4 =>
+      rw [h1] at g1; cases g1
+      obtain ⟨-, -, rfl, -⟩ := listGet_env hX hP.exposed hlist h3 g3
+      omega
+    | sse g1 => exact (words_not_sse h1 g1).elim
+    | sseOvf g1 => exact (words_not_sse h1 g1).elim
+  | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 _ _ _ h14 =>
+    have hl := VaArgLoad.ovf h1 h2 h3 h4 h5 h6 h7 h8 h9
+    cases hread with
+    | ovf g1 g2 g3 g4 g5 g6 g7 g8 g9 =>
+      rw [h1] at g1; cases g1; rw [h2] at g2; cases g2
+      obtain ⟨rfl, rfl, rfl, hX1, hb1, hs1, -, halt₁, -⟩ := listGet_env hX hP.exposed hlist h3 g3
+      subst h8 g8
+      obtain ⟨B, hB, hr⟩ := room (hcs _ h2) h9
+      obtain ⟨B', hB', gr⟩ := room (hcs _ h2) g9
+      rw [commit_blocks] at hB hB'
+      rw [h6] at hB; cases hB
+      rw [g6] at hB'; cases hB'
+      obtain ⟨rfl, rfl, hcm⟩ := ovf_swap hP hX1.keep hb1 halt₁ h5
+        (by rw [blockSize_of h6]; exact Nat.lt_of_le_of_lt (vaOvfOff_ge _ _ _) hr) g5
+        (by rw [blockSize_of g6]; exact Nat.lt_of_le_of_lt (vaOvfOff_ge _ _ _) gr)
+      have e := hX1.keep.get h6
+      rw [g6] at e
+      obtain ⟨_, hh, hsb⟩ := e
+      cases hh
+      rw [vaOvfOff_keep hsb (hX1.keep.addr _ _ _ h6 g6) h7, hcm] at g9
+      obtain ⟨rfl, rfl, hs₂, hS₂, hval⟩ := load_det (hX1.keep.commit _ true) h9 g9
+      have hsl := hS₂.trans ((hX1.keep.commit _ true).slots.trans hs₂.symm)
+      have hv := hv_of (by rw [commit_blocks, hb1]) (by rw [commit_slots, hs1]) hs₂ hval
+        (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
+      refine ⟨?_, shape_of hK hsl h14⟩
+      rcases h10 with ⟨hs, ho⟩ | he
+      · rw [hsl]
+        exact .inl ⟨_, _, _, hs, vaArgOK_of ho fun k k' hk hT hb => hv _ _ _ _ _ _ hs k k' hk hT hb⟩
+      · exact .inr (vaEnvArea_keep hX1.keep he)
+    | reg g1 g2 g3 g4 =>
+      rw [h1] at g1; cases g1
+      obtain ⟨-, -, rfl, -⟩ := listGet_env hX hP.exposed hlist h3 g3
+      omega
+    | sse g1 => exact (words_not_sse h1 g1).elim
+    | sseOvf g1 => exact (words_not_sse h1 g1).elim
+  | vaArgSse h1 h2 h3 h4 h5 h6 h7 =>
+    have hl := VaArgLoad.sse h1 h2 h3 h4 h5 h6
+    cases hread with
+    | sse g1 g2 g3 g4 g5 g6 =>
+      rw [h2] at g2; cases g2
+      obtain ⟨rfl, rfl, rfl, hX1, hb1, hs1, hgM, -, halt₂⟩ := listGetFp_env hX hP.exposed hlist h3 g3
+      have g6' := reg_swap hP hX1.keep hb1 (hcs _ h2) halt₂ h5 h6 g5 g6
+      obtain ⟨rfl, rfl, hs₂, hS₂, hval⟩ := load_det (hX1.keep.commitAdd _ _) h6 g6'
+      have hsl := hS₂.trans ((hX1.keep.commitAdd _ _).slots.trans hs₂.symm)
+      have hv := hv_of (by rw [commitAdd_blocks, hb1]) (by rw [commitAdd_slots, hs1]) hs₂ hval
+        (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
+      rcases h7 with ⟨hc, hs, ho⟩ | he
+      · rcases ck_cur hX1.keep hsl hv (.inl ⟨hc, hs, ho⟩) with ⟨hc', hs', ho'⟩ | he'
+        · exact ⟨_, _, _, _, _, _, .inl ⟨hgM, hc', hs', ho'⟩⟩
+        · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr he'⟩
+      · exact ⟨.addr 0, 0, 0, 0, .void, 0, .inr (vaEnvArea_keep hX1.keep he)⟩
+    | sseOvf g1 g2 g3 g4 =>
+      obtain ⟨-, -, rfl, -⟩ := listGetFp_env hX hP.exposed hlist h3 g3
+      omega
+    | reg g1 => exact (words_not_sse g1 h1).elim
+    | ovf g1 => exact (words_not_sse g1 h1).elim
+  | vaArgSseOvf h1 h2 h3 h4 h5 h6 h7 =>
+    have hl := VaArgLoad.sseOvf h1 h2 h3 h4 h5 h6
+    cases hread with
+    | sseOvf g1 g2 g3 g4 g5 g6 =>
+      rw [h2] at g2; cases g2
+      obtain ⟨rfl, rfl, rfl, hX1, hb1, hs1, -, halt₁, -⟩ := listGetFp_env hX hP.exposed hlist h3 g3
+      obtain ⟨B, hB, hr⟩ := room (hcs _ h2) h6
+      obtain ⟨B', hB', gr⟩ := room (hcs _ h2) g6
+      rw [commit_blocks] at hB hB'
+      obtain ⟨rfl, rfl, hcm⟩ := ovf_swap hP hX1.keep hb1 halt₁ h5 (by rw [blockSize_of hB]; exact hr) g5
+        (by rw [blockSize_of hB']; exact gr)
+      rw [hcm] at g6
+      obtain ⟨rfl, rfl, hs₂, hS₂, hval⟩ := load_det (hX1.keep.commit _ true) h6 g6
+      have hsl := hS₂.trans ((hX1.keep.commit _ true).slots.trans hs₂.symm)
+      have hv := hv_of (by rw [commit_blocks, hb1]) (by rw [commit_slots, hs1]) hs₂ hval
+        (fun blk u t g f bo oo k => hslot _ _ _ _ blk u t g f bo oo k hl) h2
+      rcases h7 with ⟨hs, ho⟩ | he
+      · rw [hsl]
+        exact .inl ⟨_, _, _, hs, vaArgOK_of ho fun k k' hk hT hb => hv _ _ _ _ _ _ hs k k' hk hT hb⟩
+      · exact .inr (vaEnvArea_keep hX1.keep he)
+    | sse g1 g2 g3 g4 =>
+      obtain ⟨-, -, rfl, -⟩ := listGetFp_env hX hP.exposed hlist h3 g3
+      omega
+    | reg g1 => exact (words_not_sse g1 h1).elim
+    | ovf g1 => exact (words_not_sse g1 h1).elim
+  | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
+
+/-- **`RedUB.vaArgBad` adds no undefined behaviour for a list the
+environment wrote** (case (ii), under the hypotheses of
+`vaArgBad_ck_env`, among them a consistent placement of `m`): when its
+premises hold at `m`, the redex has no `Red` step at `m`. -/
+theorem vaArgBad_harmless_env {X : Ctx} {ap : Ast.Expr} {ty : QualType} {p : Ptr} {fp m m₁} {Ck : Prop}
+    (hlist : ∀ b off blk, m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → EnvList blk off)
+    (hP : EnvPlaced m) (hslot : SlotOK X m p ty)
+    (hcs : ∀ c, chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c → 0 < c.size)
+    (hM : Mem.RevealMore m m₁) (hread : VaArgRead X m₁ p ty Ck) (hn : ¬ Ck) :
+    ¬ ∃ r m', Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m r m' :=
+  fun ⟨_, _, hred⟩ => hn (vaArgBad_ck_env hlist hP hslot hcs hred hM hread)
 
 end VerifiedCC.C.VaArgBadHarmless

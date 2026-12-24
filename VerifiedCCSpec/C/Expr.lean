@@ -3669,15 +3669,21 @@ inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → Bl
 matching rule (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`)
 then asks of the values read: the slot's record (`Mem.vaSlots` at the
 cursor `VaCursor`) and the type check (`VaArgOK`), or an environment's
-area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`). -/
+area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`).
+For the register rules the slot's record is matched by any decoding of
+`overflow_arg_area` that the same reading of the structure admits
+(`ovf'`): a list the environment wrote as integer bytes may decode
+ambiguously (`Mem.IntToPtr`'s `.two`), and the step needs only one
+decoding to match (`Red.vaArgReg` picks it), so the checks fail only when
+every decoding fails. -/
 inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
-        ((∃ bo oo u t sf, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧
-            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
+        ((∃ ovf' bo oo u t sf, (VaListGet m p b off m₁ gp ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧
+            m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
           (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
@@ -3693,8 +3699,8 @@ inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Pro
       VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
       m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
-        (∃ bo oo u t sg, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
-            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
+        (∃ ovf' bo oo u t sg, (VaListGetFp m p b off m₁ fo ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧
+            m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
   | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
@@ -3998,14 +4004,12 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the list or in the argument's slot, which only a program's writes
   produce (7.16p3 gives that storage no meaning): such a `va_arg` is so
   judged at each placement. A list the environment wrote as integer
-  bytes, whose addresses may decode ambiguously (`Mem.IntToPtr`'s
-  `.two`), may be judged undefined where `Red` steps: less defined than
-  C17 (docs/C-SEMANTICS.md, *Known imprecisions*), kept out by
-  `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
-  function that does not escape and into which `va_copy` copies only
-  such lists; another function's `va_start` and
-  `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),
-  `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
+  bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
+  `.two`). The checks of the register rules accept any decoding of it
+  (`VaArgRead`), and in the overflow rules every decoding with a load
+  reads the same slot (in a memory with a consistent placement, no two
+  live objects of nonzero size share an address), so this rule judges
+  only the placement, not the decoding (docs/C-SEMANTICS.md, *Variadic
   functions*). -/
   | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
       RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp]) →

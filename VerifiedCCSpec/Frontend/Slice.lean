@@ -7046,8 +7046,9 @@ reads and that is used other than as an operand of `va_start`,
 function can write a list that escapes (through its address, or after
 `va_copy` into a shared object, C17 7.16p3 and its footnote), and a copy
 of such a list holds what that function wrote; a list another function
-wrote can hold its addresses as integer bytes, which the semantics may
-read ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc`
+wrote can hold its addresses as integer bytes, which the semantics reads
+by any of their decodings (`VaArgRead`); admitting such lists is a
+completeness limit not yet lifted. `Stmt.vaEsc`
 restricts the references to the named object, not its writes: a list of
 the function's own that never escapes, and into which `va_copy` copies
 only such lists, is written only by that function (its declaration's

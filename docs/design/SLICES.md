@@ -1526,9 +1526,11 @@ docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
 The list restriction keeps out every list another function could have
-written: `C.RedUB.vaArgBad` may judge an ambiguous decoding of such a
-list's integer-byte addresses that `C.Red` steps by (decision 72;
-docs/C-SEMANTICS.md, *Variadic functions*). A file-scope or static list,
+written, a completeness limit: such a list may hold its addresses as
+integer bytes, which the semantics reads by any of their decodings
+(`C.VaArgRead`; docs/C-SEMANTICS.md, *Variadic functions*), and
+admitting it waits for `va_list` parameters and `va_arg` through
+pointers. A file-scope or static list,
 or one reached through a pointer or a member, could have been written
 by a foreign function that `va_copy`s into it and calls back before its
 `va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that

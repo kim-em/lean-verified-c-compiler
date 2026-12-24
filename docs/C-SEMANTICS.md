@@ -7521,7 +7521,10 @@ checks of the rule they select: no next argument of `T` there
 (7.16.1.1p2). The reads, and so the checks, are the same at every
 placement for a list of `OrdList`'s shape whose argument slot meets
 `SlotOK` (`vaArgBad_harmless`, C/VaArgBadHarmless.lean; then `vaArgBad`
-holds only where the redex has no `Red` step). `OrdList` asks for
+holds only where the redex has no `Red` step). The checks are the same
+at every placement, too, for a list the environment wrote as integer
+bytes (`EnvList`) with such a slot, in a memory with a consistent
+placement (`vaArgBad_harmless_env`). `OrdList` asks for
 integer bytes in `gp_offset` and `fp_offset`, a whole pointer into a
 block in `overflow_arg_area` and a whole pointer in `reg_save_area`.
 `SlotOK` asks that a slot whose record has an integer type hold no piece
@@ -7540,11 +7543,28 @@ placement chooses, and is undefined if one placement makes the value
 unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
 the list is an object of an unspecified type that only the macros
 manage; 7.16.1.1p2 reads "the actual next argument"), so for these lists
-this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
-list the environment wrote whose overflow or register-save address
-decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
-block): `vaArgBad` may judge a reading C steps by; kept out by*
-`slice.va-arg-list` (see [Known imprecisions](#ki-va-env-list); `Slice.vaArgListMsg`: `va_arg` reads only an
+this is no departure from C17. A list the environment wrote as integer
+bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
+`.two`, e.g. next to a zero-size block). The checks of the register
+rules accept any decoding of it that the same reading of the structure
+admits (`VaArgRead`'s `ovf'`), and in the overflow rules every decoding
+with a load reads the same slot: `Mem.PtrAdd` and `Mem.Resolve` take an
+ambiguous pointer's upper block, a zero-size upper block gives no load,
+and in a memory with a consistent placement (`Mem.Consistent`) no two
+live objects of nonzero size share an address. So the judgement depends
+on the placement only, as `placed`'s does. *Caveat:* in a memory with no
+consistent placement, the decoding of `reg_save_area` can still differ
+between readings, and `vaArgBad` may judge one that `Red` does not take
+(`vaArgBad_harmless_env` assumes a consistent placement). For example,
+integer bytes `0x1010` as `overflow_arg_area`, with a 16-byte block at
+`0x1000`, a 16-byte one at `0x1010` and a zero-size one at `0x1010`,
+decode for `Red` as the first two (the cursor at the end of the first,
+as the slot record expects), and for `VaArgRead` also as the last two, a
+cursor no record matches; that reading's checks still hold through the
+first decoding (`ovf'`), so the redex steps and is not undefined
+(`SemTestsVarargs.vaArg_amb_any_decoding`). No compiled `va_arg` reads
+such a list, a completeness limit:
+`slice.va-arg-list` (`Slice.vaArgListMsg`: `va_arg` reads only an
 automatic `va_list` object of its function, named directly, used
 nowhere but as an operand of `va_start`, `va_end`, `va_copy` and
 `va_arg`, so neither its address nor its decay reaches another
@@ -7566,13 +7586,7 @@ lets the list's storage reach another function, so no compiled unit's
 `va_copy` its argument into a shared `va_list` and call a compiled
 function that reads that with `va_arg` before its `va_end`, or a
 function given `&ap` could `va_arg` through it (7.16p3 and its footnote
-let the caller go on using `ap`). For example, integer bytes `0x1010`
-as `overflow_arg_area`, with a 16-byte block at `0x1000`, a 16-byte one
-at `0x1010` and a zero-size one at `0x1010`, decode for `Red` as the
-first two (the cursor at the end of the first, as the slot record
-expects), and for `VaArgRead` also as the last two, a cursor no record
-matches. Admitting `va_list` parameters (or calls in to variadic
-definitions) must close this first.
+let the caller go on using `ap`).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -7824,8 +7838,8 @@ it, say, is refused), when its operand is a pointer to the `va_list`
 structure (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
 object of the function, named directly, used only as the operand of
-`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a keep-out of
-[Known imprecisions](#ki-va-env-list)), and its type is `int`, `unsigned int`, `long`,
+`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a completeness
+limit), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types
@@ -18935,46 +18949,6 @@ refusal.
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.
-
-* <a id="ki-va-env-list"></a>**`va_arg` on a list the environment wrote can be undefined where C17
-  defines it** (ledger 214 C, Kim's choice (a): the rule stays).
-  `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some
-  placement of the addresses its reads reveal (`Mem.RevealMore`), *some*
-  reading of the list fails its rule's checks (`VaArgRead`, `¬ Ck`). A
-  list written as integer bytes by the environment holds
-  `overflow_arg_area` and `reg_save_area` as integers, which
-  `Mem.IntToPtr` decodes. Where one exposed object ends at the address
-  another starts, `.two` gives one ambiguous pointer with both
-  candidates, which the register rule's check already considers. The
-  readings diverge only when a further viable pair is there, such as a
-  zero-size block at the address: `Red` then steps through one decoding
-  while `vaArgBad` fires through the other, even with no new placement.
-  That is less defined than C17 (7.16.1.1p2). `vaArgBad_harmless`
-  (C/VaArgBadHarmless.lean) proves that case (i) is never affected: a
-  list of `OrdList`'s shape (integer offsets, a whole pointer into a
-  block as `overflow_arg_area`, a whole pointer as `reg_save_area`) whose
-  slot meets `SlotOK` (no piece of a pointer to an object without an
-  address in a slot recorded at an integer type). A list a compiled
-  unit's `va_start` wrote, and a copy of one by `va_copy` or as bytes,
-  reading an area a call laid out, is such a list. Case (ii) is this one,
-  a list the environment wrote as integer bytes (a copy of such a list
-  keeps them). No compiled `va_arg` reads such a list. It is *kept out by*:
-  - `slice.abi`, which refuses `va_list` parameters
-    (tests/intake/reject/valist-param.c);
-  - `CallInTarget`, which allows no call in to a variadic definition
-    (`SemTestsCallSpec.callInTarget_not_variadic`);
-  - `slice.va-arg-list`, under which `va_arg` reads only an automatic
-    `va_list` of its own function, named directly, used only as an
-    operand of `va_start`, `va_end`, `va_copy` and `va_arg`, and into
-    which `va_copy` copies only such lists (`Slice.vaTainted`)
-    (tests/intake/reject/va-arg-list-{shared,addr,decay,copy}.c).
-
-  See *Variadic functions*. **Admitting `va_list` parameters requires
-  fixing this first.** So does admitting `va_arg` through `va_list *`, or
-  a shared or static list. The fix is the any-reading rule: `vaArgBad`
-  fires only when *every* reading that `Red`'s rules accept at that
-  placement fails the check. It also needs `vaArgBad_harmless` case (ii)
-  to be proved.
 
 ## Validation
 
