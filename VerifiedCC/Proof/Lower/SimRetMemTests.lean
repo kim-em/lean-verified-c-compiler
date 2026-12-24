@@ -91,12 +91,13 @@ theorem mS_expose_at (f : C.BlockId → Option Nat) {M} (h : (mS.withAddrs f).Ex
 
 /-- **`Lc` returns to the environment at the last window**, for any
 activation whose signature returns a pointer and that records the
-24-byte result in memory (`Lc.Func.resBytes`): its exposure of the
-stored bytes, which hold no pointer fragment, changes nothing. -/
+24-byte result in memory (`Lc.Func.resBytes`) and that has no pending
+result object (`Lc.Act.tmps`): its exposure of the stored bytes, which
+hold no pointer fragment, changes nothing. -/
 theorem lc_retOut {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
-    (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some 24) :
+    (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some 24) :
     ∃ r s t', Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) (some (.retOut r s)) t' :=
-  ⟨_, _, _, .retOut (fun _ _ _ _ h => nomatch h)
+  ⟨_, _, _, .retOut_nil htm (fun _ _ _ _ h => nomatch h)
     ⟨mS, by rw [hrb]; exact mS_expose.2 (exposeFrags_bs24 _), by rw [hsig]; exact lc_toAbiRet⟩
     lc_closure lc_reveal lc_snap⟩
 
@@ -105,14 +106,14 @@ from `mB` before the store: either a silent refusal of the target (no C
 step is claimed), or an undefined step of `Lc` matched by C's, or a
 return to the environment, matched by a C step with the same label. -/
 theorem retMem_lastWindow {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
-    {l : Option C.Event} {t' : Lc.State} (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some 24)
+    {l : Option C.Event} {t' : Lc.State} (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some 24)
     (h : Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) l t') :
     (l = none ∧ t' = .refused) ∨ (l = none ∧ t' = .wrong ∧ C.Step LS E log (.ret (.agg bs24) .stop aS [] mB) none .wrong) ∨
       ∃ c', C.Step LS E log (.ret (.agg bs24) .stop aS [] mB) l c' ∧
         ∃ e mC mL', c' = .wait (C.recordEv [] e) mC ∧ t' = .wait (Lc.recordEv [] e) mL' ∧ MemEq mC mL' := by
   rcases retMemRet_step (L := LS) (k := .stop) (stk := []) (stk' := [])
     (fun _ _ _ _ _ h => nomatch h) (fun _ _ _ _ h => nomatch h) rfl objSize_t (by decide) objAlign_t padStore_bs24
-    (store_bs24 (m := mB) rfl) hsig hrb rfl mS_expose.1 (fun f _ h => mS_expose_at f h) h with
+    (store_bs24 (m := mB) rfl) hsig htm hrb rfl mS_expose.1 (fun f _ h => mS_expose_at f h) h with
     h | h | ⟨_, _, _, _, m₄, _, _, rfl, -, rfl, -, -, -, -, hc⟩
   · exact .inl h
   · exact .inr (.inl h)
@@ -123,12 +124,12 @@ returns the address with some event, and C, from the aggregate, returns
 with that event too, to a waiting state with the same frames and a
 memory equal to `Lc`'s up to the external definitions. -/
 theorem retMem_lastWindow_retOut {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
-    (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some 24) :
+    (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some 24) :
     ∃ r s t' c', Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) (some (.retOut r s)) t' ∧
       C.Step LS E log (.ret (.agg bs24) .stop aS [] mB) (some (.retOut r s)) c' ∧
       ∃ e mC mL', c' = .wait (C.recordEv [] e) mC ∧ t' = .wait (Lc.recordEv [] e) mL' ∧ MemEq mC mL' := by
-  obtain ⟨r, s, t', h⟩ := lc_retOut (us := us) (E := E) (log := log) hsig hrb
-  rcases retMem_lastWindow hsig hrb h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨c', hc, ht⟩
+  obtain ⟨r, s, t', h⟩ := lc_retOut (us := us) (E := E) (log := log) hsig htm hrb
+  rcases retMem_lastWindow hsig htm hrb h with ⟨ht, -⟩ | ⟨ht, -⟩ | ⟨c', hc, ht⟩
   · cases ht
   · cases ht
   · exact ⟨r, s, t', c', h, hc, ht⟩

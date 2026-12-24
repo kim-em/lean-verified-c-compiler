@@ -384,7 +384,7 @@ theorem stWrites_markEntry : ∀ s, stWrites (markEntry s) = stWrites s
   | .seq a b => by simp only [markEntry, stWrites, stWrites_markEntry a, stWrites_markEntry b]
   | .instr i => by cases i <;> rfl
   | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
   | 0, _ => rfl
@@ -392,12 +392,12 @@ theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
   | _ + 1, .instr i | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
   | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
   | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => stWrites_markEntry _
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => stWrites_markEntry _
 
 theorem stWrites_markInits (k : Nat) : ∀ s, stWrites (markInits k s) = stWrites s
   | .scope ss t => by simp only [markInits, stWrites, stWrites_markSeq]
   | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 /-- `lowS_noSetRes`, for the entry statement's lowering. -/
 theorem LowEntryAt.noSetRes {fl : Bool} {X : SCtx} {body S n'} (h : LowEntryAt fl X body 1 S n') :
@@ -426,9 +426,10 @@ theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : 
     {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
-    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    (hcm : ∀ d f sg n al args, S ≠ .callMem d f sg n al args := by intro _ _ _ _ _ _; nofun) :
     ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
-  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1
+  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1 hcm
 
 /-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
 theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}

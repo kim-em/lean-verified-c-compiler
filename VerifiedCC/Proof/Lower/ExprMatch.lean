@@ -24,6 +24,9 @@ import VerifiedCC.Proof.Lower.MidStage
   truth value is ready (`Ready`): C has its value, the lowered code of its
   truth value (`CondR`: for a pointer, its `ptrTruth`) has run, and the
   test's branch follows (`FullR` of the code before the truth value).
+  Or (`InitVolM`, with `m` equal to `mL` but for `extCalls`) a volatile
+  initialiser's address has been computed and its `vstore` is next: C has
+  caught up on the value, and waits for the store's event.
 * `susp X e c k a dst code B a'`: whatever value fits the destination
   (`DstOK`) fills the call's hole, the expression matches the code after
   the call, with the value in the destination. So both resumes hold by
@@ -35,7 +38,7 @@ import VerifiedCC.Proof.Lower.MidStage
   typing invariant).
 
 Each is indexed by the flag `fl` of the lowering (`DecRAt`, `FullMAt`,
-`MidMAt`, `exprMatchAt`); `exprMatch_start` holds at either flag, from
+`MidMAt`, `InitVolMAt`, `exprMatchAt`); `exprMatch_start` holds at either flag, from
 `TInvAt ps fl` and an activation of the function lowered at `fl`
 (`ActRAt`). The names without `At` are the `false` instances.
 
@@ -111,11 +114,46 @@ theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B 
     (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false :=
   MidMAt.head h
 
-/-- **The expression match**, at the flag `fl`. The memories are equal
-(but for `extCalls`), or a combined redex is in between its lowered load
-and store (`MidMAt`). -/
+/-- **A volatile initialiser whose `vstore` is next** (iii-2d-2c): C has
+caught up on the initialiser's value `x`; the address of the volatile
+subobject at `off` of the object in slot `s` (whose block is `b`) is
+`addr`'s value, the `vstore` of `v` to it comes next, then the object's
+remaining initialisation steps (`LowIsAt`) and the continuation; the
+memories are equal but for `extCalls`. The predicate does not fix the
+offset or how `addr` was computed. `done_init` builds it only at a
+nonzero offset, after `Initialise` succeeds in C, when the target has
+taken the silent `ptrAdd` of the address (`OffR.pos`) into a temporary
+and C waits for the store's event (`C.Step.initVol`); its step is
+`initVolM_step`. -/
+def InitVolMAt (fl : Bool) (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m mL : C.Mem)
+    (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
+  ∃ x fp b off ty s t al, ∃ (addr : Expr .ptr) (v : Expr t), ∃ ty₀ rest n sts n₁ k' L,
+    e = .val x fp ∧ c = .init b off ty ∧ k = .initRest b ty₀ rest k' ∧ ty.quals.volatile = true ∧
+    (a'.ctx us).slot s = some b ∧ styOf? X.E.P.enums X.E.T ty.ty fl = some t ∧ C.alignOf X.E.T X.E.P.enums ty.ty = some al ∧
+    initTy X.E.P.enums fl ty = true ∧ addr.eval (a'.ctx us) a'.temps = some (.ptr (.blk b off .whole)) ∧
+    v.eval (a'.ctx us) a'.temps = some x ∧ LowIsAt fl X s ty₀ rest n sts n₁ ∧ LowKAt fl X k' L B ∧
+    code = .instr (.vstore addr v al) :: (sts.flatMap flatS ++ L) ∧ MemEq m mL
+
+/-- A volatile initialiser's code still to run starts with its `vstore`,
+not a call. -/
+theorem InitVolMAt.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
+    (h : InitVolMAt fl us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
+  obtain ⟨_, _, _, _, _, _, _, _, addr, v, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hc, -⟩ := h
+  exact ⟨_, _, hc, rfl⟩
+
+theorem InitVolMAt.mem {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
+    (h : InitVolMAt fl us X e c k m mL code B a') : MemEq m mL := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, hm⟩ := h
+  exact hm
+
+/-- **The expression match**, at the flag `fl`, one of three cases:
+`FullMAt` with the memories equal but for `extCalls` (`MemEq`); a
+combined redex in between its lowered load and store (`MidMAt`, whose
+memories differ by the stage); or a volatile initialiser whose `vstore`
+is next (`InitVolMAt`, which includes `MemEq`). -/
 def exprMatchAt (fl : Bool) (us : List Lc.Unit) : EMatch where
-  cur X e c k _ m mL code B a' := (FullMAt fl us X e c k m code B a' ∧ MemEq m mL) ∨ MidMAt fl us X e c k m mL code B a'
+  cur X e c k _ m mL code B a' := (FullMAt fl us X e c k m code B a' ∧ MemEq m mL) ∨ MidMAt fl us X e c k m mL code B a' ∨
+    InitVolMAt fl us X e c k m mL code B a'
   susp X e c k _ dst code B a' := ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
     FullMAt fl us X e' c k m code B (a'.setDst dst v)
 

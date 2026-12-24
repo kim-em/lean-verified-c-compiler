@@ -110,7 +110,7 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
     (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hn0 : 0 < n)
     (hal : C.objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs')
-    (hst : m.StoreAgg n al p bs' b off mS) (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some n)
+    (hst : m.StoreAgg n al p bs' b off mS) (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some n)
     (hsc : K.scopes = k.scopes)
     (hex : ∀ {M}, Cfg.RetExpose (some n) mL (.ptr p) M → mS.ExposeFrags bs' (M.withExt mS.extCalls))
     (hexf : ∀ f {M}, (mS.withAddrs f).ExposeFrags bs' M → Cfg.RetExpose (some n) (mL.withAddrs f) (.ptr p) (M.withExt mL.extCalls))
@@ -132,6 +132,7 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
   | @retOut _ _ _ _ _ m₁ r m₃ m₄ sn _ hr hx hrs hsn =>
     obtain ⟨mL', he, hr⟩ := hr
     rw [hrb] at he
+    rw [htm, List.append_nil] at hx
     rw [hsig] at hr
     have hef := hex he
     obtain ⟨w, rfl, hto', hcl', hrs', hstep⟩ :=
@@ -179,7 +180,7 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (
     | retSomeUB hv => simp [hev] at hv
   | @ret K mL hsc hm hi0 =>
     rcases retMemRet_step (E := E) (log := log) hne hn' hp hn hn0 hal hps hst hsig
-        (hA.resBytes_mem rfl hp hn) hsc (retMem_expose hst hn0 hm).1
+        hA.tmps (hA.resBytes_mem rfl hp hn) hsc (retMem_expose hst hn0 hm).1
         (fun f => (retMem_expose_at f hst hn0 hm).2) h with
       ⟨rfl, rfl⟩ | ⟨rfl, rfl, hstep⟩ | ⟨r, sn, m₁, m₃, m₄, w, mX, rfl, -, rfl, hef, hto', hcl', hrs', hstep⟩
     · exact reach_refused hi0

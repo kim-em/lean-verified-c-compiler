@@ -4766,6 +4766,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
 | `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `vla-typed-bound-obj-align` | Frontend/Typed | boundObjOk: the alignment conjunct dropped, so a `size_t` bound object at a noncanonical alignment is typed | tests/lean/IntakeTests `vla_bound_obj_misaligned_refused` | KILLED (2026-12-24) |
+| `vla-typed-bound-expr-obj` | Frontend/Typed | Typed: `vlaBoundExpr` checks its object's type only (`varTy`), not `boundObjOk` | tests/lean/IntakeTests `vla_bound_expr_obj_misaligned_refused` | KILLED (2026-12-24) |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
@@ -5303,6 +5305,8 @@ each batch was run once on its own.
 | `atom-nv-volatile` | C/Atomic | atomicAccessNV: volatile accepted | C/SemTestsAtomics `atomic_access` | not measured |
 | `atom-label-consume` | C/Atomic | labelOrder: `consume` kept | C/SemTestsAtomics `load_reads` | not measured |
 | `atom-armw-old` | C/Atomic | Mem.ARmw: stores the old value | C/SemTestsAtomics `exchange_swaps` | not measured |
+| `a51b-pick-nopicks` | C/Atomic | AtomicPick: the chunk need not pick | C/SemTestsAtomicPick `bool_no_atomic_pick` | not measured |
+| `a51b-pick-caschunk` | C/Atomic | AtomicPick: a compare-exchange judged at the object's chunk, not casChunk's | C/SemTestsAtomicPick `bool_cas_atomic_pick` | not measured |
 | `atom-cas-rank` | C/Atomic | casOrdersOk: no rank check | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-cas-loadorder` | C/Atomic | casOrdersOk: `release` failure allowed | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-store-result` | C/Atomic | storeResult: never `void` | C/SemTestsAtomics `store_writes` | not measured |
@@ -9178,6 +9182,42 @@ Registered and run on the PR.
 | `ic-extsyms-reader-empty` | Target/ImageCommons | modelCommons: an evidence component lists no external names, not its input's | ImageCommonsTests `extSyms_read` | not measured |
 | `ic-extsyms-unchecked` | Target/ImageCommons | extSymsProblems: a component's external names are not compared with its input's | ImageCommonsTests `extSyms_checked` | not measured |
 | `ic-extsyms-image-ours` | Target/ImageCheck | imageExtSyms: a relocation in our pieces counts as a foreign reference | ImageCommonsTests `extSyms_read` | not measured |
+
+## Atomics A5-2: `Typed`'s `atom` flag (docs/design/ATOMICS.md)
+
+The arms of `Typed.node'` at `atom := true` (the value forms of the
+atomic load, store, exchange, integer read-modify-write and the fences)
+and their helpers (`atomTyOf`, `atomArithOp`, `atomConv`, `atomWidthOk`,
+`atomView`). Each mutation is killed by its named test in
+tests/lean/AtomTypedTests.lean, which imports no proof. Registered and
+run on the PR. Not registered, as equivalent mutants: dropping
+`!qIsBool ct` from the read-modify-write arm (`arithOk` already refuses a
+`_Bool` computation type), and `C.atomicAccessOf` for
+`C.atomicAccessNV` in `atomTyOf` (`QualType.slice?` of the object's
+type, which keeps its qualifiers, already refuses a volatile object).
+The threading of the flag changed the text of 23 earlier Typed mutations
+(`typed1-*`, `m4*`, `agg-b-typed-*`, `m4-ovf-typed-mul-untyped`); their
+hunks carry the new column, with the same change.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `a52-load-order` | Frontend/Typed | an atomic load with a store order (release, acq_rel) is typed | tests/lean/AtomTypedTests `atom_orders` | not measured |
+| `a52-load-result` | Frontend/Typed | an atomic load's type need not be its object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-load-buffer` | Frontend/Typed | the buffer form of an atomic load is typed | tests/lean/AtomTypedTests `atom_buffer_refused` | not measured |
+| `a52-load-flag` | Frontend/Typed | an atomic load is typed at atom := false | tests/lean/AtomTypedTests `atom_false_refused` | not measured |
+| `a52-store-order` | Frontend/Typed | an atomic store with a load order (consume, acquire, acq_rel) is typed | tests/lean/AtomTypedTests `atom_orders` | not measured |
+| `a52-store-val` | Frontend/Typed | an atomic store's value need not be of the object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-xchg-result` | Frontend/Typed | an atomic exchange's type need not be its object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-rmw-bool` | Frontend/Typed | an atomic read-modify-write of a _Bool object is typed | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-rmw-op` | Frontend/Typed | atomArithOp: a multiplication has a locked read-modify-write | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-width-flip` | Frontend/Typed | atomWidthOk: the computation type may be narrower than the object's type, not wider | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-width-drop` | Frontend/Typed | an atomic read-modify-write's computation type may be narrower than the object's type | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-conv-drop` | Frontend/Typed | an atomic read-modify-write's conversions are unchecked | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-conv-from` | Frontend/Typed | atomConv: the conversion back from the computation type may be any | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-fence-type` | Frontend/Typed | a fence of any type is typed | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-init-view` | Frontend/Typed | atomView: an _Atomic subobject is initialised at its atomic type, which has no slice type | tests/lean/AtomTypedTests `atom_init_typed` | not measured |
+| `a52-init-vol-drop` | Frontend/Typed | atomVolInit: no subobject is a volatile atomic one, so its store is typed at its base type | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
+| `a52-init-vol-above` | Frontend/Typed | atomVolInit: an enclosing volatile object is not looked at (`C.volAbove`) | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
 
 ## Quake Q5 PR 4a: the intake admits memory-result definitions
 

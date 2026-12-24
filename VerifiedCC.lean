@@ -142,6 +142,8 @@ import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
 import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Compile.Opt.SlotsTests
+import VerifiedCC.Compile.Opt.Promote
+import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim
@@ -159,6 +161,7 @@ import VerifiedCC.Proof.Opt.SlotsDyn
 import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SsaSel
+import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
@@ -227,6 +230,7 @@ import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsRetExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
@@ -422,6 +426,7 @@ import VerifiedCC.Proof.Lower.ResTemps
 import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.Lower.CodeStmt
@@ -484,6 +489,7 @@ import VerifiedCC.Proof.Lower.VlaViews
 import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
+import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
@@ -645,6 +651,7 @@ import VerifiedCC.C.SemTestsEnumAlloc
 import VerifiedCC.C.SemTestsEnumParams
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsAtomicPick
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
 import VerifiedCC.C.SemTestsRebuiltNull

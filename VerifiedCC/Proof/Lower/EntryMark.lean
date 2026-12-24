@@ -44,7 +44,7 @@ theorem markEntry_congr
   | .seq a b => hseq _ _ _ _ (markEntry_congr hld hseq a) (markEntry_congr hld hseq b)
   | .instr i => by cases i <;> first | rfl | exact hld ..
   | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 theorem markSeq_congr
     (hld : ∀ {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind),
@@ -56,7 +56,7 @@ theorem markSeq_congr
   | _ + 1, .instr _ | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
   | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
   | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => markEntry_congr f hld hseq _
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => markEntry_congr f hld hseq _
 
 /-- **The marking keeps every function blind to load kinds**: one
 computed from the parts of a `seq` and of a `scope`, and taking the same
@@ -70,7 +70,7 @@ theorem markInits_congr
     ∀ s, f (markInits k s) = f s
   | .scope _ t => hsc _ _ _ (markSeq_congr f hld hseq k t)
   | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
 
 end
 

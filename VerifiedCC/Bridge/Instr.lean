@@ -1415,13 +1415,25 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   -- The atomic operations (docs/design/ATOMICS.md, PR A2): with one
   -- thread, an atomic load is a load at `aChunk` (`MemInv.aload`) and an
   -- atomic store a store; a fence changes nothing.
-  | @aload t x p al o fn _ q b off m' v hp hL hnv =>
+  | @aload t x p al o ch _ q b off m' v hp hL hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     have hlt := hI.lt_of_ptrTgt htt
-    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.load_loc htt hL
-    rw [aChunk_size_chunk] at hoff
-    obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.aload htt hL
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ : ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧
+        blk.isObject = true ∧ ta b = some a ∧ off + (Cfg.chunkOf t).size ≤ blk.size ∧ tt = a + off := by
+      cases ch
+      · exact hI.load_loc htt hL
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+      · cases t with
+        | ptr =>
+          obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+          exact hI.load_loc (c := .fnPtr) htt hL₁
+        | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+        | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+    obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
     have hvt := hV.touches hb hal ho hta hoff hnv
     refine ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .aload hp hL' hnv, hI', hext, hk,
@@ -1449,23 +1461,36 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
   -- (`load_int_again`), then the store of the new value in the memory it
   -- leaves (`store_after_load`), which the flat word relates to
   -- (`armw_value`).
-  | @armw t op x p e al o fn _ q y b off m₁ v z m₂ hp he hL hA hS hnv =>
+  | @armw t op x p e al o ch _ q y b off m₁ v z m₂ hp he hL hA hS hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     have hlt := hI.lt_of_ptrTgt htt
     obtain ⟨xv, hxv, hrv⟩ := ev e he
-    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.load_loc htt hL
-    rw [aChunk_size_chunk] at hoff
-    obtain ⟨ws, hread, m₁', v', hL', hI₁, hext₁, hk₁, hv'⟩ := hI.aload htt hL
-    -- The old value is an integer again where the source's is.
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ : ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧
+        blk.isObject = true ∧ ta b = some a ∧ off + (Cfg.chunkOf t).size ≤ blk.size ∧ tt = a + off := by
+      cases ch
+      · exact hI.load_loc htt hL
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+      · cases t with
+        | ptr =>
+          obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+          exact hI.load_loc (c := .fnPtr) htt hL₁
+        | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+        | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+    obtain ⟨ws, hread, m₁', v', hL', hI₁, hext₁, hk₁, hv'⟩ := hI.loadAt htt hL
+    -- The old value is an integer again where the source's is
+    -- (`loadAt_int_again`, picks included).
     have hint : ∀ a, v = .int a → ∃ a', v' = .int a' := by
       intro a hva
       subst hva
       cases t with
       | int w s =>
-        have hc : aChunk fn (.int w s) = .int w.bytes s := by cases fn <;> rfl
-        rw [hc] at hL hL'
-        refine load_int_again (ta := ta) hL hL' fun blk' hb' p' j hp' => ?_
+        have hLi : LoadAt ch m (.int w.bytes s) al q b off m₁ (.int a) := hL
+        have hLi' : LoadAt ch m (.int w.bytes s) al q b off m₁' v' := hL'
+        refine loadAt_int_again (ta := ta) hLi hLi' fun blk' hb' p' j hp' => ?_
         rw [hb] at hb'; cases hb'
         have hIc : MemInv ta (m.commit q true) f := hI.commit q true
         have hoff' : off + (Chunk.int w.bytes s).size ≤ blk.size := hoff
@@ -1481,13 +1506,23 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
         obtain ⟨-, t', ht', -⟩ := this
         exact ⟨t', ht'⟩
       | ptr =>
-        cases fn
+        cases ch
         · exact (load_ptr_not_int hL).elim
-        · rcases load_fn_val (show Mem.Load m .fnPtr _ _ _ _ _ _ from hL) with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => load_ptr_not_int (e ▸ h)) (show Mem.LoadV m (Cfg.chunkOf .ptr) _ _ _ _ _ _ from hL) rfl).elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => by rcases load_fn_val h with ⟨_, h'⟩ | ⟨_, h'⟩ <;> rw [e] at h' <;> cases h')
+            (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL) rfl).elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => load_ptr_not_int (e ▸ h)) (show Mem.LoadV m (Cfg.chunkOf .ptr) _ _ _ _ _ _ from hL) rfl).elim
       | flt fm =>
-        have hc : aChunk fn (.flt fm) = Cfg.chunkOf (.flt fm) := by cases fn <;> rfl
-        rw [hc] at hL
-        exact ((load_flt_val hL).1 a rfl).elim
+        have hP : ∀ {m₀ m₀' : Mem} {v₀ : Val}, m₀.Load (Cfg.chunkOf (.flt fm)) al q b off m₀' v₀ → v₀ ≠ .int a :=
+          fun h => (load_flt_val h).1 a
+        cases ch
+        · exact (load_flt_val hL).1 a rfl |>.elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases fm <;> cases h) hP hL rfl).elim
+        · exact (load_flt_val (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)).1 a rfl |>.elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases fm <;> cases h) hP hL rfl).elim
     obtain ⟨z', hA', hz'⟩ := armw_value hA hint hv' (hrv.ext hext₁)
     have htt₁ : PtrTgt ta m₁' q (a₀ + off) := hext₁.ptrTgt htt
     -- The store, in the memory the flat-matching load leaves.
@@ -1504,8 +1539,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
           subst hA'; exact ⟨_, rfl⟩
         | _ => cases v' <;> cases y <;> simp [ARmwOp.apply] at hA'
     obtain ⟨bs, henc⟩ := henc
-    obtain ⟨m₂', hS'⟩ := store_after_load (by rw [aChunk_size_chunk]; exact chunk_size_pos t)
-      (by rw [aChunk_size_chunk]) hL hS hL' hI₁.bounded henc
+    obtain ⟨m₂', hS'⟩ := store_after_loadAt (chunk_size_pos t) rfl hL hS hL' hI₁.bounded henc
     obtain ⟨blk', a₀', hb', hal', ho', hwr', hta', hoff', hat', hk₂⟩ := hI₁.store_loc htt₁ hS'
     obtain ⟨f', hw, hI₂, hext₂⟩ := hI₁.store_n (chunk_ne_bool t) (width_eq t) htt₁ hz' hS'
     have htouch := hR.touches hb hal ho rfl hta hoff
