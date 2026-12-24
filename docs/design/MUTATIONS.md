@@ -6801,7 +6801,7 @@ callee defined in a unit (`.function (some u) sym`), and
 `.wrong` step only adds a constructor case that `cases` cannot close by
 itself. `call_mem_refused` and `extRet_outDest` (the target of
 `q5-extret-reset`, which `Progress/Pres.lean`'s rewrite of the reset
-would hide the same way) are now in
+can hide the same way) are now in
 VerifiedCC/C/SemTestsCallOutMemPlace.lean, which imports only the
 semantics and `SemTestsRetMemFixtures`.
 

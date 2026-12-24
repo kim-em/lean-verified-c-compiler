@@ -24936,9 +24936,9 @@ MUTATIONS += [
 # in VerifiedCC/C/SemTestsCallOutMem.lean. The refusal of an unplaceable
 # temporary and the reset are tested in SemTestsCallOutMemPlace.lean,
 # which imports only the semantics and SemTestsRetMemFixtures: their
-# mutants also break an imported module's proof
-# (SemTestsVarargs.vaCallOut_no_ub's `cases hcs`, Progress/Pres.lean's
-# rewrite of the reset), which, built first, would hide the named test.
+# mutants also break, or can break, an imported module's proof
+# (SemTestsVarargs.vaCallOut_no_ub's `cases hcs`; Progress/Pres.lean's
+# rewrite of the reset can), which, built first, would hide the named test.
 C_TESTS_CALLOUT = "VerifiedCC/C/SemTestsCallOutMem.lean"
 C_TESTS_CALLOUT_PLACE = "VerifiedCC/C/SemTestsCallOutMemPlace.lean"
 MUTATIONS += [
