@@ -14,9 +14,15 @@
    rows' theorems cover nauty with the random-number generator unreachable:
    a run that reached it would abort, which their statements exclude.
    tests/tracker_test.py checks that both drivers give the same output with
-   this file and with the release's naurng.c. */
+   this file and with the release's naurng.c. naurng.h is included so that
+   this definition is checked against the declaration schreier.c sees
+   (C17 6.7p4, and 6.2.7p2 across the units). abort is not one of the
+   rows' library contracts (their worlds list putchar and malloc, and
+   canonio's getchar and free), so its call has the unconstrained
+   contract: the statements hold only if no run reaches it. */
 
 #include <stdlib.h>
+#include "naurng.h"
 
 unsigned long long ran_nextran(void)
 {
