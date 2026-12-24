@@ -489,7 +489,7 @@ theorem srcT_ovf_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c 
 theorem fromVoidPtr_ptr : ∀ {ty : QualType}, C.fromVoidPtr ty.ty = true → isPtrTy ty = true
   | ⟨t, _, _⟩, h => by cases t <;> first | rfl | (simp only [QualType.ty] at h; cases h)
 
-theorem memcpyPtrOk_ptr {d : Ast.Expr} (h : Typed.memcpyPtrOk d = true) : isPtrTy d.ty = true := by
+theorem memcpyPtrOk_ptr {es : Array EnumInfo} {d : Ast.Expr} (h : Typed.memcpyPtrOk es d = true) : isPtrTy d.ty = true := by
   unfold Typed.memcpyPtrOk at h
   split at h
   · simp only [Typed.qIsVoidPtr, Bool.and_eq_true] at h; exact fromVoidPtr_ptr h.1.2
@@ -526,6 +526,38 @@ theorem srcT_memcpy_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c
   | [_], h', _ => simp [Typed.node', Typed.bitBuiltinOk] at h'
   | [_, _], h', _ => simp [Typed.node'] at h'
   | _ :: _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
+
+theorem node'_vaCopy {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
+    (h : SrcTAt Y fl vo (.mk (.builtin .vaCopy args nm fe) ty c l)) :
+    Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo = true := by
+  rcases h with h | h | h | h
+  · cases fl
+    · simpa [Typed.expr] using h
+    · simp only [Typed.expr] at h; split at h
+      · simp [Typed.nodeF] at h
+      · exact h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
+  · obtain ⟨_, _, _, _, _, _, _, _, he, -⟩ := h; cases he
+
+/-- `va_copy`'s two operands are pointers. -/
+theorem srcT_vaCopy_ptr {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l q} {i : Nat}
+    (h : SrcTAt Y fl vo (.mk (.builtin .vaCopy args nm fe) ty c l)) (hi : i < 2) (hq : args.toList[i]? = some q) :
+    isPtrTy q.ty = true := by
+  have h' := node'_vaCopy h
+  obtain ⟨as⟩ := args
+  match as, h', hq with
+  | [a, b], h', hq =>
+    simp only [Typed.node', Bool.and_eq_true] at h'
+    rcases i with _ | _ | i
+    · obtain rfl : a = q := by simpa using hq
+      exact isPtrTy_of_isPtr h'.1.1.1.2
+    · obtain rfl : b = q := by simpa using hq
+      exact isPtrTy_of_isPtr h'.1.2
+    · omega
+  | [], h', _ => simp [Typed.node'] at h'; exact absurd h'.1 (by decide)
+  | [_], h', _ => simp [Typed.node', Typed.bitBuiltinOk] at h'
+  | _ :: _ :: _ :: _, h', _ => simp [Typed.node'] at h'
 
 /-- `va_start`'s and `va_end`'s operand is a pointer. -/
 -- vol := false: generalised by c-2a-iii-2 M3
@@ -714,6 +746,30 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
       obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_va_ptr (.inl rfl) hs)
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
       simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+  | @vaCopy args nm fe ty d s fd fs q _ _ hr hq hres hin =>
+    subst hr
+    have hk : C.kidsOf (.builtin .vaCopy args nm fe) = some args.toList := rfl
+    cases ht with
+    | op hns _ =>
+    obtain ⟨c, l, hs⟩ := hns
+    have hT : ∀ (i : Nat) (qi : C.Ptr) fi, i < 2 → [RExpr.val (.ptr d) fd, .val (.ptr s) fs][i]? =
+        some (.val (.ptr qi) fi) → m.Resolve (m.norm qi) vaListSize 8 b off →
+        VolTouch ⟨srcL ps, a⟩ ((args.toList[i]?).bind addrObj) blk off vaListSize (fun _ => 255) := by
+      intro i qi fi hi hki hresi
+      cases hai : args.toList[i]? with
+      | none => exact volTouch_of_hit hv (by intro _ _ _ _ _ _ h; simp at h)
+      | some qa =>
+        cases hqa : addrObj qa with
+        | none => exact volTouch_of_hit hv (by intro _ _ _ _ _ _ h; simp [hqa] at h)
+        | some e =>
+          have hK : KidOK (srcL ps) a qa (.val (.ptr qi) fi) := hd.1 _ (.inl hk) i qa _ hai hki
+          have hsq := srcT_kids hs hk qa (List.mem_of_getElem? hai)
+          obtain ⟨hpe, hR⟩ := ptr_facts hK hsq (srcT_vaCopy_ptr hs hi hai)
+            ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_of_getElem? hai))) hqa hresi
+          simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hA hblk hv hpe hR)
+    rcases hq with rfl | rfl
+    · exact .volVa (a := args.toList[0]?) (by simp [C.vaAccessed]) hres hblk (hT 0 _ _ (by decide) rfl hres) hin
+    · exact .volVa (a := args.toList[1]?) (by simp [C.vaAccessed]) hres hblk (hT 1 _ _ (by decide) rfl hres) hin
   | @vaArg ap ty q fq _ _ hr hres hin =>
     subst hr
     cases ht with

@@ -400,7 +400,7 @@ theorem const_param_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     (.internal (p := .blk 2 0 .whole) (b := 2) (u := 0) (sym := "g") .here rfl
       (SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl
       rfl rfl rfl rfl (Linked.compatTy_none (by decide))
-      (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
+      (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl rfl
       (.cons (v := .int 1) rfl rfl ⟨_, SemTestsR1.small_consistent _ h₁⟩ hs₁ .nil)) rfl, rfl, ?_⟩
   rintro ch al v b off m₃ hc ⟨hr, hb, hw, -⟩
   cases hr with

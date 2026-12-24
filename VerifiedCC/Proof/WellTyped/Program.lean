@@ -90,16 +90,19 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
       have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf true p).refs.toList.contains g.symbol
-        then (checkGlobal p.enums g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+        then (checkGlobal p.enums g true ++ checkGlobalEnumStr p.composites p.enums g).rejections else #[])
+        (fun acc g => by split <;> simp [rej_append, Array.append_assoc]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
-      rw [if_pos (by simp [hdecl, hm])] at this
-      exact this
+      rw [if_pos (by simp [hdecl, hm]), rej_append, isEmpty_append] at this
+      exact this.1
     · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g true).rejections)
-        (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
-      simpa [hdecl] using this
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else
+          (checkGlobal p.enums g true ++ checkGlobalEnumStr p.composites p.enums g).rejections)
+        (fun acc g => by split <;> simp [rej_append, Array.append_assoc]) _ _ hgs).2 g hg
+      simp only [hdecl, Bool.false_eq_true, ite_false, rej_append, isEmpty_append] at this
+      exact this.1
   · have hcc := check_comps h
     unfold checkComps at hcc
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
@@ -184,11 +187,14 @@ theorem ptr_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composit
 
 /-- An object of a type of `sliceV?` (an integer or a pointer) has a
 positive size. -/
-theorem sliceV_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
+theorem sliceV_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? es q = some τ) :
     ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨t, qs, w, rfl, ht⟩ := Lower.sliceV_ty h
-  rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl, -⟩ | ⟨p, -, rfl, -⟩
+  rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl | ⟨eId, rfl, hes⟩, -⟩ | ⟨p, -, rfl, -⟩
   · refine ⟨(Target.x86_64_linux.intLayout k).size, by simp [QualType.ty, C.objSize, C.scalarSize], ?_⟩
+    cases k <;> first | decide | simp [Slice.intKindOk] at hk
+  · refine ⟨(Target.x86_64_linux.intLayout k).size, by
+      simp [QualType.ty, C.objSize, C.scalarSize, Frontend.Slice.enumSliceKind?_enumKind hes], ?_⟩
     cases k <;> first | decide | simp [Slice.intKindOk] at hk
   · exact ptr_objSize ⟨p, rfl⟩
 
@@ -223,7 +229,7 @@ theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite
       simp [hn, hpos]
     · simp [reject_append_ne] at hobj
   unfold checkObjTy at hobj
-  cases ho : QualType.object? g.type with
+  cases ho : QualType.object? es g.type with
   | some tn =>
     obtain ⟨t, n⟩ := tn
     obtain ⟨hn, hs⟩ := object_size ho
@@ -235,14 +241,14 @@ theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite
     | none =>
       rw [hco] at hobj
       simp only at hobj
-      cases hfp : Slice.CType.fnTyOut g.type.ty
+      cases hfp : Slice.CType.fnTyOut es g.type.ty
       rotate_left
-      · by_cases hp : (QualType.sliceP? g.type).isSome = true
+      · by_cases hp : (QualType.sliceP? es g.type).isSome = true
         · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
           obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
           simp [hn, hpos]
         rw [hfp] at hobj; simp [hp, reject_ne] at hobj
-      by_cases hp : (QualType.sliceP? g.type).isSome = true
+      by_cases hp : (QualType.sliceP? es g.type).isSome = true
       · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
         obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
         simp [hn, hpos]
@@ -269,23 +275,41 @@ theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite
 
 /-! ### Declarations the unit uses -/
 
-/-- A checked parameter or result type is one of `Typed.sigTyOk` at `vol
-:= true` (with its pointers to volatile, #1190 (a)). -/
-theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q true = true := by
+/-- The refusal of an enumerated parameter, result or argument
+(`enumSigReject`) before a check `r`: a type it passes is not enumerated,
+and passes `r`. -/
+theorem enumIf_ok {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType} {r : Result}
+    (h : (if Slice.CType.enumHeld q.ty then enumSigReject es loc w q else r).rejections.isEmpty = true) :
+    Slice.CType.enumHeld q.ty = false ∧ r.rejections.isEmpty = true := by
+  split at h
+  · rename_i he
+    exfalso
+    simp [enumSigReject, he, reject_ne] at h
+  · rename_i he
+    exact ⟨by simpa using he, h⟩
+
+/-- A checked parameter or result type that is not enumerated is one of
+`Typed.sigTyOk` at `vol := true` (with its pointers to volatile, #1190
+(a)). -/
+theorem checkTy_sig {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy es loc w q).rejections.isEmpty = true) (hne : Slice.CType.enumHeld q.ty = false) :
+    Typed.sigTyOk es q true = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht]
+  · rename_i t ht
+    simp [Typed.sigTyOk, hne, Lower.sliceV_of_sliceP ht]
   · split at h <;> simp [reject_ne] at h
 
 /-- A checked parameter or result type of the floats slice is one of
 `Typed.sigTyOk` or a floating type. -/
-theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkTy loc w q true).rejections.isEmpty = true) :
-    Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
+theorem checkTy_sigF {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy es loc w q true).rejections.isEmpty = true) (hne : Slice.CType.enumHeld q.ty = false) :
+    Typed.sigTyOk es q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht])
+  · rename_i t ht
+    refine .inl ?_
+    simp [Typed.sigTyOk, hne, Lower.sliceV_of_sliceP ht]
   · split at h
     · simp [reject_ne] at h
     · simp only at h
@@ -296,17 +320,17 @@ theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
 /-- A parameter type of a function without a prototype, checked
 (`checkSigTy`, which refuses one holding a pointer to a function before
 `checkTy`'s check), is one of `Typed.sigTyOk` or a floating type. -/
-theorem checkSigTy_okF {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
-    Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
-  unfold checkSigTy at h
+theorem checkSigTy_okF {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy es loc w q true).rejections.isEmpty = true) :
+    Typed.sigTyOk es q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  obtain ⟨hne, h⟩ := enumIf_ok (by unfold checkSigTy at h; exact h)
   split at h
   · simp [reject_ne] at h
-  · exact checkTy_sigF h
+  · exact checkTy_sigF h hne
 
 /-- A checked function type has a signature of the slice. -/
-theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
-    (h : (checkFunType loc name f true).rejections.isEmpty = true) : Typed.sliceSig f true true = true := by
+theorem checkFunType_sliceSig {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType}
+    (h : (checkFunType es loc name f true).rejections.isEmpty = true) : Typed.sliceSig es f true true = true := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   obtain ⟨hr, hps⟩ := h
@@ -314,31 +338,38 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
   constructor
   · rw [← List.foldl_toArray] at hps
     intro q hq
-    exact checkTy_sigF ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
+    have := (foldl_empty _ (fun q => (if Slice.CType.enumHeld q.ty then enumSigReject es loc s!"a parameter of '{name}'" q
+        else checkTy es loc s!"a parameter of '{name}'" q true).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
+    obtain ⟨hne, h⟩ := enumIf_ok this
+    exact checkTy_sigF h hne
   · split at hr
     · rename_i hv; exact Or.inr (by simpa using hv)
-    · exact Or.inl (checkTy_sigF hr)
+    · obtain ⟨hne, h⟩ := enumIf_ok hr
+      exact Or.inl (checkTy_sigF h hne)
 
 /-- The parameters of a checked function type, with or without its
 result (`memRes`), are of the slice's signatures. -/
-theorem checkFunType_params {loc : SrcPos} {name : String} {f : FunType} {mr : Bool}
-    (h : (checkFunType loc name f true mr).rejections.isEmpty = true) :
-    ∀ q ∈ f.params, (Typed.sigTyOk q true || (Slice.QualType.flt? q).isSome) = true := by
+theorem checkFunType_params {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType} {mr : Bool}
+    (h : (checkFunType es loc name f true mr).rejections.isEmpty = true) :
+    ∀ q ∈ f.params, (Typed.sigTyOk es q true || (Slice.QualType.flt? q).isSome) = true := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   have hps := h.2
   rw [← List.foldl_toArray] at hps
   intro q hq
-  exact Bool.or_eq_true_iff.2 (checkTy_sigF ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-    (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq))
+  have := (foldl_empty _ (fun q => (if Slice.CType.enumHeld q.ty then enumSigReject es loc s!"a parameter of '{name}'" q
+      else checkTy es loc s!"a parameter of '{name}'" q true).rejections)
+    (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
+  obtain ⟨hne, h⟩ := enumIf_ok this
+  exact Bool.or_eq_true_iff.2 (checkTy_sigF h hne)
 
 /-- A checked parameter or result type of the floats slice, as the proofs
 have it (`Lower.slicePG`, with its pointers to volatile and the pointers
 to functions over them), or a floating type. -/
-theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkTy loc w q true).rejections.isEmpty = true) :
-    (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+theorem checkTy_sigP {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkTy es loc w q true).rejections.isEmpty = true) :
+    (Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
   · rename_i t ht; exact .inl (by rw [Lower.slicePG_eq, ht]; rfl)
@@ -349,47 +380,51 @@ theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
       · exact .inr ‹_›
       · simp [reject_ne] at h
 
-theorem checkSigTy_okP {loc : SrcPos} {w : String} {q : QualType}
-    (h : (checkSigTy loc w q true).rejections.isEmpty = true) :
-    (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
-  unfold checkSigTy at h
+theorem checkSigTy_okP {es : Array EnumInfo} {loc : SrcPos} {w : String} {q : QualType}
+    (h : (checkSigTy es loc w q true).rejections.isEmpty = true) :
+    (Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+  obtain ⟨-, h⟩ := enumIf_ok (by unfold checkSigTy at h; exact h)
   split at h
   · simp [reject_ne] at h
   · exact checkTy_sigP h
 
 /-- The parameters of a checked function type, with or without its
-result (`memRes`), as the slice has them (`checkTy_sigP`). -/
-theorem checkFunType_paramsP {loc : SrcPos} {name : String} {f : FunType} {mr : Bool}
-    (h : (checkFunType loc name f true mr).rejections.isEmpty = true) :
-    ∀ q ∈ f.params, (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
+result (`memRes`), as the slice has them (`checkTy_sigP`), none holding an enumerated type. -/
+theorem checkFunType_paramsP {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType} {mr : Bool}
+    (h : (checkFunType es loc name f true mr).rejections.isEmpty = true) :
+    ∀ q ∈ f.params, ((Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
+      Slice.CType.enumHeld q.ty = false := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   have hps := h.2
   rw [← List.foldl_toArray] at hps
   intro q hq
-  exact checkTy_sigP ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-    (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
+  have := (foldl_empty _ (fun q => (if Slice.CType.enumHeld q.ty then enumSigReject es loc s!"a parameter of '{name}'" q
+      else checkTy es loc s!"a parameter of '{name}'" q true).rejections)
+    (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
+  exact ⟨checkTy_sigP (enumIf_ok this).2, (enumIf_ok this).1⟩
 
 /-- A checked function type's parameters and result, as the slice has
 them (`checkTy_sigP`). -/
-theorem checkFunType_sigP {loc : SrcPos} {name : String} {f : FunType}
-    (h : (checkFunType loc name f true).rejections.isEmpty = true) :
-    (∀ q ∈ f.params, (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
-      ((Lower.slicePG f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true ∨
-        isVoidTy f.ret = true) := by
+theorem checkFunType_sigP {es : Array EnumInfo} {loc : SrcPos} {name : String} {f : FunType}
+    (h : (checkFunType es loc name f true).rejections.isEmpty = true) :
+    (∀ q ∈ f.params, ((Lower.slicePG es q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true) ∧
+        Slice.CType.enumHeld q.ty = false) ∧
+      ((((Lower.slicePG es f.ret).isSome = true ∨ (Slice.QualType.flt? f.ret).isSome = true) ∧
+        Slice.CType.enumHeld f.ret.ty = false) ∨ isVoidTy f.ret = true) := by
   unfold checkFunType at h
   simp only [rej_append, isEmpty_append] at h
   obtain ⟨hr, hps⟩ := h
   constructor
   · rw [← List.foldl_toArray] at hps
     intro q hq
-    exact checkTy_sigP ((foldl_empty _ (fun q => (checkTy loc s!"a parameter of '{name}'" q true).rejections)
-      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq)
+    have := (foldl_empty _ (fun q => (if Slice.CType.enumHeld q.ty then enumSigReject es loc s!"a parameter of '{name}'" q
+        else checkTy es loc s!"a parameter of '{name}'" q true).rejections)
+      (fun acc q => rfl) _ _ (by simpa using hps)).2 q hq
+    exact ⟨checkTy_sigP (enumIf_ok this).2, (enumIf_ok this).1⟩
   · split at hr
-    · rename_i hv; exact .inr (.inr (by simpa using hv))
-    · rcases checkTy_sigP hr with h | h
-      · exact .inl h
-      · exact .inr (.inl h)
+    · rename_i hv; exact .inr (by simpa using hv)
+    · exact .inl ⟨checkTy_sigP (enumIf_ok hr).2, (enumIf_ok hr).1⟩
 
 /-- **Every function the unit uses and does not define has a signature of
 the slice** (`Typed.usedDeclsOk`), at `vol := true`. -/

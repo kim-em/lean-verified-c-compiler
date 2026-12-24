@@ -149,7 +149,7 @@ theorem incr_call_compound_ok (E : EnvSpec) :
     Step L2 E log (.ret (.int 5) .stop actA [.internal (.op compNode intTy [.loc (.blk 0 0 .whole) [], .hole incFp])
         .discard .stop actA] (memI 6)) none (.expr (compR 5 incFpCall) .discard .stop actA [] (memI 6)) ∧
       ∃ fp m', Red ctxA (compR 5 incFpCall) (memI 6) (.val (.int 11) fp) m' ∧ HoldsI m' 11 := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here), ?_⟩
+  refine ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here), ?_⟩
   compoundStep 6 11
 
 /-- `x += f(x = 4)` (C17 6.5.2.2p10, 6.5.16.2p3) with `f` returning 40:
@@ -159,7 +159,7 @@ theorem assign_call_compound_ok (E : EnvSpec) :
     Step L2 E log (.ret (.int 40) .stop actA [.internal (.op compNode intTy [.loc (.blk 0 0 .whole) [], .hole wrFp])
         .discard .stop actA] (memI 4)) none (.expr (compR 40 wrFpCall) .discard .stop actA [] (memI 4)) ∧
       ∃ fp m', Red ctxA (compR 40 wrFpCall) (memI 4) (.val (.int 44) fp) m' ∧ HoldsI m' 44 := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here), ?_⟩
+  refine ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here), ?_⟩
   compoundStep 4 44
 
 /-- `x += f(x = 4)` with `f` external, returning 0 (`retZeroSpec`): its
@@ -264,7 +264,7 @@ theorem comma_before_call_compound_ok (E : EnvSpec) (m : Mem) :
       (.expr (compE (.seqd commaNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
     Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 4) wrFpCall) m ∧
       ∃ fp m', Red ctxA (compR 4 wrFpCall) (memI 3) (.val (.int 7) fp) m' ∧ HoldsI m' 7 := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
+  refine ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
     .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   compoundStep 3 7
 
@@ -291,7 +291,7 @@ theorem and_before_call_compound_ok (E : EnvSpec) (m : Mem) :
       (.expr (compE (.seqd andNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
     Red ctxA (.seqd andNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 1) wrFpCall) m ∧
       ∃ fp m', Red ctxA (compR 1 wrFpCall) (memI 3) (.val (.int 4) fp) m' ∧ HoldsI m' 4 := by
-  refine ⟨.logAndL (t := true) rfl, .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
+  refine ⟨.logAndL (t := true) rfl, .retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
     .logR (t := true) (.inl ⟨_, _, rfl⟩) rfl, ?_⟩
   compoundStep 3 4
 
@@ -304,7 +304,7 @@ theorem or_before_call_compound_ok (E : EnvSpec) (m : Mem) :
       (.expr (compE (.seqd orNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 0)) ∧
     Red ctxA (.seqd orNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 1) wrFpCall) m ∧
       ∃ fp m', Red ctxA (compR 1 wrFpCall) (memI 0) (.val (.int 1) fp) m' ∧ HoldsI m' 1 := by
-  refine ⟨.logOrL (t := false) rfl, .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
+  refine ⟨.logOrL (t := false) rfl, .retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
     .logR (t := true) (.inr ⟨_, _, rfl⟩) rfl, ?_⟩
   compoundStep 0 1
 
@@ -317,7 +317,7 @@ theorem cond_before_call_compound_ok (E : EnvSpec) (m : Mem) :
       (.expr (compE (.seqd condNode intTy wrFpCall (.val (.int 4) []))) .discard .stop actA [] (memI 3)) ∧
     Red ctxA (.seqd condNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 4) wrFpCall) m ∧
       ∃ fp m', Red ctxA (compR 4 wrFpCall) (memI 3) (.val (.int 7) fp) m' ∧ HoldsI m' 7 := by
-  refine ⟨.condL (b := true) rfl, .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
+  refine ⟨.condL (b := true) rfl, .retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd .here)),
     .valR (.inl ⟨_, _, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   compoundStep 3 7
 
@@ -329,7 +329,7 @@ theorem nested_comma_before_call_settles (E : EnvSpec) :
     Step L2 E log (retTo 4 (.op commaNode intTy [.seqd commaNode intTy wrFpSeq (.hole [])]) (memI 3)) none
       (.expr (compE (.op commaNode intTy [.seqd commaNode intTy wrFpCall (.val (.int 4) [])])) .discard .stop
         actA [] (memI 3)) :=
-  .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 0) rfl (.seqd .here)))
+  .retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 0) rfl (.seqd .here)))
 
 /-- `x += (x = 3, (x = 4, f()))` with `f` returning 4: the return
 settles the first operands of both commas on the path to it, so the
@@ -341,7 +341,7 @@ theorem two_commas_before_call_compound_ok (E : EnvSpec) (m : Mem) :
     Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 4) [])) m (.val (.int 4) wrFpCall) m ∧
     Red ctxA (.seqd commaNode intTy wrFpCall (.val (.int 4) wrFpCall)) m (.val (.int 4) (wrFpCall ++ wrFpCall)) m ∧
       ∃ fp m', Red ctxA (compR 4 (wrFpCall ++ wrFpCall)) (memI 4) (.val (.int 8) fp) m' ∧ HoldsI m' 8 := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd (.seqd .here))),
+  refine ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.seqd (.seqd .here))),
     .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   compoundStep 4 8
 
@@ -372,7 +372,7 @@ theorem sibling_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
     Step L2 E log (retTo 4 (.op plusNode intTy [.val (.int 3) wrFp, .hole []]) (memI 3)) none
       (.expr (compE (.op plusNode intTy [.val (.int 3) wrFp, .val (.int 4) []])) .discard .stop actA [] (memI 3)) ∧
     ¬ Red ctxA (compR 7 wrFp) (memI 3) r' m' := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
+  refine ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
     VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
   cases h with
   | defer => exact hnp _ _ rfl
@@ -399,7 +399,7 @@ theorem offpath_seq_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
       (.expr (compE (.op plusNode intTy [.seqd commaNode intTy wrFpSeq (.src (ex (.intConst 1))), .val (.int 4) []]))
         .discard .stop actA [] (memI 3)) ∧
       ¬ Red ctxA (compR 5 wrFpSeq) (memI 3) r' m' :=
-  ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
+  ⟨.retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
     compound_seq_write_ub 5 m' r'⟩
 
 /-! ### A builtin after a sequence point

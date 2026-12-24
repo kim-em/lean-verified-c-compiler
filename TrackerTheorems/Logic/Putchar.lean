@@ -155,7 +155,7 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
   | internalVol hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
-  | internalVa hp hv _ hn hb _ hk =>
+  | internalVa hp hv _ hn hb _ hk | internalMem hp hv _ hn hb _ hk | internalMemVol hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
   | externalMem hp hv _ hn hb _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp hv _ hn hb _ _ _ _ _ _ _ _ _ _ hr =>

@@ -63,6 +63,19 @@ parentheses, `docs/C-SEMANTICS.md`):
   the element size; the integer operand is converted to `ptrdiff_t`
   first (and negated for a subtraction). A difference of two pointers
   is `ptrDiff`, scaled by the element size, of type `ptrdiff_t`.
+* **Variably modified types** (milestone 9, docs/design/VLA.md section
+  4.1, PR 2a): a VLA `sizeof` is the value of its canonical size
+  (`Red.vlaSizeof`); a bound, of a declarator (`vlaBound`,
+  `Step.vlaBoundV`) or of a type name (`vlaBoundExpr`, `Red.vlaBoundL`),
+  is an `init` of its hidden `size_t` object with the bound's value
+  converted (`boundInit`), followed for a type name by the expression
+  that uses it; pointer arithmetic on a pointer to a variable length
+  array is `ptrAddDyn` and `ptrDiffDyn` with the element size computed
+  after the operands (`Red.vmStride`, `Red.vmCompoundStride`,
+  `Red.vmIncDecStride`), the index at its own type; a variably modified
+  declaration that allocates nothing (`vmDecl`, `vmStatic`) is `skip`.
+  The objects themselves (`vlaAlloc`, `vlaFree`, `vlaExit`) are PR 3's.
+  The intake refuses all of these until 7b.
 * **Loops.** `while`, `do` and `for` are `loop`s whose condition leaves
   the loop with `exit 0`; the body is a `block`, so that `continue` is
   `exit 0` from the body and `break` is `exit 1` (counted from the body's
@@ -177,7 +190,7 @@ storage (its members are not read or written as values, and it is not
 copied: `struct S { double x; } g;` lowers). The flag is the lowering's own,
 until the compiler compiles floating code (it goes with 3b-2 or with
 selection's step). -/
-def styOf? (T : Target) (c : CType) : (floats : Bool := false) → Option Sty
+def styOf? (es : Array EnumInfo) (T : Target) (c : CType) : (floats : Bool := false) → Option Sty
   | false =>
     match c with
     | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
@@ -185,6 +198,10 @@ def styOf? (T : Target) (c : CType) : (floats : Bool := false) → Option Sty
     -- (`Slice.intKindOk`): its width is not its size's.
     | .int (.bits ..) => none
     | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
+    -- An enumerated type of the slice (docs/design/ENUMS.md E3-i): its
+    -- compatible integer type's (`Slice.enumSliceKind?`, which has no
+    -- `_Bool` and no bit-precise kind).
+    | .enum e => (VerifiedCC.Frontend.Slice.enumSliceKind? es e).bind fun k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
     | .pointer _ => some .ptr
     | _ => none
   | true =>
@@ -192,20 +209,21 @@ def styOf? (T : Target) (c : CType) : (floats : Bool := false) → Option Sty
     | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
     | .int (.bits ..) => none
     | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
+    | .enum e => (VerifiedCC.Frontend.Slice.enumSliceKind? es e).bind fun k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
     | .pointer _ => some .ptr
     | .float k => (C.fltFmt T k).map .flt
     | _ => none
 
-def styOf (T : Target) (q : QualType) (floats : Bool := false) : LM Sty :=
-  match styOf? T q.ty floats with
+def styOf (es : Array EnumInfo) (T : Target) (q : QualType) (floats : Bool := false) : LM Sty :=
+  match styOf? es T q.ty floats with
   | some t => pure t
   | none => fail "a type outside the lowering's scalar types"
 
 /-- The result type of a function type (`none` for `void`). -/
-def retOf (T : Target) (q : QualType) (floats : Bool := false) : LM (Option Sty) :=
+def retOf (es : Array EnumInfo) (T : Target) (q : QualType) (floats : Bool := false) : LM (Option Sty) :=
   match q.ty with
   | .void => pure none
-  | _ => some <$> styOf T q floats
+  | _ => some <$> styOf es T q floats
 
 /-- A pointer to a function type, which C accesses at its own chunk
 (`C.Chunk.fnPtr`) and reads from the ABI as the function exposed at the
@@ -221,14 +239,23 @@ def isFnPtr : CType → Bool
 are pointers to functions (`isFnPtr`). -/
 def fnMarks (ps : List QualType) : List Bool := ps.map fun q => isFnPtr q.ty
 
+/-- The lowered type of a parameter or result: `styOf?`'s, but none for
+an enumerated type, whose passing and returning the lowering leaves to
+docs/design/ENUMS.md E3-ii (the intake refuses them,
+`Slice.enumSigReject`, `Typed.sigTyOk`). -/
+def sigStyOf? (es : Array EnumInfo) (T : Target) (c : CType) (floats : Bool := false) : Option Sty :=
+  match c with
+  | .enum _ => none
+  | c => styOf? es T c floats
+
 /-- The signature of a function type, with its pointers to functions
 marked (`Sig.fnParams`, `Sig.fnRet`). -/
-def sigOf? (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := do
-  let ps ← f.params.mapM fun q => styOf? T q.ty floats
+def sigOf? (es : Array EnumInfo) (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := do
+  let ps ← f.params.mapM fun q => sigStyOf? es T q.ty floats
   let fns := fnMarks f.params
   match f.ret.ty with
   | .void => pure { params := ps, ret := none, fnParams := fns }
-  | t => pure { params := ps, ret := some (← styOf? T t floats), fnParams := fns, fnRet := isFnPtr t }
+  | t => pure { params := ps, ret := some (← sigStyOf? es T t floats), fnParams := fns, fnRet := isFnPtr t }
 
 /-- The C types of a call's trailing arguments through the function type
 `fty`, past its named parameters, for a variadic prototype `fty`
@@ -254,8 +281,8 @@ def vaOf (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option 
     | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
   else pure none
 
-def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
-  match sigOf? T f floats with
+def sigOf (es : Array EnumInfo) (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
+  match sigOf? es T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
 
@@ -522,6 +549,21 @@ def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Exp
   emitI (.ptrAdd x p (.temp o') scale none)
   pure (.temp x)
 
+/-- The initialisation of the hidden `size_t` bound object `x` with the
+bound's value `e`, converted (`C.Step.vlaBoundV`, `C.Red.vlaBoundL`:
+`Mem.Initialise` of `convInt` at the object's type, which `Typed`'s `vla`
+facts ask to be `size_t`, `Typed.qIsSizeT`). The hidden object is the
+model's record of the size C17 6.7.6.2p5 evaluates, and those two rules
+initialise it: an `init`, not a `store`. -/
+def boundInit (slotOf : String → Option SlotId) (T : Target) (es : Array EnumInfo) (x : String)
+    {w : Bits} {s : Bool} (e : Expr (.int w s)) : LM Unit :=
+  match slotOf x with
+  | none => fail s!"the bound object '{x}' is not an object of the function"
+  | some sl =>
+    match C.alignOf T es (.int T.sizeT) with
+    | some al => emitI (.init (.slot sl) (.conv e : Expr .size) al)
+    | none => fail "a size_t with no alignment"
+
 /-- The address `off` bytes into the object at `base`: `base` itself, or
 a fresh temporary. -/
 def offsetAddr (base : Expr .ptr) (off : Nat) : LM (Expr .ptr) :=
@@ -595,27 +637,27 @@ def rvalue (X : ECtx) : Ast.Expr → (floats : Bool := false) → LM (Option AEx
 
 def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false) → LM (Option AExpr)
   | .intConst v, fl => do
-    match ← styOf X.T ty fl with
+    match ← styOf X.P.enums X.T ty fl with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
     | .flt _ => fail "a floating-typed integer constant"
   | .sizeofType _ v _, fl | .alignofType _ v _, fl => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
-    match ← styOf X.T ty fl with
+    match ← styOf X.P.enums X.T ty fl with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
     | .flt _ => fail "a floating-typed integer constant"
   -- A floating constant (`Red.floatConst`, `C.fltConst`): its bit pattern,
   -- of its type's format.
   | .floatConst v, true => do
-    match ← styOf X.T ty true, v with
+    match ← styOf X.P.enums X.T ty true, v with
     | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
     | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
     | _, _ => fail "a floating constant of another format than its type's"
   | .conv .lvalue e _ _ _, fl => do
     let a ← lvalue X e fl
-    let t ← styOf X.T ty fl
+    let t ← styOf X.P.enums X.T ty fl
     let al ← alignOfQ X.T X.P.enums e.ty
     let x ← fresh t
     loadI x a al (readKind X.T X.P.enums e.ty) e.ty
@@ -636,7 +678,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e fl))⟩)
   | .conv .pointerToInt e _ _ _, fl => do
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
-    match ← styOf X.T ty fl with
+    match ← styOf X.P.enums X.T ty fl with
     | .int w s =>
       let x ← fresh (.int w s)
       emitI (.ptrToInt x p)
@@ -661,7 +703,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- or a cast of a pointer to its own type (`Slice.identityPtrCast`),
     -- the value itself.
     let v ← needVal (← rvalue X e)
-    let t ← styOf X.T ty
+    let t ← styOf X.P.enums X.T ty
     match v.1, t with
     | .ptr, .ptr => pure (some v)
     | _, _ => some <$> convFresh t v
@@ -669,7 +711,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- As without `floats`, and the conversions involving a floating
     -- type (`fltConvFresh`); one to `_Bool` is `toBool`, never these.
     let v ← needVal (← rvalue X e true)
-    let t ← styOf X.T ty true
+    let t ← styOf X.P.enums X.T ty true
     match v.1, t with
     | .ptr, .ptr => pure (some v)
     | .flt _, _ | _, .flt _ =>
@@ -758,7 +800,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let pb ← asTy .ptr (← needVal (← rvalue X b fl))
     let x ← fresh .offset
     emitI (.ptrDiff x pa pb sz)
-    let t ← styOf X.T ty fl
+    let t ← styOf X.P.enums X.T ty fl
     pure (some ⟨t, ← asTy t ⟨.offset, .temp x⟩⟩)
   | .logAnd a b, fl => do
     let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a fl)) fl
@@ -781,7 +823,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       emit (.ite ec sa sb)
       pure none
     | _ =>
-      let t ← styOf X.T ty fl
+      let t ← styOf X.P.enums X.T ty fl
       let x ← fresh t
       let (sa, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X a fl))))
       let (sb, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X b fl))))
@@ -818,15 +860,15 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       | _ => fail "a structure or union assignment from a value that is not an lvalue"
     | _ => do
       let a ← lvalue X l fl
-      let t ← styOf X.T l.ty fl
+      let t ← styOf X.P.enums X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
       storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
       pure (some ⟨t, v⟩)
   | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
-    let tl ← styOf X.T l.ty
-    let tc ← styOf X.T ct
+    let tl ← styOf X.P.enums X.T l.ty
+    let tc ← styOf X.P.enums X.T ct
     let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
     loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
@@ -839,8 +881,8 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .compoundAssign op k l r ct _ _ _, true => do
     let a ← lvalue X l true
     let vr ← needVal (← rvalue X r true)
-    let tl ← styOf X.T l.ty true
-    let tc ← styOf X.T ct true
+    let tl ← styOf X.P.enums X.T l.ty true
+    let tc ← styOf X.P.enums X.T ct true
     let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
     loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
@@ -885,8 +927,8 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, q'⟩)
   | .incDec pre inc l k ct _, false => do
     let a ← lvalue X l
-    let tl ← styOf X.T l.ty
-    let tc ← styOf X.T ct
+    let tl ← styOf X.P.enums X.T l.ty
+    let tc ← styOf X.P.enums X.T ct
     let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
     loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
@@ -899,8 +941,8 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .incDec pre inc l k ct _, true => do
     let a ← lvalue X l true
-    let tl ← styOf X.T l.ty true
-    let tc ← styOf X.T ct true
+    let tl ← styOf X.P.enums X.T l.ty true
+    let tc ← styOf X.P.enums X.T ct true
     let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
     loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
@@ -943,7 +985,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- (`Slice.callType`), and records their C types, which a variadic
     -- definition of the units it enters records for each slot
     -- (`Sig.vaTys`, `IR.VaEntry`, `vaTysOf`).
-    let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
+    let sig ← sigOf X.P.enums X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
       emitI (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
@@ -965,13 +1007,20 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     emitI (.vaEnd p)
     pure none
+  | .builtin .vaCopy ⟨[d, s]⟩ _ _, fl => do
+    -- `__builtin_va_copy(dest, src)` (`Red.vaCopy`): the two pointers, in
+    -- order, then a `vaCopy` through them; the value is void.
+    let pd ← asTy .ptr (← needVal (← rvalue X d fl))
+    let ps ← asTy .ptr (← needVal (← rvalue X s fl))
+    emitI (.vaCopy pd ps)
+    pure none
   | .vaArg e, fl => do
     -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
     -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
     -- `T`'s IR type, for a promoted `T` of one eightbyte or `double`
     -- (`vaArgTyOk`); `fn` for a pointer to a function type,
     -- read at C's chunk of one (`C.Chunk.fnPtr`).
-    let t ← styOf X.T ty fl
+    let t ← styOf X.P.enums X.T ty fl
     if vaArgTyOk ty.ty then
       let p ← asTy .ptr (← needVal (← rvalue X e fl))
       let x ← fresh t
@@ -1005,7 +1054,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       -- non-volatile one only (the store below is a plain `store`).
       if pq.quals.volatile then fail "an overflow builtin storing through a volatile lvalue" else
       let vs ← rvalueArgs X args fl
-      let t ← styOf X.T pq fl
+      let t ← styOf X.P.enums X.T pq fl
       let al ← alignOfQ X.T X.P.enums pq
       match vs, t with
       | [⟨.int _ _, ea⟩, ⟨.int _ _, eb⟩, ⟨.ptr, ep⟩], .int wk sk =>
@@ -1021,17 +1070,73 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `__builtin_memcpy(d, s, n)` (`Red.memcpy`, `Red.memcpyZero`): the
     -- pointers, then a `copy` of the constant size (`Slice.memcpyLen?`,
     -- taken from the literal: the size emits no code); the value is `d`.
-    match Frontend.Slice.memcpyLen? k with
+    match Frontend.Slice.memcpyLen? X.P.enums k with
     | none => fail "a __builtin_memcpy size that is not a constant"
     | some v =>
       let pd ← asTy .ptr (← needVal (← rvalue X d fl))
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
       emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
+  -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
+  -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):
+  -- both operands, then the element size (`Red.vmStride`), whose reads
+  -- of the saved bounds come after them; the index at its own type.
+  | .vmPtrAdd p i sz sub, fl => do
+    let vp ← asTy .ptr (← needVal (← rvalue X p fl))
+    let ⟨_, _, ei⟩ ← asInt (← needVal (← rvalue X i fl))
+    let es ← asTy .size (← needVal (← rvalue X sz fl))
+    let x ← fresh .ptr
+    emitI (.ptrAddDyn x vp ei sub es)
+    pure (some ⟨.ptr, .temp x⟩)
+  | .vmPtrDiff a b sz, fl => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a fl))
+    let pb ← asTy .ptr (← needVal (← rvalue X b fl))
+    let es ← asTy .size (← needVal (← rvalue X sz fl))
+    let x ← fresh .offset
+    emitI (.ptrDiffDyn x pa pb es)
+    let t ← styOf X.P.enums X.T ty fl
+    pure (some ⟨t, ← asTy t ⟨.offset, .temp x⟩⟩)
+  -- `sizeof` of a variable length array type (`Red.vlaSizeof`): the value
+  -- of its canonical size expression.
+  | .vlaSizeof _ sz, fl => rvalue X sz fl
+  -- A type name's bound (`Red.vlaBoundL`, `Red.vlaBoundR`): the bound's
+  -- value initialises its hidden object, then the expression using the
+  -- type is evaluated, as a comma's second operand.
+  | .vlaBoundExpr x sz rest, fl => do
+    let ⟨_, _, e⟩ ← asInt (← needVal (← rvalue X sz fl))
+    boundInit X.slotOf X.T X.P.enums x e
+    rvalue X rest fl
+  -- `+=`, `-=`, `++` and `--` on a pointer to a variable length array
+  -- (`Red.vmPtrCompound`, `Red.vmPtrIncDec`): the designator and the
+  -- index, then the element size (`Red.vmCompoundStride`,
+  -- `Red.vmIncDecStride`), then the read, the `ptrAddDyn` and the write.
+  -- Not of a volatile object (the C rules ask a non-volatile one).
+  | .vmPtrCompoundAssign l i sz sub, fl =>
+    if l.ty.quals.volatile then fail "a variably modified pointer update of a volatile object" else do
+      let a ← lvalue X l fl
+      let ⟨_, _, ei⟩ ← asInt (← needVal (← rvalue X i fl))
+      let es ← asTy .size (← needVal (← rvalue X sz fl))
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let q ← fresh .ptr
+      emitI (.load q a al .char)
+      let q' ← fresh .ptr
+      emitI (.ptrAddDyn q' (.temp q) ei sub es)
+      emitI (.store a (.temp q') al)
+      pure (some ⟨.ptr, .temp q'⟩)
+  | .vmPtrIncDec pre inc l sz, fl =>
+    if l.ty.quals.volatile then fail "a variably modified pointer update of a volatile object" else do
+      let a ← lvalue X l fl
+      let es ← asTy .size (← needVal (← rvalue X sz fl))
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let q ← fresh .ptr
+      emitI (.load q a al .char)
+      let q' ← fresh .ptr
+      emitI (.ptrAddDyn q' (.temp q) (constOf .b32 true 1) (!inc) es)
+      emitI (.store a (.temp q') al)
+      pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
-  | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
-  | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
@@ -1302,7 +1407,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
   | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
       | fail "an initialiser of a subobject outside the lowering's scope"
-    let t ← styOf X.E.T sty fl
+    let t ← styOf X.E.P.enums X.E.T sty fl
     let al ← alignOfQ X.E.T X.E.P.enums sty
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e fl))
@@ -1500,7 +1605,17 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | .goto l, _ => match X.lab l with
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
-  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
+  -- Milestone 9 (docs/design/VLA.md section 4.1): a declarator's bound
+  -- (`C.Step.vlaBoundV`): its value initialises the hidden bound object;
+  -- a variably modified declaration that allocates nothing does nothing
+  -- (`C.Step.vmDeclS`, `C.Step.vmStaticS`).
+  | .vlaBound x sz, fl => do
+    let (s, _) ← sub do
+      let ⟨_, _, e⟩ ← asInt (← needVal (← rvalue X.E sz fl))
+      boundInit X.E.slotOf X.E.T X.E.P.enums x e
+    pure s
+  | .vmDecl _, _ | .vmStatic .., _ => pure .skip
+  | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _
   | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
@@ -1626,10 +1741,10 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
     pure ({ id := i, size, align := C.localAlign T P.composites P.enums v, regLike := C.regLikeIn body v,
                type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
-    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? P.enums T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T (Frontend.Slice.defType f body) floats)
+    (sigOf? P.enums T (Frontend.Slice.defType f body) floats)
   -- A variadic definition records its named parameters' initial offsets
   -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
   let va ← vaOf f body
@@ -1689,10 +1804,10 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
     pure ({ id := i, size, align := C.localAlign T P.composites P.enums v, regLike := C.regLikeIn body v,
                type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
-    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? P.enums T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T (entryType T P f body) floats)
+    (sigOf? P.enums T (entryType T P f body) floats)
   if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
@@ -1827,7 +1942,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) (keep : List String
   -- incompatible, which C's own check (`C.ExtDefOK`, `Linked.WF`) rules out.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
-      (sigOf? T f.type floats).map fun sig =>
+      (sigOf? P.enums T f.type floats).map fun sig =>
         ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
