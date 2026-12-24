@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 25 Dec about 04:30 AEDT, main at `eddd0f8cf` (#1566, merged 03:38
+As of 25 Dec about 05:50 AEDT, main at `eddd0f8cf` (#1566, merged 03:38
 on 25 Dec), after merge train 16. All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
@@ -55,12 +55,12 @@ every one to three hours, and rests on the work in flight below.
 
 | Item | State | Estimated completion (AEDT) |
 |---|---|---|
-| M4 language slices, and the `quake` row compiling | C2-int on main (#1544); C2-ext open (#1568); C2-low-1a and 1b in progress, then C2-slice | about 3 Jan, low confidence |
-| nauty tracker theorem cell (statements on main, #1555) | #1575, the multi-unit `theorem_of`, open for train 17 | about 26 Dec |
+| M4 language slices, and the `quake` row compiling | C2-int on main (#1544); C2-ext in train 17 (#1568); C2-low-1a and 1b in progress, then C2-slice | about 3 Jan, low confidence |
+| nauty tracker theorem cell (statements on main, #1555) | #1575, the multi-unit `theorem_of`, in train 17 | about 26 Dec |
 | M9 atomics | A2, A3-i and A3-ii on main (#1537, #1548, #1549); A5-1 and A5-2 open; A5-1b gating | about 8 Jan |
-| M9 VLA | 2a, 4a-iii, 2b-p-0 and 2b-i on main (#1535, #1538, #1564, #1557); `boundObjOk` and 2b-p-1 in progress | about 5 Jan |
-| M8 optimisation | B3 on main (#1546, #1560); M3-a open (#1574); M3-b in review | about 10 Jan |
-| M4 volatile iii-2d | 2a and 2b-1 on main (#1539, #1566); 2b-2 and 2c in progress | about 28 Dec |
+| M9 VLA | 2a, 4a-iii, 2b-p-0 and 2b-i on main (#1535, #1538, #1564, #1557); `boundObjOk`, 2b-p-1 and 2b-p-3 in progress | about 5 Jan |
+| M8 optimisation | B3 on main (#1546, #1560); M3-a in train 17 (#1574); M3-b in review | about 10 Jan |
+| M4 volatile iii-2d | 2a and 2b-1 on main (#1539, #1566); 2b-2 in train 17 (#1581); 2c open (#1583) | about 28 Dec |
 | M4 enums E3-ii | E3-i and E4 on main (#1540, #1542); E3-ii (#1541) in its fifth review round | about 27 Dec |
 | M6 PIC, the exit record | #645, its last listed item, closed by #1334; exit not recorded | not staffed |
 | M11 hardening and debug information | `-g` series on main; no PR | not staffed |
@@ -109,26 +109,33 @@ counted as other.
 
 ## Work in flight
 
-Open PRs and local work, with heads at about 04:30:
+Open PRs and local work, with heads at about 05:50:
 
-- **Train 17 candidates (open):**
+- **Train 17, gating:**
   - Quake C2-ext (#1568, `6a5d7eb69`, TRUSTED): the result buffer of a
     call to an external function lives to the end of the full
     expression;
-  - the `va_list` initialiser fix (#1569, `7233bd6a6`, TRUSTED), which
+  - the `va_list` initialiser fix (#1569, `55ac954b7`, TRUSTED), which
     refuses initialisers of automatic `va_list` objects. Such an
     initialiser could make `va_arg` defined, a gap that predates #1490;
+  - the nauty theorem cell (#1575, `ce96d56a2`, TRUSTED), for #1534;
   - optimisation M3-a (#1574, `5007f25fa`), SSA construction of selected
     functions, proved, not yet enabled;
-  - the nauty theorem cell (#1575, `ce96d56a2`, TRUSTED), for #1534;
-  - the test-infrastructure stack: #1570 (`87e2943c7`, for #1562), #1571
-    (`4fc2575c8`, for #1565) and #1572 (`046a3754e`, twin-site refusals
-    exit 1), each stacked on the one before. A fourth PR on top
-    (refusal exit status) has passed its gate and is not yet open.
-- **Atomics A5:** A5-1 (#1545, `69cbc9985`), A5-2 (#1553, `3da82e5cc`,
-  TRUSTED `Typed.lean`, stacked on A5-1) and A5-1b (local, gating), which
-  makes atomic reads pick their object's representation. They merge
-  train 16 before they join a train.
+  - volatile iii-2d-2b-2 (#1581, `ca3a303fe`), volatile local roots in
+    the designation invariant;
+  - the test-infrastructure stack, each PR stacked on the one before:
+    #1570 (`87e2943c7`, for #1562), #1571 (`4fc2575c8`, for #1565),
+    #1572 (`046a3754e`, twin-site refusals exit 1) and #1576
+    (`7bb82c248`, the memcpy-volatile site check exits 1).
+- **Train 18 and later:**
+  - #1582 (`1b5d3691c`, TRUSTED, stacked on #1576), which classifies
+    every unlisted trigger line in area-lines;
+  - volatile iii-2d-2c (#1583, `a5414479a`), volatile initialisation of
+    automatic objects, simulated;
+  - atomics A5: A5-1 (#1545, `69cbc9985`), A5-2 (#1553, `3da82e5cc`,
+    TRUSTED `Typed.lean`, stacked on A5-1) and A5-1b (local, gating),
+    which makes atomic reads pick their object's representation. They
+    merge train 16 before they join a train.
 - **Other work, local:**
   - enums E3-ii (#1541), enumerated parameters, results and calls; in
     its fifth review round;
@@ -136,9 +143,9 @@ Open PRs and local work, with heads at about 04:30:
     C2-low-1b (their simulation, stacked), then C2-slice;
   - VLA `boundObjOk` (TRUSTED), which refuses array-bound objects not of
     `size_t`'s size and alignment (the frontend never makes them), past
-    its last review round; and VLA 2b-p-1, progress at the flag `va`;
-  - volatile iii-2d-2b-2 (past its last review round, gates next) and
-    iii-2d-2c;
+    its last review round; VLA 2b-p-1, progress at the flag `va`; and
+    VLA 2b-p-3 (issue #1584), the expression forms that use VLA types,
+    deferred from 2b-p;
   - optimisation M3-b, the checker of which slots can be promoted, in
     review.
 - **Also open:** #1238 (`b84931bd4`) and #1315 (`2460ae84c`), #1207's
@@ -181,8 +188,10 @@ is running. The full suite runs in the local gate before each merge.
   one-unit path does not compare the recorded run), #1562 and #1565
   (intake test checks, #1570 and #1571), #1567 (pre-existing enum
   completeness gates and a lost 6.2.7p2 check), #1573 (type tables for
-  the environment's function definitions); #1559 closed as a duplicate
-  of #1488.
+  the environment's function definitions), #1577 and #1580 (`fetch.sh`
+  listing and path checks), #1578 (optimisation framework premises),
+  #1579 (theorem-ast messages and a regate self-test count), #1584 (VLA
+  2b-p-3, above); #1559 closed as a duplicate of #1488.
 
 ## Open decisions for Kim
 
