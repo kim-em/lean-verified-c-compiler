@@ -5799,12 +5799,14 @@ every `case` value to be representable in it (`WellTyped`'s `switch` and
 integers.
 
 * **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement inside
-  the statement the function runs (`goto l`: the statement labelled `l`;
-  that statement is the body, or `volEntry`'s block around it for a
-  function with volatile parameters, whose labels are the body's, so a
-  jump keeps that block's frame, `vol_goto_back`, `novol_goto_back`;
-  labels have function scope, 6.2.1p3, so `seek` looks inside nested
-  blocks, loops, `if` arms and nested `switch`es) or of the `switch` body
+  the statement the function runs (`goto l`: the statement labelled `l`
+  there; the function runs its body, or, for a function with volatile
+  parameters, `volEntry`'s block around it, whose labels are the body's,
+  so a jump keeps that block's frame, `vol_goto_back`; without one the
+  jump seeks in the body, `novol_goto_back`; a label in a statement
+  expression is found by `Cont.seekIn` instead, *Jumps inside*; labels
+  have function scope, 6.2.1p3, so `seek` looks inside nested blocks,
+  loops, `if` arms and nested `switch`es) or of the `switch` body
   (the `case` label whose range holds the value, 6.8.4.2p4, else the
   `default` label, 6.8.4.2p5; the labels of a nested `switch` are its
   own, 6.8.4.2p3, so `seek` does not look inside one). `seek` returns the

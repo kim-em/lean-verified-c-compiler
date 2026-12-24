@@ -5480,7 +5480,8 @@ MUTATIONS += [
 ]
 
 # goto's seek target: a function with a volatile parameter runs volEntry,
-# and its gotos seek their label there, keeping volEntry's block frame.
+# and its gotos to labels of its statements (not of a statement
+# expression's) seek their label there, keeping volEntry's block frame.
 VOLGOTO_TESTS = "VerifiedCC/C/SemTestsVolGoto.lean"
 MUTATIONS += [
     dict(id="vol-goto-seek-body",
