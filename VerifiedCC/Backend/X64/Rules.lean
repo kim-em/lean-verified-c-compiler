@@ -60,8 +60,8 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call nor a volatile access: the instructions a rule's code
-may contain. -/
+/-- Neither a call nor a volatile access: the instructions a rule's
+code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. => false
   | _ => true
