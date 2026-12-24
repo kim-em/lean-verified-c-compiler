@@ -179,7 +179,7 @@ theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) 
   | nil => exact initNil_init hS IH hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv hlr h
   | cons hI his' =>
     cases hI with
-    | store hsub ht hal hl ho => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
+    | store hsub ht hal hl ho _ => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
     | @zero _ _ _ _ _ _ co _ _ cs _ hsub hz ho hzr =>
       obtain ⟨m₂, hst, hrun⟩ := hZ.1 (log := log) hA hX hb hinv hm hsub hz ho hzr
       have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
@@ -329,7 +329,6 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         cases hz with
         | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv hlr h
         | step _ _ hform hnext => exact (zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd hlr.1 h).2
-    | entry hp hA hX hV hst' hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst' hb hS' hex huq hi hstk hd h).2
 
 /-- **The statements' steps**, from the step lemmas of calls (`CallHAt`)
 and of the start of a zero initialisation (`ZeroHAt`):

@@ -18,7 +18,7 @@ that after `j` passes `i` is `20 - 4 j` and the calls made are those for
 `#` and the first `j` digits of `hexOf v` (`hexPre`), the caller's
 blocks as they were and the frame's two blocks pushed (`PushedE`). At
 the end the frame's blocks die and the caller's memory is kept but for
-the definitions the calls bind (`KeepsE.frame`).
+the record of the external calls (`KeepsE.frame`).
 -/
 
 namespace TrackerTheorems.Rgb
@@ -93,19 +93,19 @@ theorem PrInv.blocks (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) (hf : Ve
 `i -= 4`. -/
 theorem PrInv.step (h : PrInv L E u m v j M) (he : PrEntryOK L u m v) {hh : Nat} {t : FunType} {knr : Bool} {x : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int x] hh t knr) (hj : j ≤ 5) :
-    PrInv L E u m v (j + 1) (storeMem (M.bindExt "putchar" hh t knr) (m.next + 1) 4 (20 - 4 * ((j + 1 : Nat) : Int)))
+    PrInv L E u m v (j + 1) (storeMem (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x]⟩) (m.next + 1) 4 (20 - 4 * ((j + 1 : Nat) : Int)))
     where
-  ok := (h.ok.bindExt _ _ _ _).storeMem
+  ok := (h.ok.recordExt _ _ _).storeMem
     (fun blk hb => by
       obtain ⟨blk', hb', -, hs⟩ := h.iblk; change M.blocks _ = _ at hb; rw [hb'] at hb; cases hb; exact hs) _ _
-  ext := (ExtInv.bindExt rfl hx).of_ext storeMem_extDefs'
-  pe := (h.pe.bindExt _ _ _ _).store (by rw [he.pushed.next]; exact Nat.le_refl _) _ _
+  ext := (ExtInv.recordExt rfl hx).of_ext storeMem_extCalls'
+  pe := (h.pe.recordExt _ _ _).store (by rw [he.pushed.next]; exact Nat.le_refl _) _ _
   ci := by
-    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.bindExt "putchar" hh t knr) h.ci)]
+    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x]⟩) h.ci)]
     rw [wrapInt_signed (by omega) (by omega) (by decide)]
   iblk := by
     obtain ⟨blk, hb, ha, hs⟩ := h.iblk
-    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.bindExt "putchar" hh t knr) hb 4
+    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.recordExt "putchar" hh _) hb 4
       (20 - 4 * ((j + 1 : Nat) : Int))
     exact ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 end
@@ -177,7 +177,7 @@ theorem loop_spec (hL : PrLink L E u bp bc bh) (hW : ∀ c, PutW c → W c) {m :
         .extRet (some (.mk 32 rv)) ops]) := by
       have := hPl _ (WritesPre.done (Writes.single (sp := sp) hr))
       simpa only [List.append_assoc] using this
-    have hcpd : Cpd (prCtx L u m.next) (M.bindExt "putchar" hh t' knr) (.mk (.var (.local "i")) tI .lvalue ls[0]!)
+    have hcpd : Cpd (prCtx L u m.next) (M.recordExt "putchar" hh (ExtCallOK.record hx)) (.mk (.var (.local "i")) tI .lvalue ls[0]!)
         (.mk (.intConst 4) tI .rvalue ls[1]!) .sub (.signed 32) tI .usualArith .assign (m.next + 1) 4 true 4
         ((20 - 4 * j : Nat) : Int) 4 ((20 - 4 * j : Nat) - 4 : Int) .int :=
       ⟨⟨.local "i", tI, ls[0]!, rfl, prBodyAct_i u m.next, rfl, rfl, access_tI hT, rfl⟩, hci, rfl, ⟨rfl, rfl⟩,
@@ -241,7 +241,7 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
     rw [iAlloc_eq hT, ← hnE]; simp [Mem.alloc, Mem.update]
   obtain ⟨blk₁, hb₁, ha₁, hs₁⟩ := hblk₁
   have hok₂ : MemOK M₂ := hok₁.resetOf (fun blk hb => by rw [hb₁] at hb; cases hb; exact hs₁) hr
-  have hext₂ : ExtInv L E u pcFty M₂ := hextE.of_ext (by rw [resetOf_extDefs hr]; rfl)
+  have hext₂ : ExtInv L E u pcFty M₂ := hextE.of_ext (by rw [resetOf_extCalls hr]; rfl)
   obtain ⟨blk₂, hb₂, ha₂, hs₂⟩ := resetOf_flags hr hb₁
   have hcell₂ : CellAt M₂ (m.next + 1) 4 4 := resetOf_cellAt hr (by rw [← hnE]; exact iAlloc_cellAt hT _)
   -- `putchar('#');`
@@ -279,16 +279,16 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
     (exec_assignStmt (v := 20) ⟨⟨.local "i", tI, q, rfl, prBodyAct_i u m.next, rfl, rfl, access_tI hT⟩, hcell₂, rfl⟩
       (exec_nullSeq h)))))) hP₁ ?_
   -- The loop.
-  have hi₀ : PrInv L E u m v 0 (storeMem (M₂.bindExt "putchar" hh t' knr) (m.next + 1) 4 20) := {
-    ok := (hok₂.bindExt _ _ _ _).storeMem (fun blk hb => by
+  have hi₀ : PrInv L E u m v 0 (storeMem (M₂.recordExt "putchar" hh (ExtCallOK.record hx)) (m.next + 1) 4 20) := {
+    ok := (hok₂.recordExt _ _ _).storeMem (fun blk hb => by
       change M₂.blocks _ = _ at hb; rw [hb₂] at hb; cases hb; rw [hs₂, hs₁]) _ _
-    ext := (ExtInv.bindExt rfl hx).of_ext storeMem_extDefs'
-    pe := (hpe₂.bindExt _ _ _ _).store (by rw [hnE]; exact Nat.le_refl _) _ _
+    ext := (ExtInv.recordExt rfl hx).of_ext storeMem_extCalls'
+    pe := (hpe₂.recordExt _ _ _).store (by rw [hnE]; exact Nat.le_refl _) _ _
     ci := by
-      rw [cellVal_storeMem' (m := M₂.bindExt "putchar" hh t' knr) hcell₂]
+      rw [cellVal_storeMem' (m := M₂.recordExt "putchar" hh (ExtCallOK.record hx)) hcell₂]
       rw [wrapInt_signed (by decide) (by decide) (by decide)]; rfl
     iblk := by
-      obtain ⟨blk₃, hb₃, ha₃, hs₃⟩ := storeMem_flags (m := M₂.bindExt "putchar" hh t' knr) hb₂ 4 20
+      obtain ⟨blk₃, hb₃, ha₃, hs₃⟩ := storeMem_flags (m := M₂.recordExt "putchar" hh (ExtCallOK.record hx)) hb₂ 4 20
       exact ⟨blk₃, hb₃, ha₃.trans (ha₂.trans ha₁), hs₃.trans (hs₂.trans hs₁)⟩ }
   refine loop_spec (gnT := gnT) (gT := gT) (lc := lc) (ls := ls) (ld := ld) (d := d) (e := e) (f := f)
     hL hW hok.fresh he hblk log hP (fun evs M hw hi => ?_) 6 0 rfl _ _ hi₀ (by simpa [hexPre] using hw₁)
@@ -304,7 +304,7 @@ theorem printSpec (hL : PrLink L E u bp bc bh) : PrintSpec L E u bp bc bh := by
   have hkp := KeepsE.frame hok.fresh hokE.fresh he.pushed hi.pe hi.ok.fresh
   rw [hnE] at hkp
   exact hk evs _ _ hw (prBodyAct_fn u m.next) hkp ((hi.ok.freeAll_one hbi hai).freeAll_one hbv' hav)
-    (hi.ext.of_ext (by simp only [extDefs_freeAll]))
+    (hi.ext.of_ext (by simp only [extCalls_freeAll]))
 end
 
 /-- **`print_rgb`'s specification holds** (`PrintSpecOK`: of every link

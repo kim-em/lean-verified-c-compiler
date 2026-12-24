@@ -74,7 +74,7 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 
 /-- **`print_uint((unsigned long)rand_seeded(r, s));`** (module
 documentation), its arguments `es` of types `int` and `unsigned int`,

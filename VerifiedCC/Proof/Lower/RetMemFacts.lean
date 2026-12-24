@@ -489,7 +489,7 @@ theorem funcMem_sigRet {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     (h : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) : fn.sig.ret = some .ptr := by
   rw [func_eq_mem hm] at h
-  obtain ⟨-, -, sig, -, -, -, -, hsig, -, -, -, hfs, -⟩ := funcMem_inv h
+  obtain ⟨-, -, sig, -, -, -, hsig, -, -, hfs, -⟩ := funcMem_inv h
   rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; nofun)]
   unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; cases fl <;> rfl
 
@@ -527,14 +527,14 @@ theorem InvAt.resSize {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a st
 
 /-- `MemEq` is kept by a pick of the second block. -/
 theorem memEq_commit {mC mL : C.Mem} (h : MemEq mC mL) (p : C.Ptr) (s : Bool) : MemEq (mC.commit p s) (mL.commit p s) := by
-  have he : (mL.commit p s).extDefs = mL.extDefs := by unfold C.Mem.commit; split <;> (try split) <;> rfl
-  show (mC.commit p s).withExt (mL.commit p s).extDefs = mL.commit p s
+  have he : (mL.commit p s).extCalls = mL.extCalls := by unfold C.Mem.commit; split <;> (try split) <;> rfl
+  show (mC.commit p s).withExt (mL.commit p s).extCalls = mL.commit p s
   rw [he, commit_ext, h]
 
 /-- `MemEq` is kept by an update of a block. -/
 theorem memEq_upd {mC mL : C.Mem} (h : MemEq mC mL) (b : C.BlockId) (blk : C.Block) :
     MemEq (mC.update b blk) (mL.update b blk) := by
-  show (mC.update b blk).withExt mL.extDefs = mL.update b blk
+  show (mC.update b blk).withExt mL.extCalls = mL.update b blk
   rw [update_ext, h]
 
 /-- The result object's pointer is pinned in the memory after the store

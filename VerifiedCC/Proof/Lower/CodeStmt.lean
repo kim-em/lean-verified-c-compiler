@@ -90,7 +90,8 @@ inductive LowIAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : InitStep 
   | store {path e n off sty t al code v n₁ co addr n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
       styOf? X.E.T sty.ty fl = some t → C.alignOf X.E.T X.E.P.enums sty.ty = some al →
       LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (.init addr v al)])) n₂
+      (sty.quals.volatile = true → volOk t (readKind X.E.T X.E.P.enums sty) = true) →
+      LowIAt fl X s ty (.store path e) n (seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)])) n₂
   | zero {path n off sty k es co base n₁ cs n₂} : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) →
       ZeroSize X.E.T X.E.P.composites X.E.P.enums sty k es → OffR (.slot s) off n co base n₁ → ZeroL base es k n₁ cs n₂ →
       LowIAt fl X s ty (.zero path) n (seqList (co ++ cs)) n₂
@@ -135,9 +136,12 @@ wider than `Typed.initStep` at `vol := false` (which asks `slice?`);
 scalar types with `volatile` admitted (`sliceV?`, of which `slice?` is a
 part), and with the floats slice also `float` and `double` with the
 qualifiers `flt?` admits. The lowering itself
-(`LowIAt.store`) has no such guard. The object initialised is not
-volatile, from the intake's `AutoNoVol`, not from this type
-(`done_init`). -/
+(`LowIAt.store`) has no such guard; its store is `initInstr` at the
+subobject's volatility (a `vstore` into a volatile one), and a raw
+volatile initialisation can meet both this guard and `LowIAt.store`
+with a `vstore`. Only the simulation (`done_init`) takes the object to
+be non-volatile, from the current intake's `AutoNoVol`, not from this
+type. -/
 def initTy : Bool → QualType → Bool
   | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
   | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome
@@ -411,10 +415,10 @@ theorem run_initStep {X : SCtx} {sl ty i s st s'} (h : (initStep X sl ty i fl).r
       subst hv
       obtain ⟨a, s₇, h₇, k₇⟩ := run_bind k₆
       obtain ⟨co, hemo, hoff⟩ := run_offsetAddr h₇
-      obtain ⟨hn₈, ho₈⟩ := run_emitI k₇
+      obtain ⟨hn₈, ho₈, hvk⟩ := run_initI k₇
       refine ⟨?_, ho₃⟩
       rw [em_nil ((hem.trans hemo).trans (Em.push ho₈)), hn₃, hn₈]
-      exact .store hsub ht hal hl hoff
+      exact .store hsub ht hal hl hoff hvk
   | zero path =>
     rw [initStep] at h
     split at h
@@ -557,7 +561,7 @@ theorem LowStepAt.noLb {X : SCtx} {e n st n'} : LowStepAt fl X e n st n' → Low
   | .none => .none
 
 theorem LowIAt.noLb {X : SCtx} {sl ty i n st n'} : LowIAt fl X sl ty i n st n' → LowIAt fl X.noLb sl ty i n st n'
-  | .store h₁ h₂ h₃ h₄ h₅ => .store h₁ h₂ h₃ h₄ h₅
+  | .store h₁ h₂ h₃ h₄ h₅ h₆ => .store h₁ h₂ h₃ h₄ h₅ h₆
   | .zero h₁ h₂ h₃ h₄ => .zero h₁ h₂ h₃ h₄
   | .string h₁ h₂ h₃ h₄ => .string h₁ h₂ h₃ h₄
 

@@ -952,7 +952,7 @@ theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : L
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops (.scalar hr ?_) .none hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -969,8 +969,7 @@ theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : En
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0)) .wrong := by
-  refine .callInUB hc ht hcov hops (.scalar hr ?_) (fun h => by obtain ⟨_, _, _, _, _, hres, hb⟩ := h; cases hres; exact hno ⟨_, _, _, hb⟩)
-    (Mem.not_envMeets_zero _ _)
+  refine .callInUB hc ht hcov hops (.scalar hr ?_) hno (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -1036,7 +1035,8 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false) :
     CallStep L E log e c k a stk m (some (.extCall sym abis 0))
-      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym abis [] fty.ret e' c k a :: stk)
+        (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView) :=
   .external hp hv hnc hn hb ha hkd hx hr hva hpre hta hl hcl hrs hrm
 
 /-- `Step.retOutUB` makes a return to the environment undefined when the
@@ -1150,7 +1150,8 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
     (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log)) [.f64 x] m₃.sharedView)
     (hcl : m.ExposeClosure [.f64 x] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L E log e c k a stk m (some (.extCall sym [.sse 64 x] 0))
-      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) := by
+      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk)
+        (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), [.f64 x]⟩).pushView) := by
   refine .external hp hv hnc hn hb ha hkd hx (by rw [hr, hT]; decide)
     (by rw [hargs]; rintro ⟨_, h, _, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre) ?_
     (abis := [.sse 64 x]) rfl hcl hrs (by rw [hr]; rfl)
@@ -1194,7 +1195,7 @@ theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops 0 0))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops 0 0)) m₃) := by
-  refine .callIn hc ht hcov hops (.scalar hr ?_) .none hvol hb (Mem.not_envMeets_zero _ _)
+  refine .callIn hc ht hcov hops (.scalar hr ?_) hvol hb (Mem.not_envMeets_zero _ _)
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 

@@ -687,7 +687,7 @@ and one progress proof."
   edition-indexed library contracts (PR 2), every reader of a contract's
   library clauses selects the contract by the calling unit's edition,
   and a response keeps the pending call's selection. The definition
-  metadata (`Contract.type`, `Mem.extDefs`) stays symbol-wide, shared by
+  metadata (`Contract.type`, `Mem.extCalls`) stays symbol-wide, shared by
   both editions.
 * **One interpreter.** The reference interpreter is the frontend's
   `LeanCFrontend.Interp` (PLAN.md). This repository has no executable C
