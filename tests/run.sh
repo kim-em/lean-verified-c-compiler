@@ -5737,7 +5737,7 @@ for f in "$root"/tests/intake/reject/*.c; do
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
+  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | grep -F -- ': error: ' | has -F -- "$at"; fi; } \
        && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
@@ -6476,8 +6476,8 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 # at the call (line 12): the volatile array itself is in the slice.
 e="$out/reject-memcpy-volatile-dst.c.err"
 if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
-   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
-   && grep -F -- "memcpy-volatile-dst.c:12:" "$e" | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
+   && grep -F -- ': error: ' "$e" | grep -F -- "$root/tests/intake/reject/memcpy-volatile-dst.c:12:" \
+      | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
 else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
