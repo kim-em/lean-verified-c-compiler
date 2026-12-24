@@ -82,7 +82,8 @@ PR named in section 8. Lean names are provisional until that PR.
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
-   │  selectFor o (baseline rules; optional rules at every level but O0)
+   │  selectFor o (baseline rules; optional rules and compare-and-branch
+   │    at every level but O0)
    ▼
  Mx.Unit
    │  ── Mx passes, by level ──                     new, proved on Mx.lts
@@ -764,12 +765,13 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
     (hgs : ∀ p ∈ us, Cfg.Ok p.2 ∧ ShapeExtra p.2)
     (hwf : FL.WF (us.map (·.2)))
     (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
-    Refines (Mx.lts (us.map fun (o, g) => selectFor o g) FL) (Mx.init FL f₀)
+    Refines (Mx.lts (us.map fun (o, g) => selectFor o g) FL (.windows FL)) (Mx.init FL f₀)
       (Cfg.flatLTS (us.map (·.2)) FL) (Cfg.flatInit FL f₀)
 ```
 
 *(proved in PR 1a: `Select.correct_per`; the composition uses its
-form over a rule list per unit index, `Select.correct_units`)*, where
+form over a rule list (from PR 2b-i, a rule list and a
+compare-and-branch mode) per unit index, `Select.correct_units`)*, where
 `selectFor o` is the selector the pipeline runs for options `o`:
 `selectWith (rulesFor o)` since PR 1a, and from B3 (PR 2b-i) on also the
 unit's terminator mode, `selectWith (rulesFor o) (cmpBrFor o)`. `correct_per` takes the units paired
@@ -1604,14 +1606,27 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   against the branch's one source step (`Proof/Select/Terms.lean`,
   `item_branch_cmp`); the two source steps arrive with 2b-ii's
   substitution. Until 2b-ii, the lowering gives a top-level comparison as
-  a branch condition only in a switch without case labels (its value
-  against itself), so 2b-i changes little `-O1` code. The
-  register-allocation corpus (`RegallocTests.checkCorpus`,
-  tests/regalloc-corpus.sh) now selects each level's `middleAt` output,
-  so its counts are those of the code the level emits. Tests:
-  `Backend/X64/Mx/SelectTests.lean` (the selected terminator at each
-  mode, signed and unsigned, and a non-comparison branch alike in both)
-  and tests/run.sh's level block (no `setcc` at `-O1`, both levels run).
+  a branch condition in two places: a switch's dispatch without case
+  labels (its value against itself), and the loops it generates to zero
+  the rest of an aggregate or pad a string (`Lower.zeroBody`'s counter
+  against the bound, C17 6.7.9p21); a source `if (a < b)` still sets a
+  temporary first, which 2b-ii substitutes. The register-allocation
+  corpus (`RegallocTests.checkCorpus`, tests/regalloc-corpus.sh) now
+  selects each level's `middleAt` output and checks that each unit it
+  counts emits `compileUnit`'s assembly at that level, so its totals
+  (the slots under `spillAll` before allocation, the distinct registers,
+  the colours after, and the emitted functions' spill slots under the
+  actual placement, `place`, a count added here) are of the code the
+  level compiles.
+  Tests: `Backend/X64/Mx/SelectTests.lean` (for every operator, signed and
+  unsigned, at 32 and 64 bits, the selected `br`'s condition, operands
+  and edges; a constant on the left; computed operands' scratch; the
+  selector at each level; a non-comparison branch alike in both modes),
+  tests/run.sh's level block (at `-O0` the `sete` and a `cmove`, at
+  `-O1` the compare straight before a `cmovne` and no `setcc`, both
+  running; and links of zero-filling units at mixed levels, checked
+  from their records), and tests/regalloc-corpus.sh (zero-agg.c, whose
+  zero-fill and loops take both outcomes, run at `-O1` too).
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
   lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
   non-floating destination, every temporary read non-floating, no
@@ -1696,6 +1711,10 @@ optimisation is measured on:
    row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
+   Its totals (since PR 2b-i, of each level's own code) are the slots
+   under `spillAll` before allocation, the distinct registers, the
+   colours after allocation, and the emitted functions' spill slots under
+   the actual placement (`place`).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): differential
    testing of exit status and output on the difftest seeds at `-O1` (initially, as above) (PLAN.md, *Testing* item
    1), and compile time on the largest functions, for the speed budget

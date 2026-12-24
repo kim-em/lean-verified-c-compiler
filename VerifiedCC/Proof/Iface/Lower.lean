@@ -236,7 +236,7 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h 
 /-! ### The middle end, the passes and selection -/
 
 /-- The selected middle-end output of a unit after the passes at options
-`o`, for any optional rules `opt`: its globals and declarations, and the
+`o`, for any optional rules `opt` and compare-and-branch mode `cb`: its globals and declarations, and the
 selection of each of its functions after the passes (`postFunc`). -/
 theorem select_middleAt {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) :
     (selectWith opt cb (middleAt o U)).globals = U.globals ∧ (selectWith opt cb (middleAt o U)).decls = U.decls ∧
@@ -249,8 +249,8 @@ theorem selFunc_post {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit
   simp [Select.selFunc]
 
 /-- The allocated selection of a unit's middle-end output after the
-passes at options `o`, for any optional rules `opt`: its globals and
-declarations, and the allocation of the selection of each of its
+passes at options `o`, for any optional rules `opt` and mode `cb`: its
+globals and declarations, and the allocation of the selection of each of its
 functions after the passes (`prepare`: allocation renames registers and
 destruction turns block parameters into moves, neither touches names or
 signatures). -/
@@ -281,7 +281,7 @@ theorem globals_ms_mem {opt : List Rules.Rule} {cb : Bool} {o : Opts} {U : Lc.Un
   rwa [(unit_select_middleAt o U).1]
 
 /-- Unit `u` of the allocated selected units after the passes, unit `u`
-selected with optional rules `O u`. -/
+selected with the optional rules and compare-and-branch mode `O u`. -/
 theorem ms_get {O : Nat → List Rules.Rule × Bool} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
     (h : ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un) :
     ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U)) := by

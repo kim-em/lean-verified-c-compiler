@@ -1051,6 +1051,80 @@ the immediate, with no `setcc` and no test of a 0/1 value; with it off
 #guard !cmpBrFor (optsAt .O0)
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => cmpBrFor (optsAt l)
 
+/-- `b0: t0 := load slot 0; t5 := t0 + 1; if c then b1(t0) else b2(t5)`,
+`b1(t2): return t2`, `b2(t3): t4 := t3 + 2; return t4`: a branch on `c`
+whose two edges go to different blocks with different arguments, and a
+block after it that writes scratch. -/
+def cbF (c : Expr .cint) : Cfg.Func :=
+  { name := { name := "cb" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain),
+              .op (.set (ti 5) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .branch c ⟨1, [⟨.cint, .temp (ti 0)⟩]⟩ ⟨2, [⟨.cint, .temp (ti 5)⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
+      (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 2)))],
+            term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
+
+/-- Block 0's terminator of `f`. -/
+def term0 (f : Mx.Func) : Option Mx.Term := (block0 f).map (·.term)
+
+/-- The two edges of a `br`. -/
+def brEdges : Option Mx.Term → Option (Mx.Edge × Mx.Edge)
+  | some (.br _ _ _ _ t f) => some (t, f)
+  | _ => none
+
+def cmpOps : List Cmp := [.eq, .ne, .lt, .le, .gt, .ge]
+
+/- Every operator, signed: `t0 op 3` is one `br .b32 (cmpCond true op)`
+on `t0`'s register and the immediate 3, with the fixed rule's edges
+(`b1` with `t0`, `b2` with `t5`). -/
+#guard cmpOps.all fun op =>
+  let c : Expr .cint := .cmp op (.temp (ti 0)) (.const 3)
+  let e := brEdges (term0 (selFunc [] false (cbF c)))
+  e.isSome && e.map (·.1.target) != e.map (·.2.target) &&
+  e.map (fun p => (p.1.args, p.2.args)) = some ([tempReg (ti 0)], [tempReg (ti 5)]) &&
+  match term0 (selFunc [] true (cbF c)), e with
+  | some (.br .b32 cc a (.imm 3) t f), some (t', f') => cc == cmpCond true op && a == tempReg (ti 0) && t == t' && f == f'
+  | _, _ => false
+/- Every operator, unsigned (`(unsigned) t0 op 3u`): the unsigned
+condition (`b`, `be`, `a`, `ae` for the orders). -/
+#guard cmpOps.all fun op =>
+  let c : Expr .cint := .cmp (w := .b32) (s := false) op (.conv (.temp (ti 0))) (.const 3)
+  match term0 (selFunc [] true (cbF c)) with
+  | some (.br .b32 cc _ (.imm 3) _ _) => cc == cmpCond false op
+  | _ => false
+/- At 64 bits (`(long) t0 op 3L`), signed and unsigned: the width is the
+operands'. -/
+#guard [true, false].all fun s => cmpOps.all fun op =>
+  let c : Expr .cint := .cmp (w := .b64) (s := s) op (.conv (.temp (ti 0))) (.const 3)
+  match term0 (selFunc [] true (cbF c)) with
+  | some (.br .b64 cc _ (.imm 3) _ _) => cc == cmpCond s op
+  | _ => false
+/- A constant on the left (`3 < t0`): the operands keep their order (the
+constant into a register, `t0`'s register as the operand) and the
+condition is not mirrored. -/
+#guard match term0 (selFunc [] true (cbF (.cmp .lt (.const 3) (.temp (ti 0))))) with
+  | some (.br .b32 .l a (.reg b) _ _) => a != tempReg (ti 0) && b == tempReg (ti 0)
+  | _ => false
+/- Both operands computed (`t0 + 1 < t0 + 2`): each into its own scratch
+register (the right one tiled after the left, from the next index), no
+scratch register written twice in the function, block 2's included. -/
+#guard
+  let g := selFunc [] true (cbF (.cmp .lt (.bin .add (.temp (ti 0)) (.const 1)) (.bin .add (.temp (ti 0)) (.const 2))))
+  (scratchDefs g).Nodup && (scratchDefs g).length ≥ 3 &&
+  match term0 g with
+  | some (.br .b32 .l a (.reg b) _ _) => a.id % 3 == 1 && b.id % 3 == 1 && a != b
+  | _ => false
+/- Through the pipeline's selector at each level: the baseline (`br .ne`
+against 0) at `-O0` only, compare-and-branch at every other level. -/
+#guard
+  let u : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [cbF (.cmp .lt (.temp (ti 0)) (.const 3))] }
+  let t (l : Compile.OptLevel) := ((selectFor (optsAt l) u).funcs.head?).bind term0
+  (match t .O0 with | some (.br .b32 .ne _ (.imm 0) _ _) => true | _ => false) &&
+  [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+    match t l with | some (.br .b32 .l _ (.imm 3) _ _) => true | _ => false
+
 /-- Scratch through an indirect call (its callee's address and its
 argument) and a jump (its edge argument), each followed by another tile
 that writes scratch. -/

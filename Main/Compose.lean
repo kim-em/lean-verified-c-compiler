@@ -45,7 +45,7 @@ docs/design/OPT.md, section 2.1, *How a pass joins the chain*. With
 (`Opt.run` at each unit's level) and the units after them
 `gs₁ = rs.map prune = middles os lcs` (`middleAt`),
 `ms = Select.selUnits (rulesOf os) gs₁` (unit `u` selected with the
-optional rules of its options, `rulesOf`), the allocated, destructed
+optional rules and compare-and-branch mode of its options, `rulesOf`), the allocated, destructed
 units `as = ms.map prepare`, the objects `objs` and the layout `FL`
 emission gives the linked image (each `Mx.lts` with today's share of the
 stack for the environment, `Mx.EnvStack.windows FL`):
@@ -471,7 +471,7 @@ theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.U
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
 options, zipped with the allocated selected units after the passes
 (`middles`),
-each selected with the rules of its options (`rulesOf`). -/
+each selected with the rules and mode of its options (`rulesOf`). -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
     ((units.map (·.1)).zip ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare)).mapM

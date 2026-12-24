@@ -22,8 +22,9 @@ checks after the middle end (`lin_checks_of_slice`, with
 `Opt.X64Keeps`, `Opt.middleAt_x64`), and emission's (`Emit.total'`, from the asm
 library's checker's specification, proved here for the pinned checker
 (`checkSpec`, `Proof/Asm/CheckSpec.lean`), `NamesOk'` of the
-selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`;
-the supporting lemmas over `selectWith opt cb` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`,
+selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`
+and compare-and-branch mode `X64.cmpBrFor o`; the supporting lemmas over
+`selectWith opt cb` hold for any rule list and either mode), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`,
 both kept by register allocation and SSA destruction:
 `Destruct.namesOk'_prepare`, `Destruct.unitChecks_prepare` (for a fixed
 list of sections: here the prepared unit's emitted sections, whose

@@ -54,9 +54,9 @@ is.
   to the next line, by the GNU backslash-space-newline extension and by
   an ISO backslash-newline; the ISO one is also checked with
   `-std=c17`). It collects each function's spill slots before
-  allocation (the largest register id plus one), distinct registers and
-  colours (`FuncCounts`, SSA.md section 5.6), and the script prints the
-  corpus totals;
+  allocation (the largest register id plus one), distinct registers,
+  colours and spill slots under `place` (`FuncCounts`, SSA.md section
+  5.6), and the script prints the corpus totals;
 * runs (by tests/regalloc-corpus.sh), against the host compiler's
   builds: tests/regalloc/call.c, with external calls whose results are
   used, compiled by `compileUnit` (`allocAsm`);
@@ -738,20 +738,25 @@ def mxUnit : Mx.Unit where
 /-- One function's register counts (SSA.md section 5.6): the spill
 slots its frame had before allocation (the largest register id plus one,
 `spillCount` under `spillAll`), its distinct registers, and the
-colours after allocation (the slots it has now). -/
+colours after allocation (its slots under `spillAll`; `place` puts some
+colours in callee-saved registers, so its frame has fewer), and the spill
+slots of the emitted function under `place` (`placed`). -/
 structure FuncCounts where
   file : String
   name : String
   maxId : Nat
   distinct : Nat
   colours : Nat
+  /-- The spill slots of the emitted (allocated, destructed) function
+  under the actual placement (`place`, with callee-saved registers). -/
+  placed : Nat
   deriving Repr
 
-/-- The corpus totals of the three counts, and the number of functions. -/
+/-- The corpus totals of the four counts, and the number of functions. -/
 def countTotals (cs : List FuncCounts) : String :=
-  let t := cs.foldl (fun (a, b, c) x => (a + x.maxId, b + x.distinct, c + x.colours)) (0, 0, 0)
+  let t := cs.foldl (fun (a, b, c, d) x => (a + x.maxId, b + x.distinct, c + x.colours, d + x.placed)) (0, 0, 0, 0)
   s!"{cs.length} functions: {t.1} spill slots before allocation (largest register id + 1), " ++
-    s!"{t.2.1} distinct registers, {t.2.2} colours after allocation"
+    s!"{t.2.1} distinct registers, {t.2.2.1} colours after allocation, {t.2.2.2} spill slots under place"
 
 /-- The corpus check: every source of `dirs` (tests/intake/accept and
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
@@ -810,8 +815,13 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
             -- again).
             let m'' := Destruct.unit m'
             unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
-            unless (emit o m'' place).isOk do
-              throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
+            let some e := (emit o m'' place).toOption
+              | throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
+            -- The checked unit is the one the level compiles: its assembly
+            -- is `compileUnit`'s at the same options (so the middle end's
+            -- passes and the level's selection are those of the level).
+            unless ((Compile.compileUnit o p).toOption.map (·.asm.print)) == some e.asm.print do
+              throw (IO.userError s!"{f.path} ({lvl}): the corpus's unit does not emit compileUnit's assembly")
             -- No function is lost, reordered or given another linkage by
             -- selection, allocation or destruction (the checks below `zip`
             -- the units' functions; a `SymRef` is the name and its
@@ -820,13 +830,14 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
             unless m.funcs.map (·.name) == names && m'.funcs.map (·.name) == names
                 && m''.funcs.map (·.name) == names do
               throw (IO.userError s!"{f.path} ({lvl}): the selected, allocated or destructed unit has other functions (names or linkage) than the middle end's {names.map (·.name)}")
-            for (fn, fn') in m.funcs.zip m'.funcs do
+            for ((fn, fn'), fd) in (m.funcs.zip m'.funcs).zip m''.funcs do
               let n := regCount fn
               let n' := regCount fn'
               if n' > n then throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} uses {n'} registers, {n} before")
               let k := spillCount fn (spillAll fn)
               let k' := spillCount fn' (spillAll fn')
-              -- Colours are dense from 0, so they are the allocated frame's slots.
+              -- Colours are dense from 0, so they are the allocated unit's slots
+              -- under `spillAll` (`place` may keep some in registers).
               unless k' == n' do
                 throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} has {n'} colours in {k'} slots")
               unless n ≤ k do
@@ -834,7 +845,8 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
               if opt then
                 before := before + n
                 after := after + n'
-                counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
+                let pl := spillCount fd (place fd)
+                counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n', placed := pl }]
           checked := checked ++ [f.path.toString]
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, counts)

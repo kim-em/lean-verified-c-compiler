@@ -278,10 +278,12 @@ def condCmp : {t : Sty} → Expr t → Option ((w : Bits) × (s : Bool) × Cmp �
   | _, _ => none
 
 /-- **Compare-and-branch** (B3, docs/design/OPT.md section 3.3): a branch
-on the comparison `a op b` of integers of width `w` and signedness `s`
-tests the comparison itself, `br w (cmpCond s op)` on `a`'s register
-and `b`'s operand (the baseline `cmp` rule's holes, `?r` and `?e`), with
-no `setcc` and no compare with 0; then each edge's arguments. -/
+on the comparison `a op b` of integers of width `w` and signedness `s`:
+`a`'s code into a register and `b`'s as an operand (the baseline `cmp`
+rule's holes, `?r` and `?e`), each edge's argument code, then
+`br w (cmpCond s op)` on that register and operand. The outer
+comparison's result is neither materialised (`setcc`) nor tested again
+against 0. -/
 def cmpBranchK (T : ETiler) {w : Bits} {s : Bool} (op : Cmp) (a b : Expr (.int w s)) (t f : Cfg.Edge) (k : Nat) :
     (List Mx.Instr × Mx.Term) × Nat :=
   let (ia, ra, k₁) := toReg (T _ a k)

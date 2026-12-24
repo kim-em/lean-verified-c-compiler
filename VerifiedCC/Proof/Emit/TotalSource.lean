@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Prune.Basic
 # Emission's premises, from the source
 
 This file proves, of the selected unit `m = selectWith opt cb g` (any
-optional rules `opt`) of a unit `g` whose blocks are `BlockGood` (for
+optional rules `opt`, either compare-and-branch mode `cb`) of a unit `g` whose blocks are `BlockGood` (for
 the intake, the middle end's output of a lowered unit `q` after the
 passes of any level, `middleAt o q`: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`), the facts
 behind `NamesOk'` and emission's checks `unitChecks` that read the

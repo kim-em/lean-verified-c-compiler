@@ -10,13 +10,13 @@ import VerifiedCC.IR.Cfg.Flat
 
 Selection keeps each unit's globals and declarations and each function's
 name, so the `Mx` semantics of `selUnits O gs` (unit `u` selected with
-its own optional rules `O u`) finds the same functions
+its own optional rules and compare-and-branch mode `O u`) finds the same functions
 (`findDef_selUnits`, `findByAddr_selUnits`), the same function symbol at
 an address (`symAt_selUnits`), and the same read-only bytes
 (`readOnly_selUnits`) and the same writable bytes (`writable_selUnits`)
 as the flat semantics of `gs`. The `*_select` lemmas (`findDef_select`
 and the others) are their corollaries for `gs.map (selectWith opt cb)`, one
-list of rules for every unit (`selUnits_const`).
+list of rules and one mode for every unit (`selUnits_const`).
 
 Owner: lane D.
 -/
@@ -87,7 +87,7 @@ theorem symAt_selUnits (x : Nat) :
       ((Bridge.symsOf gs).find? fun (s, _) => Cfg.isFuncSym gs s && FL.symAddr s == some x).map (·.1) := by
   simp only [Mx.symAt, symsOf_selUnits, isFuncSym_selUnits]
 
-/-! The same for one list of optional rules for every unit. -/
+/-! The same for one list of optional rules and one mode for every unit. -/
 
 theorem funcsOf_select : Mx.funcsOf (gs.map (selectWith opt cb)) = (funcsOf gs).map (fun p => (p.1, selFunc opt cb p.2)) := by
   rw [← selUnits_const, funcsOf_selUnits]

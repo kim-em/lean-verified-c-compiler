@@ -49,9 +49,9 @@ instructions.
   type at the call (`Frame.argExt`) in either case.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
-covers any list of rules, so `select` (`selectWith opt cb`), the pipeline's
-selection at every level but `-O0` (`selectFor`, `rulesFor`), is correct
-with these.
+covers any list of rules at either compare-and-branch mode, so `select`
+(`selectWith Rules.opt true`), the pipeline's selection at every level but
+`-O0` (`selectFor`: `rulesFor` and `cmpBrFor`), is correct with these.
 
 Owner: lane D.
 -/

@@ -191,8 +191,9 @@ theorem item_branch_fixed (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : N
     | brWrong hr => rw [hread] at hr; cases hr
 
 /-- A branch on a comparison in compare-and-branch mode (B3): the
-comparison's operands' tiles, then `Mx.br` on the comparison's own
-condition (`cmpCond`), with no `setcc` and no compare with 0. -/
+comparison's operands' tiles and the edges' argument code, then `Mx.br`
+on the comparison's own condition (`cmpCond`); the outer comparison's
+result is neither materialised (`setcc`) nor tested again against 0. -/
 theorem item_branch_cmp (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : Act} {code : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {w : Bits} {sg : Bool} {op : Cmp}
     {x y : Expr (.int w sg)} {t f : Cfg.Edge} {fstk : List Cfg.FFrame}

@@ -14,13 +14,14 @@ Between `Mx.lts (selUnits O gs) FL (.windows FL)` and `Cfg.flatLTS gs FL`
   selected function, the registers of the function's temporaries holding
   the flat temporaries (`RegsOn`), and where the frame lies (below the top
   of the stack, above its lowest address);
-* per activation, a rule list `opt` witnessing its function's selection
-  (`ARel gs opt cb FL`, `Bnd gs opt cb FL`: the function, and for a suspended
-  frame its saved continuation, are the selection with `opt` of the flat
-  ones); a suspended frame's witness is its own (`FrRel`'s constructors
-  bind it), so frames of units selected with different rules stack. A
-  witness need not be the unit's assigned list where both lists select
-  alike;
+* per activation, a rule list `opt` and a compare-and-branch mode `cb`
+  witnessing its function's selection (`ARel gs opt cb FL`,
+  `Bnd gs opt cb FL`: the function, and for a suspended frame its saved
+  continuation, are the selection with `opt` and `cb` of the flat ones);
+  a suspended frame's witness pair is its own (`FrRel`'s constructors
+  bind both), so frames of units selected with different rules or modes
+  stack. A witness need not be the unit's assigned pair where both pairs
+  select the function alike;
 * suspended activations (`FrRel`, `StkRel`): related activations whose
   rest is the selection of the flat rest; a pending external call's
   destination of the call's result type;

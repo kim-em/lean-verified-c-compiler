@@ -29,10 +29,10 @@ compiles units of one link at different optimisation levels);
 The simulation is per activation: an activation's relation (`ARel`,
 `Bnd`, a suspended frame's `FrRel`) names a rule list `opt` and a mode `cb` that
 witness its function's selection (the function is `selFunc opt cb` of the
-flat one; for a function the optional rules do not change, either list
-is a witness, so `opt` need not be the unit's assigned list). A new call
-or call in enters the callee selected with its unit's rules, `O u`, and
-a return resumes the caller under its own saved witness.
+flat one; any pair that selects the function alike is a witness, so the
+pair need not be the unit's assigned one). A new call or call in enters
+the callee selected with both components of its unit's `O u`, and a
+return resumes the caller under its own saved witness.
 
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of

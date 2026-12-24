@@ -574,9 +574,11 @@ the target of its simulation).
   of `Cfg` are where the hardware faults), shifts as `Mx.shift` (the
   hardware masks; in range wherever `Cfg` is defined), comparisons as
   `setcc` (the compare and its test in one instruction), branches as
-  `br .ne` on the condition's value against zero (a comparison
-  condition is first materialised by `setcc`: compare and branch are not
-  fused), conversions as `movx`/`mov`, pointer
+  `br .ne` on the condition's value against zero (in the baseline a
+  comparison condition is first materialised by `setcc`; in
+  compare-and-branch mode, at every level but `-O0`, a branch on a
+  comparison is one `br` on the comparison's own condition,
+  `Select.cmpBranchK`: OPT.md section 3.3, *B3*), conversions as `movx`/`mov`, pointer
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching (every signature has
@@ -1494,7 +1496,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
   `Proof.Opt.freshAllocs_of_slotDisc` (since milestone 8's PR 1b-ii-a;
   `Linearise.freshAllocs` before), `Opt.run_refines`, `Bridge.InitRel.stackMapped`,
-  `Select.correct_units` (each unit with its own options' rules; before
+  `Select.correct_units` (each unit with its own options' rules and
+  compare-and-branch mode; before
   milestone 8's PR 1a, `Select.correct`), `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
   `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`
   (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
