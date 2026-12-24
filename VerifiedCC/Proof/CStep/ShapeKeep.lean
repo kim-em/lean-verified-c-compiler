@@ -15,7 +15,7 @@ import VerifiedCC.Proof.CStep.Mem
 **`ShapeKeep m m'`**: every block of `m` below `m.next` is a block of
 `m'`, with the same alignment (`Block.align`) and kind (`Block.kind`),
 and `m'.next` is not below `m.next`. The runtime memory transitions of
-`Step` change no existing block's alignment or kind: they write
+`Step` change no alignment or kind of a block below the source's `next`: they write
 contents, flags and addresses, free, or allocate at `next` (`shk_*`, for
 the memory functions and relations the steps use; `shk_update` takes the
 equalities a direct `Mem.update` must keep, which the uses supply). Not
@@ -232,8 +232,8 @@ theorem asmAccess_blocks {mem rs m w a b blk base} (h : AsmAccess mem rs m w a b
   · exact h.1
 
 /-- The side condition of `shk_update_after`: the new block is the old one
-(of the source, or of a memory the source keeps the shape of) with other
-fields changed. -/
+(of the source, or of an intermediate memory that keeps the source's
+shape, `ShapeKeep S Y`) with other fields changed. -/
 macro "shk_side" : tactic =>
   `(tactic| focus
       intro x hlt hx

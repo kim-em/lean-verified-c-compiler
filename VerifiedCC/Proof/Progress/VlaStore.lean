@@ -11,7 +11,9 @@ The progress invariant at the flag `va` (`Flags.va`, milestone 9,
 docs/design/VLA.md section 10, the PR 2 row, 2b-p) covers, of the
 variably modified forms, the statement form of a bound (`vlaBound`,
 with its value context `GoodCAt .vlaBound`) and the markers `vmDecl`
-and `vmStatic`. Its guard excludes the rest at `va`, at any depth of a
+and `vmStatic` (and ordinary nodes over variably modified types, such as
+a conversion of a pointer to a variable length array). Its guard
+excludes the dedicated forms listed here at `va`, at any depth of a
 statement, in its expressions' statement expressions and compound
 literals too, in the shape of `C.Stmt.hasDynAlloc` (`hasVlaStore`):
 
@@ -116,8 +118,9 @@ def Stmt.listVlaStore : List Stmt → Bool
   | st :: ss => Stmt.hasVlaStore st || Stmt.listVlaStore ss
 end
 
-/-- A storage statement of a variable length array in an initialisation
-step's expression. -/
+/-- A form excluded at `va` in an initialisation step's expression: a
+node of `excludedNode` or a storage statement of a variable length array
+in a statement expression (`Expr.hasVlaStore`). -/
 def InitStep.hasVlaStore : InitStep → Bool
   | .store _ e => Expr.hasVlaStore e
   | _ => false

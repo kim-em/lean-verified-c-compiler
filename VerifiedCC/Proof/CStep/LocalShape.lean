@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.CStep.ShapeKeepStep
 
 /-!
-# The locals' blocks are objects at their declared alignment
+# The locals' blocks are objects, an integer local's at its declared alignment
 
 **`StateShape s`**: every local an activation of `s` binds (the running
 one's and the suspended frames') is bound to a block below `next`, of an
@@ -164,8 +164,8 @@ theorem StkShape.foldl_recordEv {m : Mem} : ∀ (evs : List Event) {stk : List F
   | [], _, h => h
   | ev :: evs, _, h => StkShape.foldl_recordEv evs (h.recordEv ev)
 
-/-- The activation a call starts, from `BindParams`, from a memory the
-step's source keeps the shape of. -/
+/-- The activation a call starts, from `BindParams`, from a memory that
+keeps the shape of the step's source memory (`ShapeKeep source m`). -/
 macro "ls_bind" : tactic => `(tactic| first
   | exact actShape_bindParams (by assumption) (params_decls' _ _ _) (actShape_start _ _ _ _)
   | exact actShape_bindParams (by assumption) (params_decls _ _ _ _) (actShape_startIn _ _ _ _ _))

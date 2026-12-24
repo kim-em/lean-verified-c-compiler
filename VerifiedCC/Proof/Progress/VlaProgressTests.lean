@@ -199,8 +199,10 @@ theorem vbState_steps (E : EnvSpec) (log : List Event) : ∃ l s', Step LV E log
     · cases h
     · exact h
 
-/-- The bound object's store of any value can be made (`vlaBound_init`,
-from `vbState`'s invariants: they do not depend on the value). -/
+/-- The bound object's initialisation relation (`Mem.Initialise`) holds
+for any integer (`vlaBound_init`, from `vbState`'s invariants, which do
+not depend on the value); `Step.vlaBoundV` also needs the bound to be
+positive and representable. -/
 theorem vb_init (v : Int) : ∃ m', vbMem.Initialise (.int 8 false) 8 (.blk 0 0 .whole) (.int v) 0 0 m' := by
   obtain ⟨hm, hact, P, B, hP, -, -, -, hc, hk⟩ := vbState_sInv
   cases hP
@@ -228,23 +230,30 @@ theorem vbState_stores (E : EnvSpec) (log : List Event) :
     cases he
     rfl
 
-private theorem val_noConflict : ¬ ExprConflict (RExpr.val (Val.int 3) []) := by
+private theorem val_noConflict (n : Int) : ¬ ExprConflict (RExpr.val (Val.int n) []) := by
   rintro ⟨_, _, _, _, _, hp, _⟩; cases hp
 
-/-- And it is not undefined: no step of `vbState` is to `.wrong`
-(`Step.vlaBoundUB` needs a size that is not positive or out of range). -/
-theorem vbState_not_wrong (E : EnvSpec) (log : List Event) (l) : ¬ Step LV E log vbState l .wrong := by
+/-- The store of the bound's value `n` (`vbState` is `n = 3`). -/
+def vbStateN (n : Int) : State := .expr (.val (.int n) []) (.vlaBound 0 ulQ) vbK vbAct [] vbMem
+
+/-- And a positive, representable bound is not undefined: no step of
+its store is to `.wrong` (`Step.vlaBoundUB` applies to a value that is
+not an integer, or an integer that is not positive or out of range). -/
+theorem vbN_not_wrong (n : Int) (h0 : 0 < n) (hr : InRange LV.target .ulong n) (E : EnvSpec) (log : List Event) (l) :
+    ¬ Step LV E log (vbStateN n) l .wrong := by
   intro h
   cases h
   case vlaBoundUB hn hty =>
-    cases hty; rcases hn 3 rfl with hn | hn <;> revert hn <;> decide
+    cases hty; rcases hn n rfl with hn | hn
+    · omega
+    · exact hn hr
   case exprUB hp hs _ => cases hp; exact hs
   case exprUBSome hp hu =>
     cases hp; cases hu <;> first | (simp only [RedInSlice] at *; done) | (rename_i h; cases h; done) | (rename_i h _; cases h; done) | (rename_i h _ _; cases h; done) | (rename_i h _ _ _; cases h; done) | (rename_i h _ _ _ _; cases h; done) | (rename_i _ h; cases h; done) | (rename_i _ h _; cases h; done) | (rename_i _ h _ _; cases h; done) | (rename_i _ h _ _ _; cases h; done) | (rename_i _ h _ _ _ _; cases h; done) | (rename_i _ _ h; cases h; done) | (rename_i _ _ h _; cases h; done) | (rename_i _ _ h _ _; cases h; done) | (rename_i _ _ h _ _ _; cases h; done) | (rename_i _ _ _ h; cases h; done) | (rename_i _ _ _ h _; cases h; done) | (rename_i _ _ _ h _ _; cases h; done) | (rename_i _ _ _ _ h; cases h; done) | (rename_i _ _ _ _ h _; cases h; done)
-  all_goals (try (have hp := ‹Plug (RExpr.val (Val.int 3) []) _ _ _›; cases hp))
-  all_goals (try (have hp := ‹PlugRet (RExpr.val (Val.int 3) []) _ _ _›; cases hp))
+  all_goals (try (have hp := ‹Plug (RExpr.val (Val.int n) []) _ _ _›; cases hp))
+  all_goals (try (have hp := ‹PlugRet (RExpr.val (Val.int n) []) _ _ _›; cases hp))
   all_goals (first
-    | exact val_noConflict ‹_›
+    | exact val_noConflict n ‹_›
     | (rename_i h; cases h; done)
     | (rename_i h _; cases h; done)
     | (rename_i h _ _; cases h; done)
@@ -253,11 +262,32 @@ theorem vbState_not_wrong (E : EnvSpec) (log : List Event) (l) : ¬ Step LV E lo
     | (rename_i h _ _ _ _ _; cases h; done)
     | (rename_i h _ _ _ _ _ _; cases h; done))
 
-/-- The largest size `size_t` holds, `SIZE_MAX`, is stored too (the
-inclusive upper bound; `2 ^ 64` is undefined, `vla_bound_too_large_ub`). -/
+theorem vbState_not_wrong (E : EnvSpec) (log : List Event) (l) : ¬ Step LV E log vbState l .wrong :=
+  vbN_not_wrong 3 (by decide) (by decide) E log l
+
+/-- The least bound C17 6.7.6.2p5 permits, 1, is stored, and is not
+undefined. -/
+theorem vbOne_stores (E : EnvSpec) (log : List Event) :
+    (∃ m', Step LV E log (vbStateN 1) none (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 1) ∧
+      ∀ l, ¬ Step LV E log (vbStateN 1) l .wrong := by
+  refine ⟨?_, vbN_not_wrong 1 (by decide) (by decide) E log⟩
+  obtain ⟨m', hst⟩ := vb_init (convInt LV.target .ulong 1)
+  refine ⟨m', .vlaBoundV (by decide) rfl (by decide) rfl hst, ?_⟩
+  cases hst with
+  | mk _ hb he =>
+    simp only [vbMem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    rw [show Mem.encode _ (.int (convInt LV.target .ulong 1)) = some ((bytesOfInt 8 1).map .int) from rfl] at he
+    cases he
+    rfl
+
+/-- The largest size `size_t` holds, `SIZE_MAX`, is stored too, and is
+not undefined (the inclusive upper bound; `2 ^ 64` is undefined,
+`vla_bound_too_large_ub`). -/
 theorem vbMax_stores (E : EnvSpec) (log : List Event) :
-    ∃ m', Step LV E log (.expr (.val (.int (2 ^ 64 - 1)) []) (.vlaBound 0 ulQ) vbK vbAct [] vbMem) none
-      (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some (2 ^ 64 - 1) := by
+    (∃ m', Step LV E log (vbStateN (2 ^ 64 - 1)) none
+      (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some (2 ^ 64 - 1)) ∧
+      ∀ l, ¬ Step LV E log (vbStateN (2 ^ 64 - 1)) l .wrong := by
+  refine ⟨?_, vbN_not_wrong _ (by decide) (by decide) E log⟩
   obtain ⟨m', hst⟩ := vb_init (convInt LV.target .ulong (2 ^ 64 - 1))
   refine ⟨m', .vlaBoundV (by decide) rfl (by decide) rfl hst, ?_⟩
   cases hst with
@@ -342,8 +372,10 @@ theorem guard_alloca (al mx) :
 private def vlaSz : Ast.Expr := .mk (.vlaSizeof intQ ul3) ulQ .rvalue pos
 private def pv : Ast.Expr := .mk (.var (.local "p")) ulQ .rvalue pos
 private def pl : Ast.Expr := .mk (.var (.local "p")) ulQ .lvalue pos
-/-- `typedef int Row[n]; return sizeof(Row);`: the declarator's bound,
-then `sizeof` of the variably modified type (2b-p-3). -/
+/-- A constructor fixture in the shape of `typedef int Row[n]; return
+sizeof(Row);`: a declarator's bound, then a `vlaSizeof` node (here with
+a constant size operand, not the frontend's read of the saved bound;
+2b-p-3). -/
 theorem guard_vlaSizeof :
     Progress.Stmt.hasVlaStore (.block #["b"] #[.vlaBound "b" ul3, .ret (some vlaSz)]) = true := rfl
 theorem guard_vlaSizeof_bound : Progress.Stmt.hasVlaStore (.vlaBound "c" vlaSz) = true := rfl
@@ -359,6 +391,13 @@ theorem guard_compoundLit :
     Progress.Stmt.hasVlaStore (.expr (eOf (.compoundLit "c" #[.store #[] (eOf (.stmtExpr #[] #[.vlaAlloc "x" ul3 16] none))]))) = true := rfl
 theorem guard_callArg :
     Progress.Stmt.hasVlaStore (.expr (eOf (.call x1 #[i0, eOf (.stmtExpr #[] #[.vlaExit #["x"] .break] none)] vbFn.type false))) = true := rfl
+/-- The same wrappers with a clean child are admitted: the guard looks
+into the statement list, the initialiser and the argument list. -/
+theorem guard_stmtExpr_clean : Progress.Stmt.hasVlaStore (.expr (eOf (.stmtExpr #[] #[.null] none))) = false := rfl
+theorem guard_compoundLit_clean :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.compoundLit "c" #[.store #[] (eOf (.stmtExpr #[] #[.null] none))]))) = false := rfl
+theorem guard_callArg_clean :
+    Progress.Stmt.hasVlaStore (.expr (eOf (.call x1 #[i0, eOf (.stmtExpr #[] #[.null] none)] vbFn.type false))) = false := rfl
 /-- The statement form of a bound is in scope. -/
 theorem guard_vlaBound : Progress.Stmt.hasVlaStore (.vlaBound "b" ul3) = false := rfl
 
@@ -379,7 +418,9 @@ theorem goodStep_refuses (P a B ty) :
     have := Progress.vlaFree_store h.1 rfl
     cases this
 
-/-- `unsigned long f(void) { size_t b; b = 3 (a bound); return sizeof(int[b]); }`. -/
+/-- A synthetic tree: a bound object `b`, its statement setter
+(`vlaBound "b" 3`), then `return` of a bare `vlaSizeof` node (with a
+constant size operand), in the shape of a saved typedef's `sizeof`. -/
 def vsBody : FunctionBody :=
   { params := #[], locals := #[bVar], body := .block #["b"] #[.vlaBound "b" ul3, .ret (some vlaSz)] }
 

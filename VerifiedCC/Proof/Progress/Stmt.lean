@@ -44,7 +44,8 @@ theorem GoodKAt.bound : ∀ {B : List String} {k : Cont}, GoodKAt ⟨fl, vo, va�
     obtain ⟨b, hb, he⟩ := GoodKAt.bound hk x hx
     exact ⟨b, by simpa [Cont.scopes] using hb, he⟩
 
-/-- `break` leaves the blocks of a continuation up to its loop: the rest
+/-- `break` leaves the blocks of a continuation up to its nearest
+enclosing loop or `switch` (C17 6.8.6.3p1-2): the rest
 is a continuation of the same activation, for the names in scope there. -/
 theorem GoodKAt.breakOut : ∀ {B : List String} {k k' : Cont} {bs : List BlockId}, GoodKAt ⟨fl, vo, va⟩ P a B k →
     k.breakOut = some (bs, k') → ∃ B', GoodKAt ⟨fl, vo, va⟩ P a B' k' ∧ k.scopes = bs ++ k'.scopes
