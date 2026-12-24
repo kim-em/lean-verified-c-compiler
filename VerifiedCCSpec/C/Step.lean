@@ -272,7 +272,7 @@ def selectCase (v : Int) (body : Stmt) : Option (List PathFrame × Stmt) :=
 
 /-- The outermost frame of an activation's continuation: the end of the
 function body, whose blocks survive until the activation exits: the
-parameters, the result slot (`BindRes`), the variadic register-save and
+parameters, the variadic register-save and
 overflow areas (`CallStep.internalVa`) and `__builtin_alloca` objects
 (`Cont.addBase`, added after entry). -/
 def Cont.base : Cont → Cont
@@ -717,33 +717,6 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
         (.blk (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 .whole) ws (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 0 m₂ →
       BindParams (a.bind p.var.name (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2) m₂ ps vs a' m' bs' →
       BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).2 :: bs')
-
-/-- The type of the result slot of a definition `d` (`BindRes`): a
-pointer to its result type. -/
-def resSlotTy (d : FunctionDecl) : QualType := .mk (.pointer d.type.ret) {} none
-
-/-- **The entry binding of a call in's result object** (psABI §3.2.3;
-Quake Q5 PR C1b, Q1 (a)): for a call in that passed the address `p` of
-the object for a result returned in memory (`InArgs.mem`), an automatic
-object of the activation, the result slot, of type `resSlotTy`, is
-allocated and initialised with `p`, before the parameters are, as
-`BindParams` does for a parameter; its block `b` is the first of the
-blocks the body's exit frees (`Step.callIn`). The slot is no object of
-the source: no name binds it (`Act.locals`), no declaration lists it,
-and no rule of C evaluation reads it (a trusted `asm` precondition gets
-`envView`, which keeps private blocks and their bytes); `Act.resDest` stays the result's destination. It is
-the source model's storage of the hidden pointer, where the lowering of
-PR C1b-ii-b will keep it (docs/C-SEMANTICS.md, `c17-1360-1`). Without a
-result object it binds nothing. -/
-inductive BindRes : Act → Mem → Option Ptr → Mem → List BlockId → Prop
-  | none {a m} : BindRes a m none m []
-  | some {a m p n c al m₂} : sizeOf L.target (L.enums a.unit) (resSlotTy a.fn).ty = some n →
-      accessOf L.target (L.enums a.unit) (resSlotTy a.fn) = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).1 pl) →
-      (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).1.Initialise c al
-        (.blk (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2 0 .whole) (.ptr p)
-        (m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2 0 m₂ →
-      BindRes a m (some p) m₂ [(m.alloc n al (L.declTy a.unit (resSlotTy a.fn)) (.object true) .unit false).2]
 
 /-- Every structure or union type among `ts` has a known padding layout
 (`LaidOut`, with the unit's table `cs`). A value of a structure or union
@@ -1661,16 +1634,16 @@ a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av rp} : e.ty.quals.volatile = true →
       accessOf L.target (L.enums a.unit) e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
-      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ e.ty.ty v m₃ av →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩ → m₁.Reveal b m₂ base →
+      VolAbi L.target (L.enums a.unit) m₂ e.ty.ty v m₃ av →
       VolStep a (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.vol false (base + off) av)
-        (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKind c e⟩])) m₃
+        (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target (L.enums a.unit) l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ l.ty.ty v m₃ av →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ → m₁.Reveal b m₂ base →
+      VolAbi L.target (L.enums a.unit) m₂ l.ty.ty v m₃ av →
       VolStep a (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKind c l⟩])) m₃
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₃
 
 /-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
@@ -1683,11 +1656,11 @@ access is undefined, as for `VolStep`. -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
       AtomicVolStep a (.op (.atomicLoad obj o false) ty kids) m (.vol false (base + off) av) r' m₃
   | store {obj val o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
       AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m (.vol true (base + off) av) r' m₃
   /-- An atomic exchange of a volatile object (`__atomic_test_and_set`
   through a `volatile unsigned char`, lean-c-frontend#177): one
@@ -1695,8 +1668,8 @@ inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem �
   value written (`Event.volRMW`, C17 7.17.7.3). -/
   | exchange {obj val o ty kids m o' b off sz x v r' m₁ base m₂ m₃ av₁ m₄ av₂} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty kids) m (.access o' b off sz (some x) (some v)) r' m₁ →
-      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
-      VolAbi L.target m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
       AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄
 
 variable (log : List Event)
@@ -2372,7 +2345,7 @@ inductive Step : State → Option Event → State → Prop
   the subobject, revealed. -/
   | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target (L.enums a.unit) ty = some (c, al) →
       ty.quals.volatile = true → m.Initialise c al (.blk b off .whole) v b off m₁ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av →
+      VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) (some (.vol true (base + off) av))
         (.stmt .null k a (recordEv stk (.vol true (base + off) av)) m₃)
   /-- An initialiser whose value cannot be stored is undefined (the
@@ -2388,7 +2361,7 @@ inductive Step : State → Option Event → State → Prop
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target (L.enums a.unit) ty = some (c, al) → ty.quals.volatile = true →
       ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
-        VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av) →
+        VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av) →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- ... except that initialising a volatile complex object with an
   indeterminate value is undefined, as storing one by assignment is
@@ -2600,29 +2573,27 @@ inductive Step : State → Option Event → State → Prop
   call's stack top, `Event.callIn`) is the environment's choice, any
   here: the ABI relation fixes it to the machine's (`Abi.AbiMatch`). No
   live announcement may meet the stack below `top` from `lo` after the
-  operations (`Mem.EnvMeets`): the callee's frames go there. For a result
-  returned in memory, the result slot is bound first (`BindRes`), and
-  the body's exit frees it with the parameters. -/
-  | callIn {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
+  operations (`Mem.EnvMeets`): the callee's frames go there. -/
+  | callIn {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
-      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →
-      hasVolParam body = false → BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs →
+      InArgs L m₁ u d body args m₂ vs dest →
+      hasVolParam body = false → BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
-        (.stmt body.body (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
+        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
-  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs dest m₂' rs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
+  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
-      InArgs L m₁ u d body args m₂ vs dest → BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs →
-      hasVolParam body = true → BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs →
+      InArgs L m₁ u d body args m₂ vs dest →
+      hasVolParam body = true → BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top))
-        (.stmt (volEntry body) (.endBlock (rs ++ bs) .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
-  /-- A callback whose parameters, or result slot (`BindRes`), cannot be
-  placed (explicit restriction). The definition is covered (`DefCovered`), so no parameter is one that no
+        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)
+  /-- A callback whose parameters cannot be placed (explicit restriction).
+  The definition is covered (`DefCovered`), so no parameter is one that no
   rule binds: a structure or union (`AggsLaidOut`, `VolAggParams`) or an
   enumerated type (`EnumParams`); a call in to such a definition is
   `callInUncovered`. The callback was made: its event, with the environment's operations
@@ -2633,8 +2604,7 @@ inductive Step : State → Option Event → State → Prop
       CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
       m.EnvOps (E.area log) ops m₁ →
       InArgs L m₁ u d body args m₂ vs dest →
-      (¬ ∃ m₂' rs a' m₃ bs, BindRes L (Act.startIn u d body dest) m₂ dest m₂' rs ∧
-        BindParams L (Act.startIn u d body dest) m₂' body.params.toList vs a' m₃ bs) →
+      (¬ ∃ a' m₃ bs, BindParams L (Act.startIn u d body dest) m₂ body.params.toList vs a' m₃ bs) →
       ¬ m₁.EnvMeets lo top →
       Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its

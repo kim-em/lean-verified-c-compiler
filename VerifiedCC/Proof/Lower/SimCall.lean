@@ -248,7 +248,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
     have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
     rw [hT] at hfix hlay
     have hva := func_va_some hf hvar hfix
-    have hpl : fn.params.length = body.params.size := by rw [SF.params_length hf hrm, Array.length_toList]
+    have hpl : fn.params.length = body.params.size := by rw [SF.params_length hf, Array.length_toList]
     rw [hvar] at hargs
     obtain ⟨hargs', -, -⟩ := argsOK_take hargs
     have hnl : (body.params.toList.map (·.incoming.ty.nonAtomic)).length = body.params.size := by simp
@@ -266,7 +266,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
       (tys := (cargs.toList.map (C.snapLens a m₁ ·.ty.ty)).drop body.params.size) (vs := vs.drop body.params.size)
       (m := m''.withExt m'.extCalls) (bs := bs) hlay hcons
     rw [← hty, ← hpl, ← hua, ← hva] at hent
-    have hsa : fn.slotArgs vs = vs := by simp [Lc.Func.slotArgs, func_resParam hf]
+    have hsa : fn.slotArgs vs = vs := by simp [Lc.Func.slotArgs, func_resParam hf hrm]
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, ⟨_, by rw [← hm₁]; exact hn⟩, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hfi (call_sigFits_va hdp hvar hf hrm hsig hvt hvb hcomp hva)
       (fun x hx => passable_not_indet (hpass x hx))
@@ -334,7 +334,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
     have hbl' := hbl.ext m'.extCalls
     rw [hm₁] at hbl'
     have hva : fn.va = none := (func_va_none hf).2 hvar
-    have hsa : fn.slotArgs vs = vs := by simp [Lc.Func.slotArgs, func_resParam hf]
+    have hsa : fn.slotArgs vs = vs := by simp [Lc.Func.slotArgs, func_resParam hf hrm]
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, ⟨_, by rw [← hm₁]; exact hn⟩, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hfi (by rw [hva, sigFits_none]; exact hsg) (fun x hx => passable_not_indet (hpass x hx))
       (by rw [hva, namedArgs_none, hsa]; exact hbl') (by rw [hva]; exact .plain)⟩
@@ -506,7 +506,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
           (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2))
       have hok := hok hrm
       rw [hfi] at hfi₀; cases hfi₀
-      simp only [Lc.Func.slotArgs, func_resParam hf, slotArgs_none] at hb hva
+      simp only [Lc.Func.slotArgs, func_resParam hf hrm, slotArgs_none] at hb hva
       have hpl := (func_va_none hf).2 hvar
       rw [hpl, sigFits_none] at hsg
       rw [hpl, namedArgs_none] at hb
@@ -535,12 +535,12 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
         C.retInMem_of_notComp (Progress.def_retNotComp hS.units hdef (.inr hvar))
       have hok := hok hrm
       rw [hfi] at hfi₀; cases hfi₀
-      simp only [Lc.Func.slotArgs, func_resParam hf, slotArgs_none] at hb hva
+      simp only [Lc.Func.slotArgs, func_resParam hf hrm, slotArgs_none] at hb hva
       have hdp := callTarget_va htf hvar
       have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
       rw [hT] at hfix
       have hpl := func_va_some hf hvar hfix
-      have hpn := SF.params_length hf hrm
+      have hpn := SF.params_length hf
       rw [Array.length_toList] at hpn
       rw [hpl] at hb hva
       simp only [namedArgs, Option.isSome_some, ↓reduceIte, hpn] at hb
@@ -573,7 +573,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
           -- The frames are equal by construction: `IR.VaEntry.va`'s
           -- blocks are `C.CallStep.internalVa`'s (`IR.vaAlloc`).
           rfl, hA'.res, fun p h => by
-            simpa only [Lc.Act.start, func_resParam hf, Cfg.Temps.start_none] using hA'.resVal p h⟩ (by rw [hbody]) (by rw [hbody]; rfl)
+            simpa only [Lc.Act.start, func_resParam hf hrm, Cfg.Temps.start_none] using hA'.resVal p h⟩ (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]; exact ⟨rfl, rfl⟩) (memEq_vaEntry _ _ _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg']; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb

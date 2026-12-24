@@ -6064,6 +6064,39 @@ compiler's proofs were not run against the mutants.
 | `en-slice-inttoptr` | C/Value | ConvInSlice: an enumerated value's conversion to a pointer is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
 | `en-int64-enum` | C/Value | IsInt64: an enumerated type is no integer type of at most 64 bits | C/SemTestsEnumConv `uenum_inSlice` | not measured |
 
+## Enumerated types: accesses (ENUMS.md E2a)
+
+Mutations of the accesses of an enumerated type (docs/C-SEMANTICS.md,
+*Enumerated types*, *Accesses*): `chunkOf`'s enumerated arm,
+`VolAbi.enum` and the enum table the volatile rules pass it, and the
+readings of an lvalue's integer kind through `intKindIn` in `Red.incDec`,
+`NodeInSlice`, `VolRMWRedex` and `VolRMW.incDec`. `VolAbi` now takes the
+enum table, so the earlier mutations whose text names it were
+re-anchored and rerun (`m4v-store-value`, `m4v-ptr-expose-init`,
+`m4v-ptr-expose-load`, `m4v-ptr-expose-store`, `m4v-param-unrevealed`,
+`flt-vol-bits`, `atom-initvol-nonatomic`, `ix-volrmw-compound-load`,
+`ix-volrmw-incdec-load`, `ix-volrmwread-load`), each killed by its named
+test. Each mutant below was run once (`scripts/mutation_check.py`,
+`-j 4`, without the artifact cache) and killed by the named test. The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ea-chunk-enum` | C/Value | chunkOf: a complete enumerated type has no chunk (no access) | C/SemTestsEnumAccess `enum_load_steps` | not measured |
+| `ea-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has its compatible type's chunk | C/SemTestsEnumAccess `access_penum_none` | not measured |
+| `ea-chunk-bits` | C/Value | chunkOf: an enumerated type with a bit-precise compatible type has that type's integer chunk | C/SemTestsEnumAccess `access_bits_enum_none` | not measured |
+| `ea-chunk-sign` | C/Value | chunkOf: an enumerated type's chunk is unsigned whatever its compatible type | C/SemTestsEnumAccess `senum_load_negative` | not measured |
+| `ea-volabi-width` | C/Value | VolAbi.enum: an enumerated value's event is `int`'s width, not its compatible type's | C/SemTestsEnumAccess `vol_wenum_abi` | not measured |
+| `ea-volabi-load-table` | C/Step | VolStep.load: the event's value is read with no enum table | C/SemTestsEnumAccess `vol_enum_read_event` | not measured |
+| `ea-volabi-store-table` | C/Step | VolStep.store: the event's value is read with no enum table | C/SemTestsEnumAccess `vol_enum_store_event` | not measured |
+| `ea-incdec-kind` | C/Expr | Red.incDec: the lvalue's kind is an integer type's only | C/SemTestsEnumAccess `enum_inc_steps` | not measured |
+| `ea-slice-compound` | C/Expr | NodeInSlice compoundAssign: an enumerated lvalue is outside the integer domain | C/SemTestsEnumAccess `enum_compound_inSlice` | not measured |
+| `ea-slice-incdec` | C/Expr | NodeInSlice incDec: an enumerated lvalue is outside the integer domain | C/SemTestsEnumAccess `enum_incDec_inSlice` | not measured |
+| `ea-slice-intptradd` | C/Expr | NodeInSlice intPtrAddAssign: an enumerated lvalue is in GNU `i += p`'s domain (GCC rejects `e += p`) | C/SemTestsEnumAccess `enum_intPtrAdd_not_inSlice` | not measured |
+| `ea-intptradd-int` | C/Expr | Red.intPtrAdd: an enumerated lvalue's `e += p` steps | C/SemTestsEnumAccess `enum_intPtrAdd_no_step` | not measured |
+| `ea-rmw-redex` | C/VolRMW | VolRMWRedex: a volatile enumerated lvalue's `++` is no read-modify-write | C/SemTestsEnumAccess `vol_enum_rmw_redex` | not measured |
+| `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
+| `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
+
 ## Enumerated types at the boundary
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
@@ -6509,6 +6542,7 @@ withdrawn.
 | `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
 | `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
+| `q5-callin-noslot` | C/Step | Step.callIn: a call in allocates a hidden block before it binds the parameters, as the removed result slot did | C/SemTestsRetMem `good_callIn` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
@@ -6641,6 +6675,12 @@ conversions between pointer types of the slice pass the type check
 | `c2-pun2-deref` | Frontend/Slice | Expr.facts: a converted `*q` admitted only by memberPun does not count for pun2 | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-base` | Frontend/Slice | memberPun: no member of `*q` admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-addrpath` | Frontend/Slice | memberPun: an element of a member array not admitted by `C.addrPath` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `pun-rd-off` | Frontend/Slice | checkCondArms: a read in place is not exempt (the `slice.pun` read lift undone) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-member` | Frontend/Slice | checkNode's `.member` arm: the member access's own check takes it as read in place (a byte member store through a converted pointer is in) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-decay-value` | Frontend/Slice | checkNode's `.conv` arm: an array decay passes `rd` although its value is used | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-ptradd` | Frontend/Slice | checkNode's `.ptrAdd` arm: pointer arithmetic passes `rd` to its pointer operand unread | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-deref` | Frontend/Slice | checkNode's `.deref` arm: a dereference of a decay passes `rd` although its designation is not read (`&*` of a member array) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-premise-deref` | Frontend/Slice | Expr.derefBase: a write through a dereference is not risky (the read lift's premise) | tests/lean/IntakeTests `pun_read_premise` | not measured |
 | `vp-pun-index` | Frontend/Slice | goodPun: an index on a recognised chain not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-void` | Frontend/Slice | tcIn: a conversion to `void *` is judged by `startsTC` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-arith` | Frontend/Slice | tcIn: pointer arithmetic not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

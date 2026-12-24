@@ -33,8 +33,7 @@ first slice (`SInv`), from which `C.progress` follows:
   used by the unit, and every `goto` names a label of the function body;
   each `endBlock` of a continuation binds its names to its blocks, and
   the outermost is the parameters' block, with the variadic areas of a
-  variadic definition and the result slot (`SlotBlock`) of a definition
-  returning in memory, either or neither (`GoodK` of `.stop` is false:
+  variadic definition (`GoodK` of `.stop` is false:
   a statement state reaches `.stop` only as the end of a `null` body,
   which `SInv` allows on its own), the base `keptPart` builds on;
 * **activations** (`ActOK`): every bound local's block exists, with the
@@ -134,7 +133,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       (∀ c, fty.ret.ty ≠ .composite c) ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T es x.ty.ty).isSome) ∨
+      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
@@ -369,13 +368,6 @@ def vaBlocks (a : Act) : List BlockId :=
   | some vf => [vf.reg, vf.ovf]
   | none => []
 
-/-- A block that no name of the activation binds, in an activation with
-a result object (`Act.resDest`). The result slot (`BindRes`, Quake Q5
-C1b-ii-b), which `Step.callIn` allocates before the parameters, is one;
-that it is in the function's own scope is the caller's fact
-(`GoodKAt.base`). -/
-def SlotBlock (a : Act) (b : BlockId) : Prop := a.resDest.isSome ∧ ∀ x, a.locals x ≠ some b
-
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
 def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Cont → Prop
@@ -383,7 +375,7 @@ def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Co
   | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl vo P a B s) ∧ GoodKAt fl vo P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a ∨ SlotBlock a b) ∨ GoodKAt fl vo P a B' k)
+          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl vo P a B' k)
   | B, .loopWhile c body k => GoodSAt fl vo P a B (.while c body) ∧ GoodKAt fl vo P a B k
   | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl vo P a B ty st) ∧
       (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k

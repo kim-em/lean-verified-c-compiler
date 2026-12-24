@@ -632,7 +632,7 @@ theorem memcpy_zero_pick_conflict_ub :
   | memcpy _ hn => simp at hn
   | memcpyZero hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+      ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- The same for the source and the count: `memcpy(p, s + i, i++)`, the
 source reading `i` and the count writing it, has no step either (C17
@@ -645,7 +645,7 @@ theorem memcpy_zero_pick_src_count_conflict_ub :
   | memcpy _ hn => simp at hn
   | memcpyZero hnc =>
     exact hnc 2 1 _ _ (by decide) rfl rfl
-      ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+      ⟨wrD, List.mem_singleton_self _, rdD, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- **A recorded lower pick outlives its block too, and an unrecorded
 pointer falls back as a destination**: with block 2 read-only, the

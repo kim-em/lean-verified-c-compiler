@@ -1372,9 +1372,9 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
 
 /-- The temporary holding the address of the result object of a
 definition whose result is returned in memory (`C.retInMem`, psABI
-§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`func`) loads it from the
-result slot on entry, and lowers its body with fresher temporaries
-only, so that no code of the body sets it (`resTemp`'s reservation,
+§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`funcMem`) receives the
+address in it, the function's temp entry parameter (`Lc.Func.resParam`),
+and lowers its body with fresher temporaries only, so that no code of the body sets it (`resTemp`'s reservation,
 decision D1 of the PR). -/
 def resTemp : Temp .ptr := ⟨0⟩
 
@@ -1582,17 +1582,8 @@ caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
 def entryType (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) : FunType :=
   if C.retInMem T P.composites P.enums f.type.ret.ty then
     match Frontend.Slice.defType f body with
-    | .mk _ ps v p => .mk (C.resSlotTy f) (C.resSlotTy f :: ps) v p
+    | .mk _ ps v p => .mk (.mk (.pointer f.type.ret) {} none) (.mk (.pointer f.type.ret) {} none :: ps) v p
   else Frontend.Slice.defType f body
-
-/-- The result slot of a definition `f` whose result is returned in
-memory, the slot `id` (after every object of the source): the object
-`C.BindRes` allocates, of type `C.resSlotTy f`, of its size and
-alignment, holding the address of the result object. -/
-def resSlot (T : Target) (es : Array EnumInfo) (f : FunctionDecl) (id : SlotId) : Except CompileError SlotDecl := do
-  let size ← liftOpt "the result slot has no size" (C.sizeOf T es (C.resSlotTy f).ty)
-  let align ← liftOpt "the result slot has no alignment" (C.alignOf T es (C.resSlotTy f).ty)
-  pure { id, size, align, type := C.resSlotTy f }
 
 /-- Lower a function definition with a scalar or `void` result (one of
 the lowering's types, `sigOf?`; it refuses any other, a structure result
@@ -1654,12 +1645,15 @@ def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
 
 /-- **Lower a function definition whose result is returned in memory**
 (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
-lowers the others, with the result slot (`resSlot`), after every object
-of the source, as the first parameter: the compiled code receives the
-caller's address there, as `C.BindRes` binds it before the parameters,
-and returns it (`entryType`). The body first loads the slot into
-`resTemp` and is lowered with temporaries from 1, so that it never sets
-`resTemp`; `return x;` copies into the object it addresses (`retMem`).
+lowers the others, with `resTemp` as the temp entry parameter
+(`Lc.Func.resParam`): the compiled code receives the caller's address
+there, before the parameters, with no slot or block for it (`C.InArgs.mem`
+keeps it as call metadata, `C.Act.resDest`), and returns it
+(`entryType`). The statement the definition is entered at (`entryStmt`:
+the body, or for a volatile parameter `C.volEntry`'s block, whose
+parameter initialisations run first, after the result pointer is
+received and before the body) is lowered with temporaries from 1, so that it
+never sets `resTemp`; `return x;` copies into the object it addresses (`retMem`).
 A definition reaching its closing `}` returns `.void`, any INTEGER
 bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
 the environment calls in to no variadic definition, and the slice
@@ -1677,22 +1671,16 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
     (sigOf? T (entryType T P f body) floats)
   if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
-  let rs ← resSlot T P.enums f vars.length
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
   let b ← runFrom 1 (entryStmt X body floats)
-  let b : Lc.Stmt := .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) b
   let b := setPaths b b
-  -- The entry's sequence and load at the definition's position, the
-  -- source body's nodes at theirs (`LowerPos.sitePos`).
   let d := LowerPos.defPos f
-  let pos := match b with
-    | .seq l r => d :: LowerPos.fill d l ++ LowerPos.sitePos d { body with body := entrySrc body } r
-    | _ => LowerPos.fill d b
-  pure { name := refOf f.symbol f.linkage, sig, slots := slots ++ [rs],
-         tables := { target := T, comps := P.composites, enums := P.enums }, params := (rs.id, .ptr) :: params,
-         va := none, body := b, pos, declPos := some d }
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params,
+         resParam := some ⟨.ptr, resTemp⟩, va := none, body := b,
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such

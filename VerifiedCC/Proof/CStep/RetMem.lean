@@ -81,28 +81,6 @@ theorem InArgs.scalar_of_notComp {L : Linked} {m : Mem} {u : Nat} {d : FunctionD
       dest = none :=
   h.scalar_of_retInMem (retInMem_of_notComp hc)
 
-/-- **Without a result object the result slot binds nothing**
-(`BindRes.none`). -/
-theorem BindRes.of_none {L : Linked} {a : Act} {m m' : Mem} {rs : List BlockId}
-    (h : BindRes L a m Option.none m' rs) : m' = m ∧ rs = [] := by
-  cases h; exact ⟨rfl, rfl⟩
-
-/-- **Without a result object, the entry binding is the parameters'**:
-a binding of the result slot and the parameters, with no result object,
-is one of the parameters alone. -/
-theorem BindRes.bind_of_none {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val}
-    (h : ∃ m₂' rs a' m₃ bs, BindRes L a m Option.none m₂' rs ∧ BindParams L a m₂' ps vs a' m₃ bs) :
-    ∃ a' m₃ bs, BindParams L a m ps vs a' m₃ bs := by
-  obtain ⟨_, _, a', m₃, bs, hr, hb⟩ := h
-  obtain ⟨rfl, rfl⟩ := hr.of_none
-  exact ⟨a', m₃, bs, hb⟩
-
-/-- The negation's form of `BindRes.bind_of_none`, for `Step.callInUB`. -/
-theorem BindRes.noBind_none {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val}
-    (h : ¬ ∃ a' m₃ bs, BindParams L a m ps vs a' m₃ bs) :
-    ¬ ∃ m₂' rs a' m₃ bs, BindRes L a m Option.none m₂' rs ∧ BindParams L a m₂' ps vs a' m₃ bs :=
-  fun h' => h (BindRes.bind_of_none h')
-
 /-- Whether or not the result is returned in memory, the parameters'
 types have an `OfAbiList` derivation ending in `m₂` and `vs`, from some
 argument list and memory that this lemma does not relate to `args` and

@@ -656,7 +656,7 @@ theorem clash_noStep : ¬ ∃ ev r' m', VolStep L a (.op (.conv .lvalue (lv vint
   | load _ hacc hl hwc =>
     cases hacc
     obtain ⟨rfl, rfl⟩ := loadV_at hl
-    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vload_sim`'s undefined branch, end to end**: the lowered `*p`
 steps (`e2e_load_steps`), but C's read, with an unsettled write of the
@@ -717,7 +717,7 @@ theorem e2e_store_clash_ub : VolUBAt L a (cStoreFp [wTouch true] []) (mem 8 zero
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vstore_sim`'s undefined branch, by a conflict of the operands**:
 the designator writes `v[0]` and the right operand reads it,
@@ -727,7 +727,7 @@ theorem e2e_store_conflict_ub : VolUBAt L a (cStoreFp [oTouch true] [oTouch fals
     cases hc with
     | store _ _ hnc =>
       exact hnc 0 1 _ _ (by decide) rfl rfl
-        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- Mutant: **with neither, C's `*p = 7` steps**: both operands only
 read `v[0]`. -/
@@ -770,7 +770,7 @@ theorem e2e_store_clash_right_ub : VolUBAt L a (cStoreFp [] [wTouch true]) (mem 
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- The conflict fixture has no write clash: `e2e_store_conflict_ub`
 fails by `NoConflict` alone, its write being of `v[0]`, not `*p`. -/
@@ -939,12 +939,12 @@ def slotVol (src : String) : List (List (Nat × Bool × Bool)) := match parse sr
 -- accesses are (`volOk`); `Typed` refuses it at every flag (below).
 #guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
   ["internal: a volatile initialisation outside the lowering's scalar types"]
--- A function whose result is in memory: the hidden result pointer's load
--- at entry (temporary 0, kept for the `return`), then the volatile
--- object's `vstore`, then the result object's initialisation (a whole
--- zero, then its members).
+-- A function whose result is in memory: the result pointer is the entry
+-- temporary 0 (kept for the `return`), with no load at entry, then the
+-- volatile object's `vstore`, then the result object's initialisation (a
+-- whole zero, then its members).
 #guard accBoth "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
-  ["t0 := load ptr @&slot2 al8", "scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
+  ["scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
    "if (t1 < 24:i64)", "else", "exit 0", "end", "t2 := ptrAdd &slot1 t1 x1 whole none", "init u8 @t2 0:u8 al1",
    "t1 := (t1 + 1:i64)", "end", "t3 := i64(1:i32)", "init i64 @&slot1 t3 al8", "t4 := i64(2:i32)",
    "t5 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t5 t4 al8", "t6 := i64(3:i32)",
@@ -1060,9 +1060,10 @@ def arrVol (src : String) : List (Bool × Bool) := match parse src with
   ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "t1 := load ptr @&slot1 al8 entry",
     "vstore ptr @&slot1 t1 al8", "scope []", "t2 := vload i32 @&slot0 al4 char", "t3 := vload ptr @&slot1 al8 char",
     "t4 := load i32 @t3 al4 char", "t5 := (t2 + t4)", "ret t5", "end", "end"]
--- A result returned in memory: the result slot's load first (`funcMem`).
+-- A result returned in memory: the result pointer is the entry temporary
+-- 0 (`funcMem`), with no load at entry, so the prologue comes first.
 #guard accBoth "struct S { long a, b, c; }; struct S f(volatile int x) { struct S r = {x, 2, 3}; return r; }" =
-  ["t0 := load ptr @&slot2 al8", "scope []", "t1 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t1 al4",
+  ["scope []", "t1 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t1 al4",
     "scope [1]", "t2 := 0:i64", "loop", "if (t2 < 24:i64)", "else", "exit 0", "end",
     "t3 := ptrAdd &slot1 t2 x1 whole none", "init u8 @t3 0:u8 al1", "t2 := (t2 + 1:i64)", "end",
     "t4 := vload i32 @&slot0 al4 char", "t5 := i64(t4)", "init i64 @&slot1 t5 al8", "t6 := i64(2:i32)",
@@ -1209,13 +1210,13 @@ def instrLines (f : Lc.Func) : List (String × Nat) :=
     [("t0 := load i32 @&slot0 al4 entry", 2), ("vstore i32 @&slot0 t0 al4", 2), ("t1 := load i32 @&slot1 al4 entry", 3),
       ("vstore i32 @&slot1 t1 al4", 3), ("t2 := vload i32 @&slot0 al4 char", 5),
       ("t3 := vload i32 @&slot1 al4 char", 5), ("t4 := (t2 + t3)", 5), ("ret t4", 5)])
--- With a result in memory (`funcMem`): the result pointer's load has the
--- definition's line (2), the entry pairs their parameters' (3, 4), the
--- body's code its own (6, 7).
+-- With a result in memory (`funcMem`): the result pointer is the entry
+-- temporary 0, with no instruction; the entry pairs have their
+-- parameters' lines (3, 4), the body's code its own (6, 7).
 #guard (fnOf "struct S { long a, b, c; };\nstruct S f(\n  volatile int x,\n  volatile char c)\n{\n  struct S r = {x, c, 3};\n  return r;\n}").map
     (fun f => (f.pos.length == f.body.size, f.declPos.map (·.line), instrLines f)) =
   some (true, some 2,
-    [("t0 := load ptr @&slot3 al8", 2), ("t1 := load i32 @&slot0 al4 entry", 3), ("vstore i32 @&slot0 t1 al4", 3),
+    [("t1 := load i32 @&slot0 al4 entry", 3), ("vstore i32 @&slot0 t1 al4", 3),
       ("t2 := load i8 @&slot1 al1 entry", 4), ("vstore i8 @&slot1 t2 al1", 4), ("t3 := 0:i64", 6), ("exit 0", 6),
       ("t4 := ptrAdd &slot2 t3 x1 whole none", 6), ("init u8 @t4 0:u8 al1", 6), ("t3 := (t3 + 1:i64)", 6),
       ("t5 := vload i32 @&slot0 al4 char", 6), ("t6 := i64(t5)", 6), ("init i64 @&slot2 t6 al8", 6),

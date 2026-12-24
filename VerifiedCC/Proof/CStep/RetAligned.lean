@@ -66,7 +66,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_revealShared, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
     `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_vaListGetFp, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
-    `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_bindRes, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_extRetVal, `VerifiedCC.Proof.CStep.rm_allocEq, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
+    `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_extRetVal, `VerifiedCC.Proof.CStep.rm_allocEq, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
     `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
     `VerifiedCC.Proof.CStep.ev_volStep, `VerifiedCC.Proof.CStep.ev_atomicVolStep, `VerifiedCC.Proof.CStep.ev_volRMW,
     `VerifiedCC.Proof.CStep.rm_argStrs, `VerifiedCC.Proof.CStep.rm_argsMem]
@@ -213,7 +213,7 @@ theorem rm_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') :
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbi {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volAbi {T} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : m'.retMasks = m.retMasks := by
+theorem rm_volAbi {T es} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbiList {T cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
@@ -240,9 +240,6 @@ theorem rm_enter {L : Linked} {a a' : Act} {m m' : Mem} {fs k k'} (h : Enter L a
 theorem rm_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a m ps vs a' m' bs) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_bindRes {L : Linked} {a : Act} {m m' : Mem} {p rs} (h : BindRes L a m p m' rs) :
-    m'.retMasks = m.retMasks := by
-  cases h <;> rm_sat <;> rm_close
 theorem rm_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs es m t v m' r) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close

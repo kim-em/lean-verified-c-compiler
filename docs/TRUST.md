@@ -1782,7 +1782,7 @@ are written to be read.
     precondition and the admission condition `CallAdmits` (for every
     covered eligible target, in every outcome of the operations over
     `E.imageArea`, every successful decoding of the arguments binds the
-    result slot, if any (`C.BindRes`), and then the parameter list, so
+    parameter list, so
     the entry is no `callInUB`; it says nothing of a call whose
     arguments do not decode) are hypotheses of
     their own, which the contract need not enforce; their check by the
@@ -2015,33 +2015,15 @@ assumes of the other code in the process:
     units there (a local whose address they gave the environment) can
     still be the destination when it meets `C.InArgs.mem`.
 
-  In the source model, the callee keeps the address in an automatic
-  object of its activation, the result slot (`C.BindRes`, bound before
-  the parameters, freed at the body's exit; docs/C-SEMANTICS.md,
-  [the result slot](C-SEMANTICS.md#c17-1360-1)). This is the model's choice
-  of storage for the psABI's hidden pointer. It is an 8-byte object that
-  ordinary C evaluation never reads, and that the projected boundary
-  observations (`SharedView`, `Mem.histView`) never show. Raw observers
-  can see it: a trusted `asm` precondition over `envView`, or a
-  raw-memory invariant (the C-SEMANTICS row lists the cases). To
-  ordinary C and the projected observations, it changes no observable
-  event and no defined behaviour except by running out of address
-  space, as every automatic object does:
-  - a slot that cannot be placed at entry is `C.Step.callInUB`, as a
-    parameter is (restriction 1 (a));
-  - a later reveal or exposure it makes fail takes restriction 1 (b);
-  - a foreign allocation that needs its hole is `EnvBadOps.allocBad`.
-
-  It changes the memory's `next`, `clock` and lifetime history, and it
-  narrows the set of consistent bounded placements in the same way. When
-  it removes the last bounded one, `C.Mem.Placement` ranges over every
-  consistent placement. A `Mem.Aligned` premise can then fail, and
-  `KeepsBound` holds vacuously, as the row describes. PR C1b-ii-b will
-  admit the supported memory-result structure definitions for calls in
-  from the environment only. The slice refuses every call with a
-  structure or union result in the units, direct or through a pointer,
-  so the units' own callers of one (Quake's `trace_t` callers among
-  them) need PR C2.
+  In the source model, the address is call metadata of the callee's
+  activation (`C.Act.resDest`), which only the return reads
+  (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-1504-1)).
+  No automatic object holds it, so it costs no address space and adds no
+  placement case to `C.Step.callInUB`. PR C1b-ii-b will admit the
+  supported memory-result structure definitions for calls in from the
+  environment only. The slice refuses every call with a structure or
+  union result in the units, direct or through a pointer, so the units'
+  own callers of one (Quake's `trace_t` callers among them) need PR C2.
 
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure

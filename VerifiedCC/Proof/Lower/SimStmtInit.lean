@@ -167,7 +167,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     (hc : cfg S K = ((.instr ins :: rest) ++ sts.flatMap flatS ++ L, B))
     (hz : ZeroRun (a'.ctx us) a'.temps m' (.instr ins :: rest) m) (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
-    (hr : ActRes a'.fn a'.temps S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hr : ActRes a'.fn S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
   cases hz with

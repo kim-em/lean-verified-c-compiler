@@ -489,7 +489,7 @@ theorem funcMem_sigRet {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     (h : Lower.func Target.x86_64_linux P.view f b fl = .ok fn)
     (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) : fn.sig.ret = some .ptr := by
   rw [func_eq_mem hm] at h
-  obtain ⟨-, -, sig, -, -, -, -, hsig, -, -, -, hfs, -⟩ := funcMem_inv h
+  obtain ⟨-, -, sig, -, -, -, hsig, -, -, hfs, -⟩ := funcMem_inv h
   rw [hfs, sigOf?_ret_of hsig (by unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; nofun)]
   unfold entryType; rw [LeanCFrontend.Ast.Program.view_composites, LeanCFrontend.Ast.Program.view_enums, if_pos hm]; split; cases fl <;> rfl
 
