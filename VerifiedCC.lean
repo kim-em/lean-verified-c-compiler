@@ -136,6 +136,7 @@ import VerifiedCC.Proof.Prune.Basic
 import VerifiedCC.Proof.Prune.Sim
 import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
+import VerifiedCC.Compile.Opt.CmpBranch
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
@@ -150,6 +151,8 @@ import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.ExprMap
 import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Proof.Opt.CmpBranchCode
+import VerifiedCC.Proof.Opt.CmpBranch
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsDyn
@@ -161,6 +164,7 @@ import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Proof.Opt.FoldTests
+import VerifiedCC.Proof.Opt.CmpBranchTests
 import VerifiedCC.Proof.Opt.ModelOnlyTests
 import VerifiedCC.Proof.Opt.PlanTests
 import VerifiedCC.Proof.Opt.SimTests
