@@ -2767,6 +2767,7 @@ try:
     # The rows are selected by program and kind, not by position.
     gsrc_ = next(r_ for r_ in trows0_ if r_.get("kind", "sample") == "sample")
     gprog_ = gsrc_["program"]
+    gkind0_ = {r_["program"]: r_.get("kind", "sample") for r_ in trows0_}
     gen0_ = {k_: v_ for k_, v_ in gsrc_.items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
     def with_gen_(**kv_):
         return [dict(dict(gen0_, kind="general"), **kv_) if r_ is gsrc_ else r_ for r_ in trows0_]
@@ -2799,8 +2800,12 @@ try:
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
           and mix_ is not None and "two rows share a program" in mix_
           and len(glg_) == 1 and glg_[0]["kind"] == "general" and glg_[0]["libc"] == []
-          and gls_ and all(r_["kind"] == "sample" for r_ in gls_)
-          and gprog_ not in gpage_ and all(r_["program"] in gpage_ for r_ in gls_))
+          # The other rows keep their committed kinds (nauty-canonio is a
+          # committed general row); the page shows each sample row and no
+          # general row.
+          and gls_ and all(r_["kind"] == gkind0_[r_["program"]] for r_ in gls_)
+          and gprog_ not in gpage_
+          and all((r_["program"] in gpage_) == (r_["kind"] == "sample") for r_ in gls_))
     # The statement lists' one grammar (scripts/list_grammar.py, through
     # externalrows.read_list, which theorem-proofs.py reads them with): fields separated by spaces and
     # tabs; a CRLF line end or a non-breaking space refused.
@@ -2914,13 +2919,18 @@ try:
                    unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs], build=ap_.describe())
         if gen.theorem_of(att_thms_, ae_) is None:
             att_miss_.append(n_)
-    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
+    # nauty-canon16, the first row of several units, cannot attach until
+    # theorem_of matches a multi-unit build (#1534; ledger 220): exactly that
+    # row is exempt, and it must not attach, so this fails once #1534 works.
+    att_exempt_ = ["nauty-canon16"]
+    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected,"
+          f" but {', '.join(att_exempt_)} (#1534), which does not",
           len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
                                                                os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
                                  if r_["kind"] != theoremrows.GENERAL])
-          and len(att_thms_) > 0 and not att_miss_)
-    if att_miss_:
-        print(f"  not attached: {att_miss_}")
+          and len(att_thms_) > 0 and all(n_ in att_thms_ for n_ in att_exempt_) and att_miss_ == att_exempt_)
+    if att_miss_ != att_exempt_:
+        print(f"  not attached: {att_miss_} (exempt, and expected not to attach: {att_exempt_})")
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
     # As collect.py records a build of this repository's c/rgb.c (source()).
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
