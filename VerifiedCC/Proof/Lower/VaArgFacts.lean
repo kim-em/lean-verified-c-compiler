@@ -21,9 +21,8 @@ namespace VerifiedCC.Proof.Lower
 open VerifiedCC LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
-/-- **The types `va_arg` is lowered at**: C's chunk is the IR's, and the
-IR type's class is C's. -/
-theorem vaTy_facts {T : Target} {es : Array EnumInfo} {ty : CType} {fl : Bool} {t : Sty} (hT : T = Target.x86_64_linux)
+/-- The types `va_arg` is lowered at, other than an enumerated one. -/
+theorem vaTy_facts₀ {T : Target} {es : Array EnumInfo} {ty : CType} {fl : Bool} {t : Sty} (hT : T = Target.x86_64_linux)
     (hs : styOf? es T ty fl = some t) (hok : vaArgTyOk ty = true) :
     C.chunkOf T es ty = some (aChunk (isFnPtr ty) t) ∧
       ((t.isFlt = false ∧ C.vaWords T ty = some 1 ∧ C.vaClass T ty = some (.int 1)) ∨
@@ -39,6 +38,36 @@ theorem vaTy_facts {T : Target} {es : Array EnumInfo} {ty : CType} {fl : Bool} {
     | (obtain rfl := key (.flt .f64) (by cases fl <;> first | rfl | (simp [styOf?] at hs))
        exact ⟨rfl, .inr ⟨rfl, rfl, rfl⟩⟩)
     | (cases fl <;> (obtain rfl := key _ rfl) <;> exact ⟨rfl, .inl ⟨rfl, rfl, rfl⟩⟩)
+
+/-- **The types `va_arg` is lowered at** (an enumerated one as its
+compatible integer type, `C.vaTy`): C's chunk is the IR's, and the IR
+type's class is C's. -/
+theorem vaTy_facts {T : Target} {es : Array EnumInfo} {ty : CType} {fl : Bool} {t : Sty} (hT : T = Target.x86_64_linux)
+    (hs : styOf? es T ty fl = some t) (hok : vaArgTyOk (C.vaTy es ty) = true) :
+    C.chunkOf T es ty = some (aChunk (isFnPtr ty) t) ∧
+      ((t.isFlt = false ∧ C.vaWords T (C.vaTy es ty) = some 1 ∧ C.vaClass T (C.vaTy es ty) = some (.int 1) ∧
+          C.vaClass T ty ≠ some .sse) ∨
+        (t.isFlt = true ∧ C.vaWords T (C.vaTy es ty) = none ∧ C.vaClass T ty = some .sse ∧ C.vaTy es ty = ty)) := by
+  by_cases he : ∃ e, ty = .enum e
+  · obtain ⟨e, rfl⟩ := he
+    subst hT
+    obtain ⟨info, -, -, hk, hs'⟩ := styOf?_enum_inv hs
+    have hek := Frontend.Slice.enumSliceKind?_enumKind hk
+    have hv : C.vaTy es (.enum e) = .int info.compatible := by simp [C.vaTy, hek]
+    rw [hv] at hok ⊢
+    obtain ⟨hc, hcl⟩ := vaTy_facts₀ rfl hs' hok
+    refine ⟨by rw [Frontend.Slice.chunkOf_enum_slice hk]; exact hc, ?_⟩
+    rcases hcl with ⟨h1, h2, h3⟩ | ⟨-, -, h3⟩
+    · exact .inl ⟨h1, h2, h3, by simp [C.vaClass, C.vaWords]⟩
+    · simp [C.vaClass] at h3
+  · have hv : C.vaTy es ty = ty := by
+      cases ty <;> first | rfl | exact absurd ⟨_, rfl⟩ he
+    rw [hv] at hok ⊢
+    obtain ⟨hc, hcl⟩ := vaTy_facts₀ hT hs hok
+    refine ⟨hc, ?_⟩
+    rcases hcl with ⟨h1, h2, h3⟩ | ⟨h1, h2, h3⟩
+    · exact .inl ⟨h1, h2, h3, by rw [h3]; simp⟩
+    · exact .inr ⟨h1, h2, h3, rfl⟩
 
 /-- A reveal ahead changes a block only in its address. -/
 theorem revealMore_back {m m₁ : C.Mem} (h : C.Mem.RevealMore m m₁) {b : C.BlockId} {blk₁ : C.Block}

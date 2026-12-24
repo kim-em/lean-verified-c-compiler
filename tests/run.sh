@@ -6099,7 +6099,7 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
          "va-arg-short:11:slice.expr:a va_arg of type _Bool, char or short is outside the slice" \
          "va-arg-wide:9:slice.expr:a va_arg of type __int128, long double or a complex type is outside the slice" \
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
-         "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
+         "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type of the slice compatible with one of these is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
          "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
          "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \

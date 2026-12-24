@@ -6139,7 +6139,7 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none (`enumPtrCompat` admits `enum E (*)[3]` for `unsigned (*)[3]`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
 | `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
-| `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
+| `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in (since E5b inverted: it is refused, `ei_enum_vararg_admitted`) | IntakeTests `ei_enum_vararg_refused` | not measured |
 | `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_boolenum_refused` | not measured |
 | `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
 | `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
@@ -6189,8 +6189,8 @@ mutants.
 | `eii-va-trailing` | Frontend/Slice | checkVaArgs: a trailing argument of enumerated type is in | IntakeTests `ei_enum_va_trailing_refused` | not measured |
 | `eii-enumval-atomic` | Frontend/Slice | CType.enumVal: an atomic enumerated type is none | IntakeTests `ei_enum_va_trailing_refused` | not measured |
 | `eii-unproto-arg` | Frontend/Slice | checkUnprotoArgs: an argument of enumerated type of a call without a prototype is in | IntakeTests `ei_enum_unproto_arg_refused` | not measured |
-| `eii-va-named` | Frontend/Slice | checkFunction: a named enumerated parameter of a variadic definition is in | IntakeTests `ei_enum_va_named_refused` | not measured |
-| `eii-typed-va-named` | Frontend/Typed | func (floats off): a named enumerated parameter of a variadic definition is typed | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
+| `eii-va-named` | Frontend/Slice | checkFunction: a named enumerated parameter of a variadic definition is in (since E5b inverted: it is refused, `ei_enum_va_named_admitted`) | IntakeTests `ei_enum_va_named_refused` | not measured |
+| `eii-typed-va-named` | Frontend/Typed | func (floats off): a named enumerated parameter of a variadic definition is typed (since E5b, with the -flt and -vla ones, inverted: it is not typed, `ei_typed_enum_va_named_admitted`) | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
 | `eii-typed-va-named-flt` | Frontend/Typed | func (floats on): the same | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
 | `eii-typed-va-named-vla` | Frontend/Typed | func (variably modified path): the same | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
 | `eii-typed-arity` | Frontend/Typed | callArity: a trailing argument of enumerated type is typed | IntakeTests `ei_typed_enum_va_trailing_refused` | not measured |
@@ -9438,3 +9438,16 @@ change, and a hunk that now occurs in both the `bf := false` and the
 | `bf3-flag-store-vla` | Frontend/Typed | the assignment of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_store_typed` | not measured |
 | `bf3-flag-incdec` | Frontend/Typed | the increment or decrement of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
 | `bf3-pin` | Frontend/Typed | check: bf := true | BfTypedTests `bf_check_pinned` | not measured |
+
+## Enums E5b: enumerated values through `...` (docs/design/ENUMS.md 3.7)
+
+| id | file | mutation | test | result |
+|---|---|---|---|---|
+| `e5b-vaty-enum` | C/Varargs | vaTy: a complete enumerated type is left as itself | SemTestsVarargs `enum_va_paths` | killed |
+| `e5b-inslice-vaty` | C/Expr | NodeInSlice: a va_arg is classed at its own type | SemTestsVarargs `enum_va_paths` | killed |
+| `e5b-reg-vaty` | C/Expr | Red.vaArgReg: vaTy dropped | SemTestsVarargs `va_arg_enum_env_area` | killed |
+| `e5b-ovf-vaty` | C/Expr | Red.vaArgOvf: vaTy dropped | SemTestsVarargs `va_arg_enum_env_no_reg` | killed |
+| `e5b-entry-vaty` | C/Step | CallStep.internalVa: named parameters placed at their own types | SemTestsVarargs `call_va_frame` | killed |
+| `e5b-callout-vaty` | C/Step | VaCallOut: named parameters placed at their own types | Progress/Expr `not_vaCallOut` (a proof) | killed |
+| `e5b-msgin-enum` | Frontend/Slice | vaArgTyMsgIn?: every enumerated va_arg refused | IntakeTests `ei_enum_va_arg_admitted` | killed |
+| `e5b-msgin-promoted` | Frontend/Slice | vaArgTyMsgIn?: a promoted compatible type admitted | IntakeTests `ei_enum_va_arg_promoted_refused` | killed |
