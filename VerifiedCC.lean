@@ -284,6 +284,7 @@ import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
+import VerifiedCC.Backend.X64.Mx.SemTestsAtomics
 import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Backend.X64.RulesTests

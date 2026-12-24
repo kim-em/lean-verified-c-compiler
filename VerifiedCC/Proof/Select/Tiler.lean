@@ -228,6 +228,26 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
   | callInd => simp [exec] at h
   | vload => simp [exec] at h
   | vstore => simp [exec] at h
+  | aload w d x =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, -, rfl, -⟩ := h
+    exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
+  | astore =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, rfl, -⟩ := h
+    rfl
+  | alock =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
+    rfl
+  | axchg w d x s | axadd _ w d x s =>
+    simp only [exec, Res.bind_eq_ok, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, rfl, -⟩ := h
+    exact Regs.setW_other _ _ _ (by simpa [Instr.defs] using hr)
+  | afence =>
+    simp only [exec, Res.pure_eq, Res.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
 
 /-- A run writes only its instructions' definitions. -/
 theorem execs_frame : ∀ {a : Act} {m : FMem} {is : List Mx.Instr} {ρ : Regs} {m' : FMem},

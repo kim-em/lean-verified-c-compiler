@@ -484,6 +484,9 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   -- read before it, and the homes' reads and writes are ordinary.
   | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
+  -- atom: removed by A3-ii. The atomic operations have no sequence yet:
+  -- `emit` refuses a unit containing one (`Emit.NoAtomForms`).
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
 a volatile access, its label (`volLabel`) just before the access

@@ -376,6 +376,7 @@ theorem readOnlyObjects_of_const {L : Link.Linked} {n : Nat} (h : ∀ p ∈ L.pi
   · simp only [hk, ↓reduceIte, ImageRuns.hulls_of_const h, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]
     congr 1
 
+-- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
   unfold emit at h
@@ -384,7 +385,9 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
   · split at h
     · split at h
       · split at h
-        · cases h; rfl
+        · split at h
+          · cases h; rfl
+          · cases h
         · cases h
       · cases h
     · cases h
@@ -461,6 +464,7 @@ theorem blocksCode_vol (c : SCtx) {lab : String} {acc : Link.VolAcc} :
     · obtain ⟨pre, i, post, he, hacc⟩ := blocksCode_vol c (n := n + 2) h
       exact ⟨blockCode c n lb ++ pre, i, post, by simp [blocksCode, he], hacc⟩
 
+-- atom: removed by A3-ii (the extra split: `emit`'s `Emit.noAtomForms` branch)
 /-- **An emitted unit's table of volatile accesses** is `unitVols`. -/
 theorem emit_vols_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.vols = unitVols o u := by
@@ -470,7 +474,9 @@ theorem emit_vols_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {
   · split at h
     · split at h
       · split at h
-        · cases h; rfl
+        · split at h
+          · cases h; rfl
+          · cases h
         · cases h
       · cases h
     · cases h

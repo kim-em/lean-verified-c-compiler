@@ -686,6 +686,8 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
   | callInd => exact absurd rfl (hci _ _ _)
   | vload => exact ((allI_ldOp _ _ _ _).append (allI_zext _ _)).append (allI_stV _ _ _)
   | vstore => exact ((allI_ldOp _ _ _ _).append (allI_addr _ _)).append (allI_storeAt _)
+  -- atom: removed by A3-ii
+  | aload | astore | axchg | axadd | alock | afence => exact fun _ h => nomatch h
   | fbin f op =>
     exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
       (allI_stV _ _ _)

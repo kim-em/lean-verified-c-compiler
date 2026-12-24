@@ -49,6 +49,7 @@ namespace VerifiedCC.Main
 
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
+-- atom: removed by A3-ii (the `Emit.NoAtomForms` premise)
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's bounds and names compiles, under options
 satisfying `Opts.TagOk`, and the objects of such units, each of a tag
@@ -62,15 +63,16 @@ theorem total_intake : TotalIntakeStatement compileObj :=
   Links.total_of_compiles <| total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
     (NamesOk := fun o m => NamesOk' o m ∧
-      X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true)
+      X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true ∧ X64.Emit.NoAtomForms m)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
     (fun _ h => ⟨h.1.2.1, h.1.2.2⟩)
     (fun _ _ h hx => middleAt_cfgOk h hx)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
-    (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (vaFix_of_lower hq) (Placeable.emitUnit_placeable' _ _ _)⟩)
+    (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (vaFix_of_lower hq) (Placeable.emitUnit_placeable' _ _ _),
+      noAtomForms_of_lower hq⟩)
     (fun _ _ hm hn => Emit.total' checkSpec (Proof.Destruct.prepare_ok hm) (Proof.Destruct.namesOk'_prepare hn.1)
-      (Proof.Destruct.unitChecks_prepare hn.2))
+      (Proof.Destruct.unitChecks_prepare hn.2.1) (Proof.Destruct.noAtomForms_prepare hn.2.2))
 
 /-- **The intake's decision is the totality premise**: `sourceCheck`,
 which `lower` and the driver's `-fsyntax-only` both call, accepts

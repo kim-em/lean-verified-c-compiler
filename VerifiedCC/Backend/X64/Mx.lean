@@ -132,6 +132,13 @@ inductive Ext where
   | zero | sign
   deriving DecidableEq, Repr
 
+/-- The operation of a locked read-modify-write whose result is not used
+(`Instr.alock`: `lock add/sub/and/or/xor %src, (a)`,
+docs/design/CONCURRENCY.md 7.1). -/
+inductive LockOp where
+  | add | sub | and | or | xor
+  deriving DecidableEq, Repr
+
 inductive Instr where
   /-- `dst := src` at width `w` (a load when `src` is memory; a 32-bit
   write zero-extends, as on x86-64). -/
@@ -209,6 +216,35 @@ inductive Instr where
   one machine access (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
   | vload (w : Bits) (dst : VReg) (a : Addr)
   | vstore (w : Bits) (a : Addr) (src : Opnd)
+  /-- **Atomics (milestone 9, docs/design/ATOMICS.md, PR A3).** Each
+  reads its operands, makes one access of exactly `w` bytes (a read, a
+  write, or a read and a write in one instruction), then writes its
+  destination. Under the sequential semantics they are ordinary
+  accesses (`exec`), silent and `Straight`; emission gives each the
+  instruction of docs/design/CONCURRENCY.md 7.1. An atomic load,
+  `dst := *a` at width `w`, zero-extended: `mov`'s meaning and code (one
+  load of exactly `w` bytes, at every order). -/
+  | aload (w : Bits) (dst : VReg) (a : Addr)
+  /-- An atomic store, `*a := src` at width `w`: `store`'s meaning; the
+  order only chooses the code (`mov` for relaxed and release, else
+  `xchg`: `X86Asm.Atomic.storeProg`). -/
+  | astore (w : Bits) (o : LeanCFrontend.Ast.MemOrder) (a : Addr) (src : VReg)
+  /-- An atomic exchange: `dst := *a; *a := src` at width `w`, in one
+  access (`xchg`). -/
+  | axchg (w : Bits) (dst : VReg) (a : Addr) (src : VReg)
+  /-- An atomic fetch-and-add (`sub`: fetch-and-subtract): `dst := *a;
+  *a := *a + src` (`- src`) at width `w`, wrapping, in one access (`lock
+  xadd`, after `neg` for `sub`). -/
+  | axadd (sub : Bool) (w : Bits) (dst : VReg) (a : Addr) (src : VReg)
+  /-- A locked read-modify-write whose result is not used: `*a := *a op
+  src` at width `w`, wrapping, in one access (`lock op`). A bitwise
+  operation whose old value is used has no form (the `cmpxchg` loop,
+  ATOMICS.md's PR A7). -/
+  | alock (op : LockOp) (w : Bits) (a : Addr) (src : VReg)
+  /-- A sequentially consistent fence (`mfence`): nothing, under the
+  sequential semantics. Weaker fences need no instruction on x86-64
+  (x86-TSO) and have no `Mx` code. -/
+  | afence
   deriving DecidableEq, Repr
 
 /-- The register a call's result goes to, with its width, if it is used. -/
@@ -217,6 +253,12 @@ def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × 
 
 /-- Whether a call's result is of class SSE (returned in `%xmm0`). -/
 def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
+
+/-- Is the instruction an atomic operation (`aload`, `astore`, `axchg`,
+`axadd`, `alock`, `afence`; docs/design/ATOMICS.md)? -/
+def Instr.isAtomic : Instr → Bool
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => true
+  | _ => false
 
 /-- Is the instruction a volatile access (`vload`, `vstore`)? -/
 def Instr.isVol : Instr → Bool
@@ -359,6 +401,7 @@ def Instr.slots : Instr → List SlotId
   | .lea _ a => a.slots
   | .vload _ _ a => a.slots
   | .vstore _ a src => a.slots ++ src.slots
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.slots
   | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => b.slots
   | _ => []
 

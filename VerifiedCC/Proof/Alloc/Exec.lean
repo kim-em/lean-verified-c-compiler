@@ -245,6 +245,73 @@ theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Boo
   | callInd f args ret => trivial
   | vload _ _ _ => trivial
   | vstore _ _ _ => trivial
+  | aload w d x =>
+    simp only [Instr.rename, exec]
+    have hr := readOp_rename FL R hs m w (.mem x) (by simpa [Instr.uses, Opnd.vregs] using hu)
+    simp only [Opnd.rename] at hr
+    rw [hr]
+    cases readOp FL R a m w (.mem x) <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | astore w o x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap,
+      hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs s)) <;>
+        first | trivial | exact ⟨rfl, upd_none _ _⟩
+  | axchg w d x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap,
+      hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs s)) <;>
+          first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+      | wrong => trivial
+      | stuck => trivial
+  | axadd sb w d x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap,
+      hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        split <;> (
+          cases storeBytes R (fun x => !writable P FL a.heap x) m p _ <;>
+            first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩)
+      | wrong => trivial
+      | stuck => trivial
+  | alock op w x s =>
+    simp only [Instr.rename, exec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap,
+      hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p _ <;>
+          first | trivial | exact ⟨rfl, upd_none _ _⟩
+      | wrong => trivial
+      | stuck => trivial
+  | afence => exact ⟨rfl, upd_none _ _⟩
 
 /-! ### Volatile accesses -/
 

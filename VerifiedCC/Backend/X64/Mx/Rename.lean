@@ -59,6 +59,12 @@ def Instr.rename : Instr → Instr
   | .callInd f args ret => .callInd (σ f) (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.1, p.2.2.map σ))
   | .vload w d a => .vload w (σ d) (a.rename σ)
   | .vstore w a s => .vstore w (a.rename σ) (s.rename σ)
+  | .aload w d a => .aload w (σ d) (a.rename σ)
+  | .astore w o a s => .astore w o (a.rename σ) (σ s)
+  | .axchg w d a s => .axchg w (σ d) (a.rename σ) (σ s)
+  | .axadd sb w d a s => .axadd sb w (σ d) (a.rename σ) (σ s)
+  | .alock op w a s => .alock op w (a.rename σ) (σ s)
+  | .afence => .afence
 
 def Edge.rename (e : Edge) : Edge := { target := e.target, args := e.args.map σ }
 
