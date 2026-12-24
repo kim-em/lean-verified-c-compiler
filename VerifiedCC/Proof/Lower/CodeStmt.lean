@@ -140,9 +140,13 @@ qualifiers `flt?` admits. The lowering itself
 (`LowIAt.store`) has no such guard; its store is `initInstr` at the
 subobject's volatility (a `vstore` into a volatile one), and a raw
 volatile initialisation can meet both this guard and `LowIAt.store`
-with a `vstore`. Only the simulation (`done_init`) takes the object to
-be non-volatile, from the current intake's `AutoNoVol`, not from this
-type. -/
+with a `vstore`. The simulation (`done_init`) cases on the subobject's
+volatility. Under its invariants, a successful `init` is matched by
+`C.Step.initV`, and a successful `vstore` by `C.Step.initVol`
+(`initVol_step`): the `vstore` asks writable bytes (`Mem.Store`), which
+an automatic object the invariant admits has (`InvAt.initWritable`). A
+failed one, or a value with no event value, is matched by C's undefined
+initialisation (`initUB`, `initVolUB`). -/
 def initTy (es : Array EnumInfo) : Bool → QualType → Bool
   | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome
   | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? es q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome

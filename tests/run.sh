@@ -5793,7 +5793,7 @@ for f in "$root"/tests/intake/reject/*.c; do
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
+  elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | grep -F -- ': error: ' | has -F -- "$at"; fi; } \
        && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
@@ -5818,14 +5818,17 @@ else fail "intake: alloca-redeclaration.c: expected the error at the call and no
 # va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
 # pinned at its own site, not only by the file's slice.expr:
 # va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is
-# its only other refusal (its va_end on line 17 is admitted).
+# its only other refusal (its va_end on line 17 is admitted). Each count
+# is the located errors of the fixture's own path (`after`, a literal
+# prefix) and the intake summary's, which counts unlocated rejections too.
 vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
 vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
 for c in "va-copy-env.c|16:$vc_re|2|operand (slice.expr)" "va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)"; do
   n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
-  e="$out/reject-$n.err"
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
-     && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
+  e="$out/reject-$n.err"; vcp="$root/tests/intake/reject/$n"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && after "$vcp:" < "$e" | has -E -- "^${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null \
+     && [ "$(after "$vcp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = "$cnt" ] \
+     && has -Fx -- "lean-cc: $vcp: outside the slice ($cnt reasons above)" < "$e"; then
     pass "intake: $n is refused for its $what at its pinned site, with $cnt refusals in all"
   else fail "intake: $n: expected its pinned refusal for its $what, and $cnt in all; $(head -3 "$e" 2>/dev/null)"; fi
 done
@@ -6060,6 +6063,37 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
     pass "intake: $n.c is refused at line $ln ($id), with its case's message"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# An automatic va_list declared with an initialiser (Slice.checkVaUses,
+# slice.va-list-init): each fixture is refused at that declaration, the
+# list read by va_arg or not, written as an environment's area or not,
+# and copied by va_copy or not; va-list-init-null.c's initialiser starts
+# on the line after its declarator, so the refusal is at the declaration,
+# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The
+# compiler*). From the loop's run.
+for t in "va-list-init-env:11" "va-list-init-null:8" "va-list-init-unread:9" "va-list-init-copy:8"; do
+  n=${t%%:*}; ln=${t#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "an automatic va_list object with an initialiser is outside the slice (an initialiser can write a list the semantics' va_arg accepts, though only va_start and va_copy make a list fit for va_arg, C17 7.16.1.1p2; decision 72)" | has -F -- "[slice.va-list-init]"; then
+    pass "intake: $n.c is refused at its va_list's initialiser, line $ln (slice.va-list-init)"
+  else fail "intake: $n.c: expected the va_list initialiser's refusal at line $ln; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A static va_list is named by symbol (VarRef.global), never as a local,
+# so va_arg on one is refused at its operand (slice.va-arg-list, line 10),
+# not by slice.va-list-init, and that refusal alone: slice.va-list-init
+# needs to refuse automatic lists only. From the loop's run.
+f="$root/tests/intake/reject/va-arg-list-static.c"; e="$out/reject-va-arg-list-static.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && grep -F -- "$f:10:" "$e" | has -F -- "[slice.va-arg-list]"; then
+  pass "intake: va-arg-list-static.c is refused at its va_arg's operand alone (slice.va-arg-list)"
+else fail "intake: va-arg-list-static.c: expected the operand's refusal alone at line 10; got: $(head -3 "$e" 2>/dev/null)"; fi
+# va-copy-static.c's va_copy is refused at line 12 for its operand, a
+# static list named by symbol (Expr.vaObj? asks .local; slice.expr), and
+# that refusal alone. From the loop's run.
+f="$root/tests/intake/reject/va-copy-static.c"; e="$out/reject-va-copy-static.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && grep -F -- "$f:12:" "$e" | grep -F -- "a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function" | has -F -- "[slice.expr]"; then
+  pass "intake: va-copy-static.c is refused at its va_copy's operand alone, line 12 (slice.expr)"
+else fail "intake: va-copy-static.c: expected the va_copy operand's refusal alone at line 12; got: $(head -3 "$e" 2>/dev/null)"; fi
 # The other refusals of two of those fixtures, each pinned at its own
 # site so that dropping either fails: va-arg-list-addr.c's '&ap' and the
 # parameter's type (slice.va-list-ptr, Slice.typeReject), and
@@ -6143,17 +6177,22 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
 # The twin refusals of #1404's fixtures at their sites, each fixture's one
 # refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,
-# the home of an external definition).
+# the home of an external definition): one located error of the fixture's
+# own path, and the intake summary's one reason (unlocated ones included),
+# with exit status 1 (a rejection, not a crash or another failure).
 rt="$out/twin-sites"; mkdir -p "$rt"
 for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
   IFS=: read -r f ln <<< "$c"
   e="$rt/$f.err"
-  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
-    fail "intake: $f.c must be refused (slice.fnptr-twin)"
-  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
-       | grep -F -- "whose function type names" | has -F -- "[slice.fnptr-twin]"; then
+  "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; st=$?
+  if [ "$st" = 0 ]; then
+    fail "intake: $f.c must be refused (slice.fnptr-twin) (exit $st)"
+  elif [ "$st" = 1 ] && [ "$(after "$root/tests/intake/reject/$f.c:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+       && has -Fx -- "lean-cc: $root/tests/intake/reject/$f.c: outside the slice (1 reason above)" < "$e" \
+       && after "$root/tests/intake/reject/$f.c:" < "$e" | grep -E -- "^$ln:[0-9]+: error: " \
+       | grep -F -- "whose function type names" | has -E -- '\[slice\.fnptr-twin\]$'; then
     pass "intake: $f.c is refused once, at line $ln, [slice.fnptr-twin]"
-  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln; $(head -3 "$e")"; fi
+  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln, exit 1 (exit $st); $(head -3 "$e")"; fi
 done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
@@ -6529,13 +6568,17 @@ if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$
   pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
-# at the call (line 12): the volatile array itself is in the slice.
-e="$out/reject-memcpy-volatile-dst.c.err"
-if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
-   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
-   && grep -F -- "memcpy-volatile-dst.c:12:" "$e" | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
+# at the call (line 12): the volatile array itself is in the slice. Its
+# one located error, by the fixture's own path (`after`, a literal
+# prefix), and the intake summary's one reason, unlocated ones included,
+# with the reject loop's saved exit status 1.
+e="$out/reject-memcpy-volatile-dst.c.err"; mvp="$root/tests/intake/reject/memcpy-volatile-dst.c"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$(after "$mvp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+   && has -Fx -- "lean-cc: $mvp: outside the slice (1 reason above)" < "$e" \
+   && after "$mvp:" < "$e" | grep -E -- '^12:[0-9]+: error: ' \
+      | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
-else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone, exit 1 (exit $(cat "$e.st" 2>/dev/null)); $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
 # function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
@@ -9616,7 +9659,7 @@ for name in ("shallow", "deep"):
 row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
        "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
                   "record": "repo"}}
-text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64], [])
 line = "set_option maxRecDepth 200000 in\n"
 k = text.rindex(line)
 ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")

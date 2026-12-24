@@ -85,7 +85,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       exact compound_wrong hT rfl hty hw hpos hv hacc hnc hl
         (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn)
-          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+          ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
               hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
             (VolKeep.loadV hl)))
@@ -106,7 +106,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       refine incDec_wrong hT rfl hty hw hpos hv hacc hl ?_
       exact compStage_stuck (f₁ := _) (f₂ := []) har (readsBelow_const _ _) (constOf_one _ _) ha hra hst rfl
-        (instrStuck_memEq hm hn) ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+        (instrStuck_memEq hm hn) ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
               hv, by rw [hacc']; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hlk⟩, ⟨_, hty.hct⟩⟩⟩) hu).keep
             (VolKeep.loadV hl))
@@ -132,7 +132,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       exact ptrCompound_wrong hT rfl hw hpos hv hacc hnc hl
         (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
-          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+          ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
               hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.loadV hl)))
   | @ptrIncDec _ pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
@@ -160,7 +160,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
       rw [← hT] at hacc'
       exact ptrIncDec_wrong hT rfl hw hpos hv hacc hl
         (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn)
-          ((hva.here (.scalar rfl hv hacc' (resolve_of_loadV hl)
+          ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc' (resolve_of_loadV hl)
             ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
               hv, by rw [hacc']; rfl⟩) hu).keep (VolKeep.loadV hl)))
   | fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst hm =>
@@ -181,7 +181,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst' hmC⟩
     · exact fcompStage_stuck hty₁ hw hpos hv hacc₁ hnc hl hcy hcz hrd hy ha hra hst rfl (instrStuck_memEq hm hn)
-        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_loadV hl)
+        ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₁ (resolve_of_loadV hl)
           ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl,
             hv, by rw [hacc₁]; rfl, .inr hty₁.slice⟩) hu).keep (VolKeep.loadV hl))
   | fincDec hv hacc hk hs hl ha hra hn₀ hst hm =>
@@ -204,7 +204,7 @@ theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ 
         rw [he] at hmC
         exact .inl ⟨hr, .fincDec hv hacc hk hs hl ha hra hn₀ hst' hmC⟩
     · exact fincStage_stuck hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl (instrStuck_memEq hm hn)
-        ((hva.here (.scalar rfl hv hacc₁ (resolve_of_loadV hl)
+        ((hva.here (.scalar rfl hv (by simp [C.EntryRead]) hacc₁ (resolve_of_loadV hl)
           ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
             hv, by rw [hacc₁]; rfl, .inr hs₁⟩) hu).keep (VolKeep.loadV hl))
 
