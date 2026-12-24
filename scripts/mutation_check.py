@@ -3513,7 +3513,7 @@ MUTATIONS += [
     dict(id="unproto-indirect-msg",
          what="Slice.checkUnprotoCall: a call without a prototype through a pointer gets the general message",
          file=SLICE,
-         hunks=[("        else unprotoIndirectMsg)", "        else unprotoMsg)")],
+         hunks=[("          | none => unprotoIndirectMsg)", "          | none => unprotoMsg)")],
          test=(INTAKE_TESTS, "unproto_call_message")),
     dict(id="unproto-asm-msg",
          what="Slice.checkUnprotoCall: a direct call through an `__asm__`-labelled name gets the indirect message",
@@ -5645,7 +5645,7 @@ MUTATIONS += [
 # Milestone 4, structures and unions: Codex round 2 on PR #51.
 MUTATIONS += [
     dict(id="m4s-r2-member-enum",
-         what="Slice.memberOk: a member of an enumerated type (compared across units by index) is of the slice",
+         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise, 128-bit or GNU-wide, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
          file=SLICE,
          hunks=[('!QualType.volatileHeld m.type && memberEnumOk es m &&', "!QualType.volatileHeld m.type &&")],
          test=(STRUCTS_TESTS, "comp_member_align_enum")),
@@ -16369,8 +16369,8 @@ MUTATIONS += [
     dict(id="vp-align-restored",
          what="Slice.checkNode (its .conv arm): the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[('  | .conv k e _ _ _, fl => checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)',
-                  '  | .conv k e _ _ _, fl =>\n    (match k, QualType.slice? es e.ty, QualType.slice? es ty with\n     | .pointerToPointer, some (.ptr t), some (.ptr d) =>\n       if t != .void && t.size < d.size then\n         reject "slice.conv" loc "a conversion to a pointee the intake\'s size check takes as larger"\n       else ok\n     | _, _, _ => ok) ++ checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)')],
+         hunks=[('    checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)',
+                  '    (match k, QualType.slice? es e.ty, QualType.slice? es ty with\n     | .pointerToPointer, some (.ptr t), some (.ptr d) =>\n       if t != .void && t.size < d.size then\n         reject "slice.conv" loc "a conversion to a pointee the intake\'s size check takes as larger"\n       else ok\n     | _, _, _ => ok) ++ checkConv es loc k e.ty ty fl (nullVoidConst e) ++ checkExpr es e (floats := fl)')],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so ((unsigned char *)p)[i] is refused",
@@ -25431,6 +25431,41 @@ MUTATIONS += [
                  "def enumWalk (cs : Array Composite) (es : Array EnumInfo) (roots : List Nat) : Bool :=\n"
                  "  true")],
          test=(EI_D, "link_enum_unused")),
+    # Codex round 1 on E3-i: the implicit conversion between pointers
+    # differing through an enumerated type, the erased-initialiser scan of
+    # enumerated objects, and the variably modified path's signature gate.
+    dict(id="ei-ptrcompat-slice",
+         what="Slice.checkNode (its .conv arm): an implicit pointerToPointer between pointers to types compatible "
+              "only through an enumerated type (enumPtrCompat) is in",
+         file=SLICE,
+         hunks=[("    (if k == .pointerToPointer && !cst && enumPtrCompat e.ty ty then\n",
+                 "    (if false then\n")],
+         test=(EI_T, "ei_enum_ptr_compat_refused")),
+    dict(id="ei-ptrcompat-typed",
+         what="Typed.node' (its ordinary pointerToPointer arm): an implicit conversion between pointers to types "
+              "compatible only through an enumerated type is typed",
+         file=TYPED,
+         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, false, vo => expr X e fl false vo && (cst || !Slice.enumPtrCompat e.ty ty) &&\n",
+                 "  | .conv .pointerToPointer e cst _ _, fl, false, vo => expr X e fl false vo &&\n")],
+         test=(EI_T, "ei_typed_enum_ptr_compat_refused")),
+    dict(id="ei-ptrcompat-typed-vla",
+         what="Typed.node' (its variably modified pointerToPointer arm): an implicit conversion between pointers to "
+              "types compatible only through an enumerated type is typed at vla := true",
+         file=TYPED,
+         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, true, vo => expr X e fl true vo && (cst || !Slice.enumPtrCompat e.ty ty) && ",
+                 "  | .conv .pointerToPointer e cst _ _, fl, true, vo => expr X e fl true vo && ")],
+         test=(EI_T, "ei_typed_enum_ptr_compat_refused")),
+    dict(id="ei-cHasInt-enum",
+         what="BoolInit.cHasInt: an enumerated object is not scanned for an erased initialiser reference",
+         file="Driver/BoolInit.lean",
+         hunks=[("  | .int _ | .enum _ => true\n  | .array (.mk t _ _) _ => cHasInt t\n",
+                 "  | .int _ => true\n  | .array (.mk t _ _) _ => cHasInt t\n")],
+         test=(EI_D, "bool_init_enum_objects")),
+    dict(id="ei-funtypeokv",
+         what="Typed.funTypeOkV: a signature holding an enumerated type is typed on the variably modified path",
+         file=TYPED,
+         hunks=[("    f.params.all (fun q => !Slice.CType.enumHeld q.ty) && !Slice.CType.enumHeld f.ret.ty &&\n", "")],
+         test=(EI_T, "ei_typed_vla_enum_refused")),
 ]
 
 
