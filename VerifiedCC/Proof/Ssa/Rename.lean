@@ -227,6 +227,12 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | vaEnd p =>
     cases h with
     | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [← eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
+  | vaCopy dd s =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | vaCopy hd hs h1 h2 h3 h4 h5 h6 h7 =>
+      exact ⟨_, .vaCopy (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7, rfl, rfl⟩
   | vaArg x p fn =>
     cases h with
     | vaArgReg h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgReg h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
@@ -303,6 +309,10 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
   | afence => exact ⟨_, .afence, rfl, rfl⟩
   | vaStart hva hp hr hb hw hnv => exact ⟨_, .vaStart hva (by rw [eval_ren hu]; exact hp) hr hb hw hnv, rfl, rfl⟩
   | vaEnd hp hr hb hw hl => exact ⟨_, .vaEnd (by rw [eval_ren hu]; exact hp) hr hb hw hl, rfl, rfl⟩
+  | vaCopy hd hs h1 h2 h3 h4 h5 h6 h7 =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .vaCopy (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2 h3 h4 h5 h6 h7, rfl, rfl⟩
   | vaArgReg h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgReg h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
   | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
   | vaArgSse h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSse h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩

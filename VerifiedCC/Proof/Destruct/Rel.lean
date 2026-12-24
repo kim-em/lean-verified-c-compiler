@@ -108,10 +108,10 @@ inductive SR : Nat → State → State → Prop
 /-! ### Activations -/
 
 theorem same_with {a' a : Act} (h : Same a' a) (ρ' ρ : Regs) : Same { a' with regs := ρ' } { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, h.sp, h.dyn⟩
 
 theorem same_withVa {a' a : Act} (h : Same a' a) (n : Nat) : Same { a' with vaOut := n } { a with vaOut := n } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl, h.sp, h.dyn⟩
 
 theorem SuspRel.withVa {a' a : Act} {ret' ret : Option (Bits × Bool × Option VReg)} {rest' rest : List Mx.Instr}
     {term' term : Term} (h : SuspRel a' ret' rest' term' a ret rest term) (n : Nat) :
@@ -119,9 +119,9 @@ theorem SuspRel.withVa {a' a : Act} {ret' ret : Option (Bits × Bool × Option V
   ⟨same_withVa h.same n, h.fn, h.ok, h.regs, h.eret, h.pos⟩
 
 theorem same_ofFn {a' a : Act} (hfn : a'.fn = func a.fn) (hu : a'.unit = a.unit) (hb : a'.base = a.base)
-    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut) :
-    Same a' a :=
-  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv⟩
+    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut)
+    (hsp : a'.sp = a.sp) (hd : a'.dyn = a.dyn) : Same a' a :=
+  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv, hsp, hd⟩
 
 theorem agree_refl (f : Func) (ρ : Regs) : Agree f ρ ρ := fun _ _ => rfl
 

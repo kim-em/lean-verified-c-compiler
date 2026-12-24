@@ -72,15 +72,15 @@ theorem checkNode_of {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty 
 
 /-- A conversion the slice admits is not an integer conversion kind of a
 pointer. -/
-theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
-    (h : (Slice.checkConv loc k e.ty ty true (nullSrc := n)).rejections.isEmpty = true) : convOk k e = true := by
+theorem convOk_of {es : Array EnumInfo} {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : Bool}
+    (h : (Slice.checkConv es loc k e.ty ty true (nullSrc := n)).rejections.isEmpty = true) : convOk es k e = true := by
   have key : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
-      convOk k e = true := fun hk => by
+      convOk es k e = true := fun hk => by
     rcases intConv_ok hk h with h' | h' | h'
     · obtain ⟨⟨k', hk'⟩, -⟩ := intToInt_parts h'
       simp [convOk, Typed.isPtr, Typed.tyOf, hk']
     · -- A floating conversion's source is an integer or floating, not a pointer.
-      cases hs : Slice.QualType.slice? e.ty with
+      cases hs : Slice.QualType.slice? es e.ty with
       | none => simp [convOk, Typed.isPtr, Typed.tyOf, hs]
       | some τ =>
         have hfn := flt_none (not_float_of_slice hs)
@@ -92,7 +92,7 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : 
     · -- An identity pointer cast is a `cast`.
       obtain ⟨rfl, -⟩ := identityPtrCast_spec h'
       unfold convOk
-      cases Typed.isPtr e <;> cases Typed.intConv ConvKind.cast <;> decide
+      cases Typed.isPtr es e <;> cases Typed.intConv ConvKind.cast <;> decide
   cases k
   all_goals first
     | rfl
@@ -100,7 +100,7 @@ theorem convOk_of {loc : SrcPos} {k : ConvKind} {e : Expr} {ty : QualType} {n : 
 
 /-- A size `__builtin_memcpy` admits names no local and converts no
 pointer. -/
-theorem scE_memcpyLen {B : List String} {n : Expr} (h : (Slice.memcpyLen? n).isSome = true) : scE B n = true := by
+theorem scE_memcpyLen {es : Array EnumInfo} {B : List String} {n : Expr} (h : (Slice.memcpyLen? es n).isSome = true) : scE es B n = true := by
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨nn, nty, nc, nl⟩ := n
   cases nn
@@ -116,9 +116,9 @@ theorem scE_memcpyLen {B : List String} {n : Expr} (h : (Slice.memcpyLen? n).isS
     | rfl
     | simp [Slice.memcpyLen?] at hw
 
-theorem scList_iff {B : List String} : ∀ es : List Expr, scList B es = true ↔ ∀ a ∈ es, scE B a = true
+theorem scList_iff {es : Array EnumInfo} {B : List String} : ∀ l : List Expr, scList es B l = true ↔ ∀ a ∈ l, scE es B a = true
   | [] => by simp [scList]
-  | e :: es => by simp [scList, scList_iff es]
+  | e :: l => by simp [scList, scList_iff l]
 
 theorem exprListLocals_mem : ∀ {es : List Expr} {a : Expr}, a ∈ es →
     ∀ x ∈ Typed.exprLocals a, x ∈ Typed.exprListLocals es
@@ -148,18 +148,18 @@ theorem scN_builtin {es : Array LeanCFrontend.Ast.EnumInfo} {B : List String} {l
     {nm : String} {fe rd : Bool} (hc : (checkNode es loc ty rd (.builtin b ⟨args⟩ nm fe) true).rejections.isEmpty = true)
     (hl : ∀ x ∈ Typed.exprListLocals args, x ∈ B)
     (hm : ∀ a ∈ args, (∀ x ∈ Typed.exprLocals a, x ∈ B) → ∀ d, (checkExpr es a d true).rejections.isEmpty = true →
-      scE B a = true)
+      scE es B a = true)
     (hi : ∀ a ∈ args, ∀ k p f g rp, a.node = .conv k p f g rp → (∀ x ∈ Typed.exprLocals p, x ∈ B) →
-      (checkExpr es p false true).rejections.isEmpty = true → scE B p = true) :
-    scN B (.builtin b ⟨args⟩ nm fe) = true := by
+      (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true) :
+    scN es B (.builtin b ⟨args⟩ nm fe) = true := by
   simp only [scN, scArgs, scList_iff]
-  have ptr : ∀ a ∈ args, (Slice.checkMemcpyPtr es loc a true).rejections.isEmpty = true → scE B a = true := by
+  have ptr : ∀ a ∈ args, (Slice.checkMemcpyPtr es loc a true).rejections.isEmpty = true → scE es B a = true := by
     intro a ha h
     obtain ⟨e, cf, fe', rp, ty', c, l, rfl, he⟩ := memcpyPtr_form h
     have hla := exprListLocals_mem ha
     simp only [scE, scN, convOk, Typed.intConv, Bool.false_and, Bool.not_false, Bool.true_and]
     exact hi _ ha _ e cf fe' rp rfl (fun x hx => hl x (hla x (by simpa [Typed.exprLocals, Typed.nodeLocals] using hx))) he
-  have gen : (Slice.checkExprList es args true).rejections.isEmpty = true → ∀ a ∈ args, scE B a = true :=
+  have gen : (Slice.checkExprList es args true).rejections.isEmpty = true → ∀ a ∈ args, scE es B a = true :=
     fun h a ha => hm a ha (fun x hx => hl x (exprListLocals_mem ha x hx)) false (checkExprList_mem h a ha)
   cases b
   case memcpy =>
@@ -182,7 +182,7 @@ theorem scN_builtin {es : Array LeanCFrontend.Ast.EnumInfo} {B : List String} {l
 mutual
 /-- **`scE` of an expression the slice checks**, whose locals are in `B`. -/
 theorem scE_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (e : Expr) {B : List String} {d rd : Bool}, (∀ x ∈ Typed.exprLocals e, x ∈ B) →
-    (checkExpr es e d true rd).rejections.isEmpty = true → scE B e = true
+    (checkExpr es e d true rd).rejections.isEmpty = true → scE es B e = true
   | .mk n ty c loc, _, _, _, hl, hc => by
     simp only [scE]
     by_cases hfc : ∃ v, n = .floatConst v
@@ -190,7 +190,7 @@ theorem scE_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (e : Expr) {B : Lis
     · exact scN_of n ty c loc hl (checkNode_of hc fun v h => hfc ⟨v, h⟩)
 
 theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPos) {B : List String} {rd : Bool},
-    (∀ x ∈ Typed.nodeLocals n, x ∈ B) → (checkNode es loc ty rd n true).rejections.isEmpty = true → scN B n = true
+    (∀ x ∈ Typed.nodeLocals n, x ∈ B) → (checkNode es loc ty rd n true).rejections.isEmpty = true → scN es B n = true
   | .var (.local x), _, _, _, _, _, hl, _ => by simp [scN, hl x (by simp [Typed.nodeLocals])]
   | .conv k e cf fe _, ty, _, loc, B, _, hl, hc => by
     simp only [Typed.nodeLocals] at hl
@@ -220,7 +220,7 @@ theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty 
       all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
     all_goals
       simp only [checkNode, rej_append, isEmpty_append] at hc
-      exact ⟨convOk_of hc.1, scE_of e hl hc.2⟩
+      exact ⟨convOk_of hc.1.2, scE_of e hl hc.2⟩
   | .unary _ _ e, _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
@@ -355,20 +355,20 @@ theorem scN_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) (ty 
       scE_of c (fun y h => hl y (.inr h)) hc.2⟩
 
 theorem scMem_of {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (xs : List Expr) {B : List String}, ∀ a ∈ xs, (∀ x ∈ Typed.exprLocals a, x ∈ B) →
-    ∀ d, (checkExpr es a d true).rejections.isEmpty = true → scE B a = true
+    ∀ d, (checkExpr es a d true).rejections.isEmpty = true → scE es B a = true
   | [], _, _, h => by cases h
   | e :: xs, _, a, h =>
     (List.mem_cons.1 h).elim (fun h' => h' ▸ fun hl _ hc => scE_of e hl hc)
       (fun h' => scMem_of xs a h')
 
 theorem scInners {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (xs : List Expr) {B : List String}, ∀ a ∈ xs, ∀ k p f g rp, a.node = .conv k p f g rp →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true
   | [], _, _, h => by cases h
   | .mk n _ _ _ :: xs, _, a, h =>
     (List.mem_cons.1 h).elim (fun h' => by subst h'; exact scInner n) (fun h' => scInners xs a h')
 
 theorem scInner {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) {B : List String}, ∀ k p f g rp, n = .conv k p f g rp →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true
   | .conv _ p _ _ _, _, _, _, _, _, _, h => by cases h; exact fun hl hc => scE_of p hl hc
   | .var _, _, _, _, _, _, _, h | .intConst _, _, _, _, _, _, _, h | .floatConst _, _, _, _, _, _, _, h
   | .complexConst .., _, _, _, _, _, _, h | .stringLit _, _, _, _, _, _, _, h | .sizeofType .., _, _, _, _, _, _, h
@@ -390,17 +390,17 @@ theorem scInner {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) {B 
 /-- The operand of the lvalue conversion a structure assignment's right
 operand is (`Typed.aggAssignOk`). -/
 theorem scConvIn {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (x : Expr) {B : List String}, ∀ k p f g rp, x.node = .conv k p f g rp →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true
   | .mk n _ _ _ => scInner n
 
 /-- The operand of the dereference a function designator may be
 (`Slice.checkFnDesignator`). -/
 theorem scDerefIn {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (x : Expr) {B : List String}, ∀ p sb, x.node = .deref p sb →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true
   | .mk n _ _ _ => scDerefN n
 
 theorem scDerefN {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ (n : ExprNode) {B : List String}, ∀ p sb, n = .deref p sb →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr es p false true).rejections.isEmpty = true → scE es B p = true
   | .deref p _, _, _, _, h => by
     cases h
     exact fun hl hc => scE_of p hl hc
@@ -424,8 +424,8 @@ end
 
 /-- The operand of a `return x;` of a structure returned in memory
 (`Slice.retMemOperand`): `x`, in scope. -/
-theorem scE_retMem {e : Expr} {B : List String} (h : Slice.retMemOperand e = true)
-    (hl : ∀ x ∈ Typed.exprLocals e, x ∈ B) : scE B e = true := by
+theorem scE_retMem {es : Array LeanCFrontend.Ast.EnumInfo} {e : Expr} {B : List String} (h : Slice.retMemOperand e = true)
+    (hl : ∀ x ∈ Typed.exprLocals e, x ∈ B) : scE es B e = true := by
   unfold Slice.retMemOperand at h
   split at h
   · simp_all [scE, scN, convOk, Typed.intConv, Typed.exprLocals, Typed.nodeLocals]
@@ -440,7 +440,7 @@ mutual
 /-- **`scS` of a statement the slice checks whose locals are in scope**
 (`Typed.stmtScoped`), for a scope `B` that holds `A`. -/
 theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} {mr : Bool} : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtScoped A s = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt es loc s true mr).rejections.isEmpty = true → scS B s = true
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmt es loc s true mr).rejections.isEmpty = true → scS es B s = true
   | .expr e, _, _, _, h, hAB, hc => by
     rw [Slice.checkStmt] at hc
     rw [Typed.stmtScoped] at h
@@ -559,7 +559,7 @@ theorem scS_of {es : Array LeanCFrontend.Ast.EnumInfo} {mr : Bool} : ∀ (s : St
          omega)
 
 theorem scSL_of {es : Array LeanCFrontend.Ast.EnumInfo} {mr : Bool} : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
-    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList es loc ss true mr).rejections.isEmpty = true → scSL B ss = true
+    (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList es loc ss true mr).rejections.isEmpty = true → scSL es B ss = true
   | [], _, _, _, _, _, _ => by rw [scSL]
   | s :: ss, _, _, _, h, hAB, hc => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc

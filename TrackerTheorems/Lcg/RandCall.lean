@@ -77,7 +77,7 @@ theorem callStep_rand (hL : RandLink L u br bn) (ha : a.unit = u) {pl : BlockId 
   have hc₁ : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [ha]; exact hL.argCompat₁
   have hc₂ : L.CompatTy a.unit u (.int .uint) (.int .uint) := by rw [ha]; exact hL.argCompat₂
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hL.defn rDecl_variadic
-    (by rw [ha, rDecl_type]; exact hL.compat) ?_ ?_ rBody_hasVolParam
+    (by rw [ha, rDecl_type]; exact hL.compat) ?_ ?_ rBody_hasVolParam rfl
     (bindParams_rand hL.target hr₀ hr₁ hs hsl)⟩
   · rw [hty, rBody_incoming]
     exact .cons (.inl hc₁) (.cons (.inl hc₂) .nil)
@@ -102,7 +102,7 @@ theorem randCallee (hL : RandLink L u br bn) (hrs : RandSpec L E u bn) (log : Li
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "rand_seeded", rDecl, rBody, hkd, hL.defn, rDecl_variadic, rBody_hasVolParam⟩
+    exact ⟨u, "rand_seeded", rDecl, rBody, hkd, hL.defn, rDecl_variadic, rBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hsl, -⟩ := CallSlot.of_memOK hok
@@ -120,7 +120,7 @@ theorem randCallee (hL : RandLink L u br bn) (hrs : RandSpec L E u bn) (log : Li
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_rand_inv hL.target hr₀ hr₁ hs hbind
     refine hrs r s x hr₀ hr₁ hs hx _ _ _ hok hnc fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact rDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
 
 end TrackerTheorems.Lcg

@@ -330,8 +330,8 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
   | vaStart => exact ((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _)
   | vaEnd => exact (commit_pres _ _ _).trans (setLive_pres _ _ _ _)
-  | vaCopy _ hg =>
-    exact (vaListGet_pres hg).trans (((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _))
+  | vaCopy =>
+    exact (commit_pres _ _ _).trans (((commit_pres _ _ _).trans (setAt_pres _ _ _ _)).trans (setLive_pres _ _ _ _))
   | vaArgReg _ _ hg _ _ hl =>
     exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>

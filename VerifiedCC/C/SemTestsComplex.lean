@@ -1656,7 +1656,7 @@ and a store exist once any addresses are revealed), outside an `asm`
 operand, whose conflicts with the operands evaluated before are
 undefined (`Step.asmConflictUB`). -/
 theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
+    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
     ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy
       [.loc (.blk 0 0 .whole) []]) c k a stk (cObj (fixTy vcdTy) 16)) none .wrong ∧
@@ -1693,7 +1693,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
   have sub2 : ∀ q ∈ ks, q ∈ ks := fun _ h => h
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target (L.enums a.unit) vcdTy = some (.cplx .f64, 8) := by rw [hT]; rfl
-  refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
+  refine ⟨SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm hac (fun r r' e' hp => ?_)
       (fun n ty kids r' e' hp => ?_)
       (fun n ty kids r' e' hp hn => by
         cases hp with
@@ -1720,7 +1720,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           first
             | (rcases h with rfl | rfl <;> cases hp <;> exact ⟨fun h => by simp [AtomicRedex] at h, fun h => by cases h⟩)
             | (subst h; cases hp <;> exact ⟨fun h => by simp [AtomicRedex] at h, fun h => by cases h⟩)),
-    SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm (fun r r' e' hp => ?_)
+    SemTestsFloat.fltCallOut_no_ub L E log (fun _ _ h => by cases h) hasm hac (fun r r' e' hp => ?_)
       (fun n ty kids r' e' hp => ?_)
       (fun n ty kids r' e' hp hn => by
         cases hp with
@@ -1802,7 +1802,7 @@ no step at all, with or without an event (no event yet: `VolAbi` has
 no complex case, and `Red.load`, `Red.assign` take non-volatile
 lvalues); with `vol_cplx_valid_stuck`, they are stuck. -/
 theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
+    (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
     (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false []) cdTy
       [.loc (.blk 0 0 .whole) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s) ∧
@@ -1817,7 +1817,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
   have hl2 : ∀ x ∈ [RExpr.loc (.blk 0 0 .whole) [], .val (.c64 one64 two64) []],
       ∃ p fp, x = .loc p fp ∨ ∃ v, x = .val v fp := by simp
   refine ⟨?_, ?_⟩ <;> rintro ⟨ev, s, h⟩
-  · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).1
+  · have hw := (vol_cplx_valid_stuck L E log hT c hasm hac k a stk r).1
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
     · exact hw h
     cases h with
@@ -1854,6 +1854,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> exact hv
     | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
+    | asmVolRMWConflictTmpsUB _ _ _ hx => exact hac _ hx
     | stmtExprS _ hp _ => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | atomic _ hp _ hs =>
       cases hp with
@@ -1868,8 +1869,9 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | allocaUB _ hp _ _ _ =>
       cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
+    | tmpsEnd h => simp [RExpr.done] at h
     | _ => exact hne ⟨rfl, rfl⟩
-  · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).2
+  · have hw := (vol_cplx_valid_stuck L E log hT c hasm hac k a stk r).2
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
     · exact hw h
     cases h with
@@ -1907,6 +1909,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       | here => exact hv
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> exact hv
     | asmNext | asmEnter | asmUB | asmVolRMWConflictUB => exact hasm _ _ _ _ _ rfl
+    | asmVolRMWConflictTmpsUB _ _ _ hx => exact hac _ hx
     | stmtExprS _ hp _ => cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | atomic _ hp _ hs =>
       cases hp with
@@ -1921,6 +1924,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | allocaUB _ hp _ _ _ =>
       cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
+    | tmpsEnd h => simp [RExpr.done] at h
     | _ => exact hne ⟨rfl, rfl⟩
 /-- A read of a whole `double _Complex` object records an access of the
 whole object (`TouchKind.whole`), which conflicts with an access of a part
@@ -2499,15 +2503,18 @@ def pCd : Param := { var := { name := "z", type := cdTy, align := 8, loc := defa
 _Complex z` of a callee to `1 + 2i` (`BindParams`, as `CallStep.internal`
 does) allocates its object (block 0) and stores both parts; reading `z`
 there (`Mem.Load`) gives `1 + 2i` back, each part where it was; and
-returning `1 + 2i` to an internal caller (`Step.retInternal`) plugs it
+returning `1 + 2i` from a function whose result is not returned in
+memory to an
+internal caller (`Step.retInternal`) plugs it
 into the caller's hole unchanged. -/
 theorem cplx_param_call (d : FunctionDecl) (body : FunctionBody) (E : EnvSpec) (log : List Event)
-    (k : Cont) (a : Act) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
+    (k : Cont) (a : Act) (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem)
+    (hrm : retInMem Lx.target (Lx.comps a.unit) (Lx.enums a.unit) a.fn.type.ret.ty = false) :
     (∃ a₁ m₁, BindParams Lx (Act.start 0 d body) Mem.empty [pCd] [.c64 one64 two64] a₁ m₁ [0] ∧
       m₁.Load (.cplx .f64) 8 (.blk 0 0 .whole) 0 0 m₁ (.c64 one64 two64)) ∧
       Step Lx E log (.ret (.c64 one64 two64) k a (.internal (.hole []) c k' a' :: stk) m) none
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) := by
-  refine ⟨?_, .retInternal (by simp [Passable, Val.Indet]) .here⟩
+  refine ⟨?_, .retInternal hrm (by simp [Passable, Val.Indet]) .here⟩
   have hc : Mem.Consistent (Mem.empty.alloc 16 8 (Lx.declTy 0 cdTy) (.object true) .unit false).1 (fun _ => 16) := by
     refine ⟨fun b bk hb => ?_, fun b b' bk bk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -2626,7 +2633,7 @@ theorem cplx_va_ret (E : EnvSpec) (log : List Event) (k : Cont) (c : ExprCont) (
         (.ret (.c64 one64 two64) k actVC (.internal (.hole []) c k' a' :: stk) m) ∧
       Step LVC E log (.ret (.c64 one64 two64) k actVC (.internal (.hole []) c k' a' :: stk) m) none
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) :=
-  ⟨.retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
+  ⟨.retV (fun h => nomatch h), .retInternal rfl (by simp [Passable, Val.Indet]) .here⟩
 
 /-- The returned expression of `double _Complex f(int n, ...) { return
 __builtin_complex(1.0, 2.0); }`, as the frontend gives it, folded to a
@@ -2668,7 +2675,7 @@ theorem cplx_va_ret_parsed (E : EnvSpec) (log : List Event) (k : Cont) (c : Expr
   ⟨.retSome,
     .exprStep (by rintro ⟨_, _, _, _, _, hp, _⟩; cases hp) (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
       (.complexConst rfl rfl (by decide)),
-    .retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
+    .retV (fun h => nomatch h), .retInternal rfl (by simp [Passable, Val.Indet]) .here⟩
 
 /-- **A complex variadic argument is outside the domain, not undefined**
 (`VaCallOut`, so `Step.callUB` does not apply; `vaCallOut_no_ub`):
@@ -2730,7 +2737,7 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
   refine ⟨_, _, .call (by first | exact SemTestsR1.noExprConflict_vals _ _ _ (by simp) | trivial)
     (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl
       (Linked.compatTy_none (by decide))
-      (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
+      (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl rfl
       (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil))
     (by simp [RExpr.rmwOpen, rmwOpenList, heldRead]), rfl⟩
 

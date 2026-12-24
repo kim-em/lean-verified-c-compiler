@@ -28,40 +28,40 @@ theorem notComp_or (e : QualType) : (∃ c q w, e = .mk (.composite c) q w) ∨ 
   case composite c => exact .inl ⟨c, q, w, rfl⟩
   all_goals exact .inr (fun c h => by cases h)
 
-theorem elem_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.elem? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem elem_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.elem? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.elem?]
 
-theorem elem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.elem? (.mk (.array e (.fixed n)) q w) =
-      if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none := by
+theorem elem_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.elem? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQuals q && n > 0 then (QualType.elem? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
   all_goals simp only [QualType.elem?]
 
-theorem elemV_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.elemV? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem elemV_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.elemV? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQualsAt true q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.elemV?]
 
-theorem elemV_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.elemV? (.mk (.array e (.fixed n)) q w) =
-      if sliceQualsAt true q && n > 0 then (QualType.elemV? e).map (.arr · n) else none := by
+theorem elemV_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.elemV? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQualsAt true q && n > 0 then (QualType.elemV? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
   all_goals simp only [QualType.elemV?]
 
-theorem vmElem_arr_comp {c n : Nat} {q q' : Quals} {w w' : Option String} :
-    QualType.vmElem? (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
+theorem vmElem_arr_comp {es : Array EnumInfo} {c n : Nat} {q q' : Quals} {w w' : Option String} :
+    QualType.vmElem? es (.mk (.array (.mk (.composite c) q' w') (.fixed n)) q w) =
       if sliceQuals q && sliceQuals q' && n > 0 && !vaEntry c then some (.arr (.comp c) n) else none := by
   simp only [QualType.vmElem?]
 
-theorem vmElem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
-    QualType.vmElem? (.mk (.array e (.fixed n)) q w) =
-      if sliceQuals q && n > 0 then (QualType.vmElem? e).map (.arr · n) else none := by
+theorem vmElem_arr {es : Array EnumInfo} {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h : NotComp e) :
+    QualType.vmElem? es (.mk (.array e (.fixed n)) q w) =
+      if sliceQuals q && n > 0 then (QualType.vmElem? es e).map (.arr · n) else none := by
   obtain ⟨t, q', w'⟩ := e
   cases t
   case composite c => exact absurd rfl (h c)
@@ -70,26 +70,26 @@ theorem vmElem_arr {e : QualType} {n : Nat} {q : Quals} {w : Option String} (h :
 /-- A bare structure or union is no element type: `QualType.elem?`
 never returns a bare `Ty.comp` (it occurs under `Ty.arr`, here, or under
 `Ty.ptr`, `CType.slice?`'s pointer to a structure). -/
-@[simp] theorem elem_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.elem? (.mk (.composite c) q w) = none := by
+@[simp] theorem elem_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.elem? es (.mk (.composite c) q w) = none := by
   simp [QualType.elem?, CType.slice?]
 
-@[simp] theorem vmElem_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.vmElem? (.mk (.composite c) q w) = none := by
+@[simp] theorem vmElem_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.vmElem? es (.mk (.composite c) q w) = none := by
   simp [QualType.vmElem?, CType.vmSlice?]
 
-@[simp] theorem elemV_comp {c : Nat} {q : Quals} {w : Option String} :
-    QualType.elemV? (.mk (.composite c) q w) = none := by
+@[simp] theorem elemV_comp {es : Array EnumInfo} {c : Nat} {q : Quals} {w : Option String} :
+    QualType.elemV? es (.mk (.composite c) q w) = none := by
   simp [QualType.elemV?, CType.sliceV?]
 
 /-- `typeReject` rejects, whichever of its codes it gives
 (`slice.va-list-ptr`, `slice.vla` or `slice.type`). -/
-@[simp] theorem typeReject_ne (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
-    (typeReject loc what q scope).rejections.isEmpty = false := by
+@[simp] theorem typeReject_ne {es : Array EnumInfo} (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
+    (typeReject es loc what q scope).rejections.isEmpty = false := by
   unfold typeReject; split <;> rfl
 
-@[simp] theorem typeReject_rejections_ne (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
-    (typeReject loc what q scope).rejections ≠ #[] := by
+@[simp] theorem typeReject_rejections_ne {es : Array EnumInfo} (loc : SrcPos) (what : String) (q : QualType) (scope : String) :
+    (typeReject es loc what q scope).rejections ≠ #[] := by
   unfold typeReject; split <;> simp [reject]
 
 /-! ### `QualType.compObject?` at any depth (the arrays-of-structures unblocker's PR 2)
@@ -167,5 +167,89 @@ theorem compObject_heldComp : ∀ {q : QualType} {c n : Nat}, QualType.compObjec
       simp [QualType.ty, CType.heldComp?, QualType.heldComp?, this]
 termination_by q => sizeOf q
 decreasing_by all_goals (subst_vars; simp_wf; omega)
+
+
+/-- An enumerated type's slice kind (`enumSliceKind?`) is a kind of the
+slice (`intKindOk`). -/
+theorem enumSliceKind?_ok {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    intKindOk k = true := by
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1.1
+    · cases h
+  · cases h
+
+
+/-- An enumerated type's slice kind is its compatible integer type
+(`C.enumKind`). -/
+theorem enumSliceKind?_enumKind {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.enumKind es e = some k := by
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · cases h; assumption
+    · cases h
+  · cases h
+
+/-- An enumerated type's slice kind is wider than a byte, so not `_Bool`. -/
+theorem enumSliceKind?_ne_bool {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    k ≠ .bool := by
+  rintro rfl
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact absurd hk.1.2 (by decide)
+    · cases h
+  · cases h
+
+/-- An enumerated type's slice kind is wider than a byte on x86-64. -/
+theorem enumSliceKind?_size {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    1 < (Target.x86_64_linux.intLayout k).size := by
+  unfold enumSliceKind? at h
+  split at h
+  · split at h
+    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.1.2
+    · cases h
+  · cases h
+
+/-- An enumerated type with a kind is in the table, of that compatible kind. -/
+theorem enumKind_some {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : VerifiedCC.C.enumKind es e = some k) :
+    ∃ a, es[e]? = some a ∧ a.compatible = k := by
+  unfold VerifiedCC.C.enumKind at h
+  cases ha : es[e]? with
+  | none => simp [ha] at h
+  | some a =>
+    simp only [ha] at h
+    refine ⟨a, rfl, ?_⟩
+    by_cases hc : a.complete <;> simp_all
+
+/-- An enumerated type of the slice has its compatible kind in `intKindIn`. -/
+theorem intKindIn_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.intKindIn es (.enum e) = some k :=
+  enumSliceKind?_enumKind h
+
+/-- An enumerated type of the slice is read and written as its slice
+kind (`C.chunkOf`'s enumerated arm). -/
+theorem chunkOf_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.chunkOf Target.x86_64_linux es (.enum e) = VerifiedCC.C.chunkOf Target.x86_64_linux es (.int k) := by
+  have hk := enumSliceKind?_enumKind h
+  have hs := enumSliceKind?_size h
+  have hok := enumSliceKind?_ok h
+  have hb := enumSliceKind?_ne_bool h
+  simp only [VerifiedCC.C.chunkOf, hk]
+  cases k <;> simp_all [intKindOk, IntKind.isBits]
+
+/-- An enumerated type of the slice is aligned as its slice kind. -/
+theorem alignOf_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.alignOf Target.x86_64_linux es (.enum e) = VerifiedCC.C.alignOf Target.x86_64_linux es (.int k) := by
+  simp [VerifiedCC.C.alignOf, VerifiedCC.C.scalarAlign, enumSliceKind?_enumKind h]
+
+/-- An enumerated type of the slice has its slice kind's access. -/
+theorem accessOf_enum_slice {es : Array EnumInfo} {e : Nat} {k : IntKind} {qs : Quals} {w : Option String}
+    (h : enumSliceKind? es e = some k) :
+    VerifiedCC.C.accessOf Target.x86_64_linux es (.mk (.enum e) qs w) =
+      VerifiedCC.C.accessOf Target.x86_64_linux es (.mk (.int k) qs w) := by
+  simp only [VerifiedCC.C.accessOf, QualType.ty, chunkOf_enum_slice h, alignOf_enum_slice h]
 
 end VerifiedCC.Frontend.Slice

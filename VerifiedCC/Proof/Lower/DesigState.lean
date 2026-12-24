@@ -201,7 +201,7 @@ theorem stateDesig_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s'
     simp only [StateDesig] at hs ⊢
     exact ⟨(desig_plug (Plug2.plug ‹Plug2 _ _ _ _ _ _›) (desig_volRMW ‹VolRMW _ _ _ _ _ _ _ _›) hs.1).1,
       frameDesig_foldl hs.2 _⟩
-  case retInternal =>
+  case retInternal | retInternalMem | retInternalMemMissing =>
     simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢
     refine ⟨(desig_plugRet ‹PlugRet _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_hole) ?_) hs.1).1, hs.2⟩
     trivial

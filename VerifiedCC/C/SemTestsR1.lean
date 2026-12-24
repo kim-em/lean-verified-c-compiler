@@ -102,7 +102,7 @@ theorem call_return_settles (E : EnvSpec) :
           .discard .stop actA] intObj) none
       (.expr (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]])
         .discard .stop actA [] intObj) :=
-  .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
+  .retInternal rfl (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
 
 /-! ### Builtins with a side effect in the operand -/
 
@@ -286,7 +286,8 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
     (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk
+  | internalMem hp _ _ _ hb _ hk | internalMemVol hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -522,7 +523,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
     Step L2 E log (.ret .void .stop actA [.internal (.hole []) .discard k actA] m) none
       (.expr (.val .void []) .discard k actA [] m) ∧
     Step L2 E log (.expr (.val .void []) .discard k actA [] m) none (.stmt .null k actA [] m) :=
-  ⟨.nullStop, .retInternal (by simp [Passable, Val.Indet]) .here, .discardV⟩
+  ⟨.nullStop, .retInternal rfl (by simp [Passable, Val.Indet]) .here, .discardV⟩
 
 /-! ### Dangling pointers as arguments -/
 
@@ -545,7 +546,8 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
   intro h
   cases h with
   | internal hp hv _ _ _ _ _ _ _ _ _ hpass | internalVol hp hv _ _ _ _ _ _ _ _ _ hpass
-  | internalVa hp hv _ _ _ _ _ _ _ _ _ _ hpass =>
+  | internalVa hp hv _ _ _ _ _ _ _ _ _ _ hpass
+  | internalMem hp hv _ _ _ _ _ _ _ _ _ hpass | internalMemVol hp hv _ _ _ _ _ _ _ _ _ hpass =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv
@@ -974,7 +976,7 @@ theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fram
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
-    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
+    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
       (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))) rfl,
     rfl, rfl, rfl, rfl, rfl⟩

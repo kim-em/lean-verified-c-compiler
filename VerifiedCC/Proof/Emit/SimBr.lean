@@ -129,7 +129,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   have hfrr : (fctx E a).fr = Frame.ofFunc a.fn (E.al a.fn) := rfl
   have L := ofFunc_layout a.fn (E.al a.fn)
   have hsz : a.frame.size = (fctx E a).fr.size := by rw [hfr, frameOf_size]; rfl
-  have hspd : a.sp = a.base - a.frame.size := rfl
+  have hspd : a.sp = a.base - a.frame.size := hrest.frameOK.sp
   have hfits := edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target)
   rw [hlenz] at hfits
   have hsb8 := spill_below_ret (f := a.fn) (a := E.al a.fn) 0

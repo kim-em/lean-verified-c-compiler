@@ -21,13 +21,21 @@ open LeanCFrontend LeanCFrontend.Ast
 variable {p : Program}
 
 /-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
-theorem Typed.sigTyOk_slice {q : QualType} (h : Typed.sigTyOk q = true) :
-    (Slice.QualType.slice? q).isSome = true := h
+theorem Typed.sigTyOk_slice {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q = true) :
+    (Slice.QualType.slice? es q).isSome = true := by
+  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
+
+/-- A parameter or result type `Typed.sigTyOk` accepts is not an
+enumerated type (until docs/design/ENUMS.md E3-ii). -/
+theorem Typed.sigTyOk_not_enum {es : Array EnumInfo} {q : QualType} {vo : Bool} (h : Typed.sigTyOk es q vo = true) :
+    ∀ e, q.ty ≠ .enum e := by
+  intro e he
+  simp [Typed.sigTyOk, he, Slice.CType.enumHeld] at h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
-theorem Typed.sigTyOk_or_slice {q : QualType}
-    (h : (Typed.sigTyOk q || (Slice.QualType.flt? q).isSome) = true) :
-    ((Slice.QualType.slice? q).isSome || (Slice.QualType.flt? q).isSome) = true := by
+theorem Typed.sigTyOk_or_slice {es : Array EnumInfo} {q : QualType}
+    (h : (Typed.sigTyOk es q || (Slice.QualType.flt? q).isSome) = true) :
+    ((Slice.QualType.slice? es q).isSome || (Slice.QualType.flt? q).isSome) = true := by
   simp only [Bool.or_eq_true] at h ⊢
   exact h.imp_left Typed.sigTyOk_slice
 
@@ -77,7 +85,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
   have hs := h.1.1.1.1.1.1.1.2
   simp only [C.hasVolParam, List.any_eq_false]
   intro q hq hv
-  have key : ∀ t : QualType, (Slice.QualType.slice? t).isSome = true → t.quals.volatile = false := by
+  have key : ∀ t : QualType, (Slice.QualType.slice? p.enums t).isSome = true → t.quals.volatile = false := by
     rintro ⟨t, qs, w⟩ h
     simp only [Slice.QualType.slice?] at h
     split at h
@@ -85,7 +93,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
       simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
       exact hn.1.1
     · simp at h
-  rw [key _ (hs q hq)] at hv
+  rw [key _ (Typed.sigTyOk_slice (hs q hq))] at hv
   cases hv
 /-! ### At either flag (`TypedAt`) -/
 
@@ -152,7 +160,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
     have hs := h.1.1.1.1.1.1.1.1.2
     simp only [C.hasVolParam, List.any_eq_false]
     intro q hq hv
-    have key : ∀ t : QualType, ((Slice.QualType.slice? t).isSome || (Slice.QualType.flt? t).isSome) = true →
+    have key : ∀ t : QualType, ((Slice.QualType.slice? p.enums t).isSome || (Slice.QualType.flt? t).isSome) = true →
         t.quals.volatile = false := by
       rintro ⟨t, qs, w⟩ h
       simp only [Bool.or_eq_true] at h
@@ -164,7 +172,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
           exact hn.1.1
         · simp at h
       · exact flt_notVolatile h
-    rw [key _ (hs q hq)] at hv
+    rw [key _ (Typed.sigTyOk_or_slice (hs q hq))] at hv
     cases hv
 end
 

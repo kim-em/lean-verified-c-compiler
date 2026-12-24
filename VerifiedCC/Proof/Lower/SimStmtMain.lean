@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.SimStmtBlock
 import VerifiedCC.Proof.Lower.SimStmtGoto
 import VerifiedCC.Proof.Lower.SimRetMem
 
+import VerifiedCC.Proof.Lower.VlaTyped
 /-!
 # The statement step lemmas
 
@@ -317,6 +318,9 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         | dflt ht => exact dflt_run hA hX hV ht hk (by simpa [flatS] using hc) hm hstk hd hst h
         | label hl ht => exact label_run hA hX hV ht hk (by simpa [flatS] using hc) hm hstk hd hst h
         | goto hl => exact goto_run hS hA hX hV hl hk (by simpa [flatS] using hc) hm hstk hd hinv hst h
+        | vlaBound _ _ _ | vmDecl | vmStatic =>
+          obtain ⟨-, -, _, _, -, hg, -⟩ := hinv.sinv
+          exact (typed_not_vlaStmt hg.1 trivial).elim
       | ahead hk hlk hc hm => exact null_ahead F hS hcall ih hA hX hV hk hlk hc hm hi hstk hd hle hinv hst hlr h
       | enter hs hk hc hm => exact enter_run hA hX hV hs hk hc hm hi hstk hd hst h
       | init hb his hk hc hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm hi hstk hd hle hinv hlr h

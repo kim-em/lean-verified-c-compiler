@@ -110,16 +110,16 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
 then the `copy`. -/
 theorem copy_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
-    {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m)
+    {v : Int} (henv : NodeEnv X G L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
+    (ht : TRAt Y fl vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? X.P.enums k = some v)
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
       (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hA := henv.atom
   obtain ⟨-, h0, h1⟩ := memcpyLen_spec hv
   obtain ⟨hn₁, -, hrv⟩ := MArgsAt.bounds hargs
-  rcases MArgsAt.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
+  rcases MArgsAt.catchUp hA hE hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
     (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [] with hw | ⟨ks', ws, fps, hst, hvo, hpw, -⟩
   · simp only [List.nil_append] at hw
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩
@@ -155,20 +155,20 @@ end
 /-- **The own code of `__builtin_memcpy` and of a structure assignment**,
 at either flag. -/
 theorem copy_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hv hargs =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact copy_start henv hg ht hv hargs
+    exact copy_start henv hE hg ht hv hargs
   | agg hk hl he hz =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact copy_aggHead henv hg ht hk hl he hz
+    exact copy_aggHead hE henv hg ht hk hl he hz
   | aggOp hk hl he hz =>
     simp only [List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
-    exact copy_aggHeadOp henv hg ht hk hl he hz
+    exact copy_aggHeadOp hE henv hg ht hk hl he hz
 
 end VerifiedCC.Proof.Lower

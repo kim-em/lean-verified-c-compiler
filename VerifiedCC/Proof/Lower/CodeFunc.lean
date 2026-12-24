@@ -163,9 +163,9 @@ theorem funcMem_inv {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b
                    type := v.type } : SlotDecl)) = .ok slots ∧
       (b.params.toList.zipIdx.mapM fun (p, i) => do
         let t ← Lower.liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's"
-          (Lower.styOf? T p.var.type.ty fl)
+          (Lower.styOf? P.view.enums T p.var.type.ty fl)
         pure (i, t)) = .ok params ∧
-      Lower.sigOf? T (Lower.entryType T P.view f b) fl = some sig ∧ f.type.variadic = false ∧
+      Lower.sigOf? P.view.enums T (Lower.entryType T P.view f b) fl = some sig ∧ f.type.variadic = false ∧
       fn.name = Lower.refOf f.symbol f.linkage ∧ fn.sig = sig ∧ fn.slots = slots ∧
       fn.tables = { target := T, comps := P.composites, enums := P.enums } ∧
       fn.params = params ∧ fn.resParam = some ⟨.ptr, Lower.resTemp⟩ ∧ fn.va = none ∧ fn.dyns = [] ∧
@@ -187,12 +187,12 @@ theorem funcMem_inv {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b
 not returned in memory (`funcScalar`; `funcMem_inv` for the others). -/
 theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) :
-    fn.name = refOf f.symbol f.linkage ∧ sigOf? T (Frontend.Slice.defType f body) fl = some fn.sig ∧
+    fn.name = refOf f.symbol f.linkage ∧ sigOf? P.enums T (Frontend.Slice.defType f body) fl = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites P.enums v.type.ty)
         pure ({ id := i, size, align := C.localAlign T P.composites P.enums v, regLike := C.regLikeIn body v, type := v.type } : SlotDecl)) = .ok fn.slots ∧
       body.params.toList.zipIdx.mapM (fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? P.view.enums T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params ∧
       ∃ n, LowEntryAt fl (funcCtx T P body) body 0 fn.body n := by
   rw [func_eq_scalar hm] at h; unfold funcScalar at h
@@ -341,7 +341,7 @@ order, by either lowering. -/
 theorem func_params {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P.view f body fl = .ok fn) :
     body.params.toList.zipIdx.mapM (fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? P.enums T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params := by
   cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
   · exact (func_inv h hm).2.2.2.1

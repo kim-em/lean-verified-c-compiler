@@ -303,12 +303,15 @@ theorem saved_copy (a : Ast.Expr) :
 
 /-- **The later use, `return saved` into `main`**: whatever byte the read
 picked, the value returned is an integer (`Passable`), so the return
-has its step into `main`, as in C17 (6.2.6.1p5, 3.19.3). This is
+has its step into `main`, as in C17 (6.2.6.1p5, 3.19.3), from an
+function whose result is not returned in memory (`Step.retInternal`).
+This is
 #574's `return saved`. -/
 theorem return_saved_steps (y : BitVec 8) (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
-    (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
+    (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false) :
     ∃ s', s' ≠ .wrong ∧ Step L E log (.ret (xValP y) k a (.internal (.hole []) c k' a' :: stk) m) none s' :=
-  ⟨_, by simp, .retInternal (by simp [Passable, Val.Indet, xValP]) .here⟩
+  ⟨_, by simp, .retInternal hrm (by simp [Passable, Val.Indet, xValP]) .here⟩
 
 /-- **An arithmetic use**: `saved + 1u` (6.5.6) on the value of any pick
 adds 1, modulo 2^32. -/
@@ -387,7 +390,7 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   have hnp : ¬ Passable m xVal := by simp [Passable, Val.Indet, xVal]
   refine ⟨.retIndetUB hnp, fun ev s' h => ?_⟩
   cases h with
-  | retInternal hp _ => exact absurd hp hnp
+  | retInternal _ hp _ => exact absurd hp hnp
   | retIndetUB _ => exact ⟨rfl, rfl⟩
   | retOut hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
   | retOutRefused hne _ _ _ _ => exact absurd rfl (hne _ _ _ _ _)
@@ -396,11 +399,14 @@ theorem return_saved_wrong (L : Linked) (E : EnvSpec) (log : List Event) (k : Co
   | _ => first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **The control**: returning a determinate value into `main` has the
-return step, so the refusal in `return_saved_wrong` is the value's. -/
+return step (from a function whose result is not returned in memory),
+so the refusal
+in `return_saved_wrong` is the value's. -/
 theorem return_saved_control (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
-    (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem) :
+    (c : ExprCont) (k' : Cont) (a' : Act) (stk : List Frame) (m : Mem)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false) :
     ∃ s', s' ≠ .wrong ∧ Step L E log (.ret (.int 0) k a (.internal (.hole []) c k' a' :: stk) m) none s' :=
-  ⟨_, by simp, .retInternal (by simp [Passable, Val.Indet]) .here⟩
+  ⟨_, by simp, .retInternal hrm (by simp [Passable, Val.Indet]) .here⟩
 
 /-- **An arithmetic use of the `register`-like read**: `saved + 1u` on
 `xVal` has no step. -/

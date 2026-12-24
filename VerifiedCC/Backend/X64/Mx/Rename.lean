@@ -65,6 +65,9 @@ def Instr.rename : Instr → Instr
   | .axadd sb w d a s => .axadd sb w (σ d) (a.rename σ) (σ s)
   | .alock op w a s => .alock op w (a.rename σ) (σ s)
   | .afence => .afence
+  | .dynAlloc d mk n => .dynAlloc (σ d) (σ mk) (σ n)
+  | .alloca d n => .alloca (σ d) (σ n)
+  | .release mk => .release (σ mk)
 
 def Edge.rename (e : Edge) : Edge := { target := e.target, args := e.args.map σ }
 
