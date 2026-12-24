@@ -308,7 +308,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       exact Succ.pure hr.2
     · cases h
   | zero path =>
-    simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [Typed.initStep] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
