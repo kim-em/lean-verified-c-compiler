@@ -36,7 +36,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
   unfold Mem.setAt; split <;> rfl
 @[simp] theorem setLive_va (m : Mem) (b off x) : (m.setLive b off x).vaSlots = m.vaSlots := rfl
 @[simp] theorem asmKill_va (rs) (m : Mem) : (asmKill rs m).vaSlots = m.vaSlots := rfl
-@[simp] theorem bindExt_va (m : Mem) (s h t k) : (m.bindExt s h t k).vaSlots = m.vaSlots := rfl
+@[simp] theorem recordExt_va (m : Mem) (s h c) : (m.recordExt s h c).vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_va (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 
 end VerifiedCC.Logic.VaSlots

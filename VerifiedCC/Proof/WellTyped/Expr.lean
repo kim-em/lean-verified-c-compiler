@@ -3600,12 +3600,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
       rw [Lower.slicePG_eq] at hq
       rw [hd] at hfe
       simp only [Bool.false_eq_true, ite_false] at hfe
-      -- The call's own refusal (`Slice.checkIndirectRigid`, #1404) aside,
-      -- the callee's checks hold.
-      have hsf : SOk X fn := hs.child hfe
-        (by have h := hc.1.2; simp only [hd, Bool.false_eq_true, ite_false, rej_append, isEmpty_append] at h
-            exact h.2)
-        (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
+      have hsf : SOk X fn := hs.child hfe (by simpa [hd] using hc.1.2) (fun s h => by simp [C.exprRefs, C.nodeRefs, h])
       obtain ⟨hfne, -⟩ := (ihf hfn hsf).1 hfc
       have hpt := fnPtrTo_of hq hfnty
       -- Its type has a prototype, or has none and its arguments are

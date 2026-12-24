@@ -881,48 +881,58 @@ K&R definition, that of its promoted parameter types, which is what
 without a prototype to an old-style definition keeps the exceptions of
 6.5.2.2p6: `f(1u)` for `int f(x) int x; { ... }` defined by the
 environment. The definition is the environment's, fixed for the whole
-execution: the first call finds one (`ExtDefOK`), and every later call
-of `sym` is checked against the same one (`ExtDefAgrees`, `Mem.extDefs`,
-recorded by `CallStep.external`). -/
+execution and read in one home: the first call chooses the home, which
+every later call keeps, and each call chooses `t` (`ExtDefOK`) such that
+it matches that call and every earlier call of `sym` (`ExtDefAgrees`,
+`Mem.extCalls`, recorded by `CallStep.external`). Re-choosing `t` at
+each call is equivalent to one `t` for the execution: the last call's
+`t` matches every call. -/
 def ExtDefOK (L : Linked) (E : EnvSpec) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
   h < L.units.length ∧ t.prototyped = true ∧
     (t.ret :: t.params).all (fun q => byValComplete (L.comps h) (L.enums h) q.ty) ∧
     (∀ h' t', (E.contract sym).type = some (h', t') → h = h' ∧ t = t' ∧ knr = (E.contract sym).knr) ∧
     (∀ d ∈ L.funDecls ⟨none, sym⟩, L.CompatTy d.1 h (.function d.2.type) (.function t))
 
-/-- The definition `(h, t, knr)` of `sym` (home unit, type, old-style)
-agrees with the one an earlier call of the execution fixed, if any
-(`Mem.extDefs`): the environment defines each function once, so with
-only `int f();` declared, `f()` and then `f(1)` cannot both be defined
-(C11 6.5.2.2p6), whichever definition the first call found. The home
-is part of the record, so `t`'s structure types keep their meaning: with
-only `int f();` declared, `f(s)` from unit 0 and `f(t)` from unit 1 for
-incompatible `struct S s` and `struct T t` that have the same entry in
-their units' tables cannot both be defined. -/
-def ExtDefAgrees (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
-  ∀ d, m.extDefs sym = some d → d = (h, t, knr)
+/-- The definition `t` of `sym` (old-style if `knr`), read in the table
+of the unit `h`, agrees with the execution's earlier calls of `sym`, if
+any (`Mem.extCalls`): `h` is the home the first call chose, and every
+earlier call matches `t` as the call itself must (`ExtTypeOK`). The
+environment defines each function once, so with only `int f();`
+declared, `f()` and then `f(1)` cannot both be defined (C17 6.5.2.2p6):
+no definition matches both. Only what the calls and the declarations
+fix is fixed: with `void f(void (*)(void));` declared and the
+environment's `void f(void (*p)()) { }`, a call passing a `void
+(*)(void)` and a later one through `void (*)(void (*)(int))` are both
+defined, by that definition, though a first choice of `void (void
+(*)(void))` would not match the second (docs/C-SEMANTICS.md
+c17-1356-1). The home is kept, so `t`'s structure types keep their
+meaning: with only `int f();` declared, `f(s)` from unit 0 and `f(t)`
+from unit 1 for incompatible `struct S s` and `struct T t` that have
+the same entry in their units' tables cannot both be defined. -/
+def ExtDefAgrees (L : Linked) (E : EnvSpec) (m : Mem) (sym : String) (h : Nat) (t : FunType)
+    (knr : Bool) : Prop :=
+  ∀ r, m.extCalls sym = some r → r.1 = h ∧
+    ∀ c ∈ r.2, ExtTypeOK L c.unit h c.fty c.argTys c.vals t (knr || (E.contract sym).type.isNone)
 
-/-- Record the definition of `sym` a call found (`ExtDefAgrees`). -/
-def Mem.bindExt (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) : Mem :=
-  { m with extDefs := fun g => if g = sym then some (h, t, knr) else m.extDefs g }
+/-- Record a call of the environment's function `sym`, whose home is
+`h` (`ExtDefAgrees`): the first call records it, a later one keeps it. -/
+def Mem.recordExt (m : Mem) (sym : String) (h : Nat) (c : ExtCall) : Mem :=
+  { m with extCalls := fun g =>
+      if g = sym then some (h, c :: ((m.extCalls g).map (·.2)).getD []) else m.extCalls g }
 
 /-- The call from unit `u` through `fty` of the environment's function
 `sym`, whose definition is `t` (old-style if `knr`) read in the table of
-its home unit `h`. Without a contract type the call is checked as for an
-old-style definition (the exceptions of 6.5.2.2p6 for a call without a
-prototype), whatever `knr` the first call recorded: the exceptions only
-add definedness, so the old-style flag a first call through a prototype
-recorded cannot leave a later call without one, defined for an actual
-old-style definition, without a witness (more defined than C17 when the
-actual definition has a prototype; docs/C-SEMANTICS.md c17-46). This
-covers the flag only: the type the first call fixes can still defeat a
-later call that C17 defines, when the declarations leave part of the
-actual definition's type open, a nested function type without a
-prototype or an array of unknown size (docs/C-SEMANTICS.md c17-1356-1,
-#1404). -/
+its home unit `h`, which matches this call and every earlier one
+(`ExtDefAgrees`). Without a contract type the calls are checked as for
+an old-style definition (the exceptions of 6.5.2.2p6 for a call without
+a prototype), whatever `knr` is: the exceptions only add definedness,
+so a first call through a prototype cannot leave a later call without
+one, defined for an actual old-style definition, without a witness
+(more defined than C17 when the actual definition has a prototype;
+docs/C-SEMANTICS.md c17-46). -/
 def ExtCallOK (L : Linked) (E : EnvSpec) (m : Mem) (u : Nat) (sym : String) (fty : FunType) (argTys : List CType)
     (vs : List Val) (h : Nat) (t : FunType) (knr : Bool) : Prop :=
-  ExtDefOK L E sym h t knr ∧ ExtDefAgrees m sym h t knr ∧
+  ExtDefOK L E sym h t knr ∧ ExtDefAgrees L E m sym h t knr ∧
     ExtTypeOK L u h fty argTys vs t (knr || (E.contract sym).type.isNone)
 
 /-- The bytes of the structure and union arguments among `vs`, whose
@@ -1306,8 +1316,9 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
-  `ExtCallOK`: the type its contract gives, if any, and the one an
-  earlier call found, which this call records); the
+  `ExtCallOK`: the type its contract gives, if any, in the home the
+  first call chose, matching every earlier call, and this call is
+  recorded, `Mem.recordExt`); the
   arguments become ABI values (exposing the blocks of pointers),
   everything reachable from them is shared (`ExposeClosure`, from `m₁`
   to `m₂`); the precondition of its contract, given the trace so far,
@@ -1334,7 +1345,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false →
       CallStep log e c k a stk m (some (.extCall sym abis sp))
-        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView)
+        (.wait (.pending sym abis [] fty.ret e' c k a :: stk)
+          (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
   /-- The placement refusal of `CallStep.external` (issue #309;
   docs/C-SEMANTICS.md, *Restrictions*, 1): the call's preparation
   (`ExtPrep`: the arguments' conversion, their sharing and the
@@ -1387,7 +1399,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
       CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))
         (.wait (.pending sym (r₀ :: abis) [] fty.ret e' c k { a with outDest := some (.blk bt 0 .whole) } :: stk)
-          (m₅.bindExt sym h t knr).pushView)
+          (m₅.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
   /-- The placement refusal of `CallStep.externalMem` (issue #309): the
   temporary for the result has no address (`ToAbi`, `Mem.PtrToInt`: no
   consistent placement gives the fresh block one), or cannot then be
