@@ -6091,19 +6091,21 @@ else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"
 # The twin refusals of #1404's fixtures at their sites, each fixture's one
 # refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,
 # the home of an external definition): one located error of the fixture's
-# own path, and the intake summary's one reason (unlocated ones included).
+# own path, and the intake summary's one reason (unlocated ones included),
+# with exit status 1 (a rejection, not a crash or another failure).
 rt="$out/twin-sites"; mkdir -p "$rt"
 for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
   IFS=: read -r f ln <<< "$c"
   e="$rt/$f.err"
-  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+  "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; st=$?
+  if [ "$st" = 0 ]; then
     fail "intake: $f.c must be refused (slice.fnptr-twin)"
-  elif [ "$(after "$root/tests/intake/reject/$f.c:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+  elif [ "$st" = 1 ] && [ "$(after "$root/tests/intake/reject/$f.c:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
        && has -Fx -- "lean-cc: $root/tests/intake/reject/$f.c: outside the slice (1 reason above)" < "$e" \
        && after "$root/tests/intake/reject/$f.c:" < "$e" | grep -E -- "^$ln:[0-9]+: error: " \
        | grep -F -- "whose function type names" | has -E -- '\[slice\.fnptr-twin\]$'; then
     pass "intake: $f.c is refused once, at line $ln, [slice.fnptr-twin]"
-  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln; $(head -3 "$e")"; fi
+  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln, exit 1 (exit $st); $(head -3 "$e")"; fi
 done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
