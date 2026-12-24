@@ -78,6 +78,7 @@ def CPT (L : C.Linked) (u : Nat) : ExprCont → Prop
   | .forCond cond step body i | .forStep cond step body i => StmtPT L u (.for cond step body i)
   | .switchCond body => StmtPT L u body
   | .initHold _ _ pre _ e post => (∀ sl ∈ pre ++ post, SlotPT L u sl) ∧ ExprPT L u e
+  | .tmps _ c => CPT L u c
   | _ => True
 
 /-- `SrcPT` of a continuation. -/

@@ -2259,6 +2259,23 @@ theorem bool_init_zero : True := by
   run_tac expectEq (boolInitCols "int a[2];\nint f(void) {\n  static int x;\n  static _Bool c = (_Bool)a;\n  return x + c;\n}") (some [(4, 21)])
   trivial
 
+/-- **Enumerated objects get the erased-initialiser scan of integer
+ones** (Codex round 1 on docs/design/ENUMS.md E3-i, P2-3): the frontend
+folds `1 ? A : !&missing` to its constant, dropping the reference to
+`missing`, a function with no definition that C17 6.9p5 still requires;
+`BoolInit.cHasInt` takes an enumerated type (since E3-i an object type of
+the slice) as it does an integer one, so a file-scope enumerated scalar,
+an array of them and a block-static one are refused as the `int`
+controls are. -/
+theorem bool_init_enum_objects : True := by
+  run_tac expectEq (boolInitCols "int missing(void);\nint g = 1 ? 0 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nenum E g = 1 ? A : !&missing;") (some [(3, 22)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint a[2] = { 1 ? 0 : !&missing };") (some [(2, 24)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nenum E a[2] = { 1 ? A : !&missing };") (some [(3, 27)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint f(void) { static int s = 1 ? 0 : !&missing; return s; }") (some [(2, 40)])
+  run_tac expectEq (boolInitCols "int missing(void);\nenum E { A };\nint f(void) { static enum E s = 1 ? A : !&missing; return s; }") (some [(3, 43)])
+  trivial
+
 /-- Milestone 12, RC-1 (the milestone 12 plan, PR #777; issue #54): in an
 integer object's initialiser, an identifier passes only if it is an
 enumeration constant or a typedef name of an integer type other than
@@ -3413,11 +3430,26 @@ theorem core_problem_target : True := by
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
-intake leaves to the link check (`Slice.checkLinkReach`), is refused
-when another unit contributes its symbol (`CLinkCheck.enumOK`), and
-accepted when none does. -/
+intake leaves to the link check (`Slice.checkLinkReach`). The member is
+a multi-byte enumerated one of the slice (since docs/design/ENUMS.md
+E3-i), so the link check (`CLinkCheck.enumOK`, `Slice.memberEnumOk`)
+accepts it whether or not another unit contributes the symbol; its
+bit-field variant `enumDeclBf` is refused. -/
 def enumDecl : String :=
   "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); int main(void) { return 0; }"
+
+/-- `enumDecl` with the enumerated member a bit-field, which the slice
+keeps out of structures and unions (`Slice.memberEnumOk`). -/
+def enumDeclBf : String :=
+  "enum e { A }; struct in { enum e k : 2; }; struct out { struct in *p; }; void f(struct out *q); int main(void) { return 0; }"
+
+/-- An unused object declaration (`gp`, its storage-class keyword spelt in
+pieces as in `cDeclKw`) reaching an enumerated bit-field member, which the
+slice keeps out of structures and unions, and no function reaching it:
+the link check's walk from the `.globals` roots alone refuses it. -/
+def enumObjDeclBf : String :=
+  "enum e { A }; struct in { enum e k : 2; }; struct out { struct in *p; }; " ++ "ext" ++ "ern" ++
+    " struct out *gp; int main(void) { return 0; }"
 
 /-- A unit defining `struct out *{g}`, its `struct in` incomplete. -/
 def outDef (g : String) : String := s!"struct in; struct out {"{"} struct in *p; {"}"}; struct out *{g};"
@@ -3427,16 +3459,24 @@ theorem link_enum_unused : True := by
   -- `struct in` incomplete where `f` is defined, so `C.Linked.WF` holds:
   -- with a third unit's `enum d { B, C }` at the same index, it would not see
   -- the two `struct in`s differ.
-  run_tac expectEq (links? [enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"]) (some false)
+  run_tac expectEq (links? [enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"]) (some true)
   run_tac expectEq (links? [enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }",
     "enum d { B, C }; struct in { enum d k; }; struct out { struct in *p; }; void f(struct out *q);"]) (some false)
   -- An object (tests/link-units/enum-obj-decl.c): the unused declaration
   -- reaches the enumerated member, the other unit's definition does not.
-  run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
+  run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some true)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
+  -- Since E3-i a complete enumerated member of the slice is admitted, so
+  -- the two links above are made; a bit-field one is still refused.
+  run_tac expectEq (links? [enumDeclBf, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"]) (some false)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
     fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
+  -- The object path (`enumWalks`' `.globals` roots), apart from the
+  -- functions': refused when another unit defines `gp` (its `struct in`
+  -- incomplete there), accepted when it defines another object.
+  run_tac expectEq (links? [enumObjDeclBf, outDef "gp"]) (some false)
+  run_tac expectEq (links? [enumObjDeclBf, outDef "other"]) (some true)
   trivial
 
 /-- The storage-class keyword for a declaration that is not a
@@ -3788,6 +3828,24 @@ def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
     let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
 
+/-- **The member gate reads each unit's own enum table** (Codex round 2
+on docs/design/ENUMS.md E3-i, P3.4; C17 6.2.7p1): two units complete
+`struct S { enum E e; }` and declare or define `void f(struct S *)`. In
+`enumIdx0` `enum E` is index 0; in `enumIdx1` an unrelated packed
+(one-byte) enumeration is index 0 and `enum E` index 1. A lookup of the
+member's index in a shared or the other unit's table would find no
+entry, or the one-byte enumeration, and refuse; `CLinkCheck.enumUnitsOK`
+walks each unit with its own table, so the link is made in both orders. -/
+def enumIdx0 : String := "enum E { A }; struct S { enum E e; }; void f(struct S *p) { p->e = A; }"
+def enumIdx1 : String :=
+  "enum __attribute__((packed)) P { Q }; enum E { A }; struct S { enum E e; }; void f(struct S *p); " ++
+    "int main(void) { struct S s; f(&s); return s.e; }"
+theorem link_enum_member_own_table : True := by
+  run_tac expectEq (wfLinks? [enumIdx0, enumIdx1]) (some (true, true))
+  run_tac expectEq (wfLinks? [enumIdx1, enumIdx0]) (some (true, true))
+  run_tac expectEq ((elabUnit? enumIdx1).map fun p => p.enums.toList.map (·.tag)) (some [some "P", some "E"])
+  trivial
+
 theorem link_check_ast : True := by
   -- enum-in-decl.c: `struct in` holding `enum e { A }`, `g` declared.
   run_tac do
@@ -3795,11 +3853,11 @@ theorem link_check_ast : True := by
     expectEq (wfLinks? [decl, "enum d { B, C }; struct in { enum d k; }; struct in g;"]) (some (false, false))
   -- The same `enum e { A }` at another table index (after `enum z`): the
   -- structures are compatible (`wfCore`, by tag and constants), and
-  -- `wfCheck` still refuses the enumerated member.
+  -- `wfCheck` accepts the enumerated member, of the slice since E3-i.
   run_tac do
     let decl ← linkUnit "enum-in-decl"
     expectEq (wfLinks? [decl, "enum z { Z }; enum e { A }; struct in { enum e k; }; struct in g;"])
-      (some (true, false))
+      (some (true, true))
   run_tac do expectEq (wfLinks? [← alignDecl "", alignDef "_Alignas(8)"]) (some (true, true))
   trivial
 
@@ -3909,13 +3967,13 @@ PR #102), and through the guard itself (issue #111): `enumUnitsOK` is
 `enumUnitsOKBy` with `enumWalk` (`enumUnitsOK_eq`), and the walks
 counted are those `enumUnitsOKBy` makes, with a walk that counts. -/
 theorem enumUnitsOK_eq (L : VerifiedCC.C.Linked) :
-    CLinkCheck.enumUnitsOK L = Id.run (CLinkCheck.enumUnitsOKBy (fun cs r => pure (CLinkCheck.enumWalk cs r)) L) :=
+    CLinkCheck.enumUnitsOK L = Id.run (CLinkCheck.enumUnitsOKBy (fun cs es r => pure (CLinkCheck.enumWalk cs es r)) L) :=
   rfl
 
 /-- The walks `enumUnitsOK` makes on `L`, counted, with its result. -/
 def countedWalks (L : VerifiedCC.C.Linked) : Bool × List Nat :=
   (CLinkCheck.enumUnitsOKBy (m := StateM (List Nat))
-    (fun cs r => do modify (· ++ [r.length]); pure (CLinkCheck.enumWalk cs r)) L).run [] |>.run
+    (fun cs es r => do modify (· ++ [r.length]); pure (CLinkCheck.enumWalk cs es r)) L).run [] |>.run
 
 theorem enum_units_once : True := by
   run_tac do
@@ -3928,11 +3986,11 @@ theorem enum_units_once : True := by
 /-- Issue #121: the guard walks every unit, not only the first. The
 first unit defines `f` with `struct in` incomplete, so its walk is
 clean; the second declares `f` (unused) with `struct in` holding an
-enumerated member, so only its walk fails. -/
+enumerated bit-field member (outside the slice), so only its walk fails. -/
 theorem enum_second_unit : True := by
-  run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
-  run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
-  run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
+  run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDeclBf]) (some (true, false))
+  run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDeclBf]) (some false)
+  run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDeclBf].mapM elabUnit?).map
     fun ps => (countedWalks { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
@@ -3961,10 +4019,18 @@ def enumIds? (src : String) : Option (List String) :=
 def enumDef : String :=
   "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q) { }"
 
+def enumDefBf : String :=
+  "enum e { A }; struct in { enum e k : 2; }; struct out { struct in *p; }; void f(struct out *q) { }"
+
 theorem enum_reach_unused_fun : True := by
   run_tac expectEq (enumIds? enumDecl) (some [])
-  run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some ["slice.type"])
-  run_tac expectEq (enumIds? enumDef) (some ["slice.type"])
+  -- A complete enumerated member is of the slice since E3-i.
+  run_tac expectEq (enumIds? (enumDecl ++ " void h(void) { f(0); }")) (some [])
+  run_tac expectEq (enumIds? enumDef) (some [])
+  -- An enumerated bit-field member stays outside the slice (`Slice.memberEnumOk`).
+  run_tac expectEq (enumIds? enumDeclBf) (some [])
+  run_tac expectEq (enumIds? (enumDeclBf ++ " void h(void) { f(0); }")) (some ["slice.type"])
+  run_tac expectEq (enumIds? enumDefBf) (some ["slice.type"])
   trivial
 
 /-- Issue #111: an enumerated type in a function's type is compared by
@@ -3992,10 +4058,11 @@ theorem link_enum_signature_gap : True := by
   -- Issue #121: the refusals for the enumerated types themselves, not
   -- only the id, which `return C;` (a conversion of an enumerated
   -- value) also produces. Issue #130: each fixture has one enumerated
-  -- type and nothing else to refuse, so one refusal each, by id: the
-  -- call's type (discarded, so no value is converted), and `f`'s result
-  -- type (a body that never returns).
-  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some ["slice.type"])
+  -- type and nothing else to refuse. The call's fixture is refused at
+  -- two sites, `f`'s result type as declared and as called
+  -- (`checkFunType`; the call is discarded, so no value is converted);
+  -- the definition's, whose body never returns, at one, its result type.
+  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some ["slice.type", "slice.type"])
   run_tac expectEq (sliceIds? "enum d { B, C }; enum d f(void) { for (;;) ; }") (some ["slice.type"])
   -- Unused, the prototype is not refused: it is left to the link check,
   -- and the definition it links with is refused.
@@ -4446,9 +4513,12 @@ theorem link_compat_c17 : True := by
     "struct in { _Atomic int k; }; struct in *get(void) { return 0; }"]) (some (true, false))
   run_tac expectEq (wfLinks? ["struct in { double _Complex k; }; struct in *get(void);",
     "struct in { double _Complex k; }; struct in *get(void) { return 0; }"]) (some (true, false))
-  -- The member-type guard reaches `S` through `_Atomic` (`Slice.CType.comps`).
+  -- The member-type guard reaches `S` through `_Atomic` (`Slice.CType.comps`):
+  -- an enumerated member of the slice passes it, a bit-field one does not.
   run_tac expectEq (wfLinks? ["enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
-    "enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, false))
+    "enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum e { A }; struct S { enum e a : 2; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
+    "enum e { A }; struct S { enum e a : 2; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, false))
   run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[n]) { return a[0][0]; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[2]) { return a[0][0]; }"]) (some (false, false))
   run_tac expectEq ((sliceMsgs? compatUnion1).map (·.isEmpty)) (some true)

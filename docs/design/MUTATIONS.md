@@ -2544,7 +2544,7 @@ aligned members; `m4s-r1-comp-deep`: `deepAll` became the walk
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `m4s-r2-member-enum` | Frontend/Slice | memberOk: a member of an enumerated type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
+| `m4s-r2-member-enum` | Frontend/Slice | memberOk: a member of an enumerated type outside the slice (`memberEnumOk` dropped; before docs/design/ENUMS.md E3-i, any enumerated member) | tests/lean/StructsTests `comp_member_align_enum` | not measured |
 | `m4s-r2-member-explicit-align` | Frontend/Slice | memberOk: a member aligned beyond its type | tests/lean/StructsTests `comp_member_align_enum` | not measured |
 | `m4s-r2-deep-seen` | Frontend/Slice | deepAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
 | `m4s-r2-init-dest` | Frontend/Slice | compInitStep: a store into a `volatile` subobject | tests/lean/StructsTests `init_dest` | not measured |
@@ -3899,7 +3899,10 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `va_end_step` and `va_end_live` (`scripts/mutation_check.py
 va-end-poison va-end-unlive`: 2/2 killed by their named test; the
 *Also rejected by* column, not measured, is whether other tests also
-reject them).
+reject them). #1491 added `va-arg-read-one-decoding` and
+`va-arg-sse-read-one-decoding` (`scripts/mutation_check.py
+va-arg-read-one-decoding va-arg-sse-read-one-decoding`: 2/2 killed by
+their named test).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3962,7 +3965,7 @@ reject them).
 | `va-env-area` | C/Varargs | VaEnvArea: no area is the environment's | C/SemTestsVarargs `va_arg_env_area` | not measured |
 | `va-entry-ret` | C/Step | CallStep.internalVa: a structure result's hidden pointer ignored | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `va-callout-ret` | C/Step | VaCallOut: a structure result makes the call undefined | C/SemTestsVarargs `call_va_struct_ret_out` | not measured |
-| `va-copy-provenance` | C/Expr | Red.vaCopy: a source needs a pointer with provenance | C/SemTestsVarargs `va_copy_null_copies` | not measured |
+| `va-copy-decodes` | C/Expr | Red.vaCopy: a source needs every byte determinate | C/SemTestsVarargs `va_copy_uninit` | not measured |
 | `va-callout-layout` | C/Step | VaCallOut: a variadic argument with no layout makes the call undefined | C/SemTestsVarargs `call_va_nullptr_out` | not measured |
 | `va-callout-types-only` | C/Step | VaCallOut: every variadic call with a trailing argument is outside the domain, whatever its type | C/SemTestsVarargs `call_va_scalars_not_out` | not measured |
 | `va-callout-value-layout` | C/Step | VaCallOut: a trailing value that does not encode at its type's chunk puts the call outside the domain | C/SemTestsVarargs `call_va_value_mismatch_not_out` | not measured |
@@ -3979,6 +3982,8 @@ reject them).
 | `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
 | `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
 | `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-arg-read-one-decoding` | C/Expr | VaArgRead.reg: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_amb_any_decoding` | not measured |
+| `va-arg-sse-read-one-decoding` | C/Expr | VaArgRead.sse: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_sse_amb_any_decoding` | not measured |
 
 ## GNU extended inline assembly (the C semantics)
 
@@ -6102,6 +6107,52 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
 | `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
 
+## Enums E3-i: intake of enumerated objects
+
+Mutations of the intake's admission of enumerated objects
+(docs/design/ENUMS.md E3-i; `Slice.enumSliceKind?`, the enumerated arms
+of `CType.slice?` and `sliceV?`, `memberEnumOk`, `checkGlobalEnumStr`)
+and of the refusals that stay until E3-ii, E3b or E5 (`CType.enumHeld`,
+`sigPart?`, `enumSigReject`, `checkConv`'s variadic promotion,
+`unprotoPtrArg`, the pointer subtraction's integer type, `Typed.sigTyOk`,
+`argList` and the computation types of `node'`), and of the link gate's
+member walk (`CLinkCheck.enumWalk`, the one-walk form of `enumOK` that
+`enumUnitsOK` runs). Each is killed by a named test of
+tests/lean/IntakeTests.lean (the `ei_*` theorems) or, for the link gate,
+tests/lean/DriverTests.lean. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test. The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
+| `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
+| `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
+| `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
+| `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none | IntakeTests `ei_enum_ptr_param_refused` | not measured |
+| `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none | IntakeTests `ei_enum_arr_ptr_param_refused` | not measured |
+| `ei-sigpart` | Frontend/Slice | sigPart?: an enumerated parameter of a function type is a part of the slice | IntakeTests `ei_fnptr_enum_refused` | not measured |
+| `ei-typed-sigty` | Frontend/Typed | sigTyOk: an enumerated parameter or result type is typed | IntakeTests `ei_typed_enum_param_refused` | not measured |
+| `ei-typed-arg` | Frontend/Typed | argList (first arm): an argument of enumerated type is typed | IntakeTests `ei_typed_enum_arg_refused` | not measured |
+| `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
+| `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
+| `ei-sig-reject` | Frontend/Slice | enumSigReject: never refuses | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-param-object` | Frontend/Slice | checkFunction: a prototyped definition's enumerated parameter object is not refused | IntakeTests `ei_enum_param_refused` | not measured |
+| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
+| `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
+| `ei-unproto-ptr` | Frontend/Slice | unprotoPtrArg: a pointer to an enumerated type is passed by a call without a prototype through a pointer | IntakeTests `ei_unproto_enum_ptr_arg_refused` | not measured |
+| `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
+| `ei-link-enumok` | Driver/CLinkCheck | enumWalk (enumUnitsOK): no linked declaration is refused for an enumerated member outside the slice | DriverTests `link_enum_unused` | not measured |
+| `ei-ptrcompat-slice` | Frontend/Slice | checkNode (`.conv`): an implicit pointer conversion between pointers to types compatible only through an enumerated type (`enumPtrCompat`) is in | IntakeTests `ei_enum_ptr_compat_refused` | not measured |
+| `ei-ptrcompat-typed` | Frontend/Typed | node' (ordinary `pointerToPointer` arm): that implicit conversion is typed | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
+| `ei-ptrcompat-typed-vla` | Frontend/Typed | node' (variably modified `pointerToPointer` arm): that implicit conversion is typed at `vla := true` | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
+| `ei-cHasInt-enum` | Driver/BoolInit | cHasInt: an enumerated object is not scanned for an erased initialiser reference | DriverTests `bool_init_enum_objects` | not measured |
+| `ei-funtypeokv` | Frontend/Typed | funTypeOkV: a signature holding an enumerated type is typed on the variably modified path | IntakeTests `ei_typed_vla_enum_refused` | not measured |
+
+Re-anchor note (E3-i): E3-i passes the enum table (`es`) through the intake, adds `CType.slice?`'s enumerated arm and replaces the members' `hasEnum` test by `memberEnumOk`, so these earlier mutants were re-anchored to the current text, with the same condition dropped or flipped at the same site: `agg-b-typed-node`, `aos2-decay-row`, `c2-pun2-byte`, `c2c-fnptr-paramv-plain`, `c2c-proto-params-strict`, `c2c-slice-access-size-vol`, `c2c-slice-voidarith-strict`, `c2c-slice-volrest-global`, `c2c-slice-volrest-local`, `c2c-typed-addrof`, `c2c-typed-ptrint`, `c2c-typed-ptrptr-vla-void`, `cfr-link-unmodelled-reach`, `cfr-slice-identity-cast`, `cfr-slice-identity-cast-compat`, `cfr-slice-identity-cast-kind`, `cfr-slice-identity-cast-ptr`, `cfr-slice-identity-cast-same`, `fnptr-addr-type`, `fnptr-callee-va`, `fnptr-param-plain`, `fnptr-va-part`, `knr-param-erase`, `m4-bi-scoped1-builtin`, `m4-bi-slice1-args`, `m4-dowhile-body`, `m4-dowhile-body-flt`, `m4-dowhile-scalar`, `m4-dowhile-scalar-flt`, `m4-for-scalar`, `m4-for-scalar-flt`, `m4-mc-slice-len`, `m4-ovf-typed-target`, `m4-scoped1-case-body`, `m4-scoped1-dowhile-body`, `m4-scoped1-dowhile-cond`, `m4-scoped1-for-cond`, `m4-scoped1-label-body`, `m4-scoped1-switch-cond`, `m4-typed1-case-fits`, `m4-typed1-switch-int`, `m440b-tcin-inttoptr`, `m4a-cmp-int`, `m4a-const-range`, `m4a-ptradd-size`, `m4a-ptrconv-ints`, `m4a-right-operand`, `m4b-boolparam`, `m4b-compound-bool`, `m4b-incdec-bool`, `m4b-tobool-any`, `m4b-typed-tobool`, `m4s-r2-init-dest`, `m4s-r2-init-dest-obj`, `m4s-r2-member-enum`, `m4s-r3-enum-reach-unit`, `m72-union-addr-confined-addrlocals`, `m72-union-addr-confined-write`, `m72-union-unseq-root`, `mdc-decay-any`, `mdc-elem-quals`, `mdc-elem-zero`, `mdc-object-count`, `mdc-object-depth`, `mdc-ptr-target`, `p361-widechunk-off`, `proto-params-exempt-all`, `proto-params-unchecked`, `ptrdiff-void-refused`, `s1-memcpy-erased-vm`, `slice-notbool-vol`, `slice-sliceV-fnptr`, `typed-addrof-fn`, `typed-fcompound-int-control`, `typed-fnptr-callee`, `typed-isptr-fn`, `typed-ptrdiff-positive`, `typed-ptrdiff-result`, `typed-ptrptr-fn`, `typed-vol-compound-rmw`, `typed-vol-fcompound-strict`, `typed-vol-incdec-rmw`, `typed-vol-ptrincdec-rmw`, `typed1-compound-conv`, `typed1-funtype-proto`, `typed1-null-void`, `typed1-used-decl-slice`, `typed1-void-comma`, `typed1-void-cond`, `va-call-double-flag`, `va-def-unproto-typed`, `vp-align-restored`, `vp-condarms-addrderef`, `vp-condarms-arrmode`, `vp-condarms-convin`, `vp-condarms-convin-identity`, `vp-condarms-convin-null`, `vp-condarms-deep`, `vp-condarms-lvmember`, `vp-condarms-memberaddr`, `vp-condarms-memberdecay`, `vp-condarms-mixedaddrderef`, `vp-condarms-mixedaddzero`, `vp-condarms-nested`, `vp-condarms-off`, `vp-condarms-paststart`, `vp-condarms-toplevel`, `vp-pun-off`, `vp-starttc-chain`, `vp-starttc-identity`, `vp-tcin-arith`, `vp-tcin-void`, `vp-void-const`, `vp-void-out`, `vp-void-qual`, `wt-slice1-bswap-ty`, `wt-slice1-memcpy-size-ty`. One re-anchor changes a mutant's scope: `m4s-r2-member-enum` dropped `!QualType.hasEnum m.type`, which refused every enumerated member, and now drops `memberEnumOk es m`, whose checks cover the entry's completeness and width, GNU-wide constants, enumerated bit-fields and enumerated types in a member's function type, so it admits only the enumerated members outside the slice; `comp_member_align_enum` kills it by the missing entry (the empty table). After Codex round 1 on E3-i, `unproto-indirect-msg` (the general message now in the arm for an argument holding no enumerated type) and `vp-align-restored` (the size refusal ahead of the `.conv` arm's `checkConv`, after its `enumPtrCompat` refusal) were re-anchored too.
+
 ## Enumerated types: parameters (ENUMS.md E2c)
 
 Mutations of the parameters of an enumerated type (docs/C-SEMANTICS.md,
@@ -6147,6 +6198,25 @@ compiler's proofs were not run against the mutants.
 | `ep-defcov-enum` | C/AbiDomain | DefCovered: a definition with any enumerated parameter is not covered | C/SemTestsEnumParams `defCovered_enum` | not measured |
 | `ep-collide` | C/Step | CallStep.internal: the callee's parameters are bound in the caller's unit | C/SemTestsEnumParams `collide_call_binds` | not measured |
 | `ep-callin-table` | C/Step | Step.callIn: the callback's coverage is judged in unit 0's enum table, not the callee's unit's | C/SemTestsEnumParams `callIn_collide_binds` | not measured |
+
+## Enumerated types: copies (ENUMS.md E4)
+
+Mutations of `Slice.copyTyOk`'s `.enum` arm (docs/design/ENUMS.md, E4),
+which admits a structure assignment of a structure with an enumerated
+member when the member's type has a kind of the slice
+(`enumSliceKind?`). The neighbouring `agg-b-copy-union` and
+`agg-b-copy-complete`, whose hunks sit beside the new arm, were rerun.
+Each mutant was run once (`scripts/mutation_check.py`, `-j 4`, without
+the artifact cache) and killed by its named test. The member conjuncts
+that refuse a volatile enumerated member or an enumerated bit-field are
+`copyTyOk`'s existing ones, and `compOk` refuses both first, so no
+separate mutation of them is made here. The compiler's proofs were not
+run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e4-copy-enum-none` | Frontend/Slice | copyTyOk: no enumerated member is copied (the E4 arm refuses every enumerated type) | tests/lean/StructsTests `agg_copy_enum` | not measured |
+| `e4-copy-enum-kind` | Frontend/Slice | copyTyOk: an enumerated member is copied whenever it has a compatible type (one byte wide, _Bool, __int128 included) | tests/lean/StructsTests `agg_copy_enum` | not measured |
 
 ## Enumerated types at the boundary
 
@@ -6402,7 +6472,9 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
 `Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
 went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
-4`, without the artifact cache) and killed by the named test.
+4`, without the artifact cache) and killed by the named test; the
+`m72-union-unseq*` rows were run again, all fourteen killed, for
+d72-unions U1 with UA4′ (#1086).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6418,8 +6490,19 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
-| `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with another union member access, or through a union member or a pointer with a union member access and a dereference; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
-| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with union member accesses selecting two distinct members, or through a union member or a pointer with a member access to a union that is not rooted, a dereference and a character or `_Bool` access through either; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
+| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq never refuses (a member access to a union that is not rooted, a dereference, a write not at the root through either, and a character or `_Bool` access through either) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-members` | Frontend/Slice | Slice.FullFacts.join: a union member selected in both operands counts twice, so one member selected twice counts as two distinct members (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-one` | Frontend/Slice | Slice.fullChecks: the first clause of slice.union-unseq needs one union member selected, not two distinct ones, beside a write not at the root through a union member | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char` | Frontend/Slice | Slice.fullChecks: the second clause of slice.union-unseq drops its character-or-`_Bool`-access requirement (a member access to a union that is not rooted, a dereference and a write not at the root through either suffice) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-read` | Frontend/Slice | Slice.ExprNode.facts: a character or `_Bool` read through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-write` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-compound` | Frontend/Slice | Slice.ExprNode.facts: a compound assignment's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-incdec` | Frontend/Slice | Slice.ExprNode.facts: an increment's or decrement's character or `_Bool` store through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-bool` | Frontend/Slice | Slice.Expr.reprAccess: a `_Bool` access through a union member or a dereference is not a byte access (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-char-named` | Frontend/Slice | Slice.Expr.reprAccess: a character or `_Bool` access to a named object counts, as if it could share a union's bytes (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
+| `m72-union-unseq-rooted` | Frontend/Slice | Slice.ExprNode.facts: a member access to a rooted union (a variable, or a member or element of one) counts as one that is not rooted, for the second clause of slice.union-unseq | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-unrooted-join` | Frontend/Slice | Slice.FullFacts.join: a member access to a union that is not rooted in the second summary is dropped (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq_members` | not measured |
 | `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
 | `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
@@ -6606,6 +6689,31 @@ withdrawn.
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
+
+## Quake Q5 C2-int: an internal call whose result is returned in memory
+
+The rules mutated here are `C.CallStep.internalMem`, `C.Step.tmpsEnd`,
+`C.Step.retInternal`, `C.Step.retInternalMem`, `C.Step.asmConflictTmpsUB`
+and `C.ExprCont.asmConflict`; see their definitions. The seven mutations
+below, of a premise, a case or a result, are not yet run (the weekly
+hosted run takes them). Each changes a rule that one assertion of
+`VerifiedCC/C/SemTestsInternalMem.lean` or `VerifiedCC/C/SemTestsAsm.lean`
+rejects. The same PR re-laid out the premises of `Step.retInternal`,
+`CallStep.internalMem` and `CallStep.internalMemVol`, so that the hunks of `c-r1-call-settle`,
+`c-r1-call-identical`, `c-r1-dangling-arg`, `va-internal-variadic`,
+`va-internalvol-variadic`, `cc-retinternal-bycall`,
+`cc-retinternal-plugret` and `atom-param-nonatomic` again match once,
+with their tests kept (adapted to the new premises).
+
+| Mutation | Module | Change | Test | Kill |
+|---|---|---|---|---|
+| `q5-c2-tmpsend-free` | C/Step | Step.tmpsEnd: the temporaries are not freed | C/SemTestsInternalMem `tmps_end` | not measured |
+| `q5-c2-tmpsend-base` | C/Step | Step.tmpsEnd: the temporaries stay in the activation's base | C/SemTestsInternalMem `tmps_end` | not measured |
+| `q5-c2-internalmem-tmp` | C/Step | CallStep.internalMem: the result object is no temporary of the full expression | C/SemTestsInternalMem `call_mem` | not measured |
+| `q5-c2-retmem-nostore` | C/Step | Step.retInternalMem: the caller resumes from the memory before the store | C/SemTestsInternalMem `ret_mem_stores` | not measured |
+| `q5-c2-retinternal-any` | C/Step | Step.retInternal: a result returned in memory may be returned directly | C/SemTestsInternalMem `ret_mem_only` | not measured |
+| `q5-c2-asmconflict-tmps` | C/Step | Step.asmConflictTmpsUB: no conflict under a call's temporaries is undefined | C/SemTestsAsm `asm_conflict_tmps_ub` | not measured |
+| `q5-c2-asmconflict-def` | C/Step | ExprCont.asmConflict: no conflict seen under a call's temporaries | C/SemTestsAsm `asm_vol_rmw_read_conflict_tmps_ub` | not measured |
 
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 
@@ -8954,9 +9062,10 @@ first; these mutate the record routes. Registered and run once on the PR.
 
 The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
 the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
-decision-72 refusals of a type naming a structure or union,
-`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
-could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+decision-72 refusal of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and the completeness limit on a
+list another function could write, `Expr.vaObj?`, `Stmt.vaEsc` and
+`vaTainted`, `slice.va-arg-list`) and
 `Typed`'s `vaArg` arms.
 Registered and run once on the PR.
 
@@ -8977,6 +9086,8 @@ Registered and run once on the PR.
 | `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
 | `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
+| `va-arg-list-copy` | Slice | vaTainted: a va_copy from a list that escapes does not taint its destination | LowerTests `va_arg_list_copy` | not measured |
+| `va-arg-list-copy-round` | Slice | vaTainted: one round, not the fixpoint | LowerTests `va_arg_list_copy` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

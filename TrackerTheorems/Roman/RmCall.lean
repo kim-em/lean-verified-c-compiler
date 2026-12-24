@@ -75,7 +75,7 @@ theorem callStep_rm (hL : RmLink L u bl) (ha : a.unit = u) {pl : BlockId → Nat
   have hc₁ : L.CompatTy a.unit u (.int .int) (.int .int) := by rw [ha]; exact hL.argCompatI
   have hc₂ : L.CompatTy a.unit u tPC.ty tPC.ty := by rw [ha]; exact hL.argCompatP
   refine ⟨_, .internal hp' hv (noConflict_reads hfps) rfl hblk hal hkd hL.defn rmDecl_variadic
-    (by rw [ha, rmDecl_type]; exact hL.compat) ?_ ?_ rmBody_hasVolParam (bindParams_rm hL.target h0 h1 hsl)⟩
+    (by rw [ha, rmDecl_type]; exact hL.compat) ?_ ?_ rmBody_hasVolParam rfl (bindParams_rm hL.target h0 h1 hsl)⟩
   · rw [hty, rmBody_incoming]
     exact .cons (.inl hc₁) (.cons (.inl hc₂) .nil)
   · intro w hw
@@ -94,7 +94,7 @@ theorem rmCallee (hL : RmLink L u bl) (hrs : RmSpec L E u bl) (log : List Event)
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "roman", rmDecl, rmBody, hkd, hL.defn, rmDecl_variadic, rmBody_hasVolParam⟩
+    exact ⟨u, "roman", rmDecl, rmBody, hkd, hL.defn, rmDecl_variadic, rmBody_hasVolParam, rfl⟩
   step hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hsl, -⟩ := CallSlot.of_memOK hok
@@ -112,7 +112,7 @@ theorem rmCallee (hL : RmLink L u bl) (hrs : RmSpec L E u bl) (log : List Event)
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_rm_inv hL.target (by omega) (by omega) hbind
     refine hrs n hn _ _ _ bd hok hlet hbuf fun k m₂ a' hfn hR hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact rmDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hR hok₂ hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hR hok₂ hpr
 end
 
 end TrackerTheorems.Roman

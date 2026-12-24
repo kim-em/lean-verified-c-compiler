@@ -179,6 +179,9 @@ theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {
     | (simp [RExpr.done] at hd; done)
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
+  case tmpsEnd h => simp [hd] at h
+  case asmConflictTmpsUB hx => exact absurd hx (hc.noConflict _)
+  case asmVolRMWConflictTmpsUB => exact absurd ‹ExprCont.asmConflict _ _› (hc.noConflict _)
   case exprStep =>
     rename_i r₀ x r' m' _ hplr hr
     have hp' : Plug r r₀ x r' := by
@@ -279,12 +282,13 @@ theorem step_callsP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
     hnc hd hc hcs hs
 
 /-- The callee of every ready call in `r` is a non-variadic definition of
-the units with no volatile parameter. -/
+the units with no volatile parameter, whose result is not returned in
+memory. -/
 def CallsInternal (L : Linked) (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
     valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
-      d.type.variadic = false ∧ hasVolParam body = false
+      d.type.variadic = false ∧ hasVolParam body = false ∧ retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false
 
 /-- **A call into the units** (`CallStep.internal`): the only call steps
 of an expression whose ready calls are all internal. -/
@@ -298,11 +302,14 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs ∧
       s = .stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m' := by
   cases hs with
-  | internal hp hv _ hn hb _ hk hf _ _ _ _ _ hbind =>
+  | internal hp hv _ hn hb _ hk hf _ _ _ _ _ _ hbind =>
     exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, ⟨_, hn⟩, hb, hk, hf, hbind, rfl⟩
   | internalVol hp hv _ hn hb _ hk hf _ _ _ _ hvol =>
-    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
+    obtain ⟨u, sym, d, body, hk', hf', -, hvol', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hvol'] at hvol
+  | internalMem hp hv _ hn hb _ hk hf _ _ _ _ _ hrm | internalMemVol hp hv _ hn hb _ hk hf _ _ _ _ _ hrm =>
+    obtain ⟨u, sym, d, body, hk', hf', -, -, hrm'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
+    rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hrm'] at hrm
   | internalVa hp hv _ hn hb _ hk hf hva =>
     obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
@@ -350,11 +357,13 @@ theorem bindParams_one_exists {L : Linked} {a : Act} {m : Mem} {p : Param} {v x 
 callee's blocks die and the value fills the caller's hole. -/
 theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {a : Act} {e : RExpr}
     {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
-    (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false) (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
     (hs : Step L E log (.ret v k a (.internal e c k' a' :: stk) m) l s) :
     l = none ∧ ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k' a' stk (m.freeAll k.scopes) := by
   cases hs with
-  | retInternal _ hp => exact ⟨rfl, _, _, hp, rfl⟩
+  | retInternal _ _ hp => exact ⟨rfl, _, _, hp, rfl⟩
+  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+    rw [hrm] at h; cases h
   | retIndetUB h => exact absurd hpass h
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
@@ -365,13 +374,13 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
 
 theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}
     {a : Act} {e : RExpr} {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem}
-    (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false) (hpass : Passable m v) (hnr : ¬ L.NoreturnFn a.fn)
     (hex : ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e')
     (h : ∀ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' → Exec L E log Q (.expr e' c k' a' stk (m.freeAll k.scopes))) :
     Exec L E log Q (.ret v k a (.internal e c k' a' :: stk) m) := by
   obtain ⟨fp, e', hp⟩ := hex
-  refine .step ⟨_, .retInternal hpass hp⟩ (fun l s hs => (step_retInternal hpass hnr hs).1) fun s hs => ?_
-  obtain ⟨-, fp', e'', hp', rfl⟩ := step_retInternal hpass hnr hs
+  refine .step ⟨_, .retInternal hrm hpass hp⟩ (fun l s hs => (step_retInternal hrm hpass hnr hs).1) fun s hs => ?_
+  obtain ⟨-, fp', e'', hp', rfl⟩ := step_retInternal hrm hpass hnr hs
   exact h _ _ hp'
 /-! ### Expressions with calls -/
 

@@ -81,7 +81,7 @@ theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, Pu
       (fun p hp => hPl p (hlj ▸ hp.append _)) fun evs₁ m₂ hw₁ hk₂ hok₂ hext₂ => ?_
     have hi₂ := hi₁.keeps hk₂ hok₂ hext₂
     have hPa : P (log₀ ++ evs ++ evs₁) := hPl _ (hlj ▸ (WritesPre.done hw₁).append _)
-    refine reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) hPa ?_
+    refine reach_of_rule (fun h => exec_retVoid rfl (puDecl_noreturn L) h) hPa ?_
     refine reach_of_rule exec_nullSeq hPa ?_
     refine only_exprS.reach hPa ?_
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hi₂.pb

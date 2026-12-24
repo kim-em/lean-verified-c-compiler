@@ -60,7 +60,8 @@ theorem sr_call {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term
         (.internal { a' with vaOut := n } (ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is.map (Mx.Instr.rename (S a.fn))) term' :: stk') m)
       (.run (enter u fn fr (frameBase a.sp) 0 (fun v => ρ' (S fn v)) a.heap) b.body b.term
         (.internal { a with vaOut := n } ret is term :: stk) m) := by
-  refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]) rfl, rfl,
+  refine .run ⟨Same.ofFn rfl rfl (by simp [enter, hrun.same.sp]) rfl rfl (by simp [enter, hrun.same.heap]) rfl
+    (by simp [enter, hrun.same.sp]) rfl, rfl,
     ⟨fn.entry, b, [], hb, rfl, rfl⟩, rfl, rfl, fun v _ => rfl⟩
     (.cons (.internal (susp_call (hrun.withVa n) hdefs hcopy)) hstk)
 
@@ -120,7 +121,7 @@ theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VR
     RunRel S { c' with regs := ρ', heap := h' } is' t' { c with regs := ρ, heap := h } is t := by
   obtain ⟨l, b, pre, i, hb, hbody, hterm, _, _⟩ := hs.pos
   exact ⟨⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots, hs.same.sig, hs.same.va,
-    hs.same.vaOut⟩, hs.fn,
+    hs.same.vaOut, hs.same.sp, hs.same.dyn⟩, hs.fn,
     ⟨l, b, pre ++ [i], hb, by simp [hbody], hterm⟩, hs.ecode, hs.eterm, hr⟩
 
 /-- The value returned by the renamed callee is the original's. -/
@@ -184,5 +185,13 @@ theorem edge_fwd {a' a : Act} {term : Mx.Term} {code' : List Mx.Instr} {term' : 
       rcases he with rfl | rfl <;> simp [hv])
   rw [takeEdge_rename hrun.fn e hu, h]
   exact ⟨_, _, rfl⟩
+
+/-! ### The dynamic stack (docs/design/VLA.md section 4.5) -/
+
+/-- The size of a renamed dynamic allocation is the original's. -/
+theorem dynBytes_rel {a' a : Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {code' : List Mx.Instr}
+    {term' : Mx.Term} (hrun : RunRel S a' code' term' a (i :: is) term) {n : VReg} (hn : i.dynSizeReg = some n) :
+    dynBytes a' (S a.fn n) = dynBytes a n := by
+  unfold dynBytes; rw [regs_uses hrun n (Instr.dynSizeReg_uses hn)]
 
 end VerifiedCC.Proof.Alloc

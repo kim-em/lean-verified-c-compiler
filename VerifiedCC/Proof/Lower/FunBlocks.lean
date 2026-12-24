@@ -362,7 +362,7 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | litZeroBF _ _ _ _ _ hw => exact funBlocks_bfWrite hw hp
   | vaStart => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit hp _ _) _ _ _)
   | vaEnd => exact funBlocks_of_blocks rfl (funBlocks_commit hp _ _)
-  | vaCopy _ hg => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_vaListGet hg hp) _ _) _ _ _)
+  | vaCopy => exact funBlocks_of_blocks rfl (funBlocks_setAt (funBlocks_commit (funBlocks_commit hp _ _) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn => exact funBlocks_setAt (funBlocks_vaOvfNext hn (funBlocks_load hl (funBlocks_commit (funBlocks_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl => exact funBlocks_setAt (funBlocks_load hl (funBlocks_commitAdd (funBlocks_vaListGetFp hg hp) _ _)) _ _ _

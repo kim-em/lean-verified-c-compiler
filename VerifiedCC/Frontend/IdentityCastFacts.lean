@@ -19,48 +19,48 @@ namespace VerifiedCC.Frontend
 
 open LeanCFrontend LeanCFrontend.Ast
 
-theorem identityPtrCast_spec {k : ConvKind} {s d : QualType} (h : Slice.identityPtrCast k s d = true) :
-    k = .cast ∧ (∃ τ, Slice.QualType.sliceV? s = some (.ptr τ)) ∧
-      Slice.QualType.sliceV? d = Slice.QualType.sliceV? s ∧ C.tyCompat s.ty d.ty = true := by
+theorem identityPtrCast_spec {es : Array EnumInfo} {k : ConvKind} {s d : QualType} (h : Slice.identityPtrCast es k s d = true) :
+    k = .cast ∧ (∃ τ, Slice.QualType.sliceV? es s = some (.ptr τ)) ∧
+      Slice.QualType.sliceV? es d = Slice.QualType.sliceV? es s ∧ C.tyCompat s.ty d.ty = true := by
   unfold Slice.identityPtrCast at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨hk, hp⟩, hid⟩, hc⟩ := h
   refine ⟨by cases k <;> first | rfl | exact absurd hk (by decide), ?_, ?_, hc⟩
   · revert hp
-    cases ho : Slice.QualType.sliceP? s with
+    cases ho : Slice.QualType.sliceP? es s with
     | none => simp
     | some t =>
       have := Proof.Lower.sliceV_of_sliceP ho
       cases t <;> simp_all
   · unfold Slice.identityConv at hid
     revert hid
-    cases h₁ : Slice.QualType.sliceP? s <;> cases h₂ : Slice.QualType.sliceP? d <;> simp
+    cases h₁ : Slice.QualType.sliceP? es s <;> cases h₂ : Slice.QualType.sliceP? es d <;> simp
     intro h; subst h
     rw [Proof.Lower.sliceV_of_sliceP h₁, Proof.Lower.sliceV_of_sliceP h₂]
 
 /-- An identity pointer cast is not of a pointer to a function (fn-ptr
 F3a). -/
-theorem identityPtrCast_notFn {k : ConvKind} {s d : QualType} (h : Slice.identityPtrCast k s d = true) :
-    ∀ r ps, Slice.QualType.sliceV? s ≠ some (.ptr (.fn r ps)) := by
+theorem identityPtrCast_notFn {es : Array EnumInfo} {k : ConvKind} {s d : QualType} (h : Slice.identityPtrCast es k s d = true) :
+    ∀ r ps, Slice.QualType.sliceV? es s ≠ some (.ptr (.fn r ps)) := by
   intro r ps hs
   unfold Slice.identityPtrCast at h
-  cases ho : Slice.QualType.sliceP? s with
+  cases ho : Slice.QualType.sliceP? es s with
   | none => rw [ho] at h; simp at h
   | some t =>
     rw [Proof.Lower.sliceV_of_sliceP ho] at hs; cases hs
     rw [ho] at h; simp at h
 
 /-- An identity pointer cast is never of another kind than `cast`. -/
-theorem identityPtrCast_cast {k : ConvKind} {s d : QualType} (hk : k ≠ .cast) :
-    Slice.identityPtrCast k s d = false := by
+theorem identityPtrCast_cast {es : Array EnumInfo} {k : ConvKind} {s d : QualType} (hk : k ≠ .cast) :
+    Slice.identityPtrCast es k s d = false := by
   unfold Slice.identityPtrCast
   cases k <;> first | exact absurd rfl hk | rfl
 
 /-- An identity pointer cast's result type is a slice type. -/
-theorem identityPtrCast_none {k : ConvKind} {s d : QualType} (h : Slice.QualType.sliceV? d = none) :
-    Slice.identityPtrCast k s d = false := by
+theorem identityPtrCast_none {es : Array EnumInfo} {k : ConvKind} {s d : QualType} (h : Slice.QualType.sliceV? es d = none) :
+    Slice.identityPtrCast es k s d = false := by
   unfold Slice.identityPtrCast Slice.identityConv
   rw [Proof.Lower.sliceP_none h]
-  cases Slice.QualType.sliceP? s <;> simp
+  cases Slice.QualType.sliceP? es s <;> simp
 
 end VerifiedCC.Frontend

@@ -119,6 +119,12 @@ structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body 
   tR_ty : tR.ty = .pointer q
   body_eq : ∃ l₁ l₂ l₃ f₁ f₂, body.body = .block #[] #[castRetS pn tP tR l₁ l₂ l₃ f₁ f₂]
 
+/-- A cast function's result, a pointer, is not returned in memory. -/
+theorem CastFn.retNotMem {L : Linked} {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {pn : String}
+    {tP tR q₀ q : QualType} (hF : CastFn L u sym d body pn tP tR q₀ q) :
+    retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false := by
+  rw [hF.type]; show retInMem _ _ _ tR.ty = false; rw [hF.tR_ty]; rfl
+
 /-- **What a call of the cast function needs of the memory**: `bf` the
 live block of the function `sym` defined in unit `u`
 (`.function (some u) sym`), and the argument `.blk b o .whole` a block pointer of a live block,
@@ -156,7 +162,7 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
     have hv : d.type.variadic = false := by rw [hF.type]; rfl
-    exact ⟨u, sym, d, body, hkd, hF.defn, hv, hF.hasVol⟩
+    exact ⟨u, sym, d, body, hkd, hF.defn, hv, hF.hasVol, hF.retNotMem⟩
   step {m r c k stk fn gen ty kas x e'} hok hI hp hargs := by
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
     obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
@@ -168,7 +174,7 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     have hvs : valsOf (.val (.ptr (.blk bf 0 .whole)) [] :: kas) = some (.ptr (.blk bf 0 .whole) :: [.ptr (.blk b o .whole)], [] :: fps) := by
       simp [valsOf, hv]
     refine ⟨_, .internal hp' hvs (noConflict_reads ?_) rfl hblk hal hkd hF.defn
-      (by rw [hF.type]; rfl) (by rw [ha]; exact hF.compat) ?_ ?_ hF.hasVol (bindParams_args hfit hs)⟩
+      (by rw [hF.type]; rfl) (by rw [ha]; exact hF.compat) ?_ ?_ hF.hasVol hF.retNotMem (bindParams_args hfit hs)⟩
     · intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -211,7 +217,8 @@ theorem castCallee (hF : CastFn L u sym d body pn tP tR q₀ q) (log : List Even
     have hC := Keeps.callN_consistent hpush (Keeps.refl hokE.fresh) hpl
     have hpass : Passable (pushArgs (L.declTy u) m body.params.toList [.ptr (.blk b o .whole)]) (.ptr (.blk b o .whole)) := by
       simpa [Passable, Val.Indet, Mem.norm, LivePtr, Mem.isAlive, hbq'] using halq
-    refine exec_retInternal hpass hF.noret hex fun fp e' hpr => ?_
+    refine exec_retInternal hF.retNotMem hpass hF.noret hex
+      fun fp e' hpr => ?_
     rw [hsc]
     exact hk _ fp e' hK (hok.keeps hK ⟨_, hC⟩) hpr
 end

@@ -185,13 +185,14 @@ theorem ra_reserved {E : ECtx} (hN : SlotsNodup E) {a : Mx.Act} (hok : FrameOK E
     have L := ofFunc_layout a.fn (E.al a.fn)
     have := L.spillBase; have := L.edgeBase; have := L.edgeEnd; have := L.outEnd; have := L.slotEnd
     have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
-    unfold Mx.Act.sp; have := hin.2.1; rw [hsz] at this ⊢; omega)
+    rw [hok.sp]; have := hin.2.1; rw [hsz] at this ⊢; omega)
+  have hsp : a.sp ≤ x := by rw [hok.sp]; have := hin.2.1; omega
+  have hdyn := hok.dyn
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
   have hnd := hN _ _ _ hu hfm
   unfold Mx.Act.reserved
-  have hsp : a.sp ≤ x := by unfold Mx.Act.sp; have := hin.2.1; omega
   simp only [decide_eq_true hsp, decide_eq_true h2, Bool.true_and, Bool.not_eq_true', hva, hvo, Bool.not_false,
-    Bool.and_true]
+    Bool.and_true, Mx.Act.inDyn, hdyn, List.any_nil]
   unfold Mx.Act.inSlot
   rw [List.any_eq_false]
   intro d hd
@@ -263,14 +264,14 @@ theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.fra
   have hin := hok.frameIn
   have hc16 : c.base % 16 = 0 := hok.2.2.1.1
   have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
-  unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
+  unfold Bridge.Flat.frameBase; rw [hok.sp]; have := hin.2.1; omega
 
 theorem reserved_frame {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) {y : Nat} (hy : c.reserved y = true) :
     E.I.base.stackLo ≤ y ∧ c.sp ≤ y ∧ y < c.base ∧ c.base ≤ E.I.base.top := by
   have hin := hok.frameIn
   unfold Mx.Act.reserved at hy
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hy
-  exact ⟨by have := hin.1; omega, hy.1.1.1.1, hy.1.1.1.2, hin.2.2.1⟩
+  exact ⟨by have := hin.1; omega, hy.1.1.1.1.1, hy.1.1.1.1.2, hin.2.2.1⟩
 
 theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
     {M M' : DataMem} (hM : ∀ y, a.reserved y = true → a.sp + outAreaOf a.fn ≤ y → byte M' y = byte M y)
@@ -1250,6 +1251,10 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | callInd g args ret => exact absurd rfl (hci g args ret)
   | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
     exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
+  | dynAlloc | alloca | release =>
+    obtain ⟨⟨un, hu, hfm⟩, -⟩ := hbody.2.2.2.frameOK
+    have hi : _ ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
+    exact absurd (hP.noDyn _ _ hu _ hfm _ (block_mem hb) _ hi) (by simp [Mx.Instr.isDyn])
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

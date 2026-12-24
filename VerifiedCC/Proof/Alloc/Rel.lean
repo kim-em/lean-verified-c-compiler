@@ -77,10 +77,10 @@ inductive SR : State → State → Prop
 variable {S}
 
 theorem Same.with {a' a : Act} (h : Same a' a) (ρ' ρ : Regs) : Same { a' with regs := ρ' } { a with regs := ρ } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, h.sp, h.dyn⟩
 
 theorem Same.withVa {a' a : Act} (h : Same a' a) (n : Nat) : Same { a' with vaOut := n } { a with vaOut := n } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, rfl, h.sp, h.dyn⟩
 
 theorem RunRel.withVa {a' a : Act} {code' code : List Mx.Instr} {term' term : Mx.Term}
     (h : RunRel S a' code' term' a code term) (n : Nat) :
@@ -88,8 +88,9 @@ theorem RunRel.withVa {a' a : Act} {code' code : List Mx.Instr} {term' term : Mx
   ⟨h.same.withVa n, h.fn, h.pos, h.ecode, h.eterm, h.regs⟩
 
 theorem Same.ofFn {a' a : Act} (hfn : a'.fn = renF S a.fn) (hu : a'.unit = a.unit) (hb : a'.base = a.base)
-    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut) : Same a' a :=
-  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv⟩
+    (hf : a'.frame = a.frame) (ho : a'.outSP = a.outSP) (hh : a'.heap = a.heap) (hv : a'.vaOut = a.vaOut)
+    (hsp : a'.sp = a.sp) (hd : a'.dyn = a.dyn) : Same a' a :=
+  ⟨hu, hb, hf, ho, hh, by rw [hfn]; rfl, by rw [hfn]; rfl, by rw [hfn]; rfl, hv, hsp, hd⟩
 
 theorem stkReserved_rel {stk' stk : List Frame} (h : StkRel S stk' stk) : stkReserved stk' = stkReserved stk := by
   induction h with

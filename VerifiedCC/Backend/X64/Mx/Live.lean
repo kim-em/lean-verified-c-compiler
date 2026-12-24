@@ -42,6 +42,8 @@ def Instr.uses : Instr → List VReg
   | .callInd f args _ => f :: args.map (·.reg)
   | .vload _ _ a => a.vregs
   | .vstore _ a s => a.vregs ++ s.vregs
+  | .dynAlloc _ _ n | .alloca _ n => [n]
+  | .release mk => [mk]
 
 /-- The registers an instruction writes. -/
 def Instr.defs : Instr → List VReg
@@ -54,6 +56,9 @@ def Instr.defs : Instr → List VReg
   | .call _ _ ret | .callInd _ _ ret => (ret.bind (·.2.2)).toList
   | .vload _ d _ => [d]
   | .vstore .. => []
+  | .dynAlloc d mk _ => [mk, d]
+  | .alloca d _ => [d]
+  | .release _ => []
 
 /-- A full-width register copy `d := s`: afterwards `d` and `s` hold the
 same value, so they need not differ (Chaitin's copy rule). -/

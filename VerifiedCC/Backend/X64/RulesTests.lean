@@ -78,7 +78,7 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | @vload t _ _ _ _ | @vstore t _ _ _ | @vaArg t _ _ _ =>
     rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
       exact mem_fixed (by decide)
-  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence | vaStart | vaEnd | exposeFrags => (try simp only [sigOf]); exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence | vaStart | vaEnd | vaCopy | exposeFrags => (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
 /-- The exposure's signature is its own fixed one (no code), not another
@@ -162,7 +162,7 @@ def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, st
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
-    heap := [] }
+    heap := [], sp := 0 }
 
 /-- Run straight-line code from registers `ρ` and memory `m`. -/
 def runMem (ρ : Regs) (m : FMem) : List Mx.Instr → Option (Regs × FMem)

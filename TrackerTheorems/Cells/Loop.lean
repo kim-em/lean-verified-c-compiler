@@ -209,7 +209,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     have hi₂ := hi₁.keepsE hk₂ hok₂ hext₂
     have hch₂ : Chain bpool M₂ := hch₁.of_blocks (hi₁.pool_keepsE hk₂)
     have hPa : P (log₀ ++ evs ++ evs₁) := hPl _ (hline ▸ (WritesPre.done hw₁).append _)
-    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; exact plDecl_noreturn L) h) hPa ?_
+    refine reach_of_rule (fun h => exec_retVoid (by rw [hfn]; rfl) (by rw [hfn]; exact plDecl_noreturn L) h) hPa ?_
     refine reach_of_rule exec_nullSeq hPa ?_
     -- `putchar('\n');`
     refine only_exprS.reach hPa ?_

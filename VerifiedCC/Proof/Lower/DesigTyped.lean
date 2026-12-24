@@ -33,7 +33,7 @@ def tyIsPtr : Slice.Ty → Bool
   | .ptr _ => true
   | _ => false
 
-theorem sliceV_pointer {q : QualType} {σ : Slice.Ty} (h : Slice.CType.sliceV? (.pointer q) = some σ) : tyIsPtr σ = true := by
+theorem sliceV_pointer {es : Array EnumInfo} {q : QualType} {σ : Slice.Ty} (h : Slice.CType.sliceV? es (.pointer q) = some σ) : tyIsPtr σ = true := by
   rcases q with ⟨t, qs, w⟩
   cases t
   case function f =>
@@ -49,8 +49,8 @@ theorem sliceV_pointer {q : QualType} {σ : Slice.Ty} (h : Slice.CType.sliceV? (
     | (obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.1 h; rfl)
     | (split at h <;> cases h; rfl)
 
-theorem isPtrTy_of_cslice {vo : Bool} {qs w} {t : CType} {σ : Slice.Ty}
-    (h : (match vo with | false => Slice.CType.slice? t | true => Slice.CType.sliceV? t) = some σ) :
+theorem isPtrTy_of_cslice {es : Array EnumInfo} {vo : Bool} {qs w} {t : CType} {σ : Slice.Ty}
+    (h : (match vo with | false => Slice.CType.slice? es t | true => Slice.CType.sliceV? es t) = some σ) :
     isPtrTy (.mk t qs w) = tyIsPtr σ := by
   cases t
   case pointer q =>
@@ -58,23 +58,26 @@ theorem isPtrTy_of_cslice {vo : Bool} {qs w} {t : CType} {σ : Slice.Ty}
     · rcases ptr_slice h with ⟨_, _, _, -, rfl⟩ | ⟨_, _, -, rfl⟩ | ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩ <;> rfl
     · exact (sliceV_pointer h).symm
   case int k => cases vo <;> simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h <;> split at h <;> cases h <;> rfl
+  case enum e =>
+    cases vo <;> simp only [Slice.CType.slice?, Slice.CType.sliceV?] at h <;>
+      (obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.1 h; rfl)
   all_goals cases vo <;> simp [Slice.CType.slice?, Slice.CType.sliceV?] at h
 
-theorem isPtrTy_of_slice {vo : Bool} {q : QualType} {σ : Slice.Ty}
-    (h : (match vo with | false => Slice.QualType.slice? q | true => Slice.QualType.sliceV? q) = some σ) :
+theorem isPtrTy_of_slice {es : Array EnumInfo} {vo : Bool} {q : QualType} {σ : Slice.Ty}
+    (h : (match vo with | false => Slice.QualType.slice? es q | true => Slice.QualType.sliceV? es q) = some σ) :
     isPtrTy q = tyIsPtr σ := by
   rcases q with ⟨t, qs, w⟩
   cases vo <;> simp only [Slice.QualType.slice?, Slice.QualType.sliceV?] at h <;> split at h <;>
     first | cases h | exact isPtrTy_of_cslice (vo := false) h | exact isPtrTy_of_cslice (vo := true) h
 
-theorem isPtrTy_of_isPtr {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true) : isPtrTy e.ty = true := by
+theorem isPtrTy_of_isPtr {es : Array EnumInfo} {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr es e vo = true) : isPtrTy e.ty = true := by
   simp only [Typed.isPtr, Typed.tyOf] at h
   split at h
   · cases h
   · next τ hτ => rw [isPtrTy_of_slice hτ]; rfl
   · cases h
 
-theorem isPtrTy_of_isFnPtrE {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE e vo = true) : isPtrTy e.ty = true := by
+theorem isPtrTy_of_isFnPtrE {es : Array EnumInfo} {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE es e vo = true) : isPtrTy e.ty = true := by
   simp only [Typed.isFnPtrE, Typed.tyOf, Option.any_eq_true] at h
   obtain ⟨σ, hσ, hf⟩ := h
   rw [isPtrTy_of_slice (vo := vo) hσ]
@@ -87,10 +90,10 @@ theorem isPtrTy_of_void {q : QualType} (h : Slice.isVoidTy q = true) : isPtrTy q
   rcases q with ⟨t, qs, w⟩; cases t <;> first | rfl | simp [Slice.isVoidTy] at h
 
 
-theorem isPtrTy_comma {vo : Bool} {b : Ast.Expr} {ty : QualType}
+theorem isPtrTy_comma {es : Array EnumInfo} {vo : Bool} {b : Ast.Expr} {ty : QualType}
     (h : Slice.isVoidTy ty = true ∧ Slice.isVoidTy b.ty = true ∨
-      ((match vo with | false => Slice.QualType.slice? ty | true => Slice.QualType.sliceV? ty)).isSome = true ∧
-        Typed.tyOf b vo = (match vo with | false => Slice.QualType.slice? ty | true => Slice.QualType.sliceV? ty)) :
+      ((match vo with | false => Slice.QualType.slice? es ty | true => Slice.QualType.sliceV? es ty)).isSome = true ∧
+        Typed.tyOf es b vo = (match vo with | false => Slice.QualType.slice? es ty | true => Slice.QualType.sliceV? es ty)) :
     isPtrTy b.ty = isPtrTy ty := by
   rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
   · rw [isPtrTy_of_void h1, isPtrTy_of_void h2]
@@ -105,7 +108,7 @@ theorem isPtrTy_commaF {b : Ast.Expr} {ty : QualType} (h1 : (Slice.QualType.flt?
   rw [isPtrTy_of_flt hk, isPtrTy_of_flt (q := b.ty) h2]
 
 /-- `_Bool` is no pointer type (at either `vol` flag). -/
-theorem qIsBool_not_ptr {vo : Bool} {q : QualType} (h : Typed.qIsBool q vo = true) : isPtrTy q = false := by
+theorem qIsBool_not_ptr {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.qIsBool es q vo = true) : isPtrTy q = false := by
   simp only [Typed.qIsBool, beq_iff_eq] at h
   exact (isPtrTy_of_slice h).trans rfl
 
@@ -207,7 +210,7 @@ theorem fltOf_composite {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .composite k) : 
   obtain rfl : t = _ := h
   rfl
 
-theorem tyOf_composite {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .composite k) : Typed.tyOf e vo = none := by
+theorem tyOf_composite {es : Array EnumInfo} {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .composite k) : Typed.tyOf es e vo = none := by
   rcases e with ⟨n, ⟨t, qs, w⟩, c, l⟩
   obtain rfl : t = _ := h
   cases vo <;> simp only [Typed.tyOf, Ast.Expr.ty, Slice.QualType.slice?, Slice.QualType.sliceV?, Slice.CType.slice?,
@@ -220,7 +223,7 @@ theorem srcT_assign_laidOut {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {l q : Ast.E
     LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
   have hagg : Typed.aggAssignOk Y l q ty fl false vo = true := by
     rcases h with h | h | h | h
-    · have hs := tyOf_composite (vo := vo) hk
+    · have hs := tyOf_composite (es := Y.P.enums) (vo := vo) hk
       have hf := fltOf_composite hk
       cases fl <;> simp [Typed.expr, Typed.node', Typed.fltNode, Typed.isFlt, Typed.isScalar, hs, hf] at h <;> exact h.2
     · simp [Typed.lvalue] at h

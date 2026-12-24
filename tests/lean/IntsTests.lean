@@ -22,24 +22,24 @@ def ptrQ (k : IntKind) : QualType := .mk (.pointer (qt k)) {} none
 
 /-- Every integer type but `_Bool` and the 128-bit ones is a slice type. -/
 theorem int_kinds_in_slice :
-    (Slice.QualType.slice? (qt .char)).isSome = true ∧ (Slice.QualType.slice? (qt .ullong)).isSome = true ∧
-      (Slice.QualType.slice? (qt .ushort)).isSome = true ∧ (Slice.QualType.slice? (ptrQ .schar)).isSome = true := by
+    (Slice.QualType.slice? #[] (qt .char)).isSome = true ∧ (Slice.QualType.slice? #[] (qt .ullong)).isSome = true ∧
+      (Slice.QualType.slice? #[] (qt .ushort)).isSome = true ∧ (Slice.QualType.slice? #[] (ptrQ .schar)).isSome = true := by
   decide
 
 /-- `_Bool` is in the slice; `__int128` and `unsigned __int128` are not. -/
 theorem bool_in_int128_outside :
-    Slice.QualType.slice? (qt .bool) = some (.int .bool) ∧ (Slice.QualType.slice? (ptrQ .bool)).isSome = true ∧
-      Slice.QualType.slice? (qt .int128) = none ∧ Slice.QualType.slice? (qt .uint128) = none := by
+    Slice.QualType.slice? #[] (qt .bool) = some (.int .bool) ∧ (Slice.QualType.slice? #[] (ptrQ .bool)).isSome = true ∧
+      Slice.QualType.slice? #[] (qt .int128) = none ∧ Slice.QualType.slice? #[] (qt .uint128) = none := by
   decide
 
 /-- Conversions between integer types are in the slice; a
 `pointerToPointer` conversion between them (which the frontend never
 makes) is not, nor an integer to `_Bool`. -/
 theorem int_conversions :
-    (Slice.checkConv pos0 .usualArith (qt .int) (qt .ulong)).rejections.isEmpty = true ∧
-      (Slice.checkConv pos0 .cast (qt .llong) (qt .uchar)).rejections.isEmpty = true ∧
-      (Slice.checkConv pos0 .pointerToPointer (qt .int) (qt .long)).rejections.isEmpty = false ∧
-      (Slice.checkConv pos0 .cast (qt .int) (qt .bool)).rejections.isEmpty = false := by
+    (Slice.checkConv #[] pos0 .usualArith (qt .int) (qt .ulong)).rejections.isEmpty = true ∧
+      (Slice.checkConv #[] pos0 .cast (qt .llong) (qt .uchar)).rejections.isEmpty = true ∧
+      (Slice.checkConv #[] pos0 .pointerToPointer (qt .int) (qt .long)).rejections.isEmpty = false ∧
+      (Slice.checkConv #[] pos0 .cast (qt .int) (qt .bool)).rejections.isEmpty = false := by
   decide
 
 /-- The flattened initialisers of globals: integers of 1, 2, 4 and 8
