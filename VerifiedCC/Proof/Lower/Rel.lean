@@ -303,13 +303,39 @@ theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles 
 
 /-! ### `resTemp` in an activation with a result object -/
 
+theorem stWrites_markEntry : ∀ s, stWrites (markEntry s) = stWrites s
+  | .seq a b => by simp only [markEntry, stWrites, stWrites_markEntry a, stWrites_markEntry b]
+  | .instr i => by cases i <;> rfl
+  | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+
+theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
+  | 0, _ => rfl
+  | k + 1, .seq a b => by simp only [markSeq, stWrites, stWrites_markEntry, stWrites_markSeq k b]
+  | _ + 1, .instr i | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
+  | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
+  | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
+  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ => stWrites_markEntry _
+
+theorem stWrites_markInits (k : Nat) : ∀ s, stWrites (markInits k s) = stWrites s
+  | .scope ss t => by simp only [markInits, stWrites, stWrites_markSeq]
+  | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
+  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ => rfl
+
+/-- `lowS_noSetRes`, for the entry statement's lowering. -/
+theorem LowEntryAt.noSetRes {fl : Bool} {X : SCtx} {body S n'} (h : LowEntryAt fl X body 1 S n') :
+    resTemp.idx ∉ stWrites S := by
+  rcases h with ⟨-, h⟩ | ⟨-, S₀, h, rfl⟩
+  · exact lowS_noSetRes h
+  · rw [stWrites_markInits]; exact lowS_noSetRes h
+
 /-- A related activation with a result object runs a body lowered by
 `funcMem` (`ActRAt.res`), which sets no `resTemp`. -/
 theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
   have hm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
   obtain ⟨n, hS⟩ := funcMem_body hA.fn hm
-  exact lowS_noSetRes hS
+  exact hS.noSetRes
 
 /-- In a related activation with a result object the code sets no
 `resTemp` (`ActRes`). -/

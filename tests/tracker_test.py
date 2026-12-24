@@ -66,7 +66,7 @@ DEMOS = {
         ("memflip", "provenance"), ("vpoints", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
-        ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
+        ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
         ("cursor", "d72-sequencing"), ("popcount", "pic"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("constcommon", "common"), ("fact128", "unsupported"),
@@ -104,13 +104,15 @@ DEMOS = {
 # PR 2; vcopy: va_copy, varargs-defs PR 3, vpoints.c, a va_arg of a
 # structure pointer, the demo now; membyte: a byte view of a
 # member read inline, the slice.pun read lift, memflip.c, a store through
-# one, the demo now).
+# one, the demo now; wordbytes: a union member's address taken from the
+# declared union, d72-unions UA2', wordptr.c, the address through a
+# pointer, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1003,9 +1005,10 @@ check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart
 # earlier rule shadowing them: one message of each (slice.ptr-bytes is
 # lifted, #440 PR 3).
 d72_msgs = [
-    ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
-     "an access through it from one to the representation of the union's other members, where C17 has distinct "
-     "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-addr", "the address of a member of a union, or of a subobject of one, reached through a pointer, "
+     "a call or another lvalue whose syntax does not name a declared object: the semantics cannot tell an access "
+     "through it from one to the representation of the union's other members, where C17 has distinct objects "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
      "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
      "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
@@ -1798,7 +1801,7 @@ try:
 
         strict_bad_ = []
         # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1; membyte, the slice.pun read lift) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c"), ("membyte", "membyte.c")]:
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c"), ("membyte", "membyte.c"), ("wordbytes", "wordbytes.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1807,7 +1810,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, powkr, dsum, dnorm, revcast, digits, endian, dprint and bytes classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, powkr, dsum, dnorm, revcast, digits, endian, dprint, bytes and wordbytes classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1943,7 +1946,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte"]:
+                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)

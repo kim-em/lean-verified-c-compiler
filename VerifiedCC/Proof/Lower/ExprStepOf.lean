@@ -464,12 +464,13 @@ theorem vload_tyOK {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {x : Nat} {pa : 
     {m m' : C.Mem} {ev : C.Event} {v : C.Val} (hk : volOk t ch = true)
     (h : VolInstrStep G ρ (.vload (⟨x⟩ : Temp t) pa al ch) m ev ρ' m') (hρ : ρ' = ρ.set ⟨t, ⟨x⟩⟩ v) : TyOK t v := by
   cases h with
-  | load _ hl _ _ =>
+  | load hke _ hl _ _ =>
     have h1 := congrArg (fun ρ => (Expr.temp (⟨x⟩ : Temp t)).eval G ρ) hρ
     simp only [eval_temp_set] at h1
     cases h1
     cases ch with
     | char => exact loadV_tyOK hl
+    | entry => exact absurd rfl hke
     | plain => exact load_tyOK hl
     | fnPtr => cases t <;> simp [volOk] at hk
 
@@ -561,7 +562,7 @@ theorem exprCode_volStep {vo : Bool}
       | load _ hacc' hlv _ hrv ha =>
         rw [hacc₀] at hacc'; cases hacc'
         obtain ⟨-, _, -, hvv⟩ := volVal_of_volAbi hs' hk ha
-        exact hnv ⟨_, _, _, ((VolInstrStep.load hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
+        exact hnv ⟨_, _, _, ((VolInstrStep.load (readKind_ne_entry _ _ _) hpq (hcr₀.loadAt hacc₀ hlv) hrv hvv).memEq hx.mem.symm).1⟩
   · -- A volatile simple assignment.
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr

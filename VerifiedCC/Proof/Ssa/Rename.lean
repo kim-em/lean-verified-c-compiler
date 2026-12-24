@@ -327,7 +327,7 @@ theorem vstep_ren {i : Instr} {m ev ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rma
   all_goals first | (cases h; done) | skip
   case vload x p al ch =>
     cases h with
-    | load hp hl hr hv => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+    | load hk hp hl hr hv => exact ⟨_, .load hk (by rw [← eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
   case vstore p v al =>
     simp only [instrUses, List.mem_append] at hu
     cases h with
@@ -341,7 +341,7 @@ theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (r
     (h : VolInstrStep X ρs i m ev ρs' m') :
     ∃ ρ', VolInstrStep X ρ (renI u d i) m ev ρ' m' ∧ WRel d i ρ ρ' ρs ρs' := by
   cases h with
-  | load hp hl hr hv => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+  | load hk hp hl hr hv => exact ⟨_, .load hk (by rw [eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
   | store hp hv hs hr hvv =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)

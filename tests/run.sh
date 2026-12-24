@@ -6039,6 +6039,26 @@ for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.e
     pass "intake: $n.c is refused at line $ln: $msg ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# The memory-result fixtures (Quake Q5 PR 4): each refusal asserted at
+# its line and column, the result's declaration (`Slice.checkFunType`, as
+# `retMemDefOk` fails) or the definition (`Bounds`), the operand, the
+# call or the parameter, so that a refusal of the body cannot stand in
+# for it. From the loop's run.
+rr="the result of 'f' has type"
+for t in "retmem-complex:5:10:slice.type:$rr" "retmem-enum-member:6:10:slice.type:$rr" \
+         "retmem-flex:5:10:slice.type:$rr" "retmem-knr:5:10:slice.type:$rr" \
+         "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
+         "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
+         "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
+         "retmem-call:6:21:slice.type:a call has type" \
+         "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; col=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:$col: error: $msg" "$e" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at $ln:$col: $msg ($id)"
+  else fail "intake: $n.c: expected at $ln:$col: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
 # fixture at the expression or object its type refuses. From the loop's
 # run.
