@@ -66,6 +66,8 @@ theorem fits_ctxRw (N : List String) (X : Ctx) : fits (ctxRw N X) = fits X := rf
 theorem isVlaObj_ctxRw (N : List String) (X : Ctx) : isVlaObj (ctxRw N X) = isVlaObj X := rfl
 theorem varTy_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).varTy = X.varTy := rfl
 theorem boundObjOk_ctxRw (N : List String) (X : Ctx) : boundObjOk (ctxRw N X) = boundObjOk X := rfl
+theorem boundObjOk_rewriteProg (N : List String) (X : Ctx) :
+    boundObjOk { X with P := rewriteProg N X.P } = boundObjOk X := rfl
 theorem vars_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).vars = X.vars := rfl
 theorem T_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).T = X.T := rfl
 theorem enums_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P.enums = X.P.enums := rfl
@@ -85,8 +87,8 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
     (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
     (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
-    calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
-    rewriteProg_functions, *])
+    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, Bool.false_eq_true, ↓reduceIte, ctxRw,
+    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *])
   next =>
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]

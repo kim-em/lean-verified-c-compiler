@@ -2511,6 +2511,13 @@ MUTATIONS += [
          hunks=[("qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2",
                  "qIsSizeT X.P.enums X.T v.type")],
          test=(INTAKE_TESTS, "vla_bound_obj_misaligned_refused")),
+    dict(id="vla-typed-bound-expr-obj",
+         what="Typed: under vla, a type name's bound object (vlaBoundExpr's target) needs only size_t's type, not "
+              "its alignment, so C.Red.vlaBoundL's store can fail (the intake refuses such a tree instead)",
+         file=TYPED,
+         hunks=[("(X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo &&\n      qIsPromoted",
+                 "(X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo &&\n      qIsPromoted")],
+         test=(INTAKE_TESTS, "vla_bound_expr_obj_misaligned_refused")),
     dict(id="c2c-typed-ptrptr-vla-void",
          what='Typed: under vla, a pointerToPointer conversion to a pointer to qualified volatile void is typed',
          file=TYPED,

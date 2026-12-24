@@ -450,7 +450,8 @@ def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
   (q.ty matches .int _) && QualType.slice? es q == some (.int T.sizeT)
 
 /-- The object a declarator's bound is stored in (`Stmt.vlaBound`'s
-target, `C.Step.vlaBoundV`): of type `size_t` (`qIsSizeT`), at the
+target, `C.Step.vlaBoundV`, and a type name's, `Expr.vlaBoundExpr`'s,
+`C.Red.vlaBoundL`): of type `size_t` (`qIsSizeT`), at the
 alignment of its access (`C.accessOf`). The frontend gives the hidden
 bound objects `__vla_bound.N` that alignment; an object of another one
 is a tree the frontend does not produce, refused here, so that the
@@ -769,13 +770,14 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- a promoted integer type (`qIsPromoted`: its positivity is checked on
   -- that value, before its conversion to the hidden object's `size_t`,
   -- `C.Step.vlaBoundV`, C17 6.7.6.2p5), stored in a `size_t` object of
-  -- the function, and the node has the value of the expression that
+  -- the function at `size_t`'s layout (`boundObjOk`, as `Stmt.vlaBound`:
+  -- `C.Red.vlaBoundL` stores it by the same `Initialise`), and the node has the value of the expression that
   -- uses the type (`rest`): `void`, the same slice or floating value, or
   -- a structure or union of the same type; the pointer arithmetic is on a pointer to a
   -- variable length array (`isVPtr`), as `ptrAdd`, `ptrDiff`,
   -- `ptrCompoundAssign` and `ptrIncDec` are on other pointers.
   | .vlaSizeof _ sz, fl, true, vo => expr X sz fl true vo && qIsSizeT X.P.enums X.T sz.ty && qIsSizeT X.P.enums X.T ty
-  | .vlaBoundExpr b sz rest, fl, true, vo => (X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo &&
+  | .vlaBoundExpr b sz rest, fl, true, vo => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo &&
       qIsPromoted X.P.enums sz.ty && expr X rest fl true vo &&
       (isVoidTy ty && isVoidTy rest.ty ||
         (Slice.QualType.vmSlice? X.P.enums ty).isSome && Slice.QualType.vmSlice? X.P.enums ty == Slice.QualType.vmSlice? X.P.enums rest.ty ||

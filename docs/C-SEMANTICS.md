@@ -6146,7 +6146,10 @@ typedef that sets no bound (*Excluded* below).
   indeterminate has no step either, a restriction of the model (C17 asks
   `size_t` to hold the result of `sizeof`, 6.5.3.4p4, not the bound).
   The node is a redex of the slice, so each is undefined
-  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`). The node's value is `rest`'s, an
+  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`). The store
+  itself does not fail: `Frontend.Typed` asks the bound object to have
+  `size_t`'s layout here too (`Typed.boundObjOk`, as at a declarator,
+  *Bounds* above). The node's value is `rest`'s, an
   rvalue, with the size's accesses kept in its footprint
   (`vla_bound_expr_value`). For a type name the frontend emits the node
   exactly when the type name has a bound of its own to evaluate: for a
