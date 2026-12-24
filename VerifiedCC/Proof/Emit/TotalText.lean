@@ -2431,8 +2431,8 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
 on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
 (`unitChecks`, owed) with no atomic operation (`Emit.NoAtomForms`, the
-interim condition until docs/design/ATOMICS.md's PR A3-ii: `emit`
-refuses every other unit). -/
+interim condition until docs/design/ATOMICS.md's PR A3-ii: `emit`'s
+interim branch refuses a unit with one). -/
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
     Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true → Emit.NoAtomForms m →
       ∃ obj, emit o m al = .ok obj :=

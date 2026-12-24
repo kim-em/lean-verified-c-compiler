@@ -79,7 +79,7 @@ instruction only for a dead result and refuses the rest.
 | A1 | the forms of section 2 and their `Lc` and `Cfg` semantics (`InstrStep`), every pass's structural cases; the flat semantics refuses them (`FAct.instr`, so `.wrong`), `Bridge.ProgOk.static` excludes them (`StaticInst`, `OpsStatic`), selection refuses them (`scaleOkB`, the `dyn` fixed rule); this note | no | the cases of the existing pass proofs (linearisation, SSA, the model-only list, the slot and liveness facts) |
 | A2 | the flat semantics of the four forms and the bridge's simulation of them; `StaticInst` no longer excludes them | no | `Bridge.instr_sim`'s four cases |
 | A3-i | the `Mx` atomic forms (section 4) and their semantics (`exec`), their registers (`uses`, `defs`, renaming), allocation and destruction, slots and symbols; `emit` refuses them (`Emit.NoAtomForms`) and no rule's code contains one (`Mx.Instr.straight`) | no | the cases of allocation's and selection's generic proofs; the interim condition through allocation, destruction and selection |
-| A3-ii | `Mx` atomic operations through emission: `X86Asm.Atomic`'s directives, emitted literally; removes A3-i's interim refusals (section 4) | no | the emission simulation, by Proof/Emit's own stepping lemmas (`seq_rmwAt`); encodability |
+| A3-ii | `Mx` atomic operations through emission: `mov`'s sequence for `aload`, `X86Asm.Atomic`'s directives, emitted literally, for the others; removes A3-i's interim refusals (section 4) | no | the emission simulation, by Proof/Emit's own stepping lemmas (`seq_rmwAt`); encodability |
 | A4 | selection by 7.1's table, but for a used bitwise result (above); `scaleOkB` no longer refuses them | no | the selection simulation |
 | A5 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers) | no | the lowering simulation against `AtomicStep` and `Step.atomicUB` |
 | A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8) | `Slice.lean`, the driver | the intake tests |
@@ -91,26 +91,28 @@ Atomic structures and unions are not in this slice
 
 ## 4. The `Mx` forms (PRs A3-i and A3-ii)
 
-`Mx` has six atomic instructions. Each reads its operands (every
-register, the address's included), makes one access of exactly `w`
-bytes, then writes its destination; under the sequential semantics each
-is an ordinary access, silent, run by `exec`. The source operand is a
+`Mx` has six atomic instructions. Each but `afence` reads its operands
+(every register, the address's included) and makes one access of exactly
+`w.bytes` bytes of its object; `aload`, `axchg` and `axadd` then write
+their destination (`astore` and `alock` have none, `afence` neither
+access nor destination). Under the sequential semantics each is an
+ordinary access, silent, run by `exec`. The source operand is a
 register (`xchg` and `xadd` need one).
 
 | `Mx` | meaning | A4 selects it for | code (A3-ii; `X86Asm.Atomic`) |
 |---|---|---|---|
 | `aload w dst a` | `mov`'s from memory | `aload` | `mov`'s sequence (`loadAt`: `movzx` at 8 and 16 bits, `mov` at 32 and 64) |
 | `astore w o a src` | `store`'s; `o` chooses only the code | `astore` | `storeProg`: `mov` for relaxed and release, else `xchg` |
-| `axchg w dst a src` | `dst := *a; *a := src` | `armw xchg` | `exchangeProg` (`xchg`) |
-| `axadd sub w dst a src` | `dst := *a; *a := *a ± src`, wrapping | `armw add`/`sub`, the old value used | `fetchAddProg` / `fetchSubProg` (`neg`, then `lock xadd`) |
+| `axchg w dst a src` | with `src`'s value and the old word read first: `*a := src`, then `dst :=` the old word | `armw xchg` | `exchangeProg` (`xchg`) |
+| `axadd sub w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old ± y`, wrapping, then `dst := old` | `armw add`/`sub`, the old value used | `fetchAddProg` / `fetchSubProg` (`neg`, then `lock xadd`) |
 | `alock op w a src` | `*a := *a op src`, wrapping, no result | `armw add`/`sub`/`and`/`or`/`xor`, the old value unused | `rmwProg` (`lock op`) |
 | `afence` | nothing | `afence seq_cst` | `fenceProg .seqCst` (`mfence`) |
 
 - **A used bitwise result has no form.** `armw and`/`or`/`xor` whose
   old value is used needs 7.1's `cmpxchg` loop: A4 refuses it until A7,
   which adds the form.
-- **Weaker fences have no code.** A fence of order acquire, release or
-  acq_rel (or relaxed) needs no instruction on x86-64: under x86-TSO
+- **Weaker fences have no code.** A fence of order consume (an acquire
+  fence, C17 7.17.4.1p2), acquire, release or acq_rel (or relaxed) needs no instruction on x86-64: under x86-TSO
   plain loads are acquire loads and plain stores release stores, and only
   a store followed by a load needs a barrier, which a `seq_cst` fence's
   `mfence` gives (7.1; `X86Asm.Atomic.fenceProg`). So A4 selects no `Mx`
@@ -129,8 +131,8 @@ register (`xchg` and `xadd` need one).
   `VerifiedCCSpec/Target/X64` (the image's permissions, faults and data
   accesses), and nothing bridges them. As for the floats' unsigned
   conversions (docs/design/FLOATS.md, section 9), A3-ii emits the blocks'
-  directives literally and proves them with Proof/Emit's own stepping
-  lemmas. The contracts stay in the asm library, unused by this proof.
+  directives it uses (all but `aload`'s, above) literally and proves them
+  with Proof/Emit's own stepping lemmas. The contracts stay in the asm library, unused by this proof.
 - **Selection's choice.** A4 may make the forms `Straight` (rules
   produce them, through `exec`) or select them by fixed rules, as the
   volatile accesses are; either is A4's.
@@ -140,9 +142,12 @@ register (`xchg` and `xadd` need one).
 - `Emit.NoAtomForms`, `Emit.noAtomForms`, `Emit.noAtomForms_iff` and its
   `Decidable` instance, and `emit`'s branch on it (Backend/X64/Emit.lean),
   with the extra case split in the proofs that unfold `emit`
-  (`emit_passes`, `emit_ok_iff`, `emit_ok_eq`, `emit_noAtomForms`,
-  `emit_tag`, `emit_writable`, `emit_vols_eq`, the text sections' stack
+  (`emit_passes`, `emit_ok_iff`, `emit_ok_eq`, `emit_tag`, `emit_writable`, `emit_vols_eq`, the text sections' stack
   probes in StackClash.lean, `emit_fields` in Main/Links.lean);
+- the theorem `emit_noAtomForms` (Proof/Emit/Total.lean), which projects
+  `emit_ok_iff`'s conjunct;
+- the completeness census's row 5c (docs/COMPLETENESS.md) and the
+  census check's `noAtomForms` guard (tests/run.sh);
 - the `Emit.NoAtomForms` premise of `Emit.total_of_spec`, `Emit.total`
   and `Emit.total'`, and its discharge in `Main.total_intake`
   (`noAtomForms_of_lower`, `noAtomForms_prepare`);
@@ -154,4 +159,5 @@ register (`xchg` and `xadd` need one).
 - the empty code of the atomic forms in `SCtx.instr` and the
   corresponding cases of `allI_instr`, `instr_ok` (TotalText),
   `enc_instr` and `instr_probed`;
-- the interim section of `Backend/X64/Mx/SemTestsAtomics.lean`.
+- the interim section of `Backend/X64/Mx/SemTestsAtomics.lean` (its
+  marker is a comment after the section heading).

@@ -605,9 +605,9 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
       pure (a.regs.setW .b32 dst (boolBits c), m)
   -- Atomics (docs/design/ATOMICS.md, PR A3): ordinary accesses under the
   -- sequential semantics. A load reads as `mov` from memory, a store
-  -- writes as `store`; a read-modify-write reads the object's `w` bytes
-  -- and writes the new ones in one step, then writes its destination
-  -- (every register is read before it).
+  -- writes as `store`; a read-modify-write reads the object's `w.bytes`
+  -- bytes and writes the new ones in one step, then (`axchg`, `axadd`)
+  -- writes its destination (every register is read before it).
   | .aload w dst x => do
       let v ← readOp FL R a m w (.mem x)
       pure (a.regs.setW w dst (low w v), m)
