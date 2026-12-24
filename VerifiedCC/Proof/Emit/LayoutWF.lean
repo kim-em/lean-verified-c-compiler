@@ -115,14 +115,14 @@ theorem callsOut_prepare {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {i : Mx.Ins
   · refine List.mem_append_left _ (List.mem_filter.mpr ⟨List.mem_map_of_mem hi, ?_⟩)
     cases i <;> simp_all [outInstr, Mx.Instr.rename, Destruct.isSelf]
 
-theorem mem_selBlocks_of {opt : List Rules.Rule} {va : Select.VaOffs} {l : IR.Label} {b : Cfg.Block} :
+theorem mem_selBlocks_of {opt : List Rules.Rule} {cb : Bool} {va : Select.VaOffs} {l : IR.Label} {b : Cfg.Block} :
     ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, b) ∈ bs →
-      ∃ k', (l, (Select.selBlock opt va b k').1) ∈ Select.selBlocks opt va bs k
+      ∃ k', (l, (Select.selBlock opt cb va b k').1) ∈ Select.selBlocks opt cb va bs k
   | [], _, h => by cases h
   | (l', b') :: bs, k, h => by
     rcases List.mem_cons.mp h with h | h
     · cases h; exact ⟨k, List.mem_cons_self⟩
-    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt va b' k).2) h
+    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt cb va b' k).2) h
       exact ⟨k', List.mem_cons_of_mem _ hk⟩
 
 theorem selBody_sub {opt : List Rules.Rule} {va : Select.VaOffs} {x : Cfg.Inst} :
@@ -148,8 +148,8 @@ area** (`Cfg.Func.callsOut`, `callsOut`): a direct call out selects to
 a `call` of the same symbol, an indirect one to a `callInd` through the
 register holding the selected pointer, and register allocation and SSA
 destruction keep both. -/
-theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut = true) :
-    callsOut (prepareFunc (Select.selFunc opt f)) = true := by
+theorem callsOut_selFunc (opt : List Rules.Rule) (cb : Bool) (f : Cfg.Func) (h : f.callsOut = true) :
+    callsOut (prepareFunc (Select.selFunc opt cb f)) = true := by
   unfold Cfg.Func.callsOut at h
   rcases Bool.or_eq_true _ _ ▸ h with h | h
   rotate_left
@@ -280,7 +280,7 @@ theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) �
 
 /-- **`FlatLayout.WF` of the layout emission gives the linked image**,
 under `LayoutGaps`. -/
-theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
+theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
@@ -304,10 +304,10 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
   obtain ⟨g, fi, hg, hfi⟩ := funcsOf_get hf
   have hgm : g ∈ gs := List.mem_of_getElem? hg
   have hpl := framesPlaced (L := L) (st := st) (F := F) (pl := ⟨fun _ _ _ _ => 0, fun _ _ => 0, fun _ _ _ _ => 0⟩) he hl hFL u
-    (prepare (selectWith (O u) g)) fi (prepareFunc (Select.selFunc (O u) f))
+    (prepare (selectWith (O u).1 (O u).2 g)) fi (prepareFunc (Select.selFunc (O u).1 (O u).2 f))
     (by show ((Select.selUnits O gs).map prepare)[u]? = _; simp [Select.selUnits, hg])
-    (by show ((g.funcs.map (Select.selFunc (O u))).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
-  refine ⟨_, hpl, frameOf_wf f _ rfl (prepareFunc_va _).1 _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u) f)⟩
+    (by show ((g.funcs.map (Select.selFunc (O u).1 (O u).2)).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
+  refine ⟨_, hpl, frameOf_wf f _ rfl (prepareFunc_va _).1 _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u).1 (O u).2 f)⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds
   · intro d hd

@@ -197,7 +197,7 @@ def memOf : C.State → Option C.Mem
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt fl vo (srcL ps) s
+  sinv : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl vo s
