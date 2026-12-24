@@ -526,11 +526,12 @@ def atomView (atom : Bool) (q : QualType) : QualType := if atom then atomBase q 
 
 /-- The slice type of the object `obj` of an atomic operation: its
 non-atomic type's, an integer or pointer type of the slice
-(`QualType.slice?`, whose qualifiers are not `volatile`), and the object
-lock-free on the target (`C.atomicAccessNV`, as `C.AtomicStep` reads and
-writes it). -/
+(`QualType.slice?`, whose qualifiers are not `volatile`), not an
+enumerated type (admitting one is A5-4's, docs/design/ATOMICS.md), and the
+object lock-free on the target (`C.atomicAccessNV`, as `C.AtomicStep`
+reads and writes it). -/
 def atomTyOf (X : Ctx) (obj : Expr) : Option Ty :=
-  if (C.atomicAccessNV X.T X.P.enums obj.ty).isSome then
+  if (C.atomicAccessNV X.T X.P.enums obj.ty).isSome && !(obj.ty.ty.nonAtomic matches .enum _) then
     match QualType.slice? X.P.enums (atomBase obj.ty) with
     | some (.int k) => some (.int k)
     | some (.ptr t) => some (.ptr t)
@@ -849,7 +850,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
       (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == atomTyOf X obj
   | .atomicRMW (.arith op k ct c₁ c₂ false) obj val _ _, fl, vl, vo, true => atomArithOp op &&
       lvalue X obj fl vl vo true && (atomTyOf X obj).isSome && qIsIntTy X.P.enums (atomBase obj.ty) && !qIsBool X.P.enums (atomBase obj.ty) &&
-      arithOk k (QualType.slice? X.P.enums ct) && qIsIntTy X.P.enums ct && !qIsBool X.P.enums ct && expr X val fl vl vo true && rightOkC X.P.enums op val ct vo &&
+      arithOk k (QualType.slice? X.P.enums ct) && qIsIntTy X.P.enums ct && !qIsBool X.P.enums ct && !(ct.ty matches .enum _) &&
+      expr X val fl vl vo true && rightOkC X.P.enums op val ct vo &&
       atomConv c₁ c₂ && atomWidthOk X obj.ty ct &&
       (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == atomTyOf X obj
   | .atomicFence _, _, _, _, true | .atomicSignalFence _, _, _, _, true => isVoidTy ty

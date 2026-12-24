@@ -212,6 +212,22 @@ theorem atom_volatile_refused : True := by
       expectEq (s, typed s true) (s, "false")
   trivial
 
+/-- Every operation on an `_Atomic` enumerated object, and an atomic
+read-modify-write whose computation type is an enumerated one: admitting
+them, with tests, is A5-4's (docs/design/ATOMICS.md). -/
+theorem atom_enum_refused : True := by
+  run_tac do
+    for s in ["enum E { A, B }; _Atomic enum E e; int f(void) { return e; }",
+        "enum E { A, B }; _Atomic enum E e; void f(void) { e = B; }",
+        "enum E { A, B }; _Atomic enum E e; int f(void) { return e += 1; }",
+        "enum E { A, B }; _Atomic enum E e; int f(void) { return e++; }",
+        "enum E { A, B }; int f(enum E *p) { return __atomic_load_n(p, 5); }",
+        "enum E { A, B }; void f(enum E *p) { __atomic_store_n(p, B, 5); }",
+        "enum E { A, B }; int f(enum E *p) { return __atomic_exchange_n(p, A, 5); }",
+        "enum E { A, B }; int f(enum E *p) { return __atomic_fetch_add(p, 1, 5); }"] do
+      expectEq (s, typed s true) (s, "false")
+  trivial
+
 /-! ### Raw nodes of the unit `ctxSrc` -/
 
 def ctxSrc : String := "_Atomic int g; _Atomic _Bool b; _Atomic(int *) q;"
