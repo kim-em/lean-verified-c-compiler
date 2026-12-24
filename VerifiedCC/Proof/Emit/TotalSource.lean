@@ -44,6 +44,14 @@ open VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Select VerifiedCC.IR Verified
 section
 variable {G : SymRef → Prop}
 
+-- atom: removed by A3-ii
+/-- `va_arg`'s code has no atomic operation. -/
+theorem vaArgCode_notAtomic {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
+    (hy : y ∈ Rules.vaArgCode t d a k) : y.isAtomic = false := by
+  simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl <;> rfl
+
 /-- Not a call, and not an atomic operation (selection makes none yet;
 docs/design/ATOMICS.md, PR A4). -/
 def NotCall : Mx.Instr → Prop
@@ -181,7 +189,9 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       intro y hy
       obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
-      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
+      -- atom: removed by A3-ii (the code has no atomic operation, `vaArgCode_notAtomic`)
+      have hna := vaArgCode_notAtomic hy
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isAtomic] at hna
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
