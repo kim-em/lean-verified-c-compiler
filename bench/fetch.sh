@@ -205,15 +205,24 @@ download() { # url dest-abs expected-sha
   rm -rf -- "$tmp"
 }
 
+# Each listing below is read through a process substitution, whose status
+# is not the loop's: a listing that fails may have shown only some of the
+# members, so its status is taken after the loop (wait on $!, the
+# substitution; bash 4.4 or later, and an earlier bash's error is a
+# refusal too), and a failure refuses the archive (#1577). In the zip
+# mode listing, pipefail (inherited by the substitution) makes unzip's
+# failure the pipeline's, not sed's success.
 list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
   local line
   tar -tvzf "$1" >/dev/null || die "cannot list $1"
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
   done < <(tar -tvzf "$1")
+  wait "$!" || die "cannot list $1 (tar -tv failed; its error is above)"
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
   done < <(tar -tzf "$1")
+  wait "$!" || die "cannot list $1 (tar -t failed; its error is above)"
 }
 
 list_safe_zip() {
@@ -221,10 +230,12 @@ list_safe_zip() {
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
   done < <(unzip -Z1 "$1")
+  wait "$!" || die "cannot list $1 (unzip -Z1 failed; its error is above)"
   # Symlinks in zip files show as 'l' in the mode column of zipinfo.
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
   done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
+  wait "$!" || die "cannot list $1 (unzip -Z -l failed; its error is above)"
 }
 
 # canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
@@ -358,16 +369,21 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
   done
   ((${#unpacks[@]})) && allowed[unpacked]=d
+  # find runs in the record's directory (cd -P, CDPATH unset; the
+  # directory is not a symlink, above), so the prune names ./unpacked
+  # alone: $dir in a -path pattern would be a glob, and a cache path with
+  # '[' or '*' in it would then miss unpacked, or prune another directory
+  # whose path the pattern matches, its files unseen (#1580).
   while IFS= read -r -d '' e; do
-    e=${e#"$dir"/}
+    e=${e#./}
     case "${allowed[$e]:-}" in
       f) [[ -f "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a regular file" ;;
       d) [[ -d "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a directory" ;;
       *) die "$name: unexpected file in the cache: $dir/$e (not in tests/MANIFEST; remove it)" ;;
     esac
-  done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
+  done < <(CDPATH='' cd -P -- "$dir" && find . -mindepth 1 -path ./unpacked -prune -print0 -o -print0)
   # A find that fails (a directory it cannot read, the record's own
-  # included, or a read error) may have listed only part of the directory,
+  # included, or a read error), or a cd that fails, may have listed only part of the directory,
   # and the loop above sees no error: the status of a process substitution
   # is not the loop's. So its status is taken here (wait on $!, the
   # substitution; bash 4.4 or later, and an earlier bash's error is a
@@ -428,7 +444,11 @@ parsed_out() { printf '%s\n' "$parsed"; }
 perr=$(parsed_out | awk -F'\t' '$1 == "ERR" { print $2 }')
 [[ -z "$perr" ]] || die "tests/MANIFEST: $perr"
 
+# (Each record list is read through a process substitution; its status,
+# pipefail's, is taken after it, as in list_safe_tar: a producer that
+# fails may have listed only some of the records, #1577.)
 mapfile -t records < <(parsed_out | cut -f1 | awk '!seen[$0]++')
+wait "$!" || die "tests/MANIFEST: cannot list its records"
 # Every record has exactly one kind, bench or tool.
 declare -A kind_of=()
 for r in "${records[@]}"; do
@@ -444,7 +464,8 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' < <(parsed_out))
+  mapfile -t records < <(parsed_out | awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }')
+  wait "$!" || die "tests/MANIFEST: cannot list its bench records"
 fi
 
 # A fetch that may write a record holds that record's lock, the file

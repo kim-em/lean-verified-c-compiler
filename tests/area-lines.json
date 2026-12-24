@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "ef4cbae16521804dcd1d969400211ddab0d9f2e77c2b23a3c29420f746a6dd42",
+  "digest": "3e894f4d24a1e104bb8661e37365a8d671103378b806fcf561a6b7398f0c929f",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -48,7 +48,9 @@
    "[[ -n \"${kind_of[$w]:-}\" ]] || die \"no record [$w] in tests/MANIFEST\"",
    "# (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file",
    "echo \"fetch.sh: all checksums verified\"",
-   "wait \"$!\" || die \"$name: find could not list the record directory $dir (its error is above), so a file not in tests/MANIFEST may be hidden in it\""
+   "wait \"$!\" || die \"$name: find could not list the record directory $dir (its error is above), so a file not in tests/MANIFEST may be hidden in it\"",
+   "wait \"$!\" || die \"tests/MANIFEST: cannot list its bench records\"",
+   "wait \"$!\" || die \"tests/MANIFEST: cannot list its records\""
   ]
  },
  "bench/micro/measure.py": {
@@ -492,7 +494,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "a7b9f27c37e7c4ba7ef093fabbaf74924b224ab1c141ce3906d6f95035724ebd",
+  "digest": "79547ff6e3c4678e60bc10d3c982ad3707d03eda2a69eaf372b162050259fac8",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -635,7 +637,9 @@
    "python3 -I -c 'import json, os, subprocess, sys",
    "ra_git checkout -q -- bench/run.sh",
    "ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log",
-   "return {\"repo\": {\"bench/run.sh\": \"f\"}}"
+   "return {\"repo\": {\"bench/run.sh\": \"f\"}}",
+   "# Every other listing fetch.sh reads through a process substitution is",
+   "python3 -I -c 'import sys, zipfile"
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -749,7 +753,23 @@
    "else fail \"fetch.sh ${vo:-(fetch)}, failing find: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
    "else fail \"fetch.sh, failing find: the stand-in could not be made\"; fi",
    "if PATH=\"$t/findfail:$PATH\" bench/fetch.sh $vo demo > \"$t/v.log\" 2>&1; then fail \"fetch.sh ${vo:-(fetch)} must refuse a record whose scan's find fails\"",
-   "pass \"fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it\""
+   "pass \"fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it\"",
+   "else fail \"fetch.sh --verify-only with '*' in the cache path, before the stray file: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only with '[x]' in the cache path: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, '*' in the cache path: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, zip record: $(tail -1 \"$t/v.log\")\"; fi",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)\" \\\nawk '$3 == \"bench\"' 1 \"tests/MANIFEST: cannot list its bench records\" bench/fetch.sh --verify-only",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's producer fails\" \\\ncut \"-f1\" 1 \"tests/MANIFEST: cannot list its records\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a tar archive whose member-path listing fails\" \\\ntar \"-tzf\" 1 \"demo.tar.gz (tar -t failed\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"demo.tar.gz (tar -tv failed\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-path listing fails\" \\\nunzip \"-Z1\" 1 \"z.zip (unzip -Z1 failed\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing fails\" \\\nunzip \"-Z -l\" 1 \"z.zip (unzip -Z -l failed\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "fail \"fetch.sh --verify-only with '*' in the cache path: a stray file in x/nest/unpacked must be refused\"",
+   "if BENCH_CACHE=\"$gb\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then pass \"fetch.sh --verify-only with '[x]' in the cache path\"",
+   "if BENCH_CACHE=\"$gs\" BENCH_MANIFEST=\"$t/NMANIFEST\" bench/fetch.sh --verify-only nest > \"$t/v.log\" 2>&1; then",
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v.log\" 2>&1 && [ -f \"$zc/zdemo/unpacked/pkg/z.c\" ]; then",
+   "pass \"fetch.sh --verify-only with '*' in the cache path refuses a stray file in a nested directory named like unpacked\"",
+   "pass \"fetch.sh unpacks and verifies a zip record offline\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
