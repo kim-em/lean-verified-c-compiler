@@ -60,7 +60,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
   have hE : (srcL ps).enums a.unit = X.E.P.enums := by rw [CStep.enums_of_unit hA.prog, hX]; rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos ((hinv.volAcc hS.noVolObjs).ctx hK) (hE ▸ hH)
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos ((hinv.volAcc hS.novol).ctx hK) (hE ▸ hH)
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
@@ -68,8 +68,8 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
   | instr hs =>
     rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
-      refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
-        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc hrn
+      refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inr (.inl ⟨n, rest ++ tail₀, r, n', tail,
+        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hH', hctx⟩, hcfg, ?_⟩)) (Nat.le_refl _) hstk hdc hrn
       rw [hcfg2]; exact hfull
     · subst hr
       obtain ⟨e₁, hs₁, hse⟩ := RStepA.ctx hK (RStepA.red hred)

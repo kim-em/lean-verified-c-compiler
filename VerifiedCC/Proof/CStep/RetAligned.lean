@@ -254,8 +254,8 @@ theorem rm_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a r
     m'.retMasks = m.retMasks := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
-    rw [rmf_free, rm_loadAgg hl]
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact rm_loadAgg hl
   · exact rm_ofAbiRet h
 theorem rm_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
