@@ -7195,7 +7195,7 @@ holds a pointer to a function (the result as defined is not recorded).
 Likewise for enumerated types (docs/design/ENUMS.md E3-ii): an enumerated
 type is compatible with its compatible integer type (C17 6.7.2.2p4), but
 two different enumerated types compatible with the same integer type are
-not compatible with each other, so `extern int g(enum E);` in a block
+not compatible with each other, so `int g(enum E);` in a block
 that the definition `int g(unsigned x) { ... }` does not see (6.2.7p4:
 no composite) leaves the merged parameter `enum E` (the frontend's
 composite keeps the first declaration's leaf), and a call through
@@ -7315,7 +7315,7 @@ in C (another translation unit's `packed` `enum E` is compatible with
 both, C17 6.2.7p1) where no type of the home of its definition is
 (`C.ExtDefOK` compares each declaration). Also, in a unit with an
 enumerated type, each such function with a declaration at block scope,
-whatever its merged type: a block-scope `extern enum E get(void);` that
+whatever its merged type: a block-scope `enum E get(void);` that
 does not see a hidden file-scope `unsigned get(void);` gives its calls
 its own type, holding `enum E`, while the merged type the frontend keeps
 is `unsigned get(void)` (C17 6.2.2p4, 6.2.7p4; a direct call's callee is

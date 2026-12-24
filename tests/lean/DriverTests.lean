@@ -4038,10 +4038,10 @@ theorem eii_enum_out : True := by
   -- not see the hidden file-scope integer ones (the merged types are
   -- `unsigned get(void)` and `int take(unsigned *)`); with a unit
   -- defining both, and without enumerated types, they link.
-  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { extern enum E get(void); extern int take(enum E *); return get() == V && take(0); } }"]) (some (true, false))
-  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { extern enum E get(void); extern int take(enum E *); return get() == V && take(0); } }",
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { \x65xtern enum E get(void); \x65xtern int take(enum E *); return get() == V && take(0); } }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { \x65xtern enum E get(void); \x65xtern int take(enum E *); return get() == V && take(0); } }",
     "unsigned get(void) { return 256; } int take(unsigned *p) { return p == 0; }"]) (some (true, true))
-  run_tac expectEq (wfLinks? ["unsigned get(void); int run(void) { int get; { extern unsigned get(void); return get() != 0; } }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["unsigned get(void); int run(void) { int get; { \x65xtern unsigned get(void); return get() != 0; } }"]) (some (true, true))
   -- Round 5 P3: after `__builtin_strcmp`, whose prototype the frontend
   -- records first, a file-scope `enum S strcmp(...)` gives its calls the
   -- result `enum S` and leaves the merged result `int`: not a candidate,

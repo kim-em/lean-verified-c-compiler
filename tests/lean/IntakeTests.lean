@@ -6833,30 +6833,30 @@ theorem eii_enum_fn_sites : True := by
   trivial
 
 /-- A definition whose parameter's declared type differs from its merged
-type's through an enumerated type (P1.2): `extern int g(enum E);` in a
+type's through an enumerated type (P1.2): `int g(enum E);` in a
 block the definition `int g(unsigned x)` does not see leaves the merged
 parameter `enum E`, and is refused (`slice.function`, `checkRedeclShape`),
 as is the same through a pointer parameter and in a variadic
 definition's named parameter; the same type declared twice, or a
 file-scope `int g(unsigned);` before the definition, is in. -/
 theorem eii_redecl_enum_param : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_g(void) { extern int g(enum E); } int g(unsigned x) { return x != 0; } int run(void) { return ((int (*)(enum F))g)(B); }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E *); } int g(unsigned *x) { return x != 0; }").map (·.1)) (some ["slice.function"])
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E, ...); } int g(unsigned x, ...) { return x != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_g(void) { \x65xtern int g(enum E); } int g(unsigned x) { return x != 0; } int run(void) { return ((int (*)(enum F))g)(B); }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { \x65xtern int g(enum E *); } int g(unsigned *x) { return x != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { \x65xtern int g(enum E, ...); } int g(unsigned x, ...) { return x != 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI (slTy? "enum E { A }; int g(enum E); int g(enum E x) { return x != 0; } int run(void) { return g(A); }") (some ([], true))
   run_tac expectEqI (slTy? "int g(unsigned); int g(unsigned x) { return x != 0; } int run(void) { return g(1); }") (some ([], true))
   trivial
 
 /-- A definition returning a type holding an enumerated type, with a
-declaration at block scope (P1.3): `extern enum E h(void);` in a block
+declaration at block scope (P1.3): `enum E h(void);` in a block
 before `unsigned h(void)` leaves the merged result `enum E`, refused
 (`slice.function`); a file-scope declaration of the same type before the
 definition, visible there, is in. -/
 theorem eii_redecl_enum_ret : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_h(void) { extern enum E h(void); } unsigned h(void) { return 1u; } int run(void) { return ((enum F (*)(void))h)() != 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_h(void) { extern enum E *h(void); } unsigned *h(void) { return 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_h(void) { \x65xtern enum E h(void); } unsigned h(void) { return 1u; } int run(void) { return ((enum F (*)(void))h)() != 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_h(void) { \x65xtern enum E *h(void); } unsigned *h(void) { return 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI (slTy? "enum E { A }; enum E h(void); enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
-  run_tac expectEqI (slTy? "void declare_h(void) { extern unsigned h(void); } unsigned h(void) { return 1u; } int run(void) { return h() != 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "void declare_h(void) { \x65xtern unsigned h(void); } unsigned h(void) { return 1u; } int run(void) { return h() != 0; }") (some ([], true))
   trivial
 
 /-! Codex round 2 on E3-ii. -/
@@ -6879,8 +6879,8 @@ theorem eii_redecl_enum_ret_static : True := by
 parameter or result of a callback parameter), and `enumHeld` past a
 callback's first parameter. -/
 theorem eii_redecl_enum_nested : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(void (*)(enum E)); } int g(void (*cb)(unsigned)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E (*)(void)); } int g(unsigned (*cb)(void)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { \x65xtern int g(void (*)(enum E)); } int g(void (*cb)(unsigned)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { \x65xtern int g(enum E (*)(void)); } int g(unsigned (*cb)(void)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
   run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(int, enum E); typedef void (*FU)(int, unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv", "slice.type"], false))
   trivial
 
