@@ -243,13 +243,6 @@ def unitP : Program := { unitOf #[pComp] with enums := #[eQ, eP] }
 
 theorem retInMem_q : retInMem Target.x86_64_linux #[qComp] #[eQ, eP] (.composite 0) = true := by decide
 
-theorem qbTy_notVolIn {cs : Array Composite} : ¬ VolIn cs qbTy := by
-  intro h
-  cases h with
-  | here h => cases h
-  | elem h => cases h
-  | member h => cases h
-
 /-- **`struct q`, with a `qboolean` member, is of `Slice.copyTyOk`**
 (its `.enum` arm: `qboolean` has a kind of the slice, `unsigned int`). -/
 theorem unitQ_copy : Slice.copyTyOk unitQ.composites unitQ.enums (unitQ.composites.size + 1) fF.type.ret.ty = true := by
@@ -257,35 +250,17 @@ theorem unitQ_copy : Slice.copyTyOk unitQ.composites unitQ.enums (unitQ.composit
   simp [Slice.copyTyOk, qComp, mem, longTy, qbTy, Slice.maxCopySize, QualType.ty]
   all_goals decide
 
-/-- **`memRes` of `unitQ`**: `struct q` is laid out (the enum member has
-its compatible type's four bytes), 24 bytes aligned to 8, with no
-volatile part, and of `Slice.copyTyOk` (`unitQ_copy`). -/
+/-- **`memRes` of `unitQ`**: `struct q` is laid out and has no volatile
+part, both through the production lemmas from `unitQ_copy`
+(`Frontend.copyTyOk_laidOut`, `copyTyOk_noVol`, their enumerated cases),
+is 24 bytes aligned to 8, and is of `Slice.copyTyOk`. A predicate
+fixture: no admitted program returns `struct q` until Quake PR 4a. -/
 theorem unitQ_memRes : MemResOK Target.x86_64_linux unitQ := by
   intro d hd b _ _
   simp only [unitQ, unitOf, List.mem_singleton] at hd
   subst hd
-  have hty : ∀ mb ∈ qComp.members, mb.type = longTy ∨ mb.type = qbTy := by
-    intro mb hmb
-    simp only [qComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
-    rcases hmb with rfl | rfl | rfl
-    · exact .inl rfl
-    · exact .inl rfl
-    · exact .inr rfl
-  refine ⟨.comp (d := qComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_, unitQ_copy⟩
-  · rcases hty mb hmb with h | h <;> rw [h] <;> decide
-  · rcases hty mb hmb with h | h <;> rw [h] <;> exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
-  · intro q hq hv h
-    cases h with
-    | here h => rw [hv] at h; cases h
-    | elem h => rw [hq] at h; cases h
-    | @member _ c i mb h hm hvm _ =>
-      rw [hq] at h; cases h
-      have hmb : mb ∈ qComp.members := by
-        simp only [memberOf, unitQ, unitOf, fF, fTy, tTy] at hm
-        exact Array.mem_of_getElem? hm
-      rcases hty mb hmb with h | h <;> rw [h] at hvm
-      · exact longTy_notVolIn hvm
-      · exact qbTy_notVolIn hvm
+  exact ⟨Frontend.copyTyOk_laidOut _ _ unitQ_copy, by decide, by decide,
+    fun q hq hv h => Frontend.copyTyOk_noVol h hv (hq ▸ unitQ_copy), unitQ_copy⟩
 
 /-- **`struct p`, whose enumerated member is one byte wide, is not**
 (`enumSliceKind?` gives `enum P` no kind), so `memRes` fails of `unitP`. -/

@@ -2010,22 +2010,35 @@ theorem agg_pad : True := by
 
 /-- `enum U`, compatible with `unsigned int`; the packed `enum P`, with
 `unsigned char`; `enum B : _Bool`; the incomplete `enum F`; `enum W`,
-with `__int128`. -/
+with `__int128`; `enum K`, with a 40-bit bit-precise kind; the GNU
+`enum G { G0 = 2147483648U }`, a constant outside `int` (C17 6.7.2.2p2),
+compatible with `unsigned int`; the packed `enum H { H0, H1 = 256 }`,
+with `unsigned short`; `enum L : long`. -/
 def enumsE4 : Array EnumInfo :=
   #[{ tag := some "U", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
     { tag := some "P", compatible := .uchar, fixedUnderlying := false, enumerators := #[("PA", 0)], complete := true },
     { tag := some "B", compatible := .bool, fixedUnderlying := true, enumerators := #[("BF", 0)], complete := true },
     { tag := some "F", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false },
-    { tag := some "W", compatible := .int128, fixedUnderlying := true, enumerators := #[("X", 0)], complete := true }]
+    { tag := some "W", compatible := .int128, fixedUnderlying := true, enumerators := #[("X", 0)], complete := true },
+    { tag := some "K", compatible := .bits false 40, fixedUnderlying := true, enumerators := #[("K0", 0)], complete := true },
+    { tag := some "G", compatible := .uint, fixedUnderlying := false, enumerators := #[("G0", 2147483648)],
+      constantsHaveEnumType := true, complete := true },
+    { tag := some "H", compatible := .ushort, fixedUnderlying := false, enumerators := #[("H0", 0), ("H1", 256)],
+      complete := true },
+    { tag := some "L", compatible := .long, fixedUnderlying := true, enumerators := #[("L0", 0)], complete := true }]
 
 /-- **Copies of structures with enumerated members** (docs/design/ENUMS.md,
 E4): `Slice.copyTyOk`'s `.enum` arm admits an enumerated type with a
 kind of the slice (`enumSliceKind?`: `enum U`, alone, in an array, in a
 nested structure) and refuses the others (one byte, `_Bool`, incomplete,
 `__int128`), and a volatile or atomic enumerated member; from source, a
-Quake `trace_t` (four `qboolean` members) is assigned, its padding only
-the four bytes before `ent` (`Compile.aggPad`, none in a `qboolean`),
-and a structure with a packed enumerated member is not. -/
+Quake-shaped `trace_t` (four `qboolean` members, with a 20-byte plane
+that leaves a gap before `ent`) is assigned, 64 bytes aligned to 8, its
+padding only the four bytes before `ent` (`Compile.aggPad`, none in a
+`qboolean`), and a structure with a one-byte packed enumerated member is
+not. The kinds admitted are two, four and eight bytes wide (`enum H`,
+`enum U`, `enum L`); a bit-precise one and a GNU enumeration with a
+constant outside `int` are refused at the leaf. -/
 theorem agg_copy_enum : True := by
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 0)) true
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 1)) false
@@ -2033,6 +2046,10 @@ theorem agg_copy_enum : True := by
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 3)) false
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 4)) false
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 5)) false
+  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 6)) false
+  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 7)) true
+  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 8)) true
+  run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 9)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 0) {} none) 4] enumsE4 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.enum 0) {} none) (.fixed 3)) {} none) 12] enumsE4 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.enum 0) {} none) 4, sOf (compTy 0) 4] enumsE4 3 (.composite 1)) true
@@ -2043,8 +2060,14 @@ theorem agg_copy_enum : True := by
   run_tac expectEq (accepted "typedef enum { qfalse, qtrue } qboolean; typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } cplane_t; typedef struct { qboolean allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; cplane_t plane; void *ent; } trace_t; trace_t a, b; void f(trace_t *p) { a = b; *p = a; }") true
   run_tac expectEq ((elab? "typedef enum { qfalse, qtrue } qboolean; typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } cplane_t; typedef struct { qboolean allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; cplane_t plane; void *ent; } trace_t; trace_t a, b;").map (fun p =>
     match (p.globals.find? (·.name == "a")).map (·.type.ty) with
-    | some (CType.composite c) => (Slice.copyOk p.composites p.enums c, Compile.aggPad Target.x86_64_linux p.composites p.enums c 64)
-    | _ => (false, []))) (some (true, [52, 53, 54, 55]))
+    | some (CType.composite c) =>
+      match p.composites[c]? with
+      | some d =>
+        (Slice.copyOk p.composites p.enums c, d.size, d.align,
+          (d.members.toList.take 4).map (fun mb => (mb.type.ty, mb.offset)),
+          Compile.aggPad Target.x86_64_linux p.composites p.enums c d.size)
+      | none => (false, 0, 0, [], [])
+    | _ => (false, 0, 0, [], []))) (some (true, 64, 8, [(.enum 0, 0), (.enum 0, 4), (.enum 0, 8), (.enum 0, 12)], [52, 53, 54, 55]))
   run_tac expectEq (accepted "enum U { A, B }; struct i { enum U e[3]; }; struct o { struct i in; int k; } x, y; void f(void) { x = y; }") true
   run_tac expectEq ((ids? "enum __attribute__((packed)) P { PA }; struct s { enum P p; int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
   trivial

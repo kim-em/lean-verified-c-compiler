@@ -4679,9 +4679,11 @@ known (`C.LaidOut`), for a structure assignment
 (`copyOk`): an integer, pointer, `float` or `double` type (no
 `long double`, whose bytes past its format's ten are padding,
 `C.PadAt.flt`); an enumerated type with a kind of the slice
-(`enumSliceKind?`: complete, its compatible type a kind of the slice
-wider than a byte, so with no padding bits, C17 6.7.2.2p4, 6.2.6.2;
-docs/design/ENUMS.md, E4); an array of a fixed, nonzero
+(`enumSliceKind?`: complete, its compatible type, C17 6.7.2.2p4, a kind
+of the slice wider than a byte, whose representations on the pinned
+x86-64 target have no padding bits and no trap representation, so the
+byte copy keeps its value, 6.2.6.2p1–2; docs/design/ENUMS.md, E4); an
+array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
@@ -4731,7 +4733,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (wider than a byte, complete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit, incomplete, or a GNU enumeration with a constant outside int), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

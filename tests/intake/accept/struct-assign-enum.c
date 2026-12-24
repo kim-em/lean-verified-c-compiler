@@ -3,7 +3,9 @@
    enumeration wider than a byte, copied as its compatible type's bytes
    (C17 6.7.2.2p4). A Quake-shaped trace_t, with four qboolean members, a
    float, a float array, a nested plane structure and a pointer, assigned
-   between globals, locals and through pointers; an array of an
+   between globals, locals and through pointers, its four qboolean
+   members holding distinct values of the compatible type (C17
+   6.7.2.2p4: values other than the constants); an array of an
    enumeration and a nested structure holding one; and a signed
    enumeration with a negative constant, whose bytes survive the copy
    (original work, Apache-2.0). */
@@ -59,10 +61,14 @@ int main(void) {
   t = gtrace;
   show(&t);
   copy(&u, &t);
+  show(&u);
+  t.allsolid = (qboolean)7; t.startsolid = (qboolean)2; t.inopen = (qboolean)5; t.inwater = (qboolean)9;
+  copy(&u, &t);
+  show(&u);
   u.allsolid = qtrue;
   gsaved = u;
   show(&gsaved);
-  show(&t);
+  show(&gtrace);
   o = go;
   go.p.c[1] = RED;
   put((unsigned)o.p.c[0]); put((unsigned)o.p.c[1]); put((unsigned)o.p.c[2]); putchar(' ');
