@@ -383,6 +383,8 @@ def ppS : Lc.Stmt → String
   | .dynFree ss => s!"dynFree {ss}"
   | .dynExit ss j => s!"dynExit {ss} {br (ppS j)}"
   | .alloca x n => s!"t{x.idx}:ptr := alloca {ppE n}"
+  | .callMem x .. => s!"t{x.idx}:ptr := callMem"
+  | .endFull => "endFull"
 
 -- The printer keeps the dimensions, in order.
 #guard ppS (.dynAlloc 1 (.const 24) [.const 2, .const 3]) == "dynAlloc 1 24:u64 [2:u64, 3:u64]"

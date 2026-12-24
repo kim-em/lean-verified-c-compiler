@@ -2455,8 +2455,8 @@ theorem lc_dynExit_ret (E : EnvSpec) (k₀ : Cont) (a₀ : Act) :
       (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
   ⟨_, .dynExit rfl (by simp only [List.mem_cons, List.not_mem_nil, or_false]; rintro b rfl; exact memAX_live0),
     .retSome (by decide), .retInternal (by simp [Val.Indet]),
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
-    by simp [Cont.scopes, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty],
+    by simp [Cont.scopes, aAX, Act.start, Cfg.SemTests.memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc, Mem.update, Mem.empty]⟩
 
 /-- A `dynExit` naming a slot with no instance has no step (the
 activation binds no block to it: `ss.mapM a.slots` fails). -/
@@ -3019,5 +3019,69 @@ theorem lc_va_isVa :
     (Instr.afence .relaxed).isVa = false ∧
     (Instr.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain).isVa = false :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low) -/
+
+/-- `g`, as `struct big g(void)` in `Lc`, with a 24-byte result returned
+in memory: its result object's address in temporary 0, the temp entry
+parameter (`Func.resParam`); no slots. -/
+def gML : Func :=
+  { name := ⟨"g", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [],
+    resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret none }
+
+def unitGML : Lc.Unit := { unitGRL with funcs := [gML] }
+
+def callerGML : Act := Act.start 0 gML []
+
+/-- `Cfg.SemTests.memGH` with the result object allocated (block 2). -/
+def memGML : Mem := (Cfg.SemTests.memGH.alloc 24 8 .untyped (.object true) .unit false).1
+
+/-- **`callMem` allocates the result object and enters the callee** (C's
+`CallStep.internalMem`): block 2, the call's one allocation, of the
+result's size and alignment and no declared type, is the value of `g`'s
+temp entry parameter; the caller's frame has its address in the result
+temporary 7 and lists it as a temporary object of the full expression
+(`Act.withRes`). -/
+theorem lc_callMem_enters (E : EnvSpec) :
+    Step [unitGML] E [] (.stmt (.callMem ⟨7⟩ (.direct ⟨"g", false⟩) gML.sig 24 8 []) .stop callerGML []
+        Cfg.SemTests.memGH) none
+      (.stmt gML.body (.scope [] .stop) (Act.start 0 gML [.ptr (.blk 2 0 .whole)])
+        [.internal none .stop (callerGML.withRes ⟨7⟩ 2)] memGML) ∧
+    (callerGML.withRes ⟨7⟩ 2).temps ⟨.ptr, ⟨7⟩⟩ = .ptr (.blk 2 0 .whole) ∧ (callerGML.withRes ⟨7⟩ 2).tmps = [2] ∧
+    ((memGML.blocks 2).map fun b => (b.size, b.align, b.alive)) = some (24, 8, true) := by
+  refine ⟨.callMem (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1) (vs := []) (u := 0) (sym := "g") (fn := gML)
+    rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl (by simp) rfl .nil), ?_, rfl, ?_⟩
+  · simp [Act.withRes, callerGML, Act.start, Cfg.Temps.start, Cfg.Temps.setAll, Cfg.Temps.set]
+  · rfl
+
+/-- **`endFull` frees the full expression's result objects** (C's
+`Step.tmpsEnd`) and clears the list. -/
+theorem lc_endFull_frees (E : EnvSpec) (k : Cont) :
+    Step [unitGML] E [] (.stmt .endFull k (callerGML.withRes ⟨7⟩ 2) [] memGML) none
+      (.stmt .skip k { callerGML.withRes ⟨7⟩ 2 with tmps := [] } [] (memGML.freeAll [2])) ∧
+    memGML.aliveB 2 = true ∧ (memGML.freeAll [2]).aliveB 2 = false :=
+  ⟨.endFull, rfl, rfl⟩
+
+/-- **A return frees the result objects no `endFull` freed**, after the
+scopes' blocks (C's activation base, `C.Cont.addBase`): a return of the
+activation with block 2 pending, as after a jump out of its full
+expression, frees block 2. -/
+theorem lc_ret_frees_tmps (E : EnvSpec) :
+    Step [unitGML] E [] (.ret .void (.scope [] .stop) (callerGML.withRes ⟨7⟩ 2) [.internal none .stop callerGML] memGML)
+      none (.stmt .skip .stop (callerGML.setDst none .void) [] (memGML.freeAll ([] ++ [2]))) ∧
+    (memGML.freeAll ([] ++ [2])).aliveB 2 = false :=
+  ⟨.retInternal (by simp [Val.Indet]), rfl⟩
+
+/-- A `callMem` with no callee (an undeclared symbol) is undefined
+(`Step.callMemUB`, as `callUB`). -/
+theorem lc_callMem_undeclared_ub (E : EnvSpec) :
+    Step [unitGML] E [] (.stmt (.callMem ⟨7⟩ (.direct ⟨"nope", false⟩) gML.sig 24 8 []) .stop callerGML []
+      Cfg.SemTests.memGH) none .wrong :=
+  .callMemUB fun ⟨_, _, h⟩ => by
+    cases h with
+    | internal hv => cases hv
+    | external hv => cases hv
+    | placeRefused hv => cases hv
+    | placeMemRefused hv => cases hv
 
 end VerifiedCC.IR.Lc.SemTests

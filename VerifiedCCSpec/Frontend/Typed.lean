@@ -449,6 +449,22 @@ def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
   -- operand's value whatever its type).
   (q.ty matches .int _) && QualType.slice? es q == some (.int T.sizeT)
 
+/-- The object a declarator's bound is stored in (`Stmt.vlaBound`'s
+target, `C.Step.vlaBoundV`, and a type name's, `Expr.vlaBoundExpr`'s,
+`C.Red.vlaBoundL`): of type `size_t` (`qIsSizeT`), at exactly the
+alignment of its access (`C.accessOf`; an over-aligned object is refused
+too). The frontend gives the bound objects it synthesises,
+`__vla_bound.N`, that alignment; an object of another one (for instance
+a reserved-name `__vla_bound_x` declared with `_Alignas`, C17 7.1.3) is
+refused here, so that the store into a live object allocated at this
+layout does not fail on its alignment. The two forms would fail
+differently: `C.Step.vlaBoundV` has no rule for a failed store (the
+statement is stuck, not undefined), while `C.Red.vlaBoundL` has no
+reduction and its node, a redex of the slice, goes to `.wrong` by
+`C.Step.exprUB`. Its size is `size_t`'s by its type. -/
+def boundObjOk (X : Ctx) (v : LocalVar) : Bool :=
+  qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2
+
 /-- `q` is a promoted integer type (C17 6.3.1.1p2): `int`, `long`, `long
 long` or their unsigned types, the type of a VLA bound expression. -/
 def qIsPromoted (es : Array EnumInfo) (q : QualType) : Bool :=
@@ -811,13 +827,14 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- a promoted integer type (`qIsPromoted`: its positivity is checked on
   -- that value, before its conversion to the hidden object's `size_t`,
   -- `C.Step.vlaBoundV`, C17 6.7.6.2p5), stored in a `size_t` object of
-  -- the function, and the node has the value of the expression that
+  -- the function at `size_t`'s layout (`boundObjOk`, as `Stmt.vlaBound`:
+  -- `C.Red.vlaBoundL` stores it by the same `Initialise`), and the node has the value of the expression that
   -- uses the type (`rest`): `void`, the same slice or floating value, or
   -- a structure or union of the same type; the pointer arithmetic is on a pointer to a
   -- variable length array (`isVPtr`), as `ptrAdd`, `ptrDiff`,
   -- `ptrCompoundAssign` and `ptrIncDec` are on other pointers.
   | .vlaSizeof _ sz, fl, true, vo, atom => expr X sz fl true vo atom && qIsSizeT X.P.enums X.T sz.ty && qIsSizeT X.P.enums X.T ty
-  | .vlaBoundExpr b sz rest, fl, true, vo, atom => (X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo atom &&
+  | .vlaBoundExpr b sz rest, fl, true, vo, atom => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo atom &&
       qIsPromoted X.P.enums sz.ty && expr X rest fl true vo atom &&
       (isVoidTy ty && isVoidTy rest.ty ||
         (Slice.QualType.vmSlice? X.P.enums ty).isSome && Slice.QualType.vmSlice? X.P.enums ty == Slice.QualType.vmSlice? X.P.enums rest.ty ||
@@ -1115,8 +1132,9 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- modified declaration that is not of a variable length array
   -- (`isVmObj`): an object of the function, and a global of no linkage,
   -- lifted from the block and defined, whose type is the marker's with
-  -- its variable dimensions erased (`vmBacks`).
-  | .vlaBound b sz, fl, true, vo, atom => (X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo atom && qIsPromoted X.P.enums sz.ty
+  -- its variable dimensions erased (`vmBacks`). A bound's object has the
+  -- layout of `size_t` (`boundObjOk`).
+  | .vlaBound b sz, fl, true, vo, atom => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo atom && qIsPromoted X.P.enums sz.ty
   | .vlaAlloc a sz al, fl, true, vo, atom => (X.vars.find? (·.name == a)).any (fun v =>
       (Slice.QualType.vlaObject? X.P.enums v.type).isSome && v.align == al) && expr X sz fl true vo atom && qIsSizeT X.P.enums X.T sz.ty
   | .vlaFree xs, _, true, _, _ => xs.toList.all (isVlaObj X)

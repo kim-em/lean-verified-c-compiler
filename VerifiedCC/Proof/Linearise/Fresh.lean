@@ -94,6 +94,7 @@ theorem go_alloc : ∀ (s : Lc.Stmt) (env : List Ctl) (kt : Tail) (st : St) {ss 
     obtain ⟨rfl, -⟩ := h
     exact .inl (List.sublist_append_left _ _)
   | .ret _, _, _, _, _, _, h => by simp [go] at h
+  | .callMem .., _, _, _, _, _, h | .endFull, _, _, _, _, _, h => by simp [go] at h
   | .label .., _, _, _, _, _, h | .case .., _, _, _, _, _, h | .dflt .., _, _, _, _, _, h => by simp [go] at h
   | .dynAlloc .., _, _, _, _, _, h | .dynFree _, _, _, _, _, _, h | .alloca .., _, _, _, _, _, h => by
     simp [go] at h

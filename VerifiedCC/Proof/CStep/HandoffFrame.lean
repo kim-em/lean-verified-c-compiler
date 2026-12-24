@@ -237,8 +237,8 @@ theorem hv_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a r
     m'.handoffViews = m.handoffViews := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
-    rw [hvf_free, hv_loadAgg hl]
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact hv_loadAgg hl
   · exact hv_ofAbiRet h
 theorem hv_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close

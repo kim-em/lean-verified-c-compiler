@@ -4766,6 +4766,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
 | `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `vla-typed-bound-obj-align` | Frontend/Typed | boundObjOk: the alignment conjunct dropped, so a `size_t` bound object at a noncanonical alignment is typed | tests/lean/IntakeTests `vla_bound_obj_misaligned_refused` | KILLED (2026-12-24) |
+| `vla-typed-bound-expr-obj` | Frontend/Typed | Typed: `vlaBoundExpr` checks its object's type only (`varTy`), not `boundObjOk` | tests/lean/IntakeTests `vla_bound_expr_obj_misaligned_refused` | KILLED (2026-12-24) |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
@@ -6726,8 +6728,9 @@ with their tests kept (adapted to the new premises).
 The rules mutated here are `C.CallStep.external`,
 `C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`; see their definitions. The fifteen mutations below are
-not yet run (the weekly hosted run takes them); each changes a rule one
+`C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
+not yet had a hosted run (the weekly hosted run takes them; local runs
+are recorded under PR C2-ext, below); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
@@ -6768,7 +6771,6 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
@@ -6779,6 +6781,32 @@ with the same named targets:
 | `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
 | `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+
+## Quake Q5 PR C2-ext: a call out's result buffer lives until the end of the full expression
+
+The rules mutated here are `C.CallStep.externalMem` and `C.ExtRetVal`.
+PR C2-ext removed `q5-extretval-nofree` (the return no longer frees the
+buffer), re-anchored `q5-extmem-dest`, `q5-extmem-untyped`,
+`q5-extmem-push`, `q5-placemem-refused` and `q5-placemem-noplace` on
+the new text of `externalMem` and `placeMemRefused` (the buffer is
+placed with `Mem.Reveal` and shared, not exposed, and no longer converted
+with `ToAbi`), with the same named targets, and added the four below,
+each killed by its named test in VerifiedCC/C/SemTestsCallOutMem.lean
+when run locally.
+
+Known ELSEWHERE: `q5-placemem-refused` (the refusal of an unplaceable
+buffer made undefined) is rejected first by an unchanged proof,
+`VerifiedCC/C/SemTestsVarargs.lean:2324` (`| call _ hcs => subst hw;
+cases hcs`), whose claim no longer holds once `placeMemRefused` goes to
+`.wrong`, so its named test `call_mem_refused` is not reached. This
+predates PR C2-ext and is passed to the test infrastructure.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
+| `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
@@ -9094,6 +9122,11 @@ Registered and run once on the PR.
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 | `va-arg-list-copy` | Slice | vaTainted: a va_copy from a list that escapes does not taint its destination | LowerTests `va_arg_list_copy` | not measured |
 | `va-arg-list-copy-round` | Slice | vaTainted: one round, not the fixpoint | LowerTests `va_arg_list_copy` | not measured |
+| `va-list-init-unchecked` | Slice | checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72) | LowerTests `va_list_init` | not measured |
+| `va-list-init-length` | Slice | Slice.vaListTy: an array of the va_list structure of any length is a va_list | LowerTests `va_list_init` (the two-structure array) | not measured |
+| `va-list-init-unqual` | Slice | Slice.vaListTy: a const va_list is not a va_list (as vaListObjTy) | LowerTests `va_list_init` (the const list) | not measured |
+| `va-list-init-any-ty` | Slice | Slice.vaListTy: no array of one va_list structure is a va_list | LowerTests `va_list_init` | not measured |
+| `va-list-init-every-ty` | Slice | Slice.vaListTy: every array type is a va_list | LowerTests `va_list_init` (the int[2]) | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

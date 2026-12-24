@@ -221,6 +221,25 @@ printf '#error stale\n' > "$t/cache/demo/stdio.h"
 expect_refused "unexpected file in a record directory"; rm -f "$t/cache/demo/stdio.h"
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
   || fail "fetch.sh after removing the stray file"
+# A scan whose find fails is a refusal, whatever it listed first (#1488):
+# a find that cannot read a directory (one searchable but not readable,
+# say) reports an error and exits non-zero, having listed only what it
+# could. The stand-in lists the record's directory in full, as the real
+# find does, then exits 1, so the record is refused for find's status
+# alone, whoever runs this. Both with --verify-only and for a fetch, which
+# scans with the record's lock held.
+if mkdir -p "$t/findfail" \
+   && printf '#!/usr/bin/env bash\n%q "$@"\nexit 1\n' "$(command -v find)" > "$t/findfail/find" \
+   && chmod +x "$t/findfail/find"; then
+  for vo in --verify-only ""; do
+    if PATH="$t/findfail:$PATH" bench/fetch.sh $vo demo > "$t/v.log" 2>&1; then fail "fetch.sh ${vo:-(fetch)} must refuse a record whose scan's find fails"
+    elif grep -q "demo: find could not list the record directory" "$t/v.log" && ! grep -q "all checksums verified" "$t/v.log"; then
+      pass "fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it"
+    else fail "fetch.sh ${vo:-(fetch)}, failing find: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  done
+else fail "fetch.sh, failing find: the stand-in could not be made"; fi
+bench/fetch.sh --verify-only demo > /dev/null 2>&1 && pass "fetch.sh --verify-only after the failing find (the cache unchanged)" \
+  || fail "fetch.sh --verify-only after the failing find"
 
 # Tool records are named: --kind=tool with none named is refused, not a
 # fetch of every tool record.

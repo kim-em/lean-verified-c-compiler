@@ -256,9 +256,9 @@ theorem CallStep.abiEvents {L E log e c k a stk m l s} (h : CallStep L E log e c
   case external hta _ _ _ _ =>
     refine ⟨by simp, by simp, ?_⟩
     simpa [Event.abiVals] using hta.not_unread
-  case externalMem hta _ _ _ _ _ _ _ hr _ =>
+  case externalMem hta _ _ _ _ _ _ _ _ _ =>
     refine ⟨by simp, by simp, ?_⟩
-    simpa [Event.abiVals, hr.not_unread] using hta.not_unread
+    simpa [Event.abiVals, AbiVal.isUnread] using hta.not_unread
 
 /-- **One step of the C semantics.** From a state whose pending events are
 the units', a step reaches another; its event is never `forbidden`, no
