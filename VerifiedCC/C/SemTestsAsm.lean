@@ -464,6 +464,17 @@ theorem asm_conflict_tmps_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Ac
   .asmConflictTmpsUB ⟨0, .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩], rfl,
     ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩⟩
 
+/-- **And under nested temporaries**: `ExprCont.asmConflict` looks
+through every layer of `ExprCont.tmps` to the operand's continuation. -/
+theorem asm_conflict_tmps_nested_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
+    (bs bs' : List BlockId) :
+    Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
+      (.tmps bs (.tmps bs' (.asmOp addInfo #[lv intTy] #[rv intTy]
+        [some (.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none] 1))) k a stk mem)
+      none .wrong :=
+  .asmConflictTmpsUB ⟨0, .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩], rfl,
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩⟩
+
 /-- `asm ("" : "+r"(x) : "r"(...), "r"(...))`. -/
 def add3Info : AsmInfo := mkInfo #[oR .readWrite] #[iR, iR]
 
