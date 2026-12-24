@@ -1809,7 +1809,7 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       ¬ ∃ ev s, Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
         [.loc (.blk 0 0 .whole) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s := by
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
-  have hva : ∀ m v m' av, ¬ VolAbi L.target m (.complex .double) v m' av := by
+  have hva : ∀ m v m' av, ¬ VolAbi L.target (L.enums a.unit) m (.complex .double) v m' av := by
     intro m v m' av h; cases h
   have kidl : ∀ (l : List RExpr) i q, (∀ x ∈ l, ∃ p fp, x = RExpr.loc p fp ∨ ∃ v, x = RExpr.val v fp) → l[i]? = some q →
       ∃ p fp, q = RExpr.loc p fp ∨ ∃ v, q = RExpr.val v fp := fun l i q hl h => hl q (List.mem_of_getElem? h)

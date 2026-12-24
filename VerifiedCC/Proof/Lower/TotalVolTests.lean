@@ -6,7 +6,7 @@ import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 
 /-!
-# The lowering's totality at `vol := true` (c-2a-iii-2e)
+# The lowering's totality at `vol := true` (c-2a-iii-2e, c-2a-iii-2d)
 
 The definition of
 
@@ -146,5 +146,52 @@ theorem vol_va_ok (fl : Bool) :
 
 #guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux aUnit.view aF aBody fl with
   | .ok fn => fn.va | .error _ => none) = [some (8, 48, 0), some (8, 48, 0)]
+
+/-! ### Volatile automatic objects (c-2a-iii-2d)
+
+`int f(void) { volatile int x = 3; x = x; return x; }`: an initialised
+volatile automatic object, written to and read. `Typed.func` accepts it
+at `vol := true` and refuses it at `vol := false`; `func_ok` at
+`vol := true` gives its lowering, at either floats flag. The
+initialisation is a `vstore` into the object's slot (`Lower.initI`, as
+`C.Step.initVol` is a volatile write), and every access of the object a
+`vload` or `vstore`. The intake's `Slice.checkLocal` still refuses the
+object (a completeness limit until the third flip of `vol`); `func_ok`
+does not ask it. -/
+
+def xLv : Expr := lv (.var (.local "x")) vIntTy
+
+def xBody : FunctionBody :=
+  { params := #[], locals := #[{ name := "x", source := "x", type := vIntTy, align := 4, loc := pos0 }],
+    body := .block #["x"] #[
+      -- `volatile int x = 3;`
+      .init "x" #[.store #[] (rv (.intConst 3) intTy)],
+      -- `x = x;`
+      .expr (rv (.assign xLv (rd xLv)) intTy),
+      -- `return x;`
+      .ret (some (rd xLv))] }
+
+def xF : FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external,
+    definition := .external, isInline := false, noreturn := false, body := some xBody, loc := pos0 }
+
+def xUnit : Program := { (default : Program) with target := "x86_64-linux", functions := #[xF] }
+
+theorem xF_typed (fl : Bool) : Frontend.Typed.func Target.x86_64_linux xUnit xF xBody fl false true = true := by
+  cases fl <;> decide +kernel
+theorem xF_refused (fl : Bool) : Frontend.Typed.func Target.x86_64_linux xUnit xF xBody fl false false = false := by
+  cases fl <;> decide +kernel
+
+/-- **The lowering's totality covers an initialised volatile automatic
+object** (`func_ok` at `vol := true`, through `succ_initStep`'s
+`vstore` branch, `volOk_sliceAt`). -/
+theorem vol_local_ok (fl : Bool) :
+    ∃ fn, Lower.func Target.x86_64_linux xUnit.view xF xBody fl = .ok fn ∧ fn.check = true :=
+  (func_ok (vo := true) (xF_typed fl) (by decide +kernel)).imp fun _ h => ⟨h.1, h.2.1⟩
+
+#guard [false, true].map (fun fl => match Lower.func Target.x86_64_linux xUnit.view xF xBody fl with
+  | .ok fn => acc fn.body | .error _ => []) =
+  List.replicate 2 ["scope [0]", "vstore i32 @&slot0 3:i32 al4", "t0 := vload i32 @&slot0 al4 char",
+    "vstore i32 @&slot0 t0 al4", "t1 := vload i32 @&slot0 al4 char", "ret t1", "end"]
 
 end VerifiedCC.Proof.Lower.TotalVolTests

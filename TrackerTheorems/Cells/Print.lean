@@ -130,10 +130,10 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     rw [List.append_assoc]
     refine reach_of_rule exec_bodyEnd (hP _ (WritesPre.done hw')) ?_
     obtain ⟨blkv, hbv, hav, -⟩ := hi.vblk
-    have hbv₂ : (M₂.bindExt "putchar" hh t' knr).blocks m.next = some blkv :=
+    have hbv₂ : (M₂.recordExt "putchar" hh (ExtCallOK.record hx)).blocks m.next = some blkv :=
       show M₂.blocks _ = _ from hk₂.blocks_of hi.ok.fresh hbv
-    exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.bindExt "putchar" hh t' knr))
-      ((hok₂.bindExt _ _ _ _).freeAll_one hbv₂ hav) ((ExtInv.bindExt rfl hx).of_ext (extDefs_freeAll _ _))
+    exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.recordExt "putchar" hh (ExtCallOK.record hx)))
+      ((hok₂.recordExt _ _ _).freeAll_one hbv₂ hav) ((ExtInv.recordExt rfl hx).of_ext (extCalls_freeAll _ _))
   refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   by_cases hge : 10 ≤ n
   · refine reach_of_rule (fun h => exec_ite (pureVal_condGe hT hi.cv l₂) (fun _ => h)

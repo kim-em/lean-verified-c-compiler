@@ -57,7 +57,7 @@ theorem setOld {T X : Mem} (h : OneMore T X) {b : BlockId} (hb : b < T.next) (of
     cases X; cases T
     simp only [Mem.mk.injEq] at e ⊢
     simp_all
-  ext := by simp only [setMem_extDefs]; exact h.ext
+  ext := by simp only [setMem_extCalls]; exact h.ext
 
 end OneMore
 
