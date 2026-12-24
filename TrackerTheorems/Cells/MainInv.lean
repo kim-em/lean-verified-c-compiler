@@ -12,7 +12,7 @@ import TrackerTheorems.Logic.PutcharCall
 `CInv` says what `main`'s loops keep of the memory: it is sound, with any
 definition of `putchar` already fixed one the calls agree with, the blocks of
 `print_long`, `putchar`, `sum_chain` and `pool` are live, and `i` holds
-`x`. Calls keep `CInv` (`CInv.keepsE`, `CInv.keeps`, `CInv.bindExt`),
+`x`. Calls keep `CInv` (`CInv.keepsE`, `CInv.keeps`, `CInv.recordExt`),
 and so do the stores to `i` (`CInv.storeI`) and to the pool
 (`CInv.setPool`); the pool's contents are said apart (`Links`,
 `Chain`).
@@ -79,12 +79,12 @@ theorem CInv.pool_keepsE (h : CInv L E u bpool bs bp bc N b x M) (hk : KeepsE M 
   obtain ⟨blk, hb, -⟩ := h.pool
   rw [hk.blocks_of h.ok.fresh hb, hb]
 
-theorem CInv.bindExt (h : CInv L E u bpool bs bp bc N b x M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem CInv.recordExt (h : CInv L E u bpool bs bp bc N b x M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    CInv L E u bpool bs bp bc N b x (M.bindExt "putchar" hh t knr) where
+    CInv L E u bpool bs bp bc N b x (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) where
   target := h.target
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   pb := h.pb
   sb := h.sb
   pool := h.pool
@@ -127,7 +127,7 @@ theorem CInv.storeI (h : CInv L E u bpool bs bp bc N b x M) {x' : Int} (hx : Fit
     CInv L E u bpool bs bp bc N b x' (storeMem M b 4 x') where
   target := h.target
   ok := h.ok.storeMem (fun blk hb => by obtain ⟨blk', hb', -, hs⟩ := h.iblk; rw [hb] at hb'; cases hb'; exact hs) _ _
-  ext := h.ext.of_ext storeMem_extDefs'
+  ext := h.ext.of_ext storeMem_extCalls'
   pb := by rw [storeMem_eq_setMem]; exact (h.blocks_set h.ne_i _ _).1
   sb := by rw [storeMem_eq_setMem]; exact (h.blocks_set h.ne_i _ _).2
   pool := h.pool.storeMem _ _ _
@@ -145,7 +145,7 @@ theorem CInv.setPool (h : CInv L E u bpool bs bp bc N b x M) (off : Nat) (bs' : 
     CInv L E u bpool bs bp bc N b x (setMem M bpool off bs') where
   target := h.target
   ok := h.ok.setMem (fun blk hb => by obtain ⟨blk', hb', hp⟩ := h.pool; rw [hb] at hb'; cases hb'; exact hp.shared) _ _
-  ext := h.ext.of_ext setMem_extDefs
+  ext := h.ext.of_ext setMem_extCalls
   pb := (h.blocks_set h.ne_pool _ _).1
   sb := (h.blocks_set h.ne_pool _ _).2
   pool := h.pool.setMem _ _ _

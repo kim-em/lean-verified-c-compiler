@@ -129,7 +129,7 @@ theorem pu_entry_blocks_ne (v : Int) {b : BlockId} (hb : b ≠ m.next) : (puEntr
 theorem pu_entry_next (v : Int) : (puEntry L u m v).next = m.next + 1 := by
   simp [puEntry, storeMem_next]
 
-theorem pu_entry_extDefs (v : Int) : (puEntry L u m v).extDefs = m.extDefs := by
+theorem pu_entry_extCalls (v : Int) : (puEntry L u m v).extCalls = m.extCalls := by
   simp only [puEntry, storeMem]; split <;> rfl
 
 theorem pu_entry_block (v : Int) : ∃ blk, (puEntry L u m v).blocks m.next = some blk ∧ blk.alive = true := by
@@ -151,13 +151,13 @@ theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   refine h₁.storeMem (fun blk hb => ?_) 8 v
   simp [Mem.alloc, Mem.update] at hb; rw [← hb]
 
-theorem freeAll_extDefs : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem freeAll_extCalls : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [freeAll_extDefs]; rfl
-    · exact freeAll_extDefs m bs
+    · rw [freeAll_extCalls]; rfl
+    · exact freeAll_extCalls m bs
 end
 
 /-! ### A call of `print_ulong` -/
@@ -250,7 +250,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
   have hc₁ := pu_cell (L := L) (u := u) (m := m) h0 h1
   have hok₁ := memOK_puEntry (L := L) (u := u) hok v
-  have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extDefs _)
+  have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extCalls _)
   have hblk₁ := hblk.entry (L := L) hok.fresh v
   have hP₀ : P log := by simpa using hP [] ⟨[], digits v, [], rfl, .nil, .inl rfl⟩
   have hd10 : (v % 10) < 10 := Nat.mod_lt _ (by decide)
@@ -282,9 +282,9 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     refine reach_of_rule exec_bodyEnd hPb ?_
     obtain ⟨blkb, hbb, halb⟩ := pu_entry_block (L := L) (u := u) (m := m) v
     have hbb' := hk'.blocks_of hok₁.fresh hbb
-    have hk₃ := KeepsE.call (m := m) hok.fresh (hk'.bindExt "putchar" h t' knr)
-    refine hk _ _ hw' hk₃ ((hok'.bindExt "putchar" h t' knr).freeAll_one hbb' halb) ?_
-    exact (ExtInv.bindExt rfl hx).of_ext (freeAll_extDefs _ _)
+    have hk₃ := KeepsE.call (m := m) hok.fresh (hk'.recordExt "putchar" h (ExtCallOK.record hx))
+    refine hk _ _ hw' hk₃ ((hok'.recordExt "putchar" h (ExtCallOK.record hx)).freeAll_one hbb' halb) ?_
+    exact (ExtInv.recordExt rfl hx).of_ext (freeAll_extCalls _ _)
   refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   by_cases hge : 10 ≤ v
   · refine reach_of_rule (fun h => exec_ite (pureVal_condV hT hc₁ l₁) (fun _ => h)

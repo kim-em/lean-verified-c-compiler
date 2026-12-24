@@ -24,7 +24,7 @@ with the heap holding records `a'` that fit, sound, with `ExtInv` and a
 `next` no lower, keeps `MInv` with `a'` (`MInv.of_low`). So do: the
 comparisons a condition records (`MInv.observed`); a call that keeps the
 memory but for the definition of `putchar` (`MInv.keepsE`,
-`MInv.bindExt`); a call of `sift`, whose memory is kept but for placement
+`MInv.recordExt`); a call of `sift`, whose memory is kept but for placement
 constraints from `heapSet M bh a'` (`MInv.sift`); the writes of a key or
 a serial into the heap (`MInv.setKey`, `MInv.setSerial`); and the stores
 to the locals
@@ -133,10 +133,10 @@ theorem MInv.keepsE (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : KeepsE 
     hext
 
 /-- The binding of `putchar`'s definition by a call of it keeps `MInv`. -/
-theorem MInv.bindExt (h : MInv L E u bp bc bs bh b x sr sm i n a M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u bp bc bs bh b x sr sm i n a M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bp bc bs bh b x sr sm i n a (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    MInv L E u bp bc bs bh b x sr sm i n a (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 /-- **A write over the heap's block alone** keeps `MInv`, with the
 records it leaves. -/
@@ -145,7 +145,7 @@ theorem MInv.setHeap (h : MInv L E u bp bc bs bh b x sr sm i n a M) {off : Nat} 
     MInv L E u bp bc bs bh b x sr sm i n a' (setMem M bh off bs') := by
   obtain ⟨blk, hb, hok, -⟩ := h.hh
   exact h.of_low (fun c _ hne => setMem_blocks_ne hne) hh hf (by rw [setMem_next]; exact Nat.le_refl _)
-    (h.ok.setMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hok.shared) _ _) (h.ext.of_ext setMem_extDefs)
+    (h.ok.setMem (fun blk' hb' => by rw [hb] at hb'; cases hb'; exact hok.shared) _ _) (h.ext.of_ext setMem_extCalls)
 
 /-- **A store into the key of record `c`** (`heap[c].key = v`). -/
 theorem MInv.setKey (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Nat} (hc : c < 5000) {v : Nat}
@@ -178,7 +178,7 @@ theorem MInv.sift (h : MInv L E u bp bc bs bh b x sr sm i n a M) (hk : KeepsP (h
   have hh : HeapHolds bh M' a' := HeapHolds.of_keepsP hb hokb (by bomega) hk
   exact h.of_low (fun c hc hne => by rw [hk.old (by rw [hs]; bomega), heapSet, setMem_blocks_ne hne]) hh hf
     (by have := hk.next_le; rw [hs] at this; exact this) hok
-    (h.ext.of_ext (by rw [hk.ext, heapSet, setMem_extDefs]))
+    (h.ext.of_ext (by rw [hk.ext, heapSet, setMem_extCalls]))
 
 /-! ### Stores to the locals -/
 
@@ -204,7 +204,7 @@ theorem MInv.store_facts (h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : Blo
     (∀ c', c' ≠ c → (storeMem M c nb v).blocks c' = M.blocks c') ∧ MemOK (storeMem M c nb v) ∧
       ExtInv L E u pcFty (storeMem M c nb v) ∧
       (∀ c', b ≤ c' → c' < b + 5 → ∀ blk, (storeMem M c nb v).blocks c' = some blk → blk.shared = false) :=
-  ⟨fun _ e => storeMem_blocks_ne e, h.ok.storeMem (h.priv c h1 h2) _ _, h.ext.of_ext storeMem_extDefs',
+  ⟨fun _ e => storeMem_blocks_ne e, h.ok.storeMem (h.priv c h1 h2) _ _, h.ext.of_ext storeMem_extCalls',
     priv_storeMem h.priv c nb v⟩
 
 theorem MInv.store_low (_h : MInv L E u bp bc bs bh b x sr sm i n a M) {c : BlockId} (h1 : b ≤ c) (nb : Nat) (v : Int)

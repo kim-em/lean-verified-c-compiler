@@ -7,12 +7,12 @@ import VerifiedCC.Proof.Lower.StepParts
 /-!
 # The instructions with other external definitions
 
-No instruction other than a call reads the memory's `extDefs`: an
+No instruction other than a call reads the memory's `extCalls`: an
 instruction's step from `m` is one from `m.withExt d`, with the memory
 after it `withExt d` too (`InstrStep.ext`), and the truth value of a
 value is the same (`truth_ext`). So the steps of the lowered code, from
 the lowered memory, are steps from the C memory equal to it but for
-`extDefs` (`MemEq`), which the node-level lemmas take (`codeStep_memEq`,
+`extCalls` (`MemEq`), which the node-level lemmas take (`codeStep_memEq`,
 `codeStuck_memEq`).
 
 Owner: lane A (`Lower.correct`).
@@ -22,7 +22,7 @@ namespace VerifiedCC.C.Mem
 
 open VerifiedCC.IR
 
-variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × List ExtCall))
 
 theorem RevealPtr.ext {m m' : Mem} {p} (h : RevealPtr m p m') : RevealPtr (m.withExt d) p (m'.withExt d) := by
   cases h with
@@ -65,8 +65,8 @@ theorem _root_.VerifiedCC.C.VaPtrField.ext {m m' : Mem} {bs q} (h : VaPtrField m
   cases h with
   | dec h1 => exact .dec (h1.ext d)
   | none h1 =>
-    refine .none fun m'' q' h' => h1 (m''.withExt m.extDefs) q' ?_
-    have := h'.ext m.extDefs
+    refine .none fun m'' q' h' => h1 (m''.withExt m.extCalls) q' ?_
+    have := h'.ext m.extCalls
     simpa using this
 
 theorem _root_.VerifiedCC.C.VaListGet.ext {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) :
@@ -174,8 +174,8 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | ptrRel h1 h2 h3 h4 => exact .ptrRel h1 h2 h3 (h4.ext d)
   | ptrDiff h1 h2 h3 h4 h5 h6 => exact .ptrDiff h1 h2 (h3.ext d) h4 h5 h6
   | ptrToInt h1 h2 h3 h4 =>
-    refine .ptrToInt h1 h2 (h3.ext d) fun m'' a' h' => h4 (m''.withExt m.extDefs) a' ?_
-    have := h'.ext m.extDefs
+    refine .ptrToInt h1 h2 (h3.ext d) fun m'' a' h' => h4 (m''.withExt m.extCalls) a' ?_
+    have := h'.ext m.extCalls
     simpa [norm_ext] using this
   | intToPtr h1 h2 => rw [bumpAmb_ext]; exact .intToPtr h1 (h2.ext d)
   | ptrTruth h1 h2 => exact .ptrTruth h1 (by rw [truth_ext]; exact h2)
@@ -204,17 +204,17 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
 
 /-- The lowered memory's instruction step, from the C memory equal to it
-but for `extDefs`. -/
+but for `extCalls`. -/
 theorem _root_.VerifiedCC.IR.InstrStep.memEq {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {mC mL mL' : C.Mem} (hm : MemEq mC mL)
-    (h : InstrStep G ρ i mL ρ' mL') : InstrStep G ρ i mC ρ' (mL'.withExt mC.extDefs) ∧ MemEq (mL'.withExt mC.extDefs) mL' := by
+    (h : InstrStep G ρ i mL ρ' mL') : InstrStep G ρ i mC ρ' (mL'.withExt mC.extCalls) ∧ MemEq (mL'.withExt mC.extCalls) mL' := by
   refine ⟨?_, MemEq.of_withExt _ _ _⟩
-  have := h.ext mC.extDefs
+  have := h.ext mC.extCalls
   rwa [← hm.eq_withExt] at this
 
 theorem instrStuck_memEq {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {mC mL : C.Mem} (hm : MemEq mC mL)
     (h : ¬ ∃ ρ' m', InstrStep G ρ i mL ρ' m') : ¬ ∃ ρ' m', InstrStep G ρ i mC ρ' m' := by
   rintro ⟨ρ', m', hs⟩
-  have := hs.ext mL.extDefs
+  have := hs.ext mL.extCalls
   rw [hm] at this
   exact h ⟨_, _, this⟩
 

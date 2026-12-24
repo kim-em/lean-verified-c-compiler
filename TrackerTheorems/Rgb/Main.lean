@@ -121,7 +121,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT (.inr rfl), alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_eq hT (.inl rfl),
       alloc_blocks_ne (by bomega)]
-  have hext₂ : (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.extDefs = m₀.extDefs := by
+  have hext₂ : (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.extCalls = m₀.extCalls := by
     rw [lAlloc_eq hT (.inr rfl), lAlloc_eq hT (.inl rfl)]; rfl
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok₀.fresh _ h'] at h; cases h
@@ -165,7 +165,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hi₀ : RInv L E u bb bp bc bh N b (51 * 0) 0 M₅ := {
     target := hT
     ok := by rw [← hM₅]; exact hokS₄.storeMem (fun blk h => by rw [hbA₄] at h; cases h; rw [hsA₃, hsA]) 4 0
-    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extDefs', storeMem_extDefs', resetOf_extDefs hr, hext₂])
+    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extCalls', storeMem_extCalls', resetOf_extCalls hr, hext₂])
     pb := by
       obtain ⟨⟨blk, hb₁, ha, hk'⟩, ⟨blk', hb₂, ha', hk''⟩, blk'', hb₃, hrest⟩ := hpb₀
       exact ⟨⟨blk, by rw [hold₅ _ (hfr hb₁), hb₁], ha, hk'⟩, ⟨blk', by rw [hold₅ _ (hfr hb₂), hb₂], ha', hk''⟩,
@@ -240,7 +240,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
       .extRet (some (.mk 32 rv)) ops])) := by
     rw [hout]; exact hw₁.append (hw₂.append (Writes.single hr'))
   have hPc := hP _ (WritesPre.done hw)
-  have hi₈ := hi₇.bindExt hx
+  have hi₈ := hi₇.recordExt hx
   -- `return 0;`
   obtain ⟨blkA', hbA', haA', -⟩ := hi₈.ablk
   obtain ⟨blkS', hbS', haS', -⟩ := hi₈.sblk

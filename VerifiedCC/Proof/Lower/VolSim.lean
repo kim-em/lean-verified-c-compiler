@@ -13,7 +13,7 @@ code (`VolInstrStep.load`, `.store`) is matched by C's `VolStep.load`,
 facts, which use no typing:
 
 * `VolInstrStep.ext`, `VolInstrStep.memEq`: no volatile access reads the
-  memory's `extDefs`, so the lowered memory's step is one from the C
+  memory's `extCalls`, so the lowered memory's step is one from the C
   memory equal to it but for them (`MemEq`), with the same event;
 * `volAbi_of_volVal`, `volVal_of_volAbi`: the event value of `VolVal`
   (Lc) is `C.VolAbi`'s, at the types the lowering admits (`volOk`), and a
@@ -55,12 +55,12 @@ theorem _root_.VerifiedCC.IR.VolInstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps}
   | store h1 h2 h3 h4 h5 => exact .store h1 h2 (h3.ext d) (h4.ext d) (h5.ext d)
 
 /-- The lowered memory's volatile access, from the C memory equal to it
-but for `extDefs`, with the same event. -/
+but for `extCalls`, with the same event. -/
 theorem _root_.VerifiedCC.IR.VolInstrStep.memEq {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {mC mL mL' : C.Mem}
     {ev : C.Event} (hm : MemEq mC mL) (h : VolInstrStep G ρ i mL ev ρ' mL') :
-    VolInstrStep G ρ i mC ev ρ' (mL'.withExt mC.extDefs) ∧ MemEq (mL'.withExt mC.extDefs) mL' := by
+    VolInstrStep G ρ i mC ev ρ' (mL'.withExt mC.extCalls) ∧ MemEq (mL'.withExt mC.extCalls) mL' := by
   refine ⟨?_, MemEq.of_withExt _ _ _⟩
-  have := h.ext mC.extDefs
+  have := h.ext mC.extCalls
   rwa [← hm.eq_withExt] at this
 
 /-! ### The event's value -/

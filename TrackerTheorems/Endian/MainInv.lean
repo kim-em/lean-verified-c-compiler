@@ -80,10 +80,10 @@ theorem MInv.keeps (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, bc
     (hk : Keeps M M') (hok : MemOK M') : MInv L E u bs bc bh N b M' :=
   h.of_low hlt (fun c hc => hk.old c (by have := h.next; bomega)) hk.next_le hok (h.ext.of_ext hk.ext)
 
-theorem MInv.bindExt (h : MInv L E u bs bc bh N b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u bs bc bh N b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bs bc bh N b (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    MInv L E u bs bc bh N b (M.recordExt "putchar" hh ⟨u, hxPcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 theorem MInv.of_local (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, bc, bh] → b' < N) {c : BlockId}
     (h1 : b ≤ c) (h2 : c < b + 4) (hne : ∀ c', c' ≠ c → M'.blocks c' = M.blocks c')
@@ -129,7 +129,7 @@ theorem MInv.setMem (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, b
       | some blk =>
         obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb off bs'
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
-    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extDefs)
+    (fun _ _ hc => cellAt_setMem hc) setMem_next (h.ok.setMem (h.priv c h1 h2) _ _) (h.ext.of_ext setMem_extCalls)
 
 theorem MInv.storeMem (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, bc, bh] → b' < N) {c : BlockId}
     (h1 : b ≤ c) (h2 : c < b + 4) (n : Nat) (v : Int) :
@@ -149,7 +149,7 @@ theorem MInv.resetOf (h : MInv L E u bs bc bh N b M) (hlt : ∀ b', b' ∈ [bs, 
         obtain ⟨blk'', hb'', -, hs⟩ := resetOf_flags hr hb
         rw [hb'] at hb''; cases hb''; exact ⟨blk, rfl, hs⟩)
     (fun _ _ hc => resetOf_cellAt hr hc) (resetOf_next hr) (h.ok.resetOf (h.priv c h1 h2) hr)
-    (h.ext.of_ext (resetOf_extDefs hr))
+    (h.ext.of_ext (resetOf_extCalls hr))
 end
 
 /-! ### Values of `main`'s scalars -/
@@ -219,7 +219,7 @@ theorem reach_putc (hH : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : 
     {K : Cont} {stk : List Frame}
     (hk : ∀ evs' hh t' knr, Writes (done ++ [ch]) evs' →
       ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int x] hh t' knr →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K a stk (M.bindExt "putchar" hh t' knr), log ++ evs'))
+      Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K a stk (M.recordExt "putchar" hh ⟨u, hxPcFty, [.int .int], [.int x]⟩), log ++ evs'))
     {gnT gT : QualType} {d e f : SrcPos} (hod : a.outDest = none := by rfl) :
     Reach (openLTS L E) (fun c => P c.2) W Q
       (.stmt (.expr (call1E (.global "putchar" none) gnT d gT e (.mk nd hxI .rvalue lx) hxPcFty false hxI .rvalue f))
@@ -294,14 +294,14 @@ theorem loop1 (hH : HexLink L E u bc bh) (hC : L.comps u = program.composites) (
     refine reach_putc hH hW (mA_unit u b) hM.ok hM.ext hM.pc
       (pureVal_hexArg hT hu hg hgt hH.resolveHex hM.table (by omega) (hi₁ _ _ _ _ _ _) _ _)
       (charArg_digit (by omega)) hR hP hwr fun evs₁ hh t' knr hw₁ hx₁ => ?_
-    have hM₁ := hM.bindExt hx₁
+    have hM₁ := hM.recordExt hx₁
     have hP₁ : P (log ++ evs₁) := hP _ (by
       rw [hR, show line0To j ++ hexDigit (byteAt word0 j / 16) :: hexDigit (byteAt word0 j % 16) :: R =
         (line0To j ++ [hexDigit (byteAt word0 j / 16)]) ++ (hexDigit (byteAt word0 j % 16) :: R) by simp]
       exact (WritesPre.done hw₁).append _)
     refine reach_of_rule exec_nullSeq hP₁ ?_
     -- `putchar(hex[w.b[k] & 15]);`
-    have hi₂ : ∀ lw lb lk lp l4 la, pureVal ⟨L, mA u b⟩ (M.bindExt "putchar" hh t' knr)
+    have hi₂ : ∀ lw lb lk lp l4 la, pureVal ⟨L, mA u b⟩ (M.recordExt "putchar" hh (ExtCallOK.record hx₁))
         (.mk (.arith .bitAnd (.signed 32) (wByteI lw lb lk lp) (.mk (.intConst 15) tI .rvalue l4) false) tI .rvalue la) =
         some ((byteAt word0 j % 16 : Nat) : Int) := by
       intro lw lb lk lp l4 la
@@ -314,7 +314,7 @@ theorem loop1 (hH : HexLink L E u bc bh) (hC : L.comps u = program.composites) (
     refine reach_putc hH hW (mA_unit u b) hM₁.ok hM₁.ext hM₁.pc
       (pureVal_hexArg hT hu hg hgt hH.resolveHex hM₁.table (by omega) (hi₂ _ _ _ _ _ _) _ _)
       (charArg_digit (by omega)) hR₂ hP hw₁ fun evs₂ hh₂ t₂ knr₂ hw₂ hx₂ => ?_
-    have hM₂ := hM₁.bindExt hx₂
+    have hM₂ := hM₁.recordExt hx₂
     have hw₂' : Writes (line0To (j + 1)) evs₂ := by
       rw [line0To_succ]; simpa [hex2] using hw₂
     have hP₂ : P (log ++ evs₂) := hP _ (by

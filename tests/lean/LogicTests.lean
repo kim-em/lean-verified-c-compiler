@@ -2272,7 +2272,10 @@ example : ∀ {L : VerifiedCC.C.Linked} {E : VerifiedCC.C.EnvSpec}
                                             (VerifiedCC.C.State.expr
                                                 (VerifiedCC.C.RExpr.val (VerifiedCC.C.Val.int (BitVec.toInt rv))
                                                   (VerifiedCC.C.Footprint.settleCall fpa))
-                                                c kk a stk (VerifiedCC.C.Mem.bindExt m "putchar" h t' knr),
+                                                c kk a stk (VerifiedCC.C.Mem.recordExt m "putchar" h
+                                                  { unit := VerifiedCC.C.Act.unit a, fty := fty,
+                                                    argTys := [LeanCFrontend.Ast.CType.int LeanCFrontend.IntKind.int],
+                                                    vals := [VerifiedCC.C.Val.int v] }),
                                               log ++
                                                 [VerifiedCC.C.Event.extCall "putchar"
                                                     [VerifiedCC.C.AbiVal.mk 32 (BitVec.ofInt 32 v)] sp,

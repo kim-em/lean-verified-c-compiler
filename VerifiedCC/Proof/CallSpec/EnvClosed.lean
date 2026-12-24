@@ -22,8 +22,7 @@ so that it costs a user nothing:
   satisfying `Good`. A step that makes a new waiting memory where a
   callback is admissible makes it by an
   `ExposeClosure` (an external call, followed on every call by
-  `bindExt`'s record of the definition, which the first call to the
-  symbol fixes and later ones repeat, `envClosed_bindExt`; a return to
+  `recordExt`'s record of the call, `envClosed_recordExt`; a return to
   the environment; an `asm` block with `asmMemory`), or by the
   environment's operations at
   a waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`);
@@ -62,8 +61,8 @@ theorem envClosed_of_exposeClosure {roots : List Val} {m m' : Mem} (h : Mem.Expo
   | done hd => exact fun b blk hr hb => hd b blk (reachable_nil hr) hb
   | step _ _ ih => exact ih
 
-theorem envClosed_bindExt {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} (hc : m.EnvClosed) :
-    (m.bindExt sym h t knr).EnvClosed := hc
+theorem envClosed_recordExt {m : Mem} {sym : String} {h : Nat} {c : ExtCall} (hc : m.EnvClosed) :
+    (m.recordExt sym h c).EnvClosed := hc
 
 theorem envClosed_asmShare {mem : Bool} {roots : List Val} {m m' : Mem} (hm : mem = true)
     (h : AsmShare mem roots m m') : m'.EnvClosed := by
@@ -393,8 +392,8 @@ theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {
     {m : Mem} {l : Option Event} {s : State} (h : CallStep L E log e c k a stk m l s) : Good s := by
   cases h <;> simp only [Good]
   all_goals first
-    | exact fun _ => (envClosed_bindExt (envClosed_of_exposeClosure (by assumption))).pushView
-    | exact fun _ => (envClosed_bindExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
+    | exact fun _ => (envClosed_recordExt (envClosed_of_exposeClosure (by assumption))).pushView
+    | exact fun _ => (envClosed_recordExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :
