@@ -75,7 +75,7 @@ theorem main_spec : MainSpecOK := by
     fun c hc => by rw [lAlloc_blocks_ne _ (by rw [hn₁]; bomega), lAlloc_blocks_ne _ (by bomega)]
   have hnx₂ : (lAlloc L u "v" 4 (lAlloc L u "end" 8 m₀).1).1.next = m₀.next + 2 := by
     rw [lAlloc_next', hn₁]
-  have hext₂ : (lAlloc L u "v" 4 (lAlloc L u "end" 8 m₀).1).1.extDefs = m₀.extDefs := rfl
+  have hext₂ : (lAlloc L u "v" 4 (lAlloc L u "end" 8 m₀).1).1.extCalls = m₀.extCalls := rfl
   have hcellE : CellAt (lAlloc L u "v" 4 (lAlloc L u "end" 8 m₀).1).1 m₀.next 8 8 := by
     obtain ⟨blk, hb, hok'⟩ := lAlloc_cellAt (L := L) (u := u) hT (.inl ⟨rfl, rfl⟩) m₀
     exact ⟨blk, by rw [lAlloc_blocks_ne _ (by rw [hn₁]; bomega), hb], hok'⟩
@@ -131,7 +131,7 @@ theorem main_spec : MainSpecOK := by
   have hi₀ : MInv L E u bt bf bp bc N b 0 (storeMem M₃ (b + 1) 4 0) := {
     target := hT
     ok := hok₄
-    ext := hext₀.of_ext (by rw [storeMem_extDefs', resetOf_extDefs hr, setMem_extDefs, hext₂])
+    ext := hext₀.of_ext (by rw [storeMem_extCalls', resetOf_extCalls hr, setMem_extCalls, hext₂])
     pb := ⟨⟨blk₁, by rw [hglob _ (hlt bp (by simp)), hb₁], ha₁, hk₁⟩,
       blk₂, by rw [hglob _ (hlt bc (by simp)), hb₂], ha₂, hk₂⟩
     fb := ⟨blk₃, by rw [hglob _ (hlt bf (by simp)), hb₃], ha₃, hk₃⟩

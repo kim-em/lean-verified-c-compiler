@@ -1028,7 +1028,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl hrs =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       obtain ⟨hm', hkp⟩ := hm.pres (((((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans
-        (revealShared_pres hrs)).trans (bindExt_pres _ _ _ _ _)).trans (pushView_pres _))
+        (revealShared_pres hrs)).trans (recordExt_pres _ _ _ _)).trans (pushView_pres _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf

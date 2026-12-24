@@ -47,10 +47,10 @@ theorem clock (h : WrIn bd m m') : m'.clock = m.clock := by
   | refl => rfl
   | set _ ih => rw [setMem_clock, ih]
 
-theorem extDefs (h : WrIn bd m m') : m'.extDefs = m.extDefs := by
+theorem extCalls (h : WrIn bd m m') : m'.extCalls = m.extCalls := by
   induction h with
   | refl => rfl
-  | set _ ih => rw [setMem_extDefs, ih]
+  | set _ ih => rw [setMem_extCalls, ih]
 
 theorem blocks_ne (h : WrIn bd m m') {b : BlockId} (hb : b ≠ bd) : m'.blocks b = m.blocks b := by
   induction h with

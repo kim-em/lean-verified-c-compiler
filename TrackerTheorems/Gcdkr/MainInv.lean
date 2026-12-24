@@ -12,7 +12,7 @@ import TrackerTheorems.Gcdkr.Print
 `MInv` says what `main` keeps of the memory from its declarations on: it
 is sound, the blocks of `print_ulong`, `putchar`, `gcd` and `lcm` are
 live, and `i`, `j`, `l` and `sum` hold `i`, `j`, `l` and `s`. Calls keep
-`MInv` (`MInv.keepsE`, `MInv.keeps`, `MInv.bindExt`), and so do the
+`MInv` (`MInv.keepsE`, `MInv.keeps`, `MInv.recordExt`), and so do the
 stores to the locals (`MInv.store`).
 -/
 
@@ -75,12 +75,12 @@ theorem MInv.keeps (h : MInv L E u bp bc bg bl N b i j l s M) (hk : Keeps M M') 
     MInv L E u bp bc bg bl N b i j l s M' :=
   h.keepsE (KeepsE.of_keeps hk) hok (h.ext.of_ext hk.ext)
 
-theorem MInv.bindExt (h : MInv L E u bp bc bg bl N b i j l s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u bp bc bg bl N b i j l s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bp bc bg bl N b i j l s (M.bindExt "putchar" hh t knr) where
+    MInv L E u bp bc bg bl N b i j l s (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) where
   target := h.target
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   pb := h.pb
   gb := h.gb
   hN := h.hN
@@ -101,7 +101,7 @@ theorem MInv.store (h : MInv L E u bp bc bg bl N b i j l s M) (hlt : ∀ b', b' 
     target := h.target
     ok := h.ok.storeMem (fun blk hb => by
       obtain ⟨blk', hb', -, hs⟩ := h.blk k hk; rw [hb] at hb'; cases hb'; exact hs) _ _
-    ext := h.ext.of_ext storeMem_extDefs'
+    ext := h.ext.of_ext storeMem_extCalls'
     pb := ?_
     gb := ?_
     hN := h.hN

@@ -71,7 +71,7 @@ In each, the activations are related (`ActR`), the stacks (`StkR`), the
 destinations of the `Lc` stack's calls fit their results (`DstChain`:
 an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
-top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
+top), and the memories are equal but for `extCalls` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
 for the return of a result in memory, `Lc`'s memory is compared with
 the memory after C's pending store or exposure that `RetWin` selects,
 not with C's state memory). The trace logs are
@@ -104,7 +104,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem
 list of instructions other than calls, run in the evaluation context `G`
 from the temporaries `ρ` and the memory `mL`: each has a step, and every
 step leads to a run of the rest; at the end, the memory is `mC` but for
-`extDefs`. The initialisation of a scalar subobject from an expression
+`extCalls`. The initialisation of a scalar subobject from an expression
 is one C step and an address and a store of the lowered code
 (`ExprInit.lean`); C takes its step first, and the lowered code catches
 up (`StR.zero`). -/
@@ -118,7 +118,7 @@ loop of a zero initialisation (`zeroLoop`), after C's one step
 (`C.Step.initZero`, `C.Step.initAgg`). From `S` in `K` with the
 temporaries `ρ` and the memory `mL`, in the evaluation context `G`:
 either the code is at the target `tgt` (`cfg`) with the memory `mC` but
-for `extDefs`, or the state has a step, and every step is silent, keeps
+for `extCalls`, or the state has a step, and every step is silent, keeps
 the activation but for its temporaries, and leads to a run of smaller
 fuel. The fuel bounds `meas`, so the relation's index can be the fuel
 (`StR.zeroS`). -/
@@ -343,7 +343,7 @@ theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List
 `stk'`, whose result object is at `p` (`resTemp`), of `n` bytes; the
 scopes to free are `sc`, and `bs'` are the bytes C stores, into the
 memory `mS`. `copied`: before the exposure of the stored fragments,
-`Lc`'s memory equal up to `extDefs` (`MemEq`) to `mS`, the result of C's
+`Lc`'s memory equal up to `extCalls` (`MemEq`) to `mS`, the result of C's
 store still pending, not to C's state memory; `exposed`: after it, the memory C's `ExposeFrags` gives
 of `mS` (`mX`); `ret`: the return of the address, at a positive index
 (so that a refusal of `Lc` there is a stutter, `reach_refused`). -/

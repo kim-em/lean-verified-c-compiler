@@ -223,7 +223,7 @@ theorem funBlocks_commitAdd {m : Mem} (hp : FunBlocks L m) (p : Ptr) (k : Int) :
 
 theorem funBlocks_bumpAmb {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.bumpAmb := hp
 
-theorem funBlocks_bindExt {m : Mem} (hp : FunBlocks L m) (sym h t knr) : FunBlocks L (m.bindExt sym h t knr) := hp
+theorem funBlocks_recordExt {m : Mem} (hp : FunBlocks L m) (sym h c) : FunBlocks L (m.recordExt sym h c) := hp
 
 theorem funBlocks_pushView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.pushView := hp
 
