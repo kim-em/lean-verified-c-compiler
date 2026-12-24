@@ -53,6 +53,16 @@ def chunkOf (T : Target) (es : Array EnumInfo) : CType → Option Chunk
   | .atomic (.pointer (.mk (.function _) _ _)) sz _ => if T.pointer.size = sz then some .fnPtr else none
   | .atomic (.pointer _) sz _ => if T.pointer.size = sz then some .ptr else none
   | .atomic (.float k) sz _ => if atomicScalarOk T (.float k) sz then (fltFmt T k).map .flt else none
+  -- A complete enumerated type of the unit's table `es` (`enumKind`): its
+  -- compatible integer type's chunk (C17 6.7.2.2p4: GCC gives the type
+  -- that type's representation), when that type is wider than a byte.
+  -- An incomplete one has none, and so does one whose compatible type is
+  -- one byte (a GCC `packed` enum compatible with a character type, or a
+  -- C23 `enum E : bool`): its loads and stores are E5's
+  -- (docs/design/ENUMS.md, section 3.4, ruling 5), so it has no access yet.
+  | .enum e => match enumKind es e with
+    | some k => if k.isBits = false ∧ 1 < (T.intLayout k).size then some (.int (T.intLayout k).size (T.isSigned k)) else none
+    | none => none
   | _ => none
 
 /-! ### Type compatibility (C11 6.2.7)
@@ -933,14 +943,18 @@ from a volatile object does not let the environment use its object
 (docs/C-SEMANTICS.md, *Volatile accesses*). An indeterminate value, or a
 pointer to a dead object, has none (an explicit restriction, as for
 `ToAbi`). -/
-inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T #[] (.int k) = some n → VolAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+inductive VolAbi (T : Target) (es : Array EnumInfo) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T #[] (.int k) = some n → VolAbi T es m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
   | ptr {q p m' a} : m.LivePtr (m.norm p) → m.RevealPtr (m.norm p) m' → m'.ptrAddr (m.norm p) = some a →
-      VolAbi T m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
+      VolAbi T es m (.pointer q) (.ptr p) m' (.mk 64 (BitVec.ofNat 64 a))
   /-- A floating value as its bit pattern (the access's full width; the
   call ABI of floating values is not involved). -/
-  | f32 {k b} : fltFmt T k = some .f32 → VolAbi T m (.float k) (.f32 b) m (.mk 32 b)
-  | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
+  | f32 {k b} : fltFmt T k = some .f32 → VolAbi T es m (.float k) (.f32 b) m (.mk 32 b)
+  | f64 {k b} : fltFmt T k = some .f64 → VolAbi T es m (.float k) (.f64 b) m (.mk 64 b)
+  /-- A complete enumerated type of the unit's table `es`: as its
+  compatible integer type (C17 6.7.2.2p4; `enumKind`), so a volatile
+  access of an enumerated object has the event of that type's width. -/
+  | enum {e k v m' a} : enumKind es e = some k → VolAbi T es m (.int k) v m' a → VolAbi T es m (.enum e) v m' a
 
 /-- Convert a list of values (with their types). -/
 inductive ToAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List (CType × Val) → Mem → List AbiVal → Prop

@@ -53,7 +53,7 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     (hr : Libc.NoReads ops) (hw : MInv m) :
     (∀ b blk, m.blocks b = some blk → (blk.isWritable = false ∨ (blk.shared = false ∧ blk.loaderData = none)) → blk.owner ≠ .envHeap →
       m'.blocks b = some blk) ∧
-      m.next ≤ m'.next ∧ m'.extDefs = m.extDefs := by
+      m.next ≤ m'.next ∧ m'.extCalls = m.extCalls := by
   induction he with
   | nil => exact ⟨fun _ _ h _ _ => h, Nat.le_refl _, rfl⟩
   | read => exact absurd rfl (hr _ List.mem_cons_self _ _)

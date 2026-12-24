@@ -1503,7 +1503,7 @@ union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
 docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
-an integer, and the other `slice.conv` refusals stay).
+an integer other than a read in place (the `slice.pun` read lift), and the other `slice.conv` refusals stay).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object

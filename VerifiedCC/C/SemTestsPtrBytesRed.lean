@@ -184,7 +184,7 @@ def wP : Touch := { write := true, blk := 1, off := 0, size := 8, byCall := fals
 def rP : Touch := { wP with write := false }
 
 theorem conflict_wr : ¬ NoConflict [[wP], [rP]] := fun h =>
-  h 0 1 _ _ (by decide) rfl rfl ⟨wP, by simp, rP, by simp, by simp [Touch.Same, wP, rP], by simp [wP]⟩
+  h 0 1 _ _ (by decide) rfl rfl ⟨wP, by simp, rP, by simp, by simp [Touch.Same, TouchKind.isOpaque, wP, rP], by simp [wP]⟩
 
 theorem noConflict_rr : NoConflict [[rP], [rP]] := by
   have hf : ∀ (k : Nat) (f : Footprint), ([[rP], [rP]] : List Footprint)[k]? = some f → f = [rP] := by

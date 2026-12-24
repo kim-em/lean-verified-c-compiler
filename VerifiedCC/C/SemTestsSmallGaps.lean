@@ -502,7 +502,7 @@ theorem intPtrAdd_step :
       (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
     (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
     (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
-      (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
+      (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h') ⟨_, rfl⟩⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -540,6 +540,7 @@ theorem intPtrAdd_long :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 def ucIQT : QualType := .mk (.int .uchar) {} none
 def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
@@ -585,6 +586,7 @@ theorem intPtrAdd_char_pick :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 /-- `cObj` once `c`'s byte is picked as 2. -/
 def cBlk2 : Block := Mem.setBytes cBlk 0 [.int 2]
@@ -668,6 +670,7 @@ theorem intPtrAdd_after_call :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 /-- `long i = 1; i += p;` with `p` an `int *` one past the end of the
 16-byte object: `p + 1` is out of bounds, which is undefined (C11
@@ -865,6 +868,7 @@ theorem partL_step :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 /-- A write of the whole 16-byte object at offset 0 (`z = w`, for a
 `double _Complex z` there). -/
@@ -895,7 +899,7 @@ theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : F
   rintro ⟨r', m'', h'⟩
   have hc : Conflict [wholeW]
       [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] :=
-    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp, by simp [wholeW]⟩
+    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp [TouchKind.isOpaque], by simp [wholeW]⟩
   cases h' with
   | arith _ hnc => exact hnc 0 1 _ _ (by decide) rfl rfl hc
   | farith hk => simp [arithFltOf] at hk

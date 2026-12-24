@@ -448,7 +448,7 @@ theorem asm_conflict_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (s
       (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none] 1) k a stk mem)
       none .wrong :=
   .asmConflictUB (j := 0) (r' := .loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) rfl
-    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- `asm ("" : "+r"(x) : "r"(...), "r"(...))`. -/
 def add3Info : AsmInfo := mkInfo #[oR .readWrite] #[iR, iR]
@@ -469,7 +469,7 @@ theorem asm_conflict_no_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Ac
   cases h with
   | asmNext _ hn =>
     exact hn 0 _ rfl (by
-      exact ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩)
+      exact ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩)
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
 
 /-- `asm ("" : "=r"(x))`. -/
@@ -699,7 +699,7 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
         | inVal _ _ _ ha =>
           cases ha
           refine hnc 0 1 _ _ (by decide) rfl rfl
-            ⟨⟨false, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩ <;>
+            ⟨⟨false, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩ <;>
             simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, lv, lvRepr]
         | outW h => exact absurd h (by vdecide)
         | outRW h => exact absurd h (by vdecide)
@@ -1729,8 +1729,8 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
     Step SemTestsR4.LS .any log (.wait [.asm addMemInfo ins [] rs ds k a] SemTestsR4.mS) (some (.callIn 64 [] [] 0 0))
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] [] 0 0] rs ds k a] SemTestsR4.mS) :=
-  .callIn (rs := []) ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    (by decide) .nil (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _)
+  .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (by decide) .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it
@@ -2127,7 +2127,7 @@ def vconfC : ExprCont :=
 
 theorem vconf_read_conflicts : vconfC.asmConflict [SemTestsVolRMW.rd] :=
   ⟨0, _, rfl, ⟨SemTestsVolRMW.rd, by simp, SemTestsVolRMW.wr, by simp [RExpr.touched],
-    ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩⟩
+    ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩⟩
 
 /-- **The increment's read conflicts with the earlier operand's write**
 (C11 6.5p2): undefined after the read's event, without the write

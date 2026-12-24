@@ -50,8 +50,9 @@ parentheses, `docs/C-SEMANTICS.md`):
   write). Only of an integer or a pointer to an object (`volOk`): a
   volatile floating, structure, union or function-pointer access, a
   floating compound assignment to a volatile lvalue, or a compound
-  assignment or `++`/`--` of a volatile `_Bool`, is an internal error. The
-  source predicates refuse every volatile lvalue for now (`Typed`).
+  assignment or `++`/`--` of a volatile `_Bool`, is an internal error.
+  The initialisation of a volatile scalar subobject of an automatic
+  object is a `vstore` too (`initI`, `C.Step.initVol`).
 * **Conversions** between integer types are `Expr.conv` (`C.convInt`),
   even between identical types, so that the lowered value is the C
   value exactly.
@@ -333,6 +334,28 @@ refused if volatile outside `volOk`. -/
 def storeI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
   if q.quals.volatile && !volOk t (readKind T es q) then fail "a volatile access outside the lowering's scalar types"
   else emitI (stInstr a v al q.quals.volatile)
+
+/-- The initialisation `*a := v` of (a scalar subobject of) an automatic
+object (C17 6.7.9p11): `vstore` into a volatile subobject (`vol`;
+`C.Step.initVol`, a volatile write with its event: the profile's
+C17 6.7.3p8 choice that it is an access, evaluated as 5.1.2.3p6
+requires), else `init` (`C.Step.initV`). The `vstore` checks
+writability (`Mem.Store`, where `init` makes `Mem.Initialise`), so it
+is wrong for a `const volatile` object, which C17 lets be initialised;
+for a type `volOk` admits (`const volatile int x = 3`) the lowering emits
+it regardless (`initI` refuses the others, `const volatile double`
+among them), and only the intake's refusal
+of `const volatile` automatic objects (`Slice.checkLocal`, and R2 of the
+third flip, docs/design/VOLATILE.md) keeps such an object from reaching
+it. -/
+def initInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
+  if vol then .vstore a v al else .init a v al
+
+/-- The initialisation `*a := v` of a subobject of type `q`
+(`initInstr`), refused if volatile outside `volOk`, as `storeI`. -/
+def initI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t (readKind T es q) then fail "a volatile initialisation outside the lowering's scalar types"
+  else emitI (initInstr a v al q.quals.volatile)
 
 /-- An expression of type `t`. -/
 def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
@@ -1260,7 +1283,16 @@ decreasing_by
   simp only [List.length_drop]; omega
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
-`ty`). -/
+`ty`). A `.store` into a volatile scalar subobject, if it succeeds, is a
+`vstore` (`initI`, which refuses the types outside `volOk`: floating
+types and function pointers): the initialisation of a volatile object is
+a volatile write (`C.Step.initVol`), made in the steps' order. The zero and string steps
+lower to plain `init`s whatever the subobject's qualifiers. For a
+volatile scalar or array subobject, `Typed.initStep` refuses them
+(`C.hasVolatile`, `Slice.strArrOk`). `C.hasVolatile` does not look
+through structure and union members, so an omitted member with a
+volatile field passes it; the intake keeps that shape out separately
+(docs/design/VOLATILE.md). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
   | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
@@ -1270,7 +1302,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e fl))
       let addr ← offsetAddr (.slot s) off
-      emitI (.init addr v al)
+      initI X.E.T X.E.P.enums addr v al sty
     pure st
   | .zero path, _ => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
@@ -1358,9 +1390,9 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
 
 /-- The temporary holding the address of the result object of a
 definition whose result is returned in memory (`C.retInMem`, psABI
-§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`func`) loads it from the
-result slot on entry, and lowers its body with fresher temporaries
-only, so that no code of the body sets it (`resTemp`'s reservation,
+§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`funcMem`) receives the
+address in it, the function's temp entry parameter (`Lc.Func.resParam`),
+and lowers its body with fresher temporaries only, so that no code of the body sets it (`resTemp`'s reservation,
 decision D1 of the PR). -/
 def resTemp : Temp .ptr := ⟨0⟩
 
@@ -1503,17 +1535,8 @@ caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
 def entryType (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) : FunType :=
   if C.retInMem T P.composites P.enums f.type.ret.ty then
     match Frontend.Slice.defType f body with
-    | .mk _ ps v p => .mk (C.resSlotTy f) (C.resSlotTy f :: ps) v p
+    | .mk _ ps v p => .mk (.mk (.pointer f.type.ret) {} none) (.mk (.pointer f.type.ret) {} none :: ps) v p
   else Frontend.Slice.defType f body
-
-/-- The result slot of a definition `f` whose result is returned in
-memory, the slot `id` (after every object of the source): the object
-`C.BindRes` allocates, of type `C.resSlotTy f`, of its size and
-alignment, holding the address of the result object. -/
-def resSlot (T : Target) (es : Array EnumInfo) (f : FunctionDecl) (id : SlotId) : Except CompileError SlotDecl := do
-  let size ← liftOpt "the result slot has no size" (C.sizeOf T es (C.resSlotTy f).ty)
-  let align ← liftOpt "the result slot has no alignment" (C.alignOf T es (C.resSlotTy f).ty)
-  pure { id, size, align, type := C.resSlotTy f }
 
 /-- Lower a function definition with a scalar or `void` result (one of
 the lowering's types, `sigOf?`; it refuses any other, a structure result
@@ -1574,12 +1597,12 @@ def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
 
 /-- **Lower a function definition whose result is returned in memory**
 (`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
-lowers the others, with the result slot (`resSlot`), after every object
-of the source, as the first parameter: the compiled code receives the
-caller's address there, as `C.BindRes` binds it before the parameters,
-and returns it (`entryType`). The body first loads the slot into
-`resTemp` and is lowered with temporaries from 1, so that it never sets
-`resTemp`; `return x;` copies into the object it addresses (`retMem`).
+lowers the others, with `resTemp` as the temp entry parameter
+(`Lc.Func.resParam`): the compiled code receives the caller's address
+there, before the parameters, with no slot or block for it (`C.InArgs.mem`
+keeps it as call metadata, `C.Act.resDest`), and returns it
+(`entryType`). The body is lowered with temporaries from 1, so that it
+never sets `resTemp`; `return x;` copies into the object it addresses (`retMem`).
 A definition reaching its closing `}` returns `.void`, any INTEGER
 bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
 the environment calls in to no variadic definition, and the slice
@@ -1597,22 +1620,16 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
     (sigOf? T (entryType T P f body) floats)
   if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
-  let rs ← resSlot T P.enums f vars.length
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
   let b ← runFrom 1 (stmt X body.body floats)
-  let b : Lc.Stmt := .seq (.instr (.load resTemp (.slot rs.id) rs.align .plain)) b
   let b := setPaths b b
-  -- The entry's sequence and load at the definition's position, the
-  -- source body's nodes at theirs (`LowerPos.sitePos`).
   let d := LowerPos.defPos f
-  let pos := match b with
-    | .seq l r => d :: LowerPos.fill d l ++ LowerPos.sitePos d body r
-    | _ => LowerPos.fill d b
-  pure { name := refOf f.symbol f.linkage, sig, slots := slots ++ [rs],
-         tables := { target := T, comps := P.composites, enums := P.enums }, params := (rs.id, .ptr) :: params,
-         va := none, body := b, pos, declPos := some d }
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params,
+         resParam := some ⟨.ptr, resTemp⟩, va := none, body := b,
+         pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such

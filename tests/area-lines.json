@@ -1620,7 +1620,7 @@
   ]
  },
  "tests/driver/ast-record.sh": {
-  "digest": "55781744a005ea723e2f02dc5d23f9b7b89fa12a74751c20859276ad628d5acc",
+  "digest": "655efeb73f7b75ab9468c6016447c942db1cb9b5da9b94c7b2538b8c508bf247",
   "none": [
    "# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,",
    "# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR",
@@ -2266,7 +2266,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "cde7772fb112205a3f93e08c5753b7a9521f43078762aa23b1c851e335ec05fe",
+  "digest": "1abe934cb92c56e9e3a34bd602dfa119e5f4de2e406f6333e959bcc65634bb88",
   "none": [
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",

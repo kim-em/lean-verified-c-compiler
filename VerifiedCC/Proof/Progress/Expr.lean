@@ -374,10 +374,11 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
 A volatile load or assignment (`VolStep`) keeps the memory's invariant
 (`MInv`) and its blocks (`Keep`), and evaluates its redex to a value. -/
 
-theorem volAbi_pres {T : Target} {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : VolAbi T m t v m' av) :
+theorem volAbi_pres {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {t : CType} {v : Val} {av : AbiVal} (h : VolAbi T es m t v m' av) :
     Pres m m' := by
-  cases h with
+  induction h with
   | ptr _ hr _ => exact revealPtr_pres hr
+  | enum _ _ ih => exact ih
   | _ => exact Pres.refl m
 
 theorem volStep_pres {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') : Pres m m' := by
@@ -803,7 +804,7 @@ def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target (L.enums a.unit) r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧
-      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target (L.enums a.unit) x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target #[] x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
     (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
     (∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids) ∨
     VolRedex L.target (L.enums a.unit) r

@@ -200,7 +200,7 @@ theorem expAddr_commitAdd {m : Mem} (hp : ExpAddr m) (p : Ptr) (k : Int) : ExpAd
 
 theorem expAddr_bumpAmb {m : Mem} (hp : ExpAddr m) : ExpAddr m.bumpAmb := hp
 
-theorem expAddr_bindExt {m : Mem} (hp : ExpAddr m) (sym h t knr) : ExpAddr (m.bindExt sym h t knr) := hp
+theorem expAddr_recordExt {m : Mem} (hp : ExpAddr m) (sym h c) : ExpAddr (m.recordExt sym h c) := hp
 
 theorem expAddr_pushView {m : Mem} (hp : ExpAddr m) : ExpAddr m.pushView := hp
 
@@ -285,9 +285,10 @@ theorem expAddr_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} 
 /-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
 theorem expAddr_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ExpAddr m) : ExpAddr m' := by
-  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ExpAddr m₁ → ExpAddr m₂ := fun ha hp => by
-    cases ha with
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ExpAddr m₁ → ExpAddr m₂ := fun ha hp => by
+    induction ha with
     | ptr _ hr _ => exact expAddr_revealPtr hr hp
+    | enum _ _ ih => exact ih
     | _ => exact hp
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (expAddr_reveal hr (expAddr_loadV hl hp))
@@ -403,12 +404,6 @@ theorem expAddr_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | cons _ _ _ hin _ ih => exact ih (expAddr_initialise hin (expAddr_alloc hp))
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (expAddr_initialise hin (expAddr_alloc hp))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (expAddr_initAgg hin (expAddr_alloc hp))
-
-theorem expAddr_bindRes {a : Act} {m m' : Mem} {dest : Option Ptr} {rs : List BlockId}
-    (h : BindRes L a m dest m' rs) (hp : ExpAddr m) : ExpAddr m' := by
-  rcases h with _ | ⟨_, _, _, hin⟩
-  · exact hp
-  · exact expAddr_initialise hin (expAddr_alloc hp)
 
 theorem expAddr_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, ExpAddr m → ExpAddr (m.freeAll bs)
   | [], _, hp => hp

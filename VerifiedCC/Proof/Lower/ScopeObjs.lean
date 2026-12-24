@@ -372,11 +372,12 @@ theorem funBack_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs 
   | enum _ _ _ ih => exact ih
   | _ => exact .refl _
 
-theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by
-  cases h with
+theorem funBack_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : FunBack m m' := by
+  induction h with
   | int => exact .refl _
   | ptr _ h _ => exact funBack_revealPtr h
   | f32 | f64 => exact .refl _
+  | enum _ _ ih => exact ih
 
 theorem funBack_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m') :
     FunBack m m' := by
@@ -553,18 +554,6 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
       rcases List.mem_cons.1 hb with rfl | hb
       · exact (hnew.back ih.1) _ (List.mem_singleton_self _)
       · exact ih.2 b hb⟩
-
-/-- **Binding the result slot**: its block is an object. -/
-theorem bindRes_objs {L : Linked} {a : Act} {m m' : Mem} {p : Option Ptr} {rs}
-    (h : BindRes L a m p m' rs) : FunBack m m' ∧ ScopeObjs m' rs := by
-  cases h with
-  | none => exact ⟨.refl _, fun _ h => by cases h⟩
-  | some _ _ _ hin =>
-    have hk₂ := funBack_initialise hin
-    refine ⟨(funBack_alloc _ _ _ _ _ _ _).trans hk₂, ScopeObjs.back ?_ hk₂⟩
-    intro b hb blk hblk
-    simp only [List.mem_singleton, alloc_snd] at hb; subst hb
-    rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl
 
 /-- **Binding parameters**: their blocks are objects. -/
 theorem bindParams_objs {L : Linked} {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
@@ -791,12 +780,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact (ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_extRetVal hv))).back (FunBack.refl _)
-  | callIn _ _ _ hops hv hr _ hb | callInVol _ _ _ hops hv hr _ hb =>
-    obtain ⟨hk₀, hn₀⟩ := bindRes_objs hr
+  | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
-    have := (hn₀.back hk).append (hn.append (ScopeObjs.back hs
-      ((((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk₀).trans hk)))
-    simpa [StateObjs, Cont.scopes, recordEv_scopes, List.append_assoc] using this
+    have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_inArgs hv)).trans hk))
+    simpa [StateObjs, Cont.scopes, recordEv_scopes] using this
   | envStep _ hops =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_envOps hops)
