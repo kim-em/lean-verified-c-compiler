@@ -413,13 +413,13 @@ theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo 
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
 theorem gr_of_typed {L : C.Linked} {fl' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
-    (h : Progress.GR L a e ∨ Progress.SEAt fl' vo P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
+    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo, false⟩ P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
 theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
     (hn : ¬ SESpecial s) : TInvAt₀ ps fl vo s' := by
   cases h with
   | nullSeq =>
@@ -690,8 +690,12 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       rw [Progress.internal_retNotComp hp (gr_of_typed he ht₀) hcmp] at hr; cases hr
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
-    | externalMem hp =>
-      exact typedF_cons (ActT.congr (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) ⟨rfl, rfl, rfl⟩) hs.2
+    -- Nor a call out returned in memory.
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
+      have ht₀ := hs.1
+      obtain ⟨_, _, ht₀, -⟩ := ht₀
+      rw [VerifiedCC.C.retInMem_of_notComp (Progress.call_retNotComp hp (gr_of_typed he ht₀))] at hr; cases hr
   | discardV | discardL => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | @iteV v fp t e =>
     exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨by split <;> first | exact hc.1 | exact hc.2, h⟩, hs.2⟩
@@ -761,7 +765,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     · exact hs g (List.mem_cons_of_mem _ hg)
 
 /-- **Every C step keeps the typing invariant**, for units with
-`TypedAt fl`, from a state with `Progress.SInvAt fl`. A statement
+`TypedAt fl`, from a state with `Progress.SInvAt ⟨fl, vo, false⟩`. A statement
 expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Step.exprS`) a full expression of `SETAt`, whose steps (`sePre_step`,
 `sePost_step`) are to the statements, typed by the view's statement
@@ -769,7 +773,7 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
 theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl vo (srcL ps) s) (hs : TInvAt ps fl vo s) :
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt ps fl vo s) :
     TInvAt ps fl vo s' := by
   cases s with
   | expr e c k a stk m =>

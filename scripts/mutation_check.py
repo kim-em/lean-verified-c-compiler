@@ -8702,31 +8702,34 @@ def env_recheck(scratch, m, reps):
 # such a command evaluates code while the file is built, which could read
 # a mutated definition and add declarations that the static reach of
 # env_errors does not see. EVAL_EXEMPT lists the ones that only check and
-# throw: (file, line, the line's start) and why. `run_tac` is outside this
+# throw: (file, the line's exact text) and why. An entry names no line
+# number, so lines added above it do not move it; it must match exactly
+# one line of its file holding an EVAL_WORDS substring (none, or two or
+# more, is an error). `run_tac` is outside this
 # invariant (used throughout the tests; the guard on a test module's own
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1175, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 102, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 349, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
-    ("tests/lean/FrozenKernelTests.lean", 226, "#eval show CoreM Unit from do"):
+    ("tests/lean/FrozenKernelTests.lean", "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
+    ("tests/lean/LogicTests.lean", "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 121, "run_cmd do"):
+    ("tests/lean/VolsTests.lean", "run_cmd do"):
         "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
         "should use or a removed refusal lemma is still there; adds no declaration",
 }
@@ -8734,8 +8737,9 @@ EVAL_EXEMPT = {
 
 def eval_errors(base, files):
     """The lines of the root package's `.lean` FILES (in the tree BASE)
-    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, and
-    the exemptions that match no such line."""
+    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, the
+    exemptions that match no such line, and those that match more than one
+    (none of whose lines is exempt)."""
     bad, used = [], set()
     for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
         try:
@@ -8744,15 +8748,21 @@ def eval_errors(base, files):
         except (OSError, UnicodeDecodeError) as e:
             bad.append(f"{file} cannot be read as UTF-8 text: {e}")
             continue
+        hits = {}
         for n, line in enumerate(lines, 1):
             if any(w in line for w in EVAL_WORDS):
-                key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)
-                if key:
-                    used.add(key)
+                if (file, line) in EVAL_EXEMPT:
+                    hits.setdefault((file, line), []).append(n)
                 else:
                     bad.append(f"{file}:{n} evaluates code while it is built ({line.strip()[:60]!r}): move it, or "
                                f"add it to EVAL_EXEMPT with the reason it adds no declaration")
-    bad += [f"EVAL_EXEMPT lists {k[0]}:{k[1]} ({k[2]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
+        for key, ns in hits.items():
+            used.add(key)
+            if len(ns) > 1:
+                bad.append(f"EVAL_EXEMPT lists {file} ({key[1]!r}), which matches {len(ns)} lines "
+                           f"({', '.join(f'{file}:{n}' for n in ns)}): an entry must match exactly one line, so "
+                           f"none of them is exempt")
+    bad += [f"EVAL_EXEMPT lists {k[0]} ({k[1]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
             if k not in used]
     return bad
 
@@ -24934,19 +24944,19 @@ MUTATIONS += [
     dict(id="q5-placemem-refused",
          what="CallStep.placeMemRefused: a temporary that cannot be placed makes the call undefined, not refused",
          file=C_STEP,
-         hunks=[("        m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) →\n      CallStep log e c k a stk m none .refused\n",
-                 "        m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) →\n      CallStep log e c k a stk m none .wrong\n")],
+         hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .refused\n",
+                 "      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .wrong\n")],
          test=(C_TESTS_CALLOUT, "call_mem_refused")),
     dict(id="q5-placemem-noplace",
          what="CallStep.placeMemRefused: the call is refused where the temporary can be placed, not where it cannot",
          file=C_STEP,
-         hunks=[("      (¬ ∃ m₄ r₀ m₅, ToAbi L.target", "      (∃ m₄ r₀ m₅, ToAbi L.target")],
+         hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →", "      (∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →")],
          test=(C_TESTS_CALLOUT, "call_mem_refused")),
     dict(id="q5-extmem-dest",
          what="CallStep.externalMem: the pending frame does not keep the temporary",
          file=C_STEP,
-         hunks=[("        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' c k { a with outDest := some (.blk bt 0 .whole) } :: stk)\n",
-                 "        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' c k a :: stk)\n")],
+         hunks=[("            { a with outDest := some (.blk bt 0 .whole) } :: stk)\n          ((m₄.update",
+                 "            a :: stk)\n          ((m₄.update")],
          test=(C_TESTS_CALLOUT, "call_out_mem")),
     dict(id="q5-retshape-mem",
          what="RetShape: a result returned in memory is answered in the result type's shape, not the address's",
@@ -24960,12 +24970,29 @@ MUTATIONS += [
          hunks=[("  if retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty then\n    (∃ w, r = some (.mk 64 w)) ∧\n",
                  "  if False then\n    (∃ w, r = some (.mk 64 w)) ∧\n")],
          test=(C_TESTS_CALLOUT, "extRetVal_reads")),
-    dict(id="q5-extretval-nofree",
-         what="ExtRetVal: the temporary is not freed",
+    dict(id="q5-c2e-extretval-free",
+         what="ExtRetVal: the return frees the temporary, before the end of the full expression (C17 6.2.4p8)",
          file=C_STEP,
-         hunks=[("      m'.blocks b = some blk ∧ m₂ = m'.free b blk ∧ v = .agg bs\n",
-                 "      m'.blocks b = some blk ∧ m₂ = m' ∧ v = .agg bs\n")],
-         test=(C_TESTS_CALLOUT, "extRetVal_frees")),
+         hunks=[("Mem.LoadAgg m n al p b off m₂ bs ∧\n      v = .agg bs\n",
+                 "(∃ m' blk, Mem.LoadAgg m n al p b off m' bs ∧ m'.blocks b = some blk ∧ m₂ = m'.free b blk) ∧\n      v = .agg bs\n")],
+         test=(C_TESTS_CALLOUT, "extRetVal_keeps")),
+    dict(id="q5-c2e-extmem-exposed",
+         what="CallStep.externalMem: the temporary is exposed, so it becomes a candidate for an integer-to-pointer conversion",
+         file=C_STEP,
+         hunks=[("((m₄.update bt { blkT with shared := true }).recordExt", "((m₄.update bt { blkT with exposed := true, shared := true }).recordExt")],
+         test=(C_TESTS_CALLOUT, "call_out_mem_unexposed")),
+    dict(id="q5-c2e-extmem-tmp",
+         what="CallStep.externalMem: the temporary is not a temporary of the caller's full expression, so no end of it frees it",
+         file=C_STEP,
+         hunks=[("fty.ret e' (c.addTmp bt) (k.addBase bt)\n            { a with outDest",
+                 "fty.ret e' c (k.addBase bt)\n            { a with outDest")],
+         test=(C_TESTS_CALLOUT, "call_out_mem_tmps")),
+    dict(id="q5-c2e-extmem-base",
+         what="CallStep.externalMem: the temporary is not in the caller's base, so a jump abandoning the full expression leaves it allocated past the activation's return",
+         file=C_STEP,
+         hunks=[("fty.ret e' (c.addTmp bt) (k.addBase bt)\n            { a with outDest",
+                 "fty.ret e' (c.addTmp bt) k\n            { a with outDest")],
+         test=(C_TESTS_CALLOUT, "call_out_mem_tmps")),
     dict(id="q5-extret-reset",
          what="Step.extRet: the resumed activation keeps its temporary",
          file=C_STEP,
@@ -24999,13 +25026,13 @@ MUTATIONS += [
     dict(id="q5-extmem-untyped",
          what="CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a const member's bytes and a volatile member keeps it from being a callback's result object",
          file=C_STEP,
-         hunks=[("      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →\n      ToAbi L.target",
-                 "      m₃.alloc n al (L.declTy a.unit fty.ret) (.object true) .unit false = (m₃', bt) →\n      ToAbi L.target")],
+         hunks=[("      m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →\n      m₃'.Reveal bt m₄ a₀",
+                 "      m₃.alloc n al (L.declTy a.unit fty.ret) (.object true) .unit false = (m₃', bt) →\n      m₃'.Reveal bt m₄ a₀")],
          test=(C_TESTS_CALLOUT, "call_out_mem_untyped")),
     dict(id="q5-extmem-push",
          what="CallStep.externalMem: the call out pushes no view, so its responses see the enclosing context's",
          file=C_STEP,
-         hunks=[('(m₅.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)', '(m₅.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩))')],
+         hunks=[('((m₄.update bt { blkT with shared := true }).recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)', '((m₄.update bt { blkT with shared := true }).recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩))')],
          test=(C_TESTS_HANDOFF, "external_pushes")),
     dict(id="q5-placemem-pre",
          what="CallStep.placeMemRefused: the call is refused whether or not the contract's precondition holds",
@@ -25459,6 +25486,36 @@ MUTATIONS += [
          hunks=[("        if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&\n            tainted.contains v.name then",
                  "        if false then")],
          test=(LOWER_TESTS, "va_arg_list_uses")),
+    dict(id="va-list-init-unchecked",
+         what="checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72)",
+         file=SLICE,
+         hunks=[("        if vaListTy p.composites v.type && inits.contains v.name then\n",
+                 "        if false then\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-length",
+         what="Slice.vaListTy: an array of the va_list structure of any length is a va_list (a two-element one refused too)",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el _) _ _ => C.isVaListParam cs (.pointer el)\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-unqual",
+         what="Slice.vaListTy: a const va_list is not a va_list (as vaListObjTy), so its initialiser is not refused",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el (.fixed 1)) q _ => !q.const && !el.quals.const && C.isVaListParam cs (.pointer el)\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-any-ty",
+         what="Slice.vaListTy: no array of one va_list structure is a va_list, so no initialiser is refused",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el (.fixed 1)) _ _ => false\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-every-ty",
+         what="Slice.vaListTy: every array type is a va_list (an initialised int[2], or two va_list structures, refused too); other types stay not one",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array _ _) _ _ => true\n")],
+         test=(LOWER_TESTS, "va_list_init")),
     dict(id="va-arg-operand-any",
          what="vaArgOperandOk: any pointer is a va_list operand",
          file=SLICE,
