@@ -134,7 +134,7 @@ theorem ret_objPos {vo : Bool} {v k a stk} {m : C.Mem} (hinv : InvAt fl vo ps (.
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -142,7 +142,7 @@ theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-- A suspended full expression returning its value has no result
 object (`GoodCAt .ret`). -/
 theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
+    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
   rintro rfl; exact hc
@@ -150,7 +150,7 @@ theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
-theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
+theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
     (hinv : InvAt fl vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' (.internal dst K' a'' :: stk') m')) :
@@ -199,7 +199,7 @@ is `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
 through the closing `}`): C returns any INTEGER
 bits (`retOutMemMissing`), as `Lc` returns at the pointer result type
 (`ToAbiRet.missing`). -/
-theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
+theorem retOut_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -248,7 +248,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
-theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
+theorem retOutRefused_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -329,7 +329,7 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
-theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hlr : LcRes (.ret v K a' stk' m'))

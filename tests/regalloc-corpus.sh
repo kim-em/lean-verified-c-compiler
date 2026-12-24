@@ -14,9 +14,10 @@
 # cases (RegallocTests.allocUseAsm, which checks that compileUnit gives
 # the same assembly), RegallocTests.mxUnit allocated and destructed
 # directly, DestructTests.dxUnit destructed with and without allocation, and
-# tri2.c, cond-div.c, zero-agg.c, cond-ptr.c and cond-conv.c through the lean-cc executable. It prints the
-# corpus totals of the spill slots before allocation, the distinct
-# registers and the colours after (RegallocTests.FuncCounts). The build
+# tri2.c, cond-div.c, zero-agg.c (at -O0 and -O1), cond-ptr.c and cond-conv.c through the lean-cc executable. It prints the
+# corpus totals, at -O1, of the spill slots before allocation, the
+# distinct registers, the colours after, and the spill slots of the
+# emitted functions under the actual placement (RegallocTests.FuncCounts). The build
 # restores the artifacts from Lake's cache into .lake/build, where
 # `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays
 # in use).
@@ -170,6 +171,12 @@ timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: c
 gcc -no-pie -o "$work/zero-agg" tests/regalloc/host/agg-main.c "$work/zero-agg.o"
 timeout 10 "$work/zero-agg" > "$work/zero-agg.out" || { echo "regalloc corpus: zero-agg failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/zero-agg.out")" = "0 10 11 6 6" ] || { echo "regalloc corpus: zero-agg: expected '0 10 11 6 6', got '$(cat "$work/zero-agg.out")'" >&2; exit 1; }
+# And at -O1, where the loops' comparisons are selected as
+# compare-and-branch (OPT.md section 3.3, B3), both outcomes taken.
+.lake/build/bin/lean-cc -O1 -c tests/regalloc/zero-agg.c -o "$work/zero-agg1.o"
+gcc -no-pie -o "$work/zero-agg1" tests/regalloc/host/agg-main.c "$work/zero-agg1.o"
+timeout 10 "$work/zero-agg1" > "$work/zero-agg1.out" || { echo "regalloc corpus: zero-agg at -O1 failed or timed out (exit $?)" >&2; exit 1; }
+[ "$(cat "$work/zero-agg1.out")" = "0 10 11 6 6" ] || { echo "regalloc corpus: zero-agg at -O1: expected '0 10 11 6 6', got '$(cat "$work/zero-agg1.out")'" >&2; exit 1; }
 # Pointer-valued conditionals, their results pointer-typed block
 # parameters: one written through at both outcomes, one with a null
 # pointer constant arm, both outcomes (cond-ptr.c; C17 6.5.15p3 and p6),
@@ -189,7 +196,7 @@ gcc -no-pie -o "$work/cond-conv" tests/regalloc/host/condconv-main.c "$work/cond
 timeout 10 "$work/cond-conv" > "$work/cond-conv.out" || { echo "regalloc corpus: cond-conv failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/cond-conv.out")" = "1 4294967299" ] || { echo "regalloc corpus: cond-conv: expected '1 4294967299', got '$(cat "$work/cond-conv.out")'" >&2; exit 1; }
 # One result line, then the completion trailer tests/run.sh checks (#773).
-echo "PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc"
+echo "PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6, at -O0 and -O1), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc"
 # The scratch directory is removed first: the trailer is the last line.
 trap - EXIT; rm -rf -- "$work"
 echo "regalloc corpus: 1 results"

@@ -474,6 +474,8 @@ import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
+import VerifiedCC.Proof.Lower.VlaViews
+import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.RetTy
@@ -538,6 +540,7 @@ import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.CallSpec.Nest
 import VerifiedCC.Proof.CallSpec.TopSafe
 import VerifiedCC.Proof.CallSpec.InvReach
+import VerifiedCC.Proof.Progress.Flags
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes

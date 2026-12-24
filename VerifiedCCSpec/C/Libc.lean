@@ -467,4 +467,57 @@ def noEntryAlloc (T : List Event → SharedView → SharedView → Event → Pro
   | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoAllocs ops
   | ev => T log V₀ V ev
 
+/-- No operation of `ops` stores to memory: neither a write of the
+environment (`EnvOp.write`) nor one of the dynamic loader
+(`EnvOp.loaderWrite`). -/
+def NoWrites (ops : List EnvOp) : Prop :=
+  ∀ op ∈ ops, (∀ a v, op ≠ .write a v) ∧ ∀ sym off v, op ≠ .loaderWrite sym off v
+
+/-- **A top-level caller whose call in stores nothing**: the caller `T`
+(`hostedTopAt fm`, `hostedTopS fm so`, or either under `noEntryAlloc`),
+with no write in the operations of a call in (`NoWrites`: no
+`EnvOp.write` and no `EnvOp.loaderWrite`); its other responses (the
+`.exit` after the return) are `T`'s.
+
+*Why.* `hostedTop` lets the call in write any byte the environment may
+write (`Mem.EnvOps.write`: a byte of a shared writable block, such as
+an object with external linkage), so that each such object is, when
+`main` starts, whatever the environment stored (a private static object
+whose address has not escaped is not shared, and keeps its initial
+value under `hostedTop` too). A program whose result depends on the
+initial values of its external objects (nauty's dispatch vector
+`dispatch_graph`, a table of bit masks, a flag that aborts the search)
+has then no fixed result at the entry. Under this caller every object of
+the program holds its initial value when `main` starts (C17 5.1.2p1
+gives the initialization before startup; that nothing stores after it,
+before `main`, is this caller's premise, below).
+
+*Premise on the environment.* The startup performs no store at all in
+the call in of `main`: no `EnvOp.write` and no `EnvOp.loaderWrite`, by
+the environment's code or by the dynamic loader. Even a store of the
+value a byte already holds (a constructor that sets an already-zero flag
+to 0) is outside the contract and ends the guarantee. The loader's
+relocations are not such stores: in a position-independent executable
+`ld.so` writes, before `e_entry`, each `R_X86_64_RELATIVE` field (a
+function's address in an initialiser, as in nauty's `dispatch_graph`)
+with the bias plus its addend (docs/TRUST.md, *Position-independent
+executables*), so that the bytes hold the addresses the startup memory's
+pointer fragments stand for (`C.InitBlock`, `C.initBytes`: the
+initialisers' modelled values, at the link addresses plus the bias);
+they are how the model's initial memory comes about, not operations of
+the call in. This is an assumption about the hosted startup,
+not a fact proved of glibc or of the toolchain's startup code; foreign
+code run before `main` (a constructor, `.init_array`, a preloaded
+library) that writes an object of the units is outside this contract, so
+the guarantee ends there: the contract rejects the response, which is
+then the environment's violation when it also has the shape `main`'s
+definition reads and admissible operations (`CallInShape`,
+`EnvViolation`, as for any caller). It forbids loader writes too, so a
+link whose loader writes one of its objects before the handoff
+(`EnvOp.loaderWrite`, `Linked.loaderObjs`) has no call in under it. -/
+def noEntryWrite (T : List Event → SharedView → SharedView → Event → Prop) (log : List Event)
+    (V₀ V : SharedView) : Event → Prop
+  | .callIn fa args ops lo top => T log V₀ V (.callIn fa args ops lo top) ∧ NoWrites ops
+  | ev => T log V₀ V ev
+
 end VerifiedCC.C.Libc

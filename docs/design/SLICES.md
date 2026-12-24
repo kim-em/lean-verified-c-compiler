@@ -482,9 +482,11 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
-are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, `long double`,
-enumerated, atomic or complex member, and no flexible array member;
+are only of integer, pointer, `float` and `double` (since #949), enumerated with a kind of the
+slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not one byte wide, bit-precise,
+128-bit, incomplete or a GNU enumeration with a constant outside `int`), array (of a nonzero
+length) or such structure types, none a bit-field or `volatile` (so no union, `long double`,
+atomic or complex member, no other enumerated one, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
 nests deeper is refused). Neither operand is `volatile`.
@@ -1552,18 +1554,21 @@ docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
 The list restriction keeps out every list another function could have
-written: `C.RedUB.vaArgBad` may judge an ambiguous decoding of such a
-list's integer-byte addresses that `C.Red` steps by (decision 72;
-docs/C-SEMANTICS.md, *Variadic functions*). A file-scope or static list,
+written, a completeness limit: such a list may hold its addresses as
+integer bytes; the register checks then accept any decoding of
+`overflow_arg_area`, with the reading's `reg_save_area` fixed
+(`C.VaArgRead`; docs/C-SEMANTICS.md, *Variadic functions*, and its
+caveat). Each admission is deferred on its own: `va_list` parameters,
+`va_arg` through pointers, and shared or static lists. A file-scope or static list,
 or one reached through a pointer or a member, could have been written
 by a foreign function that `va_copy`s into it and calls back before its
 `va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
 function); a list whose address or decay is passed on could have been
 read by `va_arg` through it (7.16p3 and its footnote), and a copy of
 such a list holds what that function wrote. A `va_list`
-parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
-deferred design) or lifting the list restriction must first close that
-departure (the any-reading rule).
+parameter is refused by `slice.abi`. The any-reading rule is in place
+(#1491); admitting such lists needs their own designs, and the caveat
+of docs/C-SEMANTICS.md, *Variadic functions*, still applies to them.
 
 The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
 (`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of

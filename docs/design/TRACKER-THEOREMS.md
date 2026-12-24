@@ -125,6 +125,8 @@ done.
     a plain repository row (rgb or ptrdiff, `bench == []`) by its matching plain
     recipe; both require one unit, and nothing attaches a multi-unit,
     fetched or generated row.
+    (2026-12-24: tests/tracker_test.py exempts nauty-canon16 from its
+    every-row-attaches check, and asserts it does not attach, until #1534.)
 - **The shared top level** (`TrackerTheorems/Top/`, #910). `Top.Facts`,
   `Top.c_run`, `Top.machine_run`, `outcome_of_reach` and the startup
   lemmas are program-independent; fib, hanoi, rgb and ptrdiff supply only their
