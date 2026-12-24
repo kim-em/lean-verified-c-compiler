@@ -771,8 +771,8 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
 *(proved in PR 1a: `Select.correct_per`; the composition uses its
 form over a rule list per unit index, `Select.correct_units`)*, where
 `selectFor o` is the selector the pipeline runs for options `o`:
-`selectWith (rulesFor o)` since PR 1a, and from B3 on also the unit's
-terminator mode (still to come). `correct_per` takes the units paired
+`selectWith (rulesFor o)` since PR 1a, and from B3 (PR 2b-i) on also the
+unit's terminator mode, `selectWith (rulesFor o) (cmpBrFor o)`. `correct_per` takes the units paired
 with their options, so no unit can be dropped by a length mismatch. The
 composition in `Main/Compose.lean` uses the indexed `correct_units` and
 builds emission's inputs with `zip`, which by itself would truncate
@@ -1589,7 +1589,29 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   selector and allocator, counting spills under the actual placement.
 * **B3**: one target step against two source steps; no substitution
   into edge arguments; before B2 it is emitted with the present `cmov`
-  sequence.
+  sequence. *As implemented, the selection case (PR 2b-i, 2026-12-24):*
+  selection takes a compare-and-branch mode next to its rule list
+  (`selectWith opt cb`, threaded through `selTerm`, `selBlock` and
+  `selFunc`; per unit, `selUnits` takes a rule list and a mode per unit
+  index). `cmpBrFor o` is on at every level but `-O0` (F3), and
+  `selectFor o` is `selectWith (rulesFor o) (cmpBrFor o)`. With the mode
+  on, a terminator `branch (cmp op a b) t f` (`condCmp`) is selected as
+  `a` into a register, `b` as an operand, and one `Mx.br w (cmpCond s op)`
+  on them (`cmpBranchK`), instead of the comparison's `setcc` into a 0/1
+  value and a `br .ne` against 0. Emission's `br` takes any operand
+  already, and before B2 emits it with the `cmov` sequence on the
+  comparison's own condition. The simulation proof is one target step
+  against the branch's one source step (`Proof/Select/Terms.lean`,
+  `item_branch_cmp`); the two source steps arrive with 2b-ii's
+  substitution. Until 2b-ii, the lowering gives a top-level comparison as
+  a branch condition only in a switch without case labels (its value
+  against itself), so 2b-i changes little `-O1` code. The
+  register-allocation corpus (`RegallocTests.checkCorpus`,
+  tests/regalloc-corpus.sh) now selects each level's `middleAt` output,
+  so its counts are those of the code the level emits. Tests:
+  `Backend/X64/Mx/SelectTests.lean` (the selected terminator at each
+  mode, signed and unsigned, and a non-comparison branch alike in both)
+  and tests/run.sh's level block (no `setcc` at `-O1`, both levels run).
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
   lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
   non-floating destination, every temporary read non-floating, no

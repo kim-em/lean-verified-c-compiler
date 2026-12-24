@@ -25,8 +25,8 @@ namespace VerifiedCC.Backend.X64.Select
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 
-/-- The units of a link, each selected with its own optional rules: unit
-`u` with `O u`. -/
+/-- The units of a link, each selected with its own optional rules and
+compare-and-branch mode: unit `u` with `O u`. -/
 def selUnits (O : Nat → List Rules.Rule × Bool) (gs : List Cfg.Unit) : List Mx.Unit :=
   gs.mapIdx fun u g => selectWith (O u).1 (O u).2 g
 

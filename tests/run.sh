@@ -2799,6 +2799,19 @@ done
 "$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
   && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
   && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
+#     Compare-and-branch (OPT.md B3): a branch whose condition is a
+#     comparison (a switch with no case label tests its value against
+#     itself) is selected as one cmp and the branch on its condition at
+#     -O1, not a setcc of a 0/1 value tested against 0 as at -O0. The
+#     program runs alike at both levels.
+printf 'int f(int a) {\n  switch (a) { default: return a + 3; }\n}\nint main(void) { return f(4) == 7 ? 0 : 1; }\n' > "$lv/cb.c"
+fn_f() { awk '/^f:/{p=1;next} /^main:/{p=0} p' "$1"; }
+if "$cc" -O0 -S "$lv/cb.c" -o "$lv/cb0.s" && "$cc" -O1 -S "$lv/cb.c" -o "$lv/cb1.s" \
+   && fn_f "$lv/cb0.s" | grep -q 'sete' && ! fn_f "$lv/cb1.s" | grep -qE '^[[:space:]]+set[a-z]+ ' \
+   && "$cc" -O0 "$lv/cb.c" -o "$lv/cb0" && timeout --kill-after=10 60 "$lv/cb0" \
+   && "$cc" -O1 "$lv/cb.c" -o "$lv/cb1" && timeout --kill-after=10 60 "$lv/cb1"; then
+  pass "level: a branch on a comparison is a sete then a test at -O0 and compare-and-branch (no setcc) at -O1, and runs alike"
+else fail "level: compare-and-branch at -O1 (or the -O0 baseline) of a branch on a comparison"; fi
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"

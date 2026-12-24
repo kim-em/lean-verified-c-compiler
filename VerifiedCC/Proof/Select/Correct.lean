@@ -21,13 +21,14 @@ need not be zeroed at the entry), and the theorem
 for units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed
 layout, and an initial memory that maps the stack (`Bridge.InitRel`'s
 `stackMapped` gives it). `correct_pairs` states it for units each paired
-with its own optional rules (as milestone 8 compiles units of one link at
-different optimisation levels); `correct_with` for one list for every
-unit, and `correct` for `Rules.opt`.
+with its own optional rules and compare-and-branch mode (as milestone 8
+compiles units of one link at different optimisation levels);
+`correct_with` for one list and mode for every unit, and `correct` for
+`Rules.opt` with compare-and-branch on.
 
 The simulation is per activation: an activation's relation (`ARel`,
-`Bnd`, a suspended frame's `FrRel`) names a rule list `opt` that
-witnesses its function's selection (the function is `selFunc opt cb` of the
+`Bnd`, a suspended frame's `FrRel`) names a rule list `opt` and a mode `cb` that
+witness its function's selection (the function is `selFunc opt cb` of the
 flat one; for a function the optional rules do not change, either list
 is a witness, so `opt` need not be the unit's assigned list). A new call
 or call in enters the callee selected with its unit's rules, `O u`, and
@@ -521,7 +522,8 @@ end
 rules**: for units that pass `Cfg.check` and `ShapeExtra.check`, a
 well-formed layout, and an initial memory that maps the stack
 (`Bridge.InitRel`'s `stackMapped`), the list obtained by selecting each
-unit `u` with optional rules `O u` refines the flat `Cfg` semantics. -/
+unit `u` with the optional rules and compare-and-branch mode `O u`
+refines the flat `Cfg` semantics. -/
 theorem correct_units (O : Nat → List Rules.Rule × Bool) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
@@ -529,8 +531,8 @@ theorem correct_units (O : Nat → List Rules.Rule × Bool) {gs : List Cfg.Unit}
   (bsim (O := O) hgs hwf).refines (i := 0)
     (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
 
-/-- Selecting each unit of `ps` with its own optional rules is `selUnits`
-with the rules looked up by unit index. -/
+/-- Selecting each unit of `ps` with its own optional rules and mode is
+`selUnits` with the rules and mode looked up by unit index. -/
 theorem map_pairs_eq_selUnits (ps : List ((List Rules.Rule × Bool) × Cfg.Unit)) :
     ps.map (fun p => selectWith p.1.1 p.1.2 p.2) = selUnits (fun u => (ps[u]?.map (·.1)).getD ([], false)) (ps.map (·.2)) := by
   apply List.ext_getElem
@@ -577,8 +579,8 @@ theorem correct_per (ps : List (Compile.Opts × Cfg.Unit)) {FL : FlatLayout} {f�
 /-- **Instruction selection is correct, for any optional rules**: for
 units that pass `Cfg.check` and `ShapeExtra.check`, a well-formed layout,
 and an initial memory that maps the stack (`Bridge.InitRel`'s
-`stackMapped`), the units selected with optional rules `opt` refine the
-flat `Cfg` semantics. Each rule carries its own proofs (`Rules.Rule`), so
+`stackMapped`), the units selected with optional rules `opt` in
+compare-and-branch mode `cb` refine the flat `Cfg` semantics. Each rule carries its own proofs (`Rules.Rule`), so
 there is no hypothesis on `opt`.
 
 Floating code is covered (#692, S3a): the float rules are proved at the

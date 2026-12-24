@@ -562,8 +562,9 @@ the target of its simulation).
 ### 3.4 Instruction selection (lane D): `selectFor o : Cfg.Unit → Mx.Unit`
 
 (Since milestone 8's PR 1a the pipeline's selector is `selectFor o`,
-`selectWith (rulesFor o)` for the unit's options `o`: `select`, with
-`Rules.opt`, at every nonzero level, and no optional rule at `-O0`.)
+`selectWith (rulesFor o) (cmpBrFor o)` for the unit's options `o`:
+`select`, with `Rules.opt` and compare-and-branch (OPT.md section 3.3,
+*B3*, since PR 2b-i), at every nonzero level, and neither at `-O0`.)
 
 * **What it does.** Each temporary becomes one virtual register, each
   block parameter an `Mx` block parameter, slots are kept. Each `Cfg`
@@ -674,14 +675,15 @@ the target of its simulation).
   `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
   `stackMapped`), `Refines (Mx.lts (selUnits O gs) FL) (Mx.init FL f₀)
   (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`, where `selUnits O gs` selects
-  unit `u` with the optional rules `O u`. Since milestone 8's PR 1a the
+  unit `u` with the optional rules and compare-and-branch mode `O u`. Since milestone 8's PR 1a the
   pipeline selects each unit with its own options' rules (`selectFor o` =
-  `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise), so the
-  chain uses `O u = rulesFor` of unit `u`'s options. Its specialisations:
+  `selectWith (rulesFor o) (cmpBrFor o)`: `[]` and off at `-O0`,
+  `Rules.opt` and on otherwise), so the chain uses
+  `O u = (rulesFor, cmpBrFor)` of unit `u`'s options. Its specialisations:
   `correct_per` (pairs of options and units), `correct_pairs` (pairs of
-  rule lists and units), and, for one list `opt` for every unit,
-  `correct_with opt` over `gs.map (selectWith opt)` and `Select.correct`
-  (`opt = Rules.opt`, `gs.map select`). And `Select.slots`:
+  rule lists and modes, and units), and, for one list `opt` and mode `cb`
+  for every unit, `correct_with opt cb` over `gs.map (selectWith opt cb)`
+  and `Select.correct` (`opt = Rules.opt`, `cb = true`, `gs.map select`). And `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
   (decided by `ShapeExtra.check`, which the pipeline runs) is, with
   `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
@@ -698,8 +700,8 @@ the target of its simulation).
   temporaries, and holds of a flat state that agrees with the
   semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok_of_cfgOk` *(proved, `Proof/Select/Ok.lean`)*:
-  `Cfg.Ok g → ShapeExtra g → (selectWith opt g).Ok`, for every rule list
-  `opt` (`select` is `selectWith Rules.opt`), through `Select.ok`, which
+  `Cfg.Ok g → ShapeExtra g → (selectWith opt cb g).Ok`, for every rule list
+  `opt` and mode `cb` (`select` is `selectWith Rules.opt true`), through `Select.ok`, which
   takes `Shape g` (`Shape.of_ok`). `Cfg.Ok` alone is not enough: see
   `ShapeExtra` and `selectWith`.
 

@@ -1026,6 +1026,31 @@ terminator. -/
 #guard ((selFunc [] false twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
 #guard (scratchDefs (selFunc [] false twoF)).Nodup
 
+/-- Block 0 of `f`: its body and terminator. -/
+def block0 (f : Mx.Func) : Option Mx.Block := (f.blocks.lookup 0)
+
+/- Compare-and-branch (B3, OPT.md 3.3): with the mode on, block 0's
+`branch (cmp lt t 3)` is one `br .b32 .l` on the compared register and
+the immediate, with no `setcc` and no test of a 0/1 value; with it off
+(`-O0`), the baseline `setcc` then `br .ne` against 0. -/
+#guard (block0 (selFunc [] true twoF)).any fun b =>
+  !b.body.any (fun | .setcc .. => true | _ => false) &&
+  (match b.term with | .br .b32 .l _ (.imm 3) _ _ => true | _ => false)
+#guard (block0 (selFunc [] false twoF)).any fun b =>
+  b.body.any (fun | .setcc .b32 .l .. => true | _ => false) &&
+  (match b.term with | .br .b32 .ne _ (.imm 0) _ _ => true | _ => false)
+-- Unsigned comparison picks the unsigned condition.
+#guard (block0 (selFunc [] true { twoF with blocks := twoF.blocks.map fun (l, b) => (l, { b with
+    term := match b.term with
+      | .branch _ t f => .branch (.cmp (w := .b32) (s := false) .lt (.conv (.temp (ti 0))) (.const 3)) t f
+      | t => t }) })).any fun b =>
+  match b.term with | .br .b32 .b _ _ _ _ => true | _ => false
+-- A non-comparison condition keeps the baseline in either mode.
+#guard (selFunc [] true argF).erasePos = (selFunc [] false argF).erasePos
+-- The level's mode: off at `-O0` only.
+#guard !cmpBrFor (optsAt .O0)
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => cmpBrFor (optsAt l)
+
 /-- Scratch through an indirect call (its callee's address and its
 argument) and a jump (its edge argument), each followed by another tile
 that writes scratch. -/

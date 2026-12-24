@@ -16,7 +16,11 @@ section 6. A total function with no error type: every operation of
 baseline rule of the table (`Rules.baselineFor`, by its signature) or a
 fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators,
 volatile accesses), so
-selection never depends on a side condition holding (PLAN.md).
+selection never depends on a side condition holding (PLAN.md). In
+compare-and-branch mode (B3, docs/design/OPT.md section 3.3; on at every
+level but `-O0`, `cmpBrFor`) a branch on a comparison tests the
+comparison's condition itself (`Select.cmpBranchK`) instead of its fixed
+rule's `setcc` and compare with 0.
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
 at each expression root it visits (not a temporary, which `pick` gives
@@ -729,7 +733,8 @@ def selFunc (opt : List Rule) (cb : Bool) (f : Cfg.Func) : Mx.Func :=
 
 end Select
 
-/-- Select one unit with optional rules `opt`. Total, and correct (for
+/-- Select one unit with optional rules `opt`, in compare-and-branch mode
+`cb` (`Select.branchK`). Total, and correct (for
 any list of sound optional rules) only for a unit with both of
 `Select.correct`'s premises on the CFG: `Cfg.Ok` (the CFG's own
 well-formedness: every edge to a block of the function, with its arity,
@@ -745,8 +750,8 @@ def selectWith (opt : List Rules.Rule) (cb : Bool) (u : Cfg.Unit) : Mx.Unit :=
     visAttrs := u.visAttrs }
 
 /-- Select one unit: with the optional rules `Rules.opt`
-(`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its
-correctness). -/
+(`Backend/X64/Rules/Opt.lean`) and compare-and-branch on, as every level
+but `-O0` (see `selectWith` for the premises of its correctness). -/
 def select (u : Cfg.Unit) : Mx.Unit := selectWith Rules.opt true u
 
 /-- The optional rules a unit compiled with options `o` is selected

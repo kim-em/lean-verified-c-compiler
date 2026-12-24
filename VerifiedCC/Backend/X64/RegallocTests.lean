@@ -787,20 +787,22 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
         match Compile.lower p with
         | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
         | .ok lc =>
-          let g := Compile.middle lc
-          -- The middle end's output is in SSA form (SSA.md section 2).
-          unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
-          -- Both selectors the levels use, each with the options
-          -- `compileUnit` passes at that level, to selection and to
-          -- emission alike: `-O1`'s (`selectFor` at `.O1`, with
-          -- `Rules.opt`, as every nonzero level), whose counts are
-          -- recorded, and the default `-O0`'s (no optional rule), checked
-          -- alike but not counted. Both levels are given explicitly (the
-          -- default is checked in `Compile/CodeModelTests.lean`).
+          -- Both levels' middle ends and selectors, each with the options
+          -- `compileUnit` passes at that level, to the middle end's passes,
+          -- selection and emission alike: `-O1`'s (`middleAt` and
+          -- `selectFor` at `.O1`, with `Rules.opt` and compare-and-branch,
+          -- as every nonzero level), whose counts are recorded, and the
+          -- default `-O0`'s (no pass, no optional rule, no
+          -- compare-and-branch), checked alike but not counted. Both levels
+          -- are given explicitly (the default is checked in
+          -- `Compile/CodeModelTests.lean`).
           let o0 : Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := .O0 }
           for (o, opt) in [({ o0 with optLevel := .O1 }, true), (o0, false)] do
-            let m := selectFor o g
             let lvl := if opt then "-O1" else "-O0"
+            let g := Compile.middleAt o lc
+            -- The middle end's output is in SSA form (SSA.md section 2).
+            unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path} ({lvl}): the middle end's unit fails Ssa.check")
+            let m := selectFor o g
             let m' := Regalloc.unit m
             unless m'.check do throw (IO.userError s!"{f.path} ({lvl}): the allocated unit fails Mx.Unit.check")
             -- What `compileUnit` emits at that level: the allocated unit,
@@ -891,7 +893,7 @@ that the allocation preserves it. -/
 def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   -- At the options `allocAsm` compiles with (selection with that level's rules).
-  let m0 := selectFor allocOpts (Compile.middle lc)
+  let m0 := selectFor allocOpts (Compile.middleAt allocOpts lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -935,7 +937,7 @@ def frameTables (src : String) : Except String
   let o : Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "fs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := selectFor o (Compile.middle lc)
+  let m := selectFor o (Compile.middleAt o lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
