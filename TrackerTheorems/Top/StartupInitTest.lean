@@ -39,12 +39,10 @@ def LPtr : Linked := LOf [unitOf #[wDef, pDef] #[]]
 
 theorem exported_pointer_refused : ¬ StartupClass LPtr := by
   intro h
-  obtain ⟨b, s', hp, hs, hu, -⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
+  have H := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
     (by decide) (by decide : initBytes LPtr 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
-  cases hp
-  rw [show LPtr.syms[0]? = some ⟨some 0, "w"⟩ by decide] at hs
-  cases hs
-  cases hu
+  simp [show LPtr.syms[0]? = some ⟨some 0, "w"⟩ by decide] at H
+  all_goals (revert H; decide)
 
 /-- `int w; int *p = &w;`: the address of an object with external linkage, a block the
 environment reaches anyway, is refused too (only functions' addresses are admitted). -/
@@ -53,12 +51,10 @@ def LPtrExt : Linked := LOf [unitOf #[wExt, pDef] #[]]
 
 theorem exported_ext_pointer_refused : ¬ StartupClass LPtrExt := by
   intro h
-  obtain ⟨b, s', hp, hs, -, ho⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
+  have H := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
     (by decide) (by decide : initBytes LPtrExt 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
-  cases hp
-  rw [show LPtrExt.syms[0]? = some ⟨none, "w"⟩ by decide] at hs
-  cases hs
-  exact absurd ho (by decide)
+  simp [show LPtrExt.syms[0]? = some ⟨none, "w"⟩ by decide] at H
+  all_goals (revert H; decide)
 
 /-- `char *p = "";`: the address of the unit's string literal `s`, whose block follows the
 symbols'. -/
@@ -70,11 +66,10 @@ def LStrPtr : Linked :=
 
 theorem exported_string_refused : ¬ StartupClass LStrPtr := by
   intro h
-  obtain ⟨b, s', hp, hs, -⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, spDef) (List.mem_singleton_self _) 8 _
+  have H := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, spDef) (List.mem_singleton_self _) 8 _
     (by decide) (by decide : initBytes LStrPtr 0 spDef 8 = some (frags 1 0)) _ (by decide) (.blk 1 0 .whole) 0 rfl
-  cases hp
-  rw [show LStrPtr.syms[1]? = none by decide] at hs
-  cases hs
+  simp [show LStrPtr.syms[1]? = none by decide] at H
+  all_goals (revert H; decide)
 
 /-- `int f(void) { return 0; }`, with the linkage `l`, of symbol `n`. -/
 def fnDef (n : String) (l : Linkage) : FunctionDecl := { fd n l .external (some mainRet0) with type := mainTy }
@@ -94,24 +89,23 @@ def LStaticFn : Linked := LOf [unitOf #[tabDef 1 #[.addr "h" 0]] #[fnDef "h" .in
 
 theorem exported_static_fn_refused : ¬ StartupClass LStaticFn := by
   intro h
-  obtain ⟨b, s', hp, hs, hu, -⟩ := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "h" 0])
+  have H := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "h" 0])
     (List.mem_singleton_self _) 8 _ (by decide)
     (by decide : initBytes LStaticFn 0 (tabDef 1 #[.addr "h" 0]) 8 = some (frags 1 0)) _ (by decide)
     (.blk 1 0 .whole) 0 rfl
-  cases hp
-  rw [show LStaticFn.syms[1]? = some ⟨some 0, "h"⟩ by decide] at hs
-  cases hs
-  cases hu
+  simp [show LStaticFn.syms[1]? = some ⟨some 0, "h"⟩ by decide] at H
+  all_goals (revert H; decide)
 
 /-- A function with external linkage, at offset 1 (`(char *) f + 1`, as a flattened item). -/
 def LFnOff : Linked := LOf [unitOf #[tabDef 1 #[.addr "f" 1]] #[fnDef "f" .external]]
 
 theorem exported_fn_offset_refused : ¬ StartupClass LFnOff := by
   intro h
-  obtain ⟨b, s', hp, -⟩ := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "f" 1])
+  have H := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "f" 1])
     (List.mem_singleton_self _) 8 _ (by decide)
     (by decide : initBytes LFnOff 0 (tabDef 1 #[.addr "f" 1]) 8 = some (frags 1 1)) _ (by decide)
     (.blk 1 1 .whole) 0 rfl
-  cases hp
+  simp at H
+  all_goals (revert H; decide)
 
 end TrackerTheorems.Top.StartupInitTest
