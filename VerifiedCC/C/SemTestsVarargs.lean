@@ -1886,6 +1886,9 @@ theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' 
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     exact .inl ⟨by rw [hb.1]; simp only [Act.start]; assumption, by rw [hb.2.2]; rfl⟩
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    exact .inl ⟨by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption, by rw [hb.2.2]; rfl⟩
   case internalVa =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     refine .inr ⟨by dsimp only; rw [hb.1]; simp only [Act.start]; assumption, _, rfl, ?_, by simp, by simp⟩
@@ -1908,6 +1911,10 @@ theorem call_va_no_struct_ret {L' : Linked} {E : EnvSpec} {log e c k a stk m s b
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.start]; assumption
+    rw [this] at hv; cases hv
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption
     rw [this] at hv; cases hv
   case internalVa =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
@@ -2376,6 +2383,10 @@ theorem call_va_sysv {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' s
   case internalVol =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
     have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.start]; assumption
+    rw [this] at hv; cases hv
+  case internalMem | internalMemVol =>
+    have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›
+    have : a'.fn.type.variadic = false := by rw [hb.1]; simp only [Act.startIn, Act.start]; assumption
     rw [this] at hv; cases hv
   case internalVa => assumption
 

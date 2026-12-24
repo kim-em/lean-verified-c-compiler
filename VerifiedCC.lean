@@ -514,6 +514,7 @@ import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.ResDestSteps
+import VerifiedCC.Proof.CStep.RetDispatch
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem

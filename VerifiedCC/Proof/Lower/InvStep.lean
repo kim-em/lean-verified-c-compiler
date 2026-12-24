@@ -292,8 +292,10 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
+    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hpl hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
@@ -361,6 +363,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
       ⟨hinv.acts.1, hp _ rfl⟩).2
+  | tmpsEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hrd | retInternalMemMissing _ hrd => cases hinv.intRes.1.symm.trans hrd
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmEnter | asmS0 | asmRet | asmStep =>
     have hs := hinv.sinv

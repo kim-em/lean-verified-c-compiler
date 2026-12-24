@@ -1001,7 +1001,10 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
     -- vol := false: generalised by c-2a-iii-2d
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ _ => rw [def_noVolParam hU hdef] at hv; cases hv
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      rw [internal_retNotComp hp he hcmp] at hr; cases hr
     -- vol := false: generalised by c-2a-iii-2d
     | internalVa hp _ _ _ _ _ _ hdef hvar _ _ _ _ hbind _ _ hc _ =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
@@ -1013,7 +1016,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
             · exact hm.2.2 f hf⟩
       rw [def_noVolParam hU hdef]
       exact enter_funVa hU hdef hm₁ hbind hvar hc
-    | internal hp _ _ _ _ _ _ hdef _ hcmp _ _ _ hbind =>
+    | internal hp _ _ _ _ _ _ hdef _ hcmp _ _ _ _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
@@ -1035,6 +1038,9 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
           · exact hsusp.sk (Keep.sizeKeep hkp)
           · exact hm'.2.2 f hf⟩
   -- Full expressions.
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
   | discardV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
@@ -1108,7 +1114,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | initAggUB => trivial
   | exprAggUB => trivial
   -- Returns.
-  | retInternal _ hp =>
+  | retInternal _ _ hp =>
     obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
     have hm₁ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
@@ -1116,6 +1122,24 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMem _ _ _ _ _ _ hst hf hp =>
+    obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₀ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm₁, hk₁⟩ := MemOKAt.pres hm₀ ((storeAgg_pres hst).trans (exposeFrags_pres hf))
+    obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp (hframe.sk (Keep.sizeKeep hk₁))
+    exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMemMissing _ _ hp =>
+    obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₁ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
   | retIndetUB => trivial
   | retOut _ _ hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)

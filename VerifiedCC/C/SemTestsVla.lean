@@ -834,7 +834,7 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
         (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
           (.int (ints := [7, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))),
     .retV (fun h => by cases h),
-    .retInternal (by simp [Passable, Val.Indet]) hp, rfl, rfl⟩
+    .retInternal rfl (by simp [Passable, Val.Indet]) hp, rfl, rfl⟩
 
 /-- `{ l: ; int a[n]; ... goto l; }`: the function body, with `a`'s
 declaration after the label and the `goto` wrapped in a `vlaExit` of
@@ -2457,7 +2457,7 @@ theorem alloca_freed_on_return (E : EnvSpec) (e : RExpr) (fp : Footprint) (e' : 
     Step LV E log (.ret (.int 0) (.endBlock [0, 2] .stop) actA (.internal e c k' a' :: stk) (m1.alloc 16 16 .untyped (.object true) .unit false).1) none
         (.expr e' c k' a' stk ((m1.alloc 16 16 .untyped (.object true) .unit false).1.freeAll [0, 2])) ∧
       ((m1.alloc 16 16 .untyped (.object true) .unit false).1.freeAll [0, 2]).aliveB 2 = false :=
-  ⟨.retInternal (by simp [Passable, Val.Indet]) hp, rfl⟩
+  ⟨.retInternal rfl (by simp [Passable, Val.Indet]) hp, rfl⟩
 
 /-- `while (c) { int a[n]; p = alloca(16); break; }`: the `alloca` after
 `a`'s declaration (block 1) adds its block (2) to the function's outermost

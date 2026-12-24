@@ -323,7 +323,8 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
     ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk
+  | internalMem hp _ _ _ hb _ hk | internalMemVol hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -418,6 +419,7 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | alloca hn => exact absurd hc hn
   | atomic hn => exact absurd hc hn
   | atomicVol hn => exact absurd hc hn
+  | tmpsEnd hd => simp [confE, RExpr.done] at hd
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/

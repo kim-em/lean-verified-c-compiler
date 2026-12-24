@@ -101,6 +101,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
   | .asmOp .. => False
   -- Variable length arrays are outside the slice: no such context is typed.
   | .vlaBound .. | .vlaAlloc .. => False
+  -- A call returned in memory is outside the slice: no temporaries.
+  | .tmps .. => False
   | .initHold _ ty pre path e' post => (∀ sl ∈ pre ++ post, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧
       Typed.initStep Y ty (.store path e') fl false vo = true
 
@@ -454,7 +456,7 @@ theorem RStepA.notSrc {fl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} 
 expression is no longer unevaluated. -/
 theorem TypedCAt.notSrc {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {e e' : C.RExpr} {c : C.ExprCont}
     (h : TypedCAt Y ret fl vo e c) (he : NotSrc e') : TypedCAt Y ret fl vo e' c := by
-  cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀)
+  cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀) | exact h.elim
 
 theorem TInvAt.rstep {ps : List Program} {fl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInvAt ps fl vo (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInvAt ps fl vo (.expr e' c k a stk m') := by

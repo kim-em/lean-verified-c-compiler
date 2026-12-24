@@ -104,7 +104,7 @@ theorem callStep_exists (hL : Link L u bf N) {E : EnvSpec} {log : List Event} {r
   have h0 : -2 ^ 31 ≤ (n : Int) - j := by omega
   have h1 : (n : Int) - j < 2 ^ 31 := by omega
   refine ⟨_, .internal hp' rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl hL.compat
-    (.cons (.inl hL.argCompat) .nil) (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
+    (.cons (.inl hL.argCompat) .nil) (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl rfl
     (bindParams_fib hL.target h0 h1 (entry_alloc_consistent hp))⟩
 end
 
@@ -179,7 +179,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
           simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
           simp [Mem.norm] at hnorm; subst hnorm
           rw [hblk₀] at hb'; cases hb'
-          exact ⟨u, "fib", fibDecl, fibBody, hkd₀, hL.defn, rfl, rfl⟩
+          exact ⟨u, "fib", fibDecl, fibBody, hkd₀, hL.defn, rfl, rfl, rfl⟩
       obtain ⟨rfl, fn, args, fty, gen, ty, kids, e', p, vs, fps, b', blk, u', sym, d, body, a', m'', bs, hplug, hv,
         hnorm, hb', hkd, hdef, hbind, rfl⟩ := callStep_internal hint hcs'
       refine ⟨rfl, ?_⟩
@@ -199,7 +199,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
         rw [← hcast]
         refine (ih (n - 1) (by omega) (by omega) m' pl' (X + 16) _ hpre).bind ?_
         rintro s ⟨m₂, rfl, hk₂', pl₂, hc₂, hag₂⟩
-        refine exec_retInternal (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
+        refine exec_retInternal rfl (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
           ⟨_, _, .seqd (.kid (i := 0) rfl .here)⟩ ?_
         intro fp₀ e'' hpr
         rcases plugRet_seqd_inv hpr with ⟨he, -⟩ | ⟨k'', hpr', rfl⟩
@@ -228,7 +228,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) [E.PreTrue] (log : List Eve
         rw [← hcast]
         refine (ih (n - 2) (by omega) (by omega) m' pl' (X + 16) _ hpre).bind ?_
         rintro s ⟨m₂, rfl, hk₂', pl₂, hc₂, hag₂⟩
-        refine exec_retInternal (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
+        refine exec_retInternal rfl (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
           ⟨_, _, .seqd (.kid (i := 1) rfl .here)⟩ ?_
         intro fp₀ e'' hpr
         rcases plugRet_seqd_inv hpr with ⟨he, -⟩ | ⟨k'', hpr', rfl⟩

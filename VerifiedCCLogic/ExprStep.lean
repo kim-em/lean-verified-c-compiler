@@ -233,6 +233,7 @@ theorem step_PE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r 
     | (simp [RExpr.done] at hd; done)
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
+  case tmpsEnd hdone => simp [hd] at hdone
   case exprStep =>
     rename_i r₀ x r' m' hnc hpr hr
     have hp : Plug r r₀ x r' := by
@@ -407,6 +408,7 @@ theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
     | (simp [RExpr.done] at hd; done)
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
+  case tmpsEnd hdone => simp [hd] at hdone
   case exprStep =>
     rename_i r₀ x r' m' _ hplr hr
     have hp' : Plug r r₀ x r' := by

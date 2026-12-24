@@ -116,9 +116,10 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     (huniq : ∀ fn' cargs' fty' gen' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty' gen') ty' kids') x e'' →
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids)
     (hv : C.valsOf kids = some (vp :: vs, fps))
-    (hrm : C.retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false)
+    (hnc : ∀ c, fty.ret.ty ≠ .composite c)
     (h : C.CallStep L E log e₁ c k a stk m l s) :
     CInt L a m cargs fty vp vs fps ∨ CIntVa L a m cargs fty vp vs fps ∨ CExt L E log a m cargs fty vp vs fps := by
+  have hrm : C.retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false := C.retInMem_of_notComp hnc
   cases h with
   | externalMem hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp hv' _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
@@ -130,8 +131,11 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inr (.inl ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hvar, hcomp, hargs,
       hpass, hbind, hfix, hlay, hcons⟩)
-  | internal hp hv' hnc hn hb hal hk hdef hvar hcomp hargs hpass _ hbind
-  | internalVol hp hv' hnc hn hb hal hk hdef hvar hcomp hargs hpass _ hbind =>
+  | internalMem hp hv' _ _ _ _ _ _ _ hcomp _ _ _ hr | internalMemVol hp hv' _ _ _ _ _ _ _ hcomp _ _ _ hr =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    rw [C.retInMem_of_notComp (Progress.compat_ret_notComp hcomp hnc)] at hr; cases hr
+  | internal hp hv' hnc hn hb hal hk hdef hvar hcomp hargs hpass _ _ hbind
+  | internalVol hp hv' hnc hn hb hal hk hdef hvar hcomp hargs hpass _ _ hbind =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
@@ -483,7 +487,8 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
   obtain ⟨_, _, hcs⟩ := hC
   have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = false :=
     C.retInMem_call_false (Frontend.Slice.callType_ret fty cargs ▸ (Progress.funType_noAbiAt hft).2)
-  have hinfo := cstep_at huniq hvals hrm hcs
+  have hinfo := cstep_at huniq hvals
+    (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2) hcs
   cases h with
   | instr hi => cases hi
   | instrUB hc _ _ => simp [Cfg.isCall] at hc
@@ -519,7 +524,8 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       rw [← hm₁.eq_withExt] at hbC
       rw [← hvar, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hvar hcomp hargs hpass (Progress.def_noVolParam hS.units hdef) hbC) hrmw
+        hvar hcomp hargs hpass (Progress.def_noVolParam hS.units hdef) (C.retInMem_of_notComp (Progress.compat_ret_notComp hcomp
+          (by rw [← Frontend.Slice.callType_ret fty cargs]; exact (Progress.funType_noAbiAt hft).2))) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
