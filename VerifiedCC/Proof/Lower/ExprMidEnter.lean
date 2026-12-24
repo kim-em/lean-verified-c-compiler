@@ -163,7 +163,7 @@ theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.u
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -197,7 +197,7 @@ theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.uni
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -321,7 +321,7 @@ theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
 
 theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -352,7 +352,7 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
 
 /-! ### At the head -/
 
@@ -405,7 +405,7 @@ load, and each step of it gives C going wrong or the stage beginning
 theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
     (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl vo h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
     (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : C.MInv m) (hva : VolAccAt L a h m) :
-    ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧
+    ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false ∧ i.isVaArg = false ∧
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m X.P.enums fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
   have hXT : X.T = Target.x86_64_linux := hAt.T
@@ -434,7 +434,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     have hct : CompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ kl kc :=
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc, hconv⟩
     simp only [hXT]
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
         (enter_compound hAt.enums hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm
           (hva.star hs₀)).1 ρ' mL' hs
@@ -464,7 +464,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
     simp only [hXT]
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_incDec (fl := fl) hAt.enums hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
         ((enter_incDec (fl := fl) hAt.enums hT hit hv hal bl.2.2 bl.1 hq hm (hva.star hs₀)).2 hn)).wrongs
@@ -486,7 +486,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
     rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
     obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = (⟨.int w sg, ek⟩ : AExpr) := by cases hx <;> exact ⟨_, _, _, rfl⟩
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy hs₀ =>
         (enter_ptrCompound hAt.enums hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hAt.enums, hacc]; rfl⟩ hq hy hm (hva.star hs₀)).1 ρ' mL' hs
@@ -507,7 +507,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     rw [hT, hAt.enums] at hsome
     obtain ⟨c, hacc, hcr⟩ := access_chunkR rfl (styOf?_sliceAt hτ) hal hsome
     rw [hcr.eq (by simp [sty]) (access_notFnAt hτ (isFnPtr_ptr_obj hnf) hacc)] at hacc
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ =>
         (enter_ptrIncDec hAt.enums hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hAt.enums, hacc]; rfl⟩ hq hm (hva.star hs₀)).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
@@ -527,7 +527,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     rw [hT] at hflt
     have hty : FCompTy Target.x86_64_linux X.P.enums _ _ _ _ _ _ _ _ _ := ⟨h₁, h₂, hnb, hk, ho, htc, hfc, hAt.enums ▸ hflt⟩
     simp only [hXT]
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy' hs₀ =>
         (enter_fcompound hAt.enums hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
           hm (hva.star hs₀)).1 ρ' mL' hs
@@ -545,7 +545,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     rw [hT] at hflt
     have hacc := accessOf_styT h₁ (by rw [hfk]; exact fun h => by cases h) (fun h => by cases h) hal
     simp only [hXT]
-    refine ⟨_, _, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    refine ⟨_, _, rfl, rfl, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · exact Ent.op1L hcl fun q fp hq hs₀ => (enter_fincDec hAt.enums hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq hs₀ => .inl
         ((enter_fincDec hAt.enums hT hv hacc hk hflt bl.2.2 bl.1 hq hm (hva.star hs₀)).2 hn)).wrongs
@@ -566,7 +566,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  obtain ⟨i₀, rest, rfl, hic, hiv, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
+  obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
     ((hinv.volAcc.star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
@@ -584,6 +584,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
       ⟨Kx, h', a'.temps, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH, hmc⟩, ?_, hf⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
     simp [cfg, flatS, hK₁]
   | instrUB _ _ hn => exact .inl (.inl (((hstuck hn).ctx hK).pre hrs).bad)
+  | vaArgPlacedUB hv => rw [hiva] at hv; cases hv
   | exposeRefused hf =>
     exact .inl (.inl (((hstuck fun ⟨_, _, h⟩ => h.not_exposeFails hf).ctx hK).pre hrs).bad)
   | call hc' => cases hc' <;> simp [Cfg.isCall] at hic

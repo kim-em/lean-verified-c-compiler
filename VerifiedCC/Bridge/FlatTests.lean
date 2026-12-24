@@ -3182,4 +3182,108 @@ theorem vaStart_stack_named :
       some ((fvaListBytes 48 48 0x1FF68 0x1FEA0).map some) := by
   decide
 
+/-! ### `va_arg` (varargs-defs PR 2-ii)
+
+`fvaArgStep` and the `vaArg` arm of `FAct.instr` on concrete bytes: a
+`va_list` at `0x9030` whose 24 bytes are `hd`, every other byte its
+address's low byte, so the argument read shows where it was read. The
+register save area is at `0x1FEA0` and the overflow area at `0x1FF60`
+(`vaCallee`'s). -/
+
+/-- The memory: the `va_list` bytes `hd` at `0x9030`, any other byte its
+address's low byte (mapped everywhere). -/
+def vaArgMem (hd : List (BitVec 8)) : FMem := fun j =>
+  if 0x9030 ≤ j ∧ j < 0x9030 + 24 then hd[j - 0x9030]? else some (BitVec.ofNat 8 j)
+
+/-- `x₂ := va_arg(*x₁, t)`, with temporary 1 holding `x`, no reserved or
+unwritable byte. -/
+def vaArgAt (t : Sty) (hd : List (BitVec 8)) (x : BitVec 64) : Option (FTemps × FMem) :=
+  Cfg.FAct.instr FLV0 { vaCallee with temps := vaCallee.temps.set (⟨1⟩ : Temp .ptr) x } (fun _ => false)
+    (fun _ => false) (vaArgMem hd) (.vaArg (t := t) ⟨2⟩ (.temp ⟨1⟩) false)
+
+/-- `fvaArgStep`'s fields: the offset member's position, the address
+read, the new offset and the new `overflow_arg_area`. -/
+def vaStepOf (sse : Bool) (hd : List (BitVec 8)) : Nat × Nat × Nat × BitVec 64 :=
+  let st := fvaArgStep sse hd
+  (st.offAt, st.src, st.off', st.ovf')
+
+/-- The value read and the `va_list`'s 24 bytes after. -/
+def vaArgOut (t : Sty) (hd : List (BitVec 8)) : Option (BitVec t.width × List (Option (BitVec 8))) :=
+  (vaArgAt t hd 0x9030).map fun r => (r.1.get (⟨2⟩ : Temp t), (List.range 24).map fun i => r.2 (0x9030 + i))
+
+/-- **An INTEGER read from the register save area**: `gp_offset` 8, so
+the `long` is read at `0x1FEA0 + 8` and `gp_offset` becomes 16; the
+rest of the structure keeps its bytes. -/
+theorem vaArg_int_reg :
+    vaStepOf false (fvaListBytes 8 48 0x1FF60 0x1FEA0) = (0, 0x1FEA8, 16, 0x1FF60) ∧
+    vaArgOut (.int .b64 true) (fvaListBytes 8 48 0x1FF60 0x1FEA0) =
+      some (0xAFAEADACABAAA9A8, (fvaListBytes 16 48 0x1FF60 0x1FEA0).map some) := by
+  decide
+
+/-- **An INTEGER read past the registers**: `gp_offset` 48 (above
+`48 - 8`), so the `long` is read at `overflow_arg_area` and that moves
+by 8; `gp_offset` keeps its value. -/
+theorem vaArg_int_ovf :
+    vaStepOf false (fvaListBytes 48 48 0x1FF60 0x1FEA0) = (0, 0x1FF60, 48, 0x1FF68) ∧
+    vaArgOut (.int .b64 true) (fvaListBytes 48 48 0x1FF60 0x1FEA0) =
+      some (0x6766656463626160, (fvaListBytes 48 48 0x1FF68 0x1FEA0).map some) ∧
+    vaStepOf false (fvaListBytes 40 48 0x1FF60 0x1FEA0) = (0, 0x1FEC8, 48, 0x1FF60) ∧
+    vaArgOut (.int .b32 true) (fvaListBytes 41 48 0x1FF60 0x1FEA0) =
+      some (0x63626160, (fvaListBytes 41 48 0x1FF68 0x1FEA0).map some) := by
+  decide
+
+/-- **An SSE read from the vector registers' part**: `fp_offset` 48, so
+the `double` is read at `0x1FEA0 + 48` and `fp_offset` becomes 64;
+`gp_offset` is neither used nor changed. -/
+theorem vaArg_sse_reg :
+    vaStepOf true (fvaListBytes 8 48 0x1FF60 0x1FEA0) = (4, 0x1FED0, 64, 0x1FF60) ∧
+    vaArgOut (.flt .f64) (fvaListBytes 8 48 0x1FF60 0x1FEA0) =
+      some (0xD7D6D5D4D3D2D1D0, (fvaListBytes 8 64 0x1FF60 0x1FEA0).map some) ∧
+    vaArgOut (.flt .f64) (fvaListBytes 8 160 0x1FF60 0x1FEA0) =
+      some (0x4746454443424140, (fvaListBytes 8 176 0x1FF60 0x1FEA0).map some) := by
+  decide
+
+/-- **An SSE read past the vector registers** (#1242, obligation 3: a
+compiled caller passes at most eight SSE arguments in registers, so it
+never leaves a `double` here, but the flat rule must still be right):
+`fp_offset` 176 (above `176 - 16`), so the `double` is read at
+`overflow_arg_area`, which moves by 8, and `fp_offset` keeps its
+value. -/
+theorem vaArg_sse_ovf :
+    vaStepOf true (fvaListBytes 8 176 0x1FF60 0x1FEA0) = (4, 0x1FF60, 176, 0x1FF68) ∧
+    vaArgOut (.flt .f64) (fvaListBytes 8 176 0x1FF60 0x1FEA0) =
+      some (0x6766656463626160, (fvaListBytes 8 176 0x1FF68 0x1FEA0).map some) ∧
+    vaArgOut (.flt .f64) (fvaListBytes 8 161 0x1FF60 0x1FEA0) =
+      some (0x6766656463626160, (fvaListBytes 8 161 0x1FF68 0x1FEA0).map some) := by
+  decide
+
+/-- A `va_list` whose `overflow_arg_area` bytes are not an address the
+units wrote (`0xDE 0xAD ...`, as an unwritten member may hold). -/
+def vaOddHd : List (BitVec 8) :=
+  bytesOf (BitVec.ofNat 32 0) 4 ++ bytesOf (BitVec.ofNat 32 48) 4 ++
+    [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x23, 0x45, 0x67] ++ bytesOf (BitVec.ofNat 64 0x1FEA0) 8
+
+/-- **The member a read does not move keeps its bytes**: from the
+registers, `overflow_arg_area` is rewritten with its own bytes, whatever
+they are (here not an address the units wrote); from the overflow area,
+the offset is rewritten with its own value. -/
+theorem vaArg_unchanged_field :
+    (vaArgOut (.int .b64 true) vaOddHd).map (fun r => r.2.drop 8) = some ((vaOddHd.drop 8).map some) ∧
+    (vaArgOut (.int .b64 true) vaOddHd).map (fun r => r.2.take 4) =
+      some ((bytesOf (BitVec.ofNat 32 8) 4).map some) ∧
+    (vaArgOut (.flt .f64) vaOddHd).map (fun r => (r.2.take 4, r.2.drop 8)) =
+      some ((vaOddHd.take 4).map some, (vaOddHd.drop 8).map some) ∧
+    (vaArgOut (.int .b64 true) (fvaListBytes 48 48 0x1FF60 0x1FEA0)).map (fun r => r.2.take 8 ++ r.2.drop 16) =
+      some (((fvaListBytes 48 48 0x1FF60 0x1FEA0).take 8 ++ (fvaListBytes 48 48 0x1FF60 0x1FEA0).drop 16).map some) := by
+  decide
+
+/-- **No wrap**: the 24 bytes ending at `2 ^ 64` are read, one byte
+further is undefined (as for `va_start`), with the memory mapped
+everywhere. -/
+theorem vaArg_bounds :
+    (vaArgAt (.int .b64 true) [] (BitVec.ofNat 64 (2 ^ 64 - 24))).isSome = true ∧
+    (vaArgAt (.int .b64 true) [] (BitVec.ofNat 64 (2 ^ 64 - 23))).isSome = false ∧
+    (vaArgAt (.flt .f64) [] (BitVec.ofNat 64 (2 ^ 64 - 23))).isSome = false := by
+  decide
+
 end VerifiedCC.Bridge.FlatTests

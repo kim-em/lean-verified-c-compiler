@@ -606,6 +606,125 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
+/-- **Every step of the C semantics keeps `ExpAddr`**, from a state
+satisfying the slice's invariant. -/
+theorem expAddr_step (hV : ObjsNoVol ps)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    ∀ m, memOf s' = some m → ExpAddr m := by
+  have hp : ∀ m, memOf s = some m → ExpAddr m := hinv.expAddr
+  intro m' hm'
+  cases h with
+  | nullEnd => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | block hal => cases hm'; exact expAddr_allocLocals hal (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ hw => cases hm'; exact expAddr_bfWrite hw (hp _ rfl)
+  | initBFV _ _ hw => cases hm'; exact expAddr_bfWrite hw (hp _ rfl)
+  | initBFIndet _ _ _ hw => cases hm'; exact expAddr_bfWrite hw (hp _ rfl)
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact expAddr_reveal hr (expAddr_setBytes (hp _ rfl) hb _ _)
+  | initAgg _ _ _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
+  | breakS => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | continueS => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | exprStep _ _ hr => cases hm'; exact expAddr_red hr (hp _ rfl)
+  | vol _ _ hv => cases hm'; exact expAddr_volStep hv (hp _ rfl)
+  | volRMW _ hpl hv =>
+    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+    · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
+  | atomic _ hpl _ ha =>
+    -- No atomic operation in the slice (`GR.not_atomicStep`).
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
+  | call _ hc =>
+    cases hc with
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+      cases hm'; exact expAddr_bindParams hb (hp _ rfl)
+    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
+      cases hm'
+      exact expAddr_vaInstall (expAddr_alloc (expAddr_alloc (expAddr_bindParams hb (hp _ rfl))
+       )) _ _ _
+    | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
+      cases hm'
+      exact expAddr_pushView (expAddr_recordExt (expAddr_revealShared hrs (expAddr_exposeClosure hx (expAddr_toAbiList ht (hp _ rfl))))
+        _ _ _)
+    | placeRefused => cases hm'
+    | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+      · exact absurd hr (by rw [C.retInMem_call_false (Progress.plug_GR hpl he).1.call_retNotComp]; decide)
+      · exact absurd rfl ((Progress.SEPre.ok hse).plug hpl).not_call
+  | initV _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
+  | initNullptr _ _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
+  | initIndet _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
+  | initAggV _ _ _ _ _ hi => cases hm'; exact expAddr_initAgg hi (hp _ rfl)
+  -- vol := false: generalised by c-2a-iii-2d
+  | initVol _ hv =>
+    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
+    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
+    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | retInternal => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
+    cases hm'
+    exact expAddr_recordRet (expAddr_revealShared hrs (expAddr_exposeClosure hx (expAddr_freeAll _
+      (expAddr_toAbi hto (expAddr_exposeFrags hef (expAddr_storeAgg hst (hp _ rfl)))))))
+  | retOutMemMissing _ _ hx hrs =>
+    cases hm'
+    exact expAddr_recordRet (expAddr_revealShared hrs (expAddr_exposeClosure hx (expAddr_freeAll _ (hp _ rfl))))
+  | retOutMemRefused | retOutMemMissingRefused => cases hm'
+  | retOut _ _ hr hx hrs =>
+    cases hm'
+    exact expAddr_recordRet (expAddr_revealShared hrs
+      (expAddr_exposeClosure hx (expAddr_freeAll _ (expAddr_toAbiRet hr (hp _ rfl)))))
+  | retOutRefused => cases hm'
+  | extRet _ hops hv _ =>
+    cases hm'
+    exact expAddr_popView (expAddr_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
+      (expAddr_envOps hops (hp _ rfl)))
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
+    obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
+    cases hm'; exact expAddr_bindParams hb (expAddr_inArgs hv (expAddr_envOps hops (hp _ rfl)))
+  | envStep _ hops => cases hm'; exact expAddr_envOps hops (hp _ rfl)
+  | emitCons | emitNil => exact hp _ hm'
+  | gotoLeave => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
+  | alloca _ hb _ hpl =>
+    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
+    · exact (Progress.not_GR_alloca hb (Progress.plugRet_GR hpl he).1).elim
+    · have := (Progress.SEPre.ok hse).plugRet hpl; cases this
+  | gotoS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ExpAddr m)
+      (fun hal hpm => expAddr_allocLocals hal hpm) hen (hp _ rfl))
+  | switchV _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ExpAddr m)
+      (fun hal hpm => expAddr_allocLocals hal hpm) hen (hp _ rfl))
+  | stmtExprS _ _ hal => cases hm'; exact expAddr_allocLocals hal (hp _ rfl)
+  | stmtExprVal | stmtExprLoc | stmtExprVoid | gotoInLeave => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
+  | gotoInS _ _ _ hen =>
+    cases hm'
+    exact (Proof.CStep.Enter.allocs (P := fun a m => ExpAddr m)
+      (fun hal hpm => expAddr_allocLocals hal hpm) hen (hp _ rfl))
+  -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
+  | asmEnter | asmS0 | asmRet | asmStep =>
+    have hs := hinv.sinv
+    first
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
+  | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
+
 theorem envMeets_withExt (m : C.Mem) (d) (lo hi : Nat) : (m.withExt d).EnvMeets lo hi ↔ m.EnvMeets lo hi := Iff.rfl
 
 theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log (m.withExt d) ↔ C.RetBreach log m := by
@@ -623,7 +742,7 @@ theorem InvAt.step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) {
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,
     stateLocals_step hV hst hinv hinv.locals,
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf,
-    resDests_step hV hst hinv, IntRes.step hst hinv.intRes⟩
+    expAddr_step hV hst hinv, resDests_step hV hst hinv, IntRes.step hst hinv.intRes⟩
 
 theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
     Progress.MemOKAt fl vo (srcL ps) m [] stk := hinv.1
@@ -988,6 +1107,8 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
       have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
         (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hnv hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
       obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf (C.retInMem_of_notComp hok.retNotComp)
+      -- vol := false: generalised by c-2a-iii-2d
+      replace hS := hS.noVol hnv
       refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
         (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
         (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
@@ -1039,6 +1160,8 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hnv hb'
           (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
         obtain ⟨-, n, hS⟩ := hok.entry.res
+        -- vol := false: generalised by c-2a-iii-2d
+        replace hS := hS.noVol hnv
         refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
           (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
           (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
