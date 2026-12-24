@@ -223,7 +223,7 @@ theorem funBlocks_commitAdd {m : Mem} (hp : FunBlocks L m) (p : Ptr) (k : Int) :
 
 theorem funBlocks_bumpAmb {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.bumpAmb := hp
 
-theorem funBlocks_bindExt {m : Mem} (hp : FunBlocks L m) (sym h t knr) : FunBlocks L (m.bindExt sym h t knr) := hp
+theorem funBlocks_recordExt {m : Mem} (hp : FunBlocks L m) (sym h c) : FunBlocks L (m.recordExt sym h c) := hp
 
 theorem funBlocks_pushView {m : Mem} (hp : FunBlocks L m) : FunBlocks L m.pushView := hp
 
@@ -306,11 +306,12 @@ theorem funBlocks_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat
   | mk _ _ h₁ h₂ h₃ => exact funBlocks_vaPtrField h₃ (funBlocks_vaPtrField h₂ (funBlocks_decode h₁ (funBlocks_commit hp _ _)))
 
 /-- A volatile load or assignment (`VolStep`) keeps the function blocks. -/
-theorem funBlocks_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m')
+theorem funBlocks_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : FunBlocks L m) : FunBlocks L m' := by
-  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → FunBlocks L m₁ → FunBlocks L m₂ := fun ha hp => by
-    cases ha with
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → FunBlocks L m₁ → FunBlocks L m₂ := fun ha hp => by
+    induction ha with
     | ptr _ hr _ => exact funBlocks_revealPtr hr hp
+    | enum _ _ ih => exact ih
     | _ => exact hp
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_loadV hl hp))
@@ -326,7 +327,6 @@ theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m'
   | vmCompoundHeld _ _ hb _ ih => exact ih (funBlocks_setBytes hp hb _ _)
   | load _ _ hl => exact funBlocks_loadV hl hp
   | conv hc => exact funBlocks_conv hc hp
-  | convEnumFlt _ _ hc => exact funBlocks_conv hc hp
   | ptrRel _ _ hs => exact funBlocks_sameObj hs hp
   | ptrAdd => exact funBlocks_commitAdd hp _ _
   | member => exact funBlocks_commitAdd hp _ _
@@ -426,13 +426,6 @@ theorem funBlocks_bindParams {a a' : Act} {m m' : Mem} {ps : List Param} {vs bs}
   | cons _ _ _ hin _ ih => exact ih (funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _)))
   | consFlt _ _ _ _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _)))
   | consAgg _ _ _ _ _ _ hin _ ih => exact ih (funBlocks_initAgg hin (funBlocks_alloc hp (notFn_object _)))
-
-/-- The result slot is an object, not a function's block. -/
-theorem funBlocks_bindRes {a : Act} {m m' : Mem} {dest : Option Ptr} {rs : List BlockId}
-    (h : BindRes L a m dest m' rs) (hp : FunBlocks L m) : FunBlocks L m' := by
-  rcases h with _ | ⟨_, _, _, hin⟩
-  · exact hp
-  · exact funBlocks_initialise hin (funBlocks_alloc hp (notFn_object _))
 
 theorem funBlocks_freeAll : ∀ (bs : List C.BlockId) {m : C.Mem}, FunBlocks L m → FunBlocks L (m.freeAll bs)
   | [], _, hp => hp

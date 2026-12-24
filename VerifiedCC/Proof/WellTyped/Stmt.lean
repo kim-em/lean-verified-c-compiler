@@ -31,13 +31,13 @@ the slice with a size, and a result of the slice or `void`. -/
 structure Objs (X : Typed.Ctx) (ret : QualType) : Prop where
   target : X.T = Target.x86_64_linux
   nodup : (X.vars.map (·.name)).Nodup
-  good : ∀ v ∈ X.vars, Good X.P.composites v.type
+  good : ∀ v ∈ X.vars, Good X.P.composites X.P.enums v.type
   /-- An object type of the invariant at `true` (`ObjTyV`). -/
   obj : ∀ v ∈ X.vars, ObjTyV true v.type
   /-- The locals and parameters have no volatile part (the slice refuses
   volatile ones, `Slice.checkLocal`). -/
   nonvol : ∀ v ∈ X.vars, C.hasVolatile v.type = false
-  size : ∀ v ∈ X.vars, (C.objSize X.T X.P.composites v.type.ty).isSome = true
+  size : ∀ v ∈ X.vars, (C.objSize X.T X.P.composites X.P.enums v.type.ty).isSome = true
   /-- A parameter type of the invariant at `true` (`ParP`: of
   `Lower.slicePG`, so possibly a pointer to volatile, or floating), or `void`. -/
   ret : ParP ret ∨ isVoidTy ret = true
@@ -89,15 +89,15 @@ theorem cond_of {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c
 theorem init_zero (hO : Objs X ret) {v : LocalVar} (hv : v ∈ X.vars) :
     Typed.initStep X v.type (.zero #[]) true false true = true := by
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hO.size v hv)
-  have hsub : C.subobject X.T X.P.composites v.type (#[] : Array SubobjectStep).toList = some (0, v.type) := rfl
+  have hsub : C.subobject X.T X.P.composites X.P.enums v.type (#[] : Array SubobjectStep).toList = some (0, v.type) := rfl
   vo_simp [Typed.initStep, hsub, Typed.fits, hn, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
   exact ⟨by omega, (hO.good v hv).1⟩
 
 mutual
 /-- **`Typed.stmt` of a well-typed statement of the slice.** -/
 theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X → Γ.ret = ret →
-    StmtWT Γ s → (Slice.checkStmt loc s true).rejections.isEmpty = true →
-    (Slice.compStmt X.P.composites X.P.functions X.vars loc' s true).rejections.isEmpty = true →
+    StmtWT Γ s → (Slice.checkStmt X.P.enums loc s true).rejections.isEmpty = true →
+    (Slice.compStmt X.P.composites X.P.enums X.P.functions X.vars loc' s true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) → Typed.stmt X ret s true false true = true
   | .expr e, Γ, _, _, hS, hR, hw, hc, hm, hr => by
     rw [Slice.checkStmt] at hc
@@ -133,7 +133,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       · split at hm
         · next body hv' => rw [hv] at hv'; cases hv'
         · simp only [rej_append, isEmpty_append] at hc
-          exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
+          exact res_disc hS e he ⟨⟨_, hc.2⟩, hm, hr⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
     cases hw
     case init v hv hn _ _ hst =>
@@ -144,11 +144,11 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
       replace hc := hc.1.1
       rw [← Array.foldl_toList] at hm hc
-      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites X.P.functions v.loc v.type st true)
-        (fun st => (Slice.compInitStep X.P.composites X.P.functions v.loc v.type st true).rejections)
+      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites X.P.enums X.P.functions v.loc v.type st true)
+        (fun st => (Slice.compInitStep X.P.composites X.P.enums X.P.functions v.loc v.type st true).rejections)
         (fun _ _ => rej_append _ _) _ _ hm).2
-      have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st true)
-        (fun st => (Slice.checkInitStep loc st true).rejections)
+      have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep X.P.enums loc st true)
+        (fun st => (Slice.checkInitStep X.P.enums loc st true).rejections)
         (fun _ _ => rej_append _ _) _ _ hc).2
       vo_simp [Typed.stmt, Typed.Ctx.varTy, hfind, Option.map_some, List.all_eq_true]
       intro st hst'
@@ -182,7 +182,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | ite hcd hc' ht he =>
-      have := cond_of  hS hcd hc' ⟨hc.1.1, hm.1.1, fun s h => hr s (.inl (.inl h))⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl h))⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨⟨this, (stmt_of hO t hS hR ht hc.1.2 hm.1.2 fun s h => hr s (.inl (.inr h)) :)⟩,
@@ -193,7 +193,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | «while» hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨hc.1, hm.1, fun s h => hr s (.inl h)⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1⟩, hm.1, fun s h => hr s (.inl h)⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2 fun s h => hr s (.inr h) :)⟩
@@ -203,7 +203,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | doWhile hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨hc.2, hm.2, fun s h => hr s (.inr h)⟩
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.2⟩, hm.2, fun s h => hr s (.inr h)⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
       exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.1 hm.1 fun s h => hr s (.inl h) :)⟩
@@ -222,14 +222,14 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         | none => rfl
         | some c =>
           have := cond_of  hS (hcd c rfl) (hc' c rfl)
-            ⟨hc.1.1, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h)))⟩
           simpa only [Bool.and_eq_true] using this
       · cases st with
         | none => rfl
         | some e =>
           simp only [rej_append, isEmpty_append] at hc
           exact res_disc hS e (hst e rfl)
-            ⟨hc.1.2.2, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.2.2⟩, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h)))⟩
             (discarded_rvalue hc.1.2.1)
   | .switch e b, Γ, _, _, hS, hR, hw, hc, hm, hr => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
@@ -237,7 +237,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw
     case switch k hcat hk he _ hb =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.1.1, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.1.1⟩, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
       have hty : e.ty.ty = .int k := by
         cases h : e.ty.ty <;> rw [h] at hk <;> simp only [switchKindOf, reduceCtorEq] at hk
         split at hk
@@ -282,7 +282,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
     | retSome hcat hte _ _ he =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.2⟩, hm, hr⟩).1 hcat
       rw [hR] at hte
       rcases hO.ret with h | h
       · rw [nonAtomic_sig (sigTy_of_par h.parTy).2] at hte
@@ -323,8 +323,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
          omega)
 
 theorem stmtList_of (hO : Objs X ret) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
-    Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList loc ss true).rejections.isEmpty = true →
-    (Slice.compStmtList X.P.composites X.P.functions X.vars loc' ss true).rejections.isEmpty = true →
+    Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList X.P.enums loc ss true).rejections.isEmpty = true →
+    (Slice.compStmtList X.P.composites X.P.enums X.P.functions X.vars loc' ss true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) → Typed.stmtList X ret ss true false true = true
   | [], _, _, _, _, _, _, _, _, _ => by rw [Typed.stmtList]
   | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr => by

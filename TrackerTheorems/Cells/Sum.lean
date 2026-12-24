@@ -53,10 +53,10 @@ theorem sDeclVol_s : declVol ⟨L, sBodyAct u b⟩ (.local "s") = false := by rf
 theorem sVar_int (hT : L.target = Target.x86_64_linux) : IntVar L.target sVar 8 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
-theorem access_tPC (hT : L.target = Target.x86_64_linux) : accessOf L.target tPC = some (.ptr, 8) := by
+theorem access_tPC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tPC = some (.ptr, 8) := by
   rw [hT]; rfl
 
-theorem access_tI' (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI' {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
 
 end

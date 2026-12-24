@@ -46,8 +46,8 @@ theorem slice_size_dvd {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = s
   · cases k <;> simp [Slice.intKindOk] at hk <;> decide
   · simp [Slice.Ty.size]
 
-theorem good_of_slice {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    Good cs q := by
+theorem good_of_slice {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Good cs es q := by
   have hq := slice_quals h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   simp only [QualType.quals] at hq
@@ -57,8 +57,8 @@ theorem good_of_slice {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice
     refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, hv], ?_⟩
     intro c hc; cases hc
 
-theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Quals} {w : Option String}
-    (hv : qs.volatile = false) (h : Good cs e) : Good cs ⟨.array e n, qs, w⟩ := by
+theorem good_array {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Quals} {w : Option String}
+    (hv : qs.volatile = false) (h : Good cs es e) : Good cs es ⟨.array e n, qs, w⟩ := by
   refine ⟨?_, fun c hc => h.2 c ((heldComp_ty e).symm.trans hc)⟩
   have := h.1
   rw [hasVolatile_eq] at this ⊢
@@ -66,13 +66,13 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
 
 /-- A floating type with the slice's qualifiers (`Slice.Ty.flt`'s, #869;
 qualified since #870) is `Good`. -/
-theorem good_float {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
-    (hp : Slice.sliceQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
+theorem good_float {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
+    (hp : Slice.sliceQuals q = true) : Good cs es ⟨.float k, q, w⟩ := by
   refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
   intro c hc; cases hc
 
-theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
-    (h : Slice.QualType.object? q = some (τ, n)) : Good cs q ∧ 16 % τ.size = 0 := by
+theorem good_of_object {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
+    (h : Slice.QualType.object? q = some (τ, n)) : Good cs es q ∧ 16 % τ.size = 0 := by
   generalize hq : q = q' at h ⊢
   obtain ⟨t, qs, w⟩ := q'
   unfold Slice.QualType.object? at h
@@ -94,7 +94,7 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
       simp only [Bool.and_eq_true] at hc
       obtain ⟨⟨τ', m⟩, hτ, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      have ih := good_of_object (cs := cs) hτ
+      have ih := good_of_object (cs := cs) (es := es) hτ
       exact ⟨good_array (sliceQuals_vol hc.1) ih.1, ih.2⟩
     · cases h
   · obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
@@ -103,17 +103,17 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
 termination_by sizeOf q
 decreasing_by all_goals (subst_vars; simp_wf; omega)
 
-theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
-    (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs c = true) : Good cs q := by
-  have reach : ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs d = true :=
+theorem good_of_comp {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {c n : Nat}
+    (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs es c = true) : Good cs es q := by
+  have reach : ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs es d = true :=
     fun _ hr => deepAll_reach hok hr
   refine ⟨compObject_hasVolatile hco, ?_⟩
   intro c₀ h₀
   rw [Slice.compObject_heldComp hco] at h₀
   cases h₀; exact reach
 
-theorem good_of_flt {cs : Array Composite} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    Good cs q := by
+theorem good_of_flt {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+    Good cs es q := by
   obtain ⟨hq, hty, -⟩ := flt_parts h
   obtain ⟨t, qs, w⟩ := q
   simp only [QualType.quals, QualType.ty] at hq hty
@@ -126,15 +126,15 @@ theorem fltAlign_ok {k : FloatKind} (hk : k ≠ .longDouble) : 0 < Slice.fltAlig
   · exact ⟨by decide, by decide⟩
   · exact absurd rfl hk
 
-/-- **The facts of an object the slice checks** (`checkLocal`,
-`checkCompObj`): an object type of the slice, `Good`, of a positive size,
-and of a positive alignment dividing 16. -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem local_okS {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
+/-! ### The parameters -/
+
+/-- The facts of a local object the slice admits (`Slice.checkLocal`,
+`Slice.checkCompObj`), at the invariant's object types. -/
+theorem local_ok {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
     (h1 : (Slice.checkLocal fn v true).rejections.isEmpty = true)
-    (h2 : (Slice.checkCompObj cs loc what v.type v.align).rejections.isEmpty = true) :
-    ObjTy v.type ∧
-      Good cs v.type ∧ (C.objSize Target.x86_64_linux cs v.type.ty).any (0 < ·) = true ∧
+    (h2 : (Slice.checkCompObj cs es loc what v.type v.align).rejections.isEmpty = true) :
+    ObjTyV true v.type ∧
+      Good cs es v.type ∧ (C.objSize Target.x86_64_linux cs es v.type.ty).any (0 < ·) = true ∧
       0 < v.align ∧ 16 % v.align = 0 := by
   unfold Slice.checkLocal at h1
   simp only [rej_append, isEmpty_append] at h1
@@ -155,7 +155,7 @@ theorem local_okS {cs : Array Composite} {fn : String} {loc : SrcPos} {what : St
     have hal := ite_ok hal
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hal
     have ht := ty_size_pos t
-    refine ⟨.inl (by simp [ho]), hg, ?_, ?_⟩
+    refine ⟨.inl (.inl (by simp [ho])), hg, ?_, ?_⟩
     · rw [hs cs]
       simpa using Nat.mul_pos hn ht
     · rcases hal with h | ⟨-, h⟩ <;> rw [h]
@@ -167,6 +167,27 @@ theorem local_okS {cs : Array Composite} {fn : String} {loc : SrcPos} {what : St
     | none =>
       rw [hco] at hobj
       simp only at hobj
+      by_cases hsp : (Slice.QualType.sliceP? v.type).isSome = true
+      · -- A pointer to volatile or to a function of `sliceP?` alone.
+        have hsc : ScalV v.type := by
+          rcases sliceP_cases (by rw [Lower.slicePG_eq]; exact hsp) with h | h
+          · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+            rw [object_of_slice hτ] at ho; cases ho
+          · exact h
+        obtain ⟨p, hp⟩ := hsc.ptr
+        obtain ⟨τ, hτ⟩ := hsc.sliceV
+        unfold Slice.checkAlign at hal
+        simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hal
+        rw [ho] at hal
+        simp only [← Lower.slicePG_eq, sliceP_of_scalV hsc, hτ] at hal
+        have hal := ite_ok hal
+        simp only [beq_iff_eq] at hal
+        refine ⟨.inr (.inr ⟨rfl, hsc⟩), ⟨by simpa using hvf, fun c hc => ?_⟩, ?_, ?_⟩
+        · rw [hp] at hc; cases hc
+        · rw [hp]; simp [C.objSize, C.scalarSize]; decide
+        · rw [hal]; simp [Slice.Ty.size]
+      have hsp' : Slice.QualType.sliceP? v.type = none := by simpa using hsp
+      simp only [hsp, Bool.false_eq_true, ↓reduceIte] at hobj
       cases hfp : Slice.CType.fnTyOut v.type.ty
       rotate_left
       · rw [hfp] at hobj; simp [reject_ne] at hobj
@@ -176,15 +197,15 @@ theorem local_okS {cs : Array Composite} {fn : String} {loc : SrcPos} {what : St
       | none => rw [hfk] at hobj; simp [reject_ne] at hobj
       | some k =>
         have hfs : (Slice.QualType.flt? v.type).isSome = true := by simp [hfk]
-        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hfs
+        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) (es := es) hfs
         unfold Slice.checkAlign at hal
         simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hal
         rw [ho] at hal
-        simp only at hal
+        simp only [hsp'] at hal
         rw [hfk] at hal
         have hal := ite_ok hal
         simp only [beq_iff_eq] at hal
-        refine ⟨.inr (.inr hfs), good_of_flt hfk, by simp [hn, hpos], ?_⟩
+        refine ⟨.inl (.inr (.inr hfs)), good_of_flt hfk, by simp [hn, hpos], ?_⟩
         rw [hal]; exact fltAlign_ok (flt_parts hfk).2.2
     | some cn =>
       obtain ⟨c, n⟩ := cn
@@ -206,24 +227,11 @@ theorem local_okS {cs : Array Composite} {fn : String} {loc : SrcPos} {what : St
         have hal := ite_ok h2
         simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hal
         have hle : d.align ≤ 16 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero hadvd)
-        refine ⟨.inr (.inl (by simp [hco])), good_of_comp hco hok, compObject_pos hco hsz hp'.1.1.1.1.1.2, ?_⟩
+        refine ⟨.inl (.inr (.inl (by simp [hco]))), good_of_comp hco hok, compObject_pos hco hsz hp'.1.1.1.1.1.2, ?_⟩
         rcases hal with h | ⟨-, h⟩ <;> rw [h]
         · exact ⟨hapos, hadvd⟩
         · rw [Nat.max_eq_right hle]; decide
       · simp [reject_ne] at h2
-
-/-! ### The parameters -/
-
-/-- `local_okS` at the invariant's object types. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
-theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
-    (h1 : (Slice.checkLocal fn v true).rejections.isEmpty = true)
-    (h2 : (Slice.checkCompObj cs loc what v.type v.align).rejections.isEmpty = true) :
-    ObjTyV true v.type ∧
-      Good cs v.type ∧ (C.objSize Target.x86_64_linux cs v.type.ty).any (0 < ·) = true ∧
-      0 < v.align ∧ 16 % v.align = 0 :=
-  let h := local_okS h1 h2
-  ⟨.inl h.1, h.2⟩
 
 theorem not_compat_agg {T : Target} {P : Program} {a t : CType} (hc : Compatible T P a t)
     (ht : (Slice.CType.sliceV? t).isSome = true ∨ ∃ k, t = .float k)
@@ -345,12 +353,12 @@ check of the two (`Slice.checkProtoParams`) admits, has its prototype's
 `sliceV?` and floating types: an array or a structure or union is
 compatible with no value type, a pointer to volatile has no function
 type in it (`compat_erase_nf`), and the check compares the rest. -/
-theorem param_ok {T : Target} {P : Program} (hP : NoLinked P) {a : CType} {q v : QualType}
+theorem param_ok {T : Target} {P : Program} {a : CType} {q v : QualType}
     (hc : Compatible T P a q.ty) (hq : ParP q) (he : a.erase = v.ty.erase) (hobj : ObjTyV true v)
     (hnv : C.hasVolatile v = false)
-    (hz : (Slice.QualType.slice? v = Slice.QualType.slice? q ∧ Slice.QualType.flt? v = Slice.QualType.flt? q) ∨
-      (Slice.QualType.slice? v = none ∧ Slice.QualType.flt? v = none) ∨
-      (Slice.QualType.slice? q = none ∧ Slice.QualType.flt? q = none)) :
+    (hz : (Slice.QualType.sliceV? v = Slice.QualType.sliceV? q ∧ Slice.QualType.flt? v = Slice.QualType.flt? q) ∨
+      (Slice.QualType.sliceV? v = none ∧ Slice.QualType.flt? v = none) ∨
+      (Slice.QualType.sliceV? q = none ∧ Slice.QualType.flt? q = none)) :
     Slice.QualType.sliceV? v = Slice.QualType.sliceV? q ∧ Slice.QualType.flt? v = Slice.QualType.flt? q := by
   have hqV := hq.valTyV
   have hqc := hqV.ct hq.not_void
@@ -389,29 +397,20 @@ theorem param_ok {T : Target} {P : Program} (hP : NoLinked P) {a : CType} {q v :
       · rw [hk] at hc; cases hc <;> simp_all [CType.erase]
       · rw [hp] at hc; cases hc <;> simp_all [CType.erase]
     · rw [h] at hc; cases hc <;> simp_all [CType.erase]
-  by_cases hvp : VolPtrTy v ∨ VolPtrTy q
-  · -- A pointer to volatile: compatibility is equality up to typedef names.
-    have hn : noFn a = true ∨ noFn q.ty = true := hvp.imp
-      (fun h => by rw [← noFn_erase, he, noFn_erase]; exact noFn_of_volPtrG h) noFn_of_volPtrG
-    have e := compat_erase_nf hP (sigTy_of_ct he (hvV.ct hvnv)) (sigTy_of_ct rfl hqc) hn hc
-    rw [he] at e
-    have hsm := hvV.same hqV e
-    exact ⟨hsm.1, hsm.2.1⟩
-  · -- Otherwise both are of `slice?` or floating, which the check compares.
-    obtain ⟨hv1, hq1⟩ := not_or.1 hvp
-    have hvT : ValTy v := hvV.resolve_right fun h => h.2.elim hv1 (not_fnPtrV v)
-    have hqT : ValTy q := hqV.resolve_right fun h => h.2.elim hq1 (not_fnPtrV q)
-    rw [hvT.sliceV, hqT.sliceV]
-    rcases hz with h | ⟨h1, h2⟩ | ⟨h1, h2⟩
-    · exact h
-    · rcases hvT with h | h | h
-      · exact absurd (void_quals h).2 hvnv
-      · rw [h1] at h; cases h
-      · rw [h2] at h; cases h
-    · rcases hqT with h | h | h
-      · exact absurd (void_quals h).2 hq.not_void
-      · rw [h1] at h; cases h
-      · rw [h2] at h; cases h
+  -- A value type of the invariant other than `void` has a `sliceV?` or a
+  -- floating type, so the check compared it.
+  have hval : ∀ {x : QualType}, ValTyV true x → x.ty ≠ .void →
+      Slice.QualType.sliceV? x = none → Slice.QualType.flt? x = none → False := fun hx hxv h1 h2 => by
+    rcases hx with (h' | h' | h') | ⟨-, h'⟩
+    · exact hxv (void_quals h').2
+    · obtain ⟨σ, hσ⟩ := Option.isSome_iff_exists.1 h'
+      rw [Lower.sliceV?_of_slice? hσ] at h1; cases h1
+    · rw [h2] at h'; cases h'
+    · obtain ⟨σ, hσ⟩ := h'.sliceV; rw [hσ] at h1; cases h1
+  rcases hz with h | ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · exact h
+  · exact (hval hvV hvnv h1 h2).elim
+  · exact (hval hqV hq.not_void h1 h2).elim
 
 
 theorem map_eq_of_zip {α β γ : Type} {f : α → γ} {g : β → γ} :
@@ -466,12 +465,12 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   unfold Slice.checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  have hcomp := (foldl_empty _ (fun f => (Slice.compFunction p.composites p.functions f true).rejections)
+  have hcomp := (foldl_empty _ (fun f => (Slice.compFunction p.composites p.enums p.functions f true).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 f hf
   unfold Slice.compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
   obtain ⟨⟨hvo, -⟩, hcs⟩ := hcomp
-  have hvo := (foldl_empty _ (fun v : LocalVar => (Slice.checkCompObj p.composites v.loc
+  have hvo := (foldl_empty _ (fun v : LocalVar => (Slice.checkCompObj p.composites p.enums v.loc
       s!"'{v.name}' in '{f.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
   let vars := b.params.toList.map (·.var) ++ b.locals.toList
   have hloc : ∀ v ∈ vars, (Slice.checkLocal f.name v true).rejections.isEmpty = true := by
@@ -496,7 +495,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       nonvol := fun v hv => (hok v hv).2.1.1
       size := fun v hv => by
         have := (hok v hv).2.2.1
-        cases h : C.objSize Target.x86_64_linux p.composites v.type.ty <;> simp_all
+        cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty <;> simp_all
       ret := hfP.2.elim (fun h => .inl (.inl h)) fun h => h.elim (fun h => .inl (.inr h)) .inr }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
     List.mem_append_left _ (List.mem_flatMap.2 ⟨f, hf, by simp [hb, hx]⟩)
@@ -528,7 +527,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
         have he : x.1.incoming.ty.erase = x.1.var.type.ty.erase := by
           have := (hpar.2 x.1 hpa.1).2; rw [hk] at this; exact this.1
         have ho := hok x.1.var (List.mem_append_left _ (List.mem_map_of_mem hpa.1))
-        exact param_ok hS.noLinked (hcompat x hx) (hfP.1 x.2 hpa.2) he ho.1 ho.2.1.1 (hz₀ x hx)
+        exact param_ok (hcompat x hx) (hfP.1 x.2 hpa.2) he ho.1 ho.2.1.1 (hz₀ x hx)
       have hmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.sliceV? pa.var.type)
         (g := Slice.QualType.sliceV?) (by simpa using hlen) fun x hx => (hz x hx).1
       have hfmap := map_eq_of_zip (f := fun pa : Param => Slice.QualType.flt? pa.var.type)
@@ -570,7 +569,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     exact notBool_of (ite_ok this.1.1.2)
   · intro v hv
     obtain ⟨-, -, hsz, hpos, hdvd⟩ := hok v hv
-    cases h : C.objSize Target.x86_64_linux p.composites v.type.ty with
+    cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty with
     | none => rw [h] at hsz; cases hsz
     | some n =>
       rw [h] at hsz

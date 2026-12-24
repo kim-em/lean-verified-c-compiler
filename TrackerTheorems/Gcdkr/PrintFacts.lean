@@ -45,13 +45,13 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_int : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem size_int : C.sizeOf L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem access_int {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem size_int {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .int) = some 4 := by rw [hT]; rfl
 theorem signed_int : L.target.isSigned .int = true := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
-theorem volRanges_int (cs : Array Composite) : volRanges L.target cs 4 tInt = [] := by rw [hT]; rfl
-theorem access_uint : accessOf L.target tUInt = some (.int 4 false, 4) := by rw [hT]; rfl
-theorem size_uint : C.sizeOf L.target (.int .uint) = some 4 := by rw [hT]; rfl
+theorem volRanges_int {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) : volRanges L.target cs es 4 tInt = [] := by rw [hT]; rfl
+theorem access_uint {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tUInt = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem size_uint {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .uint) = some 4 := by rw [hT]; rfl
 theorem signed_uint : L.target.isSigned .uint = false := by rw [hT]; rfl
 theorem width_uint : L.target.intWidth .uint = 32 := by rw [hT]; rfl
 
@@ -73,12 +73,12 @@ section
 variable {L : Linked} {u : Nat} {m : Mem} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_ulong : accessOf L.target tULong = some (.int 8 false, 8) := by rw [hT]; rfl
-theorem size_ulong : C.sizeOf L.target (.int .ulong) = some 8 := by rw [hT]; rfl
+theorem access_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tULong = some (.int 8 false, 8) := by rw [hT]; rfl
+theorem size_ulong {es : Array LeanCFrontend.Ast.EnumInfo} : C.sizeOf L.target es (.int .ulong) = some 8 := by rw [hT]; rfl
 theorem signed_ulong : L.target.isSigned .ulong = false := by rw [hT]; rfl
 theorem width_ulong : L.target.intWidth .ulong = 64 := by rw [hT]; rfl
-theorem volRanges_ulong (cs : Array Composite) : volRanges L.target cs 8 tULong = [] := by rw [hT]; rfl
-theorem scalar_int : scalarSize L.target (.int .int) = some 4 := by rw [hT]; rfl
+theorem volRanges_ulong {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) : volRanges L.target cs es 8 tULong = [] := by rw [hT]; rfl
+theorem scalar_int {es : Array LeanCFrontend.Ast.EnumInfo} : scalarSize L.target es (.int .int) = some 4 := by rw [hT]; rfl
 
 theorem convInt_ulong {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ 64) : convInt L.target .ulong x = x :=
   convInt_unsigned (by decide) (signed_ulong hT) h0 (by rw [width_ulong hT]; exact h1)
@@ -93,8 +93,8 @@ theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
   simp [wrapInt]
   omega
 
-theorem pu_entryVal {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
-    entryVal L.target puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
+theorem pu_entryVal {es : Array EnumInfo} {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
+    entryVal L.target es puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
   rw [puParam_incoming, puParam_type]
   show Val.int (convInt L.target .ulong v) = _
   rw [convInt_ulong hT h0 h1]

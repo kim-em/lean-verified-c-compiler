@@ -34,7 +34,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+  M.alloc n (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
@@ -144,7 +144,7 @@ theorem main_spec : MainSpecOK := by
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1.blocks c = m₀.blocks c := by
     intro c hc
     rw [lAlloc_i hT, alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_sum hT, alloc_blocks_ne (by bomega)]
-  have hext₂ : (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1.extDefs = m₀.extDefs := by
+  have hext₂ : (lAlloc L u "i" 4 (lAlloc L u "sum" 8 m₀).1).1.extCalls = m₀.extCalls := by
     rw [lAlloc_i hT, lAlloc_sum hT]; rfl
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok₀.fresh _ h'] at h; cases h
@@ -181,7 +181,7 @@ theorem main_spec : MainSpecOK := by
   have hi₀ : MInv L E u bp bc br bn b (iter 0 1) 0 0 M₅ := {
     target := hT
     ok := by rw [← hM₅]; exact hok₄.storeMem (fun blk h => by rw [hbI₄] at h; cases h; rw [hsI₄, hsI]) 4 0
-    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extDefs', resetOf_extDefs hr, storeMem_extDefs', hext₂])
+    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extCalls', resetOf_extCalls hr, storeMem_extCalls', hext₂])
     pb := by
       obtain ⟨⟨blk, hb₁, ha, hk'⟩, blk', hb₂, ha', hk''⟩ := hpb₀
       exact ⟨⟨blk, by rw [hold₅ _ (hfr hb₁), hb₁], ha, hk'⟩, blk', by rw [hold₅ _ (hfr hb₂), hb₂], ha', hk''⟩

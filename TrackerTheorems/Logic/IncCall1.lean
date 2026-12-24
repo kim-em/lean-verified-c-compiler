@@ -67,7 +67,7 @@ structure LdC.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) (D : LdC) (n : Nat) 
   tL : S.tL.ty = .int kC
   tC : D.tC.ty = .int kC
   tA : D.tA.ty = .int kA
-  acc : accessOf L.target S.tL = some (.int n sg, al)
+  acc : accessOf L.target (L.enums a.unit) S.tL = some (.int n sg, al)
   cell : ∀ M, S.InM L.target m M → cellValAt M S.bo S.off n sg al = some c
 
 /-! ### The read's node -/
@@ -78,7 +78,7 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS} {D : LdC} {n : Nat} {sg : Bo
 
 /-- The read's touch. -/
 abbrev LdC.touch (M : Mem) (S : IAS) (n : Nat) (sg : Bool) : Touch :=
-  ⟨false, S.bo, S.off, (Chunk.int n sg).size, false, false, MemberRepr M S.bo S.off S.Lx, touchKind (.int n sg) S.Lx⟩
+  ⟨false, S.bo, S.off, (Chunk.int n sg).size, false, false, MemberRepr M S.bo S.off S.Lx, touchKindAt M S.bo S.off (.int n sg) S.Lx⟩
 
 theorem wat_touch {M : Mem} {fp : Footprint} (hf : WAt S.bx fp) : WAt S.bx (fp ++ [LdC.touch M S n sg]) :=
   wat_append hf (wat_reads fun t ht => by simp at ht; subst ht; rfl)
@@ -110,7 +110,7 @@ theorem inert_loadQ (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) {M : M
     notAtomicUBSome := by intro _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn, Ast.Expr.ty, hD.tL] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -198,7 +198,6 @@ theorem red_convA_op {X : Ctx} {M M' : Mem} {e : Ast.Expr} {cst fe : Bool} {rp :
     cases hc with
     | int _ h₁ h₂ => rw [ht] at h₂; cases h₂; exact ⟨_, _, rfl, rfl, rfl⟩
     | _ => simp_all
-  | convEnumFlt => simp_all [enumFltConvTys]
   | pendLift _ hi =>
     rcases List.getElem?_eq_some_iff.mp hi with ⟨hlt, hget⟩
     simp at hlt; subst hlt
@@ -219,16 +218,16 @@ theorem inert_convA_op {M : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvK
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.conv .assign e cst fe rp) ty [k]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a.unit) (.op (.conv .assign e cst fe rp) ty [k]) →
         ∃ r' m', Red ⟨L, a⟩ (.op (.conv .assign e cst fe rp) ty [k]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
       obtain ⟨hd, -⟩ := hs
       cases k with
-      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) he ht)⟩
+      | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
       | loc p fp => exact (hl p fp rfl).elim
       | _ => simp [RExpr.done] at hd
     intro h
@@ -236,13 +235,12 @@ theorem inert_convA_op {M : Mem} {e : Ast.Expr} {cst fe : Bool} {rp : List ConvK
     | placed _ hs hn => exact hn (hred _ hs)
     | picked _ _ _ hs hn => exact hn (hred _ hs)
     | bitField _ hbf => cases hbf
-    | enumFlt _ h => simp [enumFltConvTys, he, ht] at h
     | _ => simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed]
   slice hs := by
     simp only [RedInSlice, List.mem_singleton, forall_eq] at hs
     obtain ⟨hd, -⟩ := hs
     cases k with
-    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) he ht)⟩
+    | val v fp => obtain ⟨x, rfl⟩ := hv v fp rfl; exact ⟨_, _, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by rw [he]; rfl) (by rw [ht]; rfl))⟩
     | loc p fp => exact (hl p fp rfl).elim
     | _ => simp [RExpr.done] at hd
 end
@@ -586,7 +584,7 @@ theorem AF0.exists {k : RExpr} (h : AF0 L a m S D c kA k) (hd : k.done = none) :
     | some _ =>
       cases hk with
       | node => simp [RExpr.done] at hd₁
-      | val => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) hD.tC hD.tA), rfl⟩
+      | val => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by show intKindIn _ D.tC.ty = _; rw [hD.tC]; rfl) (by show intKindIn _ D.tA.ty = _; rw [hD.tA]; rfl)), rfl⟩
   | val => simp [RExpr.done] at hd
 
 theorem XF.exists {k : RExpr} {M : Mem} (h : XF L a m S D c kA k M) (hd : k.done = none) :
@@ -601,7 +599,7 @@ theorem XF.exists {k : RExpr} {M : Mem} (h : XF L a m S D c kA k M) (hd : k.done
       exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
     | some _ =>
       cases hl with
-      | vd => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) hD.tC hD.tA), rfl⟩
+      | vd => exact ⟨_, _, _, _, .here, .conv (.int (.inr (.inr (.inr (.inl rfl)))) (by show intKindIn _ D.tC.ty = _; rw [hD.tC]; rfl) (by show intKindIn _ D.tA.ty = _; rw [hD.tA]; rfl)), rfl⟩
       | _ => simp [RExpr.done] at hd₁
   | vd => simp [RExpr.done] at hd
   | vp => exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb) hok.2.1, rfl⟩

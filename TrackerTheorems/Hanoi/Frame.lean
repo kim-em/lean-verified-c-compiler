@@ -151,8 +151,8 @@ theorem paramAlloc_hP (a : Act) (m : Mem) {i : Nat} (hi : i < 4) :
     paramAlloc L a m (hP i) 4 = m.alloc 4 4 (L.declTy a.unit tInt) (.object true) .unit false := by
   simp only [paramAlloc, hP_type i hi, hP_align i hi]
 
-theorem entryVal_hP {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
-    entryVal L.target (hP i).incoming.ty (hP i).var.type.ty (.int x) = .int x := by
+theorem entryVal_hP {es : Array EnumInfo} {i : Nat} (hi : i < 4) {x : Int} (h0 : -2 ^ 31 ≤ x) (h1 : x < 2 ^ 31) :
+    entryVal L.target es (hP i).incoming.ty (hP i).var.type.ty (.int x) = .int x := by
   rw [hP_incoming i hi, hP_type i hi]
   show Val.int (convInt L.target .int x) = _
   rw [convInt_int hT h0 h1]

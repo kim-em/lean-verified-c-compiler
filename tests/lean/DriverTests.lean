@@ -1876,9 +1876,9 @@ def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *f
 /-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
 expression that may designate a function declared `aligned` above 1
 (which the frontend at `a467f1b8` folded to 1, where GCC gives the
-function's alignment; the pinned frontend still applies an `aligned`
-inside a parenthesised declarator, which GCC ignores, #1417,
-lean-c-frontend#543) is refused,
+function's alignment; the frontend at `d4fe3bf7` applied an `aligned`
+in parentheses around the function's name, which GCC ignores there,
+#1417, and the pinned one ignores it too, lean-c-frontend#543) is refused,
 through parentheses, `*&`, `*`, a zero offset, `__extension__`,
 `_Generic` and an integer-cast offset (`*((int)0 + g)`); the rvalues
 (`&g`, `g()`, `0, g`, `g + 0`), an indirection through a cast to a
@@ -1919,9 +1919,14 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
     "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
     "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
-  -- An `aligned` inside a parenthesised declarator (GCC 14: 1 and 2).
+  -- An `aligned` in parentheses around the function's name (GCC 14: 1
+  -- for each query): the pinned frontend ignores it as GCC does (lean-c-frontend#543), so
+  -- the function is not aligned above 1, the scan admits the queries and
+  -- the frontend folds them to GCC's values.
   run_tac expectEq (gnuFoldAll "void (__attribute__((aligned(32))) g)(void);" ["__alignof__(g)",
-    "__alignof__(*g) + __alignof__(*&g)"] (some "alignof-function")) true
+    "__alignof__(*g)", "__alignof__(*&g)"] none) true
+  run_tac expectEq (["__alignof__(g)", "__alignof__(*g)", "__alignof__(*&g)"].map fun e =>
+      nValue ("void (__attribute__((aligned(32))) g)(void);\nint n = " ++ e ++ ";")) [some 1, some 1, some 1]
   -- Located at the `__alignof__`.
   run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
   trivial
@@ -2421,7 +2426,12 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 53)])
   run_tac expectEq (boolInitCols "enum E { L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
   run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 50)])
-  run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *(__attribute__(()) *))0 + I);") (some [(2, 22)])
+  -- With nothing but the attribute in the parentheses they are a
+  -- function declarator, and the cast is refused (GCC 14: "cast
+  -- specifies function type"; lean-c-frontend#548).
+  run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") ["expr.cast"]
   run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
   -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
   -- spelling ends no value; a function or parenthesised declarator (a
@@ -2434,7 +2444,8 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { A };\nint x = sizeof(int) + __builtin_types_compatible_p(int(int __attribute__(()) A[]), int(int []));") (some [(2, 55)])
   run_tac expectEq (boolInitCols "enum { A };\nint x = _Generic(0, __int128_t (*)[1]: 1, default: A);") (some [(2, 32)])
   run_tac expectEq (boolInitCols "struct S { int m; };\nint x = (int)((struct S *(*))0);") (some [(2, 26)])
-  run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()))))0);") (some [(1, 21)])
+  run_tac expectEq (boolInitCols "int x = (int)((char (*(__attribute__(()) *)))0);") (some [(1, 21)])
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int x = (int)((char (*(__attribute__(()))))0);") ["expr.cast"]
   run_tac expectEq (boolInitCols "int f(void) { enum { __builtin_memcpy }; return 0; }\nint x = _Generic(__builtin_memcpy(0, 0, 0), default: 7);") (some [(2, 18)])
   -- Claude stand-in for Codex round 8 on PR #795: `__builtin_va_list`
   -- is a type keyword (a `(` after it, or after its declarator `*`,
@@ -3288,6 +3299,18 @@ theorem link_twins : True := by
       (m.splitOn "another C unit of the link has 'struct S'").length > 1 && (m.splitOn "[slice.fnptr-twin]").length > 1) (some true)
   trivial
 
+/-- **A pointer to volatile in a function type across units** (#1190 (a),
+C17 6.7.6.1p2, 6.7.3p11 (N1570's p10), 6.7.6.3p15): `int f(void volatile **)` and `int f(void **)`
+are incompatible, their pointees differing in qualifiers at depth 2
+(`C.qtCompatIn` compares the qualifiers at every level), so the link is
+refused; the agreeing pair links. -/
+theorem link_volPtr_compat : True := by
+  run_tac expectEq (links? ["int f(void volatile **pp) { return pp != 0; }",
+    "int f(void **); int g(void) { return f(0); }"]) (some false)
+  run_tac expectEq (links? ["int f(void volatile **pp) { return pp != 0; }",
+    "int f(void volatile **); int g(void) { return f(0); }"]) (some true)
+  trivial
+
 def incDef : String := "struct s { int x; long y; }; struct s g = { 3, 4 }; int get(void) { return g.x; }"
 def arrDef : String := "int a[2]; int get(void) { return a[0]; }"
 
@@ -3458,6 +3481,40 @@ default declaration refers to the name. -/
 def wfOf? (srcs : List String) : Option Bool :=
   (srcs.mapM elabUnit?).map fun ps =>
     CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+
+/-- **Enumerated objects link with their size** (docs/design/ENUMS.md §5,
+stage E1b): a complete enumerated type has its compatible integer type's
+size (C17 6.7.2.2p4), so an initialised `enum E e = B;` passes source link
+admission (`wfCore`: `C.Linked.WF.initOK` and `objTypes`), alone and with
+another unit's declaration of `e` as `enum E` or `unsigned` (compatible,
+6.7.2.2p4); a declaration as `unsigned char` does not agree. Two common
+definitions `enum E c` and `unsigned c` agree in size and volatile bytes
+(`WF.commons`); a volatile pair is refused by the check's limit
+(`volPartB`, #979). Each declaration is sized with its own unit's table:
+`E` at another index in one unit (after a one-byte `enum Z`) still
+agrees. -/
+theorem link_enum_sized : True := by
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; enum E e[4] = { A };"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned char e; int main(void) \{ return e; }"]) (some false)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) volatile enum E c;",
+    "__attribute__((common)) volatile unsigned c;"]) (some false)
+  -- Each unit's own table: a one-byte `enum Z` before `E` in one unit
+  -- only, so `E` is entry 1 there and entry 0 in the other.
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum __attribute__((packed)) Z \{ Q }; enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  trivial
 
 def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
 def hidObj : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int hx;"
@@ -5605,6 +5662,33 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard Driver.AstRecord.readsJson (some ["z.h", "a.h", "z.h"]) ==
   LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
 #guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
+-- `source.lookups` likewise (#1482): each lookup once, sorted by its
+-- JSON text, which the reader accepts (a `__has_embed` one too); it
+-- refuses a repeat, the reverse order and an entry of another operator.
+#guard
+  let a : Driver.FileLookup := { op := "__has_include", name := "a.h", quoted := true, dir := some "",
+                                       start := 0, found := some "a.h" }
+  let b : Driver.FileLookup := { op := "__has_include_next", name := "b.h", quoted := false, dir := none,
+                                       start := 2, found := none }
+  let w := Driver.AstRecord.lookupsJson (some [b, a, b])
+  let ja := Driver.AstRecord.lookupJson a
+  let jb := Driver.AstRecord.lookupJson b
+  w == .arr #[ja, jb] && Driver.AstRecord.lookupsCanonical [ja, jb] &&
+    !Driver.AstRecord.lookupsCanonical [jb, ja] && !Driver.AstRecord.lookupsCanonical [ja, ja] &&
+    Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
+    !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "#embed" }] &&
+    Driver.AstRecord.lookupOf? jb == some b && Driver.AstRecord.lookupsJson none == .null
+-- The order is the entries' JSON text, not their fields': two lookups
+-- equal through `dir` with `start` 2 and 10 are written 10 first
+-- (`"start":10` sorts before `"start":2`), and the reader takes only that
+-- order.
+#guard
+  let c : Driver.FileLookup := { op := "__has_include_next", name := "c.h", quoted := false, dir := none,
+                                 start := 2, found := none }
+  let j2 := Driver.AstRecord.lookupJson c
+  let j10 := Driver.AstRecord.lookupJson { c with start := 10 }
+  Driver.AstRecord.lookupsJson (some [c, { c with start := 10 }]) == .arr #[j10, j2] &&
+    Driver.AstRecord.lookupsCanonical [j10, j2] && !Driver.AstRecord.lookupsCanonical [j2, j10]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":7,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
@@ -5814,7 +5898,7 @@ def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none, none⟩
+  let ik : Driver.Intake := { elaborated := p, systemFiles := ∅, unit := p }
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).

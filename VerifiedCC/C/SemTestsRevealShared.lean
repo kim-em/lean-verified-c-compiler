@@ -292,7 +292,7 @@ theorem toAbiRet_int0 {L : Linked} {a : Act} {m : Mem} (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) :
     ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic (.int 0) m
       (some (.mk 32 (BitVec.ofInt 32 0))) := by
-  rw [hty]; exact .val (.int (by rw [hT]; rfl : scalarSize L.target (.int .int) = some 4))
+  rw [hty]; exact .val (.int (by rw [hT]; rfl : scalarSize L.target (L.enums a.unit) (.int .int) = some 4))
 
 /-- **A return of `0` from `bndDeadU` steps** (`c17-143`), to the
 environment, with `local` revealed at `0x1234` and the snapshot giving
@@ -666,10 +666,10 @@ the bytes the structure keeps** (`c17-143`; C17 6.2.6.1p6): with
 integer `0x34`, and with byte 1, padding, as `Mem.byteView`'s fragment,
 though it too resolves (`Mem.byteViewRes` gives `0x12`). -/
 theorem argView_pad :
-    ∃ vs, Mem.argViewAt T cs2 bndDead (.composite 0) (.agg ptBs) = .agg vs ∧
+    ∃ vs, Mem.argViewAt T cs2 #[] bndDead (.composite 0) (.agg ptBs) = .agg vs ∧
       vs[4]? = some (.int 0x34) ∧ vs[1]? = some (.frag (bndDead.ptrView (.blk 2 0 .whole)) 1) ∧
       bndDead.byteViewRes (.frag (.blk 2 0 .whole) 1) = .int 0x12 := by
-  have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
+  have hl : LaidOut T cs2 #[] (.composite 0) := laidOut_flat rfl rfl
   have hres : ∀ i, bndDead.byteViewRes (.frag (.blk 2 0 .whole) i) =
       match bndDead.intByte (.frag (.blk 2 0 .whole) i) with
       | some v => .int v
@@ -691,10 +691,10 @@ conversion does** (`argFragsAt`, #1294 round 1; C17 6.2.6.1p6): of
 byte 4, and not fragment 1, in padding byte 1, which the first clause
 of `ExtPreOK` exposes (`argFrags`, #1302). -/
 theorem argFragsAt_pad :
-    .frag (.blk 2 0 .whole) 0 ∈ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
-      .frag (.blk 2 0 .whole) 1 ∉ argFragsAt T cs2 [.composite 0] [.agg ptBs] ∧
+    .frag (.blk 2 0 .whole) 0 ∈ argFragsAt T cs2 #[] [.composite 0] [.agg ptBs] ∧
+      .frag (.blk 2 0 .whole) 1 ∉ argFragsAt T cs2 #[] [.composite 0] [.agg ptBs] ∧
       .frag (.blk 2 0 .whole) 1 ∈ argFrags [.agg ptBs] := by
-  have hl : LaidOut T cs2 (.composite 0) := laidOut_flat rfl rfl
+  have hl : LaidOut T cs2 #[] (.composite 0) := laidOut_flat rfl rfl
   refine ⟨?_, ?_, by simp [argFrags, ptBs]⟩
   · simp only [argFragsAt, List.append_nil, List.mem_filterMap]
     exact ⟨(.frag (.blk 2 0 .whole) 0, 4), List.mem_zipIdx_iff_getElem?.mpr (by simp [ptBs]),
@@ -723,8 +723,8 @@ composite table entry, so not `LaidOut`), `argFragsAt` leaves out
 nothing: its byte list is `argFrags`' (whether its exposure and
 sharing then succeed is not shown here). -/
 theorem argFragsAt_noLayout :
-    argFragsAt T #[] [.composite 0] [.agg ptBs] = argFrags [.agg ptBs] := by
-  have hn : ¬ LaidOut T #[] (.composite 0) := by
+    argFragsAt T #[] #[] [.composite 0] [.agg ptBs] = argFrags [.agg ptBs] := by
+  have hn : ¬ LaidOut T #[] #[] (.composite 0) := by
     intro h
     cases h with
     | comp hd => simp at hd

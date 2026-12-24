@@ -28,7 +28,7 @@ kind `kl` with cell `b` holding `x`, and the arithmetic gives `r`. -/
 structure Inc (X : Ctx) (m : Mem) (lhs : Ast.Expr) (inc : Bool) (k : ArithKind) (ct : QualType) (b n : Nat) (s : Bool)
     (al : Nat) (x r : Int) (kl : IntKind) : Prop where
   var : ∃ rr t l, lhs = .mk (.var rr) t .lvalue l ∧ refBlock X rr = some b ∧ intTy t = true ∧ declVol X rr = false ∧
-    accessOf X.L.target t = some (.int n s, al) ∧ t.ty = .int kl
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al) ∧ t.ty = .int kl
   cell : cellVal m b n s al = some x
   arith : ∃ kc sg w, ct.ty = .int kc ∧ arithIntOf k = some (sg, w) ∧
     intArith (if inc then .add else .sub) sg w (convInt X.L.target kc x) 1 = some r
@@ -95,10 +95,10 @@ theorem Inc.red_val (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} {
   obtain ⟨ik, htk', hkb, htv⟩ := intTy_ty hit
   cases hred
   case incDec =>
-    have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+    have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
     have hload := ‹m.LoadV _ _ _ _ _ _ _›
     have hst := ‹Mem.Store _ _ _ _ _ _ _ _›
-    have htl := ‹(Expr.mk _ t _ _).ty.ty = _›
+    have htl := ‹intKindIn (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty.ty = _›
     have hctk := ‹ct.ty = _›
     have hk' := ‹arithIntOf k = _›
     have har' := ‹intArith _ _ _ _ _ = _›
@@ -114,7 +114,7 @@ theorem Inc.red_val (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool} {
     rw [har] at har'; cases har'
     obtain ⟨-, -, rfl⟩ := store_cell_inv (cellAt_of_cellVal hcell) hst
     refine ⟨rfl, rfl, ?_, ?_⟩
-    · simp [incTouch, Chunk.size, MemberRepr, memberPath]
+    · simp [incTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
     · intro t ht; simp at ht; subst ht; rfl
   case fincDec => cases k <;> simp_all [arithIntOf, arithFltOf]
   all_goals first
@@ -133,7 +133,7 @@ theorem Inc.red_exists (h : Inc X m lhs inc k ct b n s al x r kl) {pre fe : Bool
   obtain ⟨b', hb', rfl⟩ := hl.var_done hd
   rw [hb] at hb'; cases hb'
   exact ⟨_, _, .incDec (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
-    (by simpa [Ast.Expr.ty] using htk) hct hk (loadV_cell hc) har (store_cell (cellAt_of_cellVal hc) _)
+    (by simp only [Ast.Expr.ty]; rw [htk]; rfl) hct hk (loadV_cell hc) har (store_cell (cellAt_of_cellVal hc) _)
     (not_writeClash_reads reads_nil _)⟩
 
 /-- **The node is not undefined.** -/
@@ -257,7 +257,7 @@ theorem Inc.inert_node (h : Inc ⟨L, a⟩ m lhs inc k ct b n s al x r kl) {pre 
       cases he
       simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h <;> simp_all [Ast.Expr.ty]
     notVolRMWRedex := by
       rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> simp [VolRMWRedex, Ast.Expr.ty, htv]
     notUB := h.not_redUB hl
@@ -281,7 +281,7 @@ theorem Inc.inert_pend (h : Inc ⟨L, a⟩ m lhs inc k ct b n s al x r kl) {w : 
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

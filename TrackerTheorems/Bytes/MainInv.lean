@@ -191,12 +191,12 @@ theorem MInv.keeps (h : MInv L E u bp bc bh bf N b x k M) (hk : Keeps M M') (hok
     MInv L E u bp bc bh bf N b x k M' :=
   h.keepsE (KeepsE.of_keeps hk) hok (h.ext.of_ext hk.ext)
 
-theorem MInv.bindExt (h : MInv L E u bp bc bh bf N b x k M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u bp bc bh bf N b x k M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bp bc bh bf N b x k (M.bindExt "putchar" hh t knr) where
+    MInv L E u bp bc bh bf N b x k (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) where
   target := h.target
-  ok := h.ok.bindExt _ _ _ _
-  ext := ExtInv.bindExt rfl hx
+  ok := h.ok.recordExt _ _ _
+  ext := ExtInv.recordExt rfl hx
   pb := h.pb
   fb := h.fb
   hN := h.hN
@@ -216,7 +216,7 @@ theorem MInv.storeA (h : MInv L E u bp bc bh bf N b x k M) (hlt : ∀ b', b' ∈
   exact {
     target := h.target
     ok := h.ok.storeMem (fun blk hb => by rw [hb] at hb₀; cases hb₀; exact hs₀) _ _
-    ext := h.ext.of_ext storeMem_extDefs'
+    ext := h.ext.of_ext storeMem_extCalls'
     pb := hpb
     fb := hfb
     hN := h.hN
@@ -241,7 +241,7 @@ theorem MInv.storeK (h : MInv L E u bp bc bh bf N b x k M) (hlt : ∀ b', b' ∈
   exact {
     target := h.target
     ok := h.ok.storeMem (fun blk hb => by rw [hb] at hb₁; cases hb₁; exact hs₁) _ _
-    ext := h.ext.of_ext storeMem_extDefs'
+    ext := h.ext.of_ext storeMem_extCalls'
     pb := hpb
     fb := hfb
     hN := h.hN

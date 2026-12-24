@@ -61,8 +61,8 @@ theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
   simp [wrapInt]
   omega
 
-theorem pu_entryVal {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
-    entryVal L.target puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
+theorem pu_entryVal {es : Array EnumInfo} {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
+    entryVal L.target es puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
   rw [puParam_incoming, puParam_type]
   show Val.int (convInt L.target .ullong v) = _
   rw [convInt_ull hT h0 h1]

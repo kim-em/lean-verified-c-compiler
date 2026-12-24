@@ -330,13 +330,65 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
   ["internal: an lvalue outside the lowering's scope"]
 
-/-! ### Through the source predicates (`lower`): a volatile read is
-rejected, its plain twin lowers -/
+/-! ### Through the source predicates (`lower`): a volatile read through a
+pointer to volatile lowers (#1190 (a)), as its plain twin does; a volatile
+read-modify-write stays rejected (#1346) -/
 
-#guard rejections "int f(volatile int *p) { return *p; }" =
-  ["slice.type", "slice.type", "slice.volatile"]
-#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = false
+#guard rejections "int f(volatile int *p) { return *p; }" = []
+#guard (lowerSrc "int f(volatile int *p) { return *p; }").isOk = true
 #guard (lowerSrc "int f(int *p) { return *p; }").isOk = true
+
+/-- `acc` of function `f` lowered through the source predicates
+(`lowerSrc`); the error's message otherwise. -/
+def accPub (src : String) (f : String := "f") : List String :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => acc fn.body
+    | none => ["no function"]
+  | .error m => [m]
+
+-- Through the source predicates, a store and a read through `p` are a
+-- `vstore` and a `vload`; a function that only casts, advances, compares
+-- and returns pointers to volatile makes ordinary accesses of its pointer
+-- slots and no volatile one.
+#guard accPub "int f(volatile int *p) { *p = 7; return *p; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "vstore i32 @t0 7:i32 al4", "t1 := load ptr @&slot0 al8 char",
+   "t2 := vload i32 @t1 al4 char", "ret t2", "end"]
+#guard accPub "volatile int *f(volatile int *p, volatile int *q) { volatile char *c = (volatile char *)p; p = p + 1; if (p == q) return (volatile int *)c; return p; }" =
+  ["scope [2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot2 t0 al8", "t1 := load ptr @&slot0 al8 char",
+   "t2 := i64(1:i32)", "t3 := ptrAdd t1 t2 x4 whole none", "store ptr @&slot0 t3 al8", "t4 := load ptr @&slot0 al8 char",
+   "t5 := load ptr @&slot1 al8 char", "instr", "if t6", "t7 := load ptr @&slot2 al8 char", "ret t7", "else", "end",
+   "t8 := load ptr @&slot0 al8 char", "ret t8", "end"]
+-- An identity cast of `p`, its conversion to `_Bool` (C17 6.3.1.2) and
+-- its passing to a callee (6.5.2.2p7): the loads are of the pointer
+-- slots (and of `b`'s), none of the pointee, and no access is volatile.
+#guard accPub "int h(volatile int *p); int f(volatile int *p) { volatile int *q = (volatile int *)p; _Bool b = q; return h(q) + b; }" =
+  ["scope [1, 2]", "t0 := load ptr @&slot0 al8 char", "init ptr @&slot1 t0 al8", "t1 := load ptr @&slot1 al8 char",
+   "t2 := truth t1", "t3 := u8((t2 != 0:i32))", "init u8 @&slot2 t3 al1", "t4 := load ptr @&slot1 al8 char",
+   "t5 := call h(t4)", "t6 := load u8 @&slot2 al1", "t7 := i32(t6)", "t8 := (t5 + t7)", "ret t8", "end"]
+-- A pointer to volatile as the result of a call through a function
+-- pointer (`LowerTests`' typing guards): the load of the function
+-- pointer and of the argument's slot are ordinary, the call indirect,
+-- and the read through the result a `vload`; as a trailing argument of
+-- a variadic call, an ordinary load of its slot passed as it is.
+#guard accPub "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := call *t0(t1)", "t3 := vload i32 @t2 al4 char", "ret t3", "end"]
+#guard accPub "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := call g(1:i32, t0)", "ret t1", "end"]
+-- Both at once, through `int (*)(volatile int *, ...)`: `p` as the named
+-- argument and as the trailing one, each an ordinary load of its slot.
+#guard accPub "int g(volatile int *p, ...); int f(volatile int *p) { int (*fp)(volatile int *, ...) = g; return fp(p, p); }" =
+  ["scope [1]", "init ptr @&slot1 &g al8", "t0 := load ptr @&slot1 al8 fnptr", "t1 := load ptr @&slot0 al8 char",
+   "t2 := load ptr @&slot0 al8 char", "t3 := call *t0(t1, t2)", "ret t3", "end"]
+-- `(*pp)++` of `volatile int **pp`: the lvalue updated, `*pp`, is an
+-- ordinary pointer slot, so an ordinary load and store (the refused
+-- read-modify-write is of a volatile lvalue at the end of the chain).
+#guard accPub "void f(volatile int **pp) { (*pp)++; }" =
+  ["scope []", "t0 := load ptr @&slot0 al8 char", "t1 := load ptr @t0 al8 char", "t2 := ptrAdd t1 1:i64 x4 whole none",
+   "store ptr @t0 t2 al8", "end"]
+#guard rejections "void f(volatile int *p) { *p += 1; }" = ["slice.volatile"]
+#guard (lowerSrc "void f(volatile int *p) { *p += 1; }").isOk = false
 
 /-! ### Refused at `vol := true`: bit-fields, `va_arg`, `va_copy` and compound literals
 
@@ -406,6 +458,9 @@ open VerifiedCC.C (Mem Event VolStep WriteClash NoConflict)
 open VerifiedCC.C.SemTestsVolatile (mem blk zeros seven undefs vI2 vintTy lv rv resolve4 aligned0)
 open VerifiedCC.Proof.Lower (VolUBAt vload_volStep vstore_volStep vload_sim vstore_sim)
 
+/-- The activation the tests' volatile steps run in (any one: the enum table plays no part for `int`). -/
+abbrev a : C.Act := C.SemTests.ctxA.act
+
 abbrev L : C.Linked := C.SemTestsVolatile.L
 
 def G : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
@@ -416,7 +471,7 @@ def ρ : Cfg.Temps := (Cfg.Temps.init.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 4 .w
 /-- The lowered `*p = 7` (`vstore i32 @t0 7:i32 al4`) and `*p`
 (`t2 := vload i32 @t1 al4 char`). -/
 def vs (v : Expr (.int .b32 true)) : Instr := .vstore (.temp (t := .ptr) ⟨0⟩) v 4
-def vl : Instr := .vload (t := .int .b32 true) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 (Lower.readKind C.SemTestsVolatile.T vintTy)
+def vl : Instr := .vload (t := .int .b32 true) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 (Lower.readKind C.SemTestsVolatile.T #[] vintTy)
 
 def seven32 : Expr (.int .b32 true) := .const (BitVec.ofInt 32 7)
 
@@ -451,9 +506,9 @@ theorem e2e_store_steps : ∃ m', VolInstrStep G ρ (vs seven32) (mem 8 zeros vI
 the write of 7 at 20, the same memory, and the temporaries unchanged. -/
 theorem e2e_store {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) ev ρ' m') :
-    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ∃ r', VolStep L (cStore (.int 7)) (mem 8 zeros vI2) ev r' m' := by
+    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ∃ r', VolStep L a (cStore (.int 7)) (mem 8 zeros vI2) ev r' m' := by
   obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, hvv, rfl, hstep⟩ :=
-    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+    vstore_volStep (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
       (q := .blk 0 4 .whole) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
   refine ⟨rfl, ?_, _, hstep trivial noConflict_nil noClash_nil⟩
   cases hst with
@@ -480,13 +535,13 @@ with any bits, and C's `v = x` is undefined (`vstore_sim`'s `VolUBAt`:
 no step of C's has an event value, `C.SemTestsVolatile.vol_store_indet_ub`). -/
 theorem e2e_store_indet (x : BitVec 32) :
     (∃ m', VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ m') ∧
-      VolUBAt L (cStore .undef) (mem 8 zeros vI2) := by
+      VolUBAt L a (cStore .undef) (mem 8 zeros vI2) := by
   have hs : VolInstrStep G ρ (vs t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ _ :=
     .store (q := .blk 0 4 .whole) (v := .undef) (b := 0) (off := 4) (base := 16) rfl rfl
       (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl)
       (.known rfl rfl rfl) (.indet id)
   refine ⟨⟨_, hs⟩, ?_⟩
-  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
+  rcases (vstore_sim (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy) (f₁ := []) (f₂ := [])
       (q := .blk 0 4 .whole) rfl rfl (.inl rfl) rfl rfl rfl rfl hs).2 with ⟨_, _, hc⟩ | hub
   · exact absurd hc (C.SemTestsVolatile.vol_store_indet_ub _ _ _)
   · exact hub
@@ -508,9 +563,9 @@ theorem exposeInts_det {m m' : Mem} : ∀ l : List (BitVec 8), Mem.ExposeFrags m
 the read of 7 at 20, the temporary set to 7, the same memory. -/
 theorem e2e_load {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
     ev = .vol false 20 (.mk 32 (BitVec.ofInt 32 7)) ∧ ρ' = ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int 7) ∧
-      ∃ r', VolStep L cLoad (mem 8 seven vI2) ev r' m' := by
+      ∃ r', VolStep L a cLoad (mem 8 seven vI2) ev r' m' := by
   obtain ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, hvv, rfl, rfl, hstep⟩ :=
-    vload_volStep (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+    vload_volStep (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4 .whole) rfl rfl rfl rfl rfl h
   have key : b = 0 ∧ off = 4 ∧ m₁ = mem 8 seven vI2 ∧ v = .int 7 := by
     cases hlv with
@@ -593,23 +648,23 @@ theorem loadV_at {c : Nat → C.AByte} {b off : Nat} {m₁ : Mem} {v : C.Val}
 
 /-- C's `*p` with an unsettled write of its bytes in its designator's
 footprint has no step: the read clashes with the write. -/
-theorem clash_noStep : ¬ ∃ ev r' m', VolStep L (.op (.conv .lvalue (lv vintTy) false false [])
+theorem clash_noStep : ¬ ∃ ev r' m', VolStep L a (.op (.conv .lvalue (lv vintTy) false false [])
     C.SemTestsVolatile.intTy [.loc (.blk 0 4 .whole) [wTouch true]]) (mem 8 seven vI2) ev r' m' := by
   rintro ⟨ev, r', m', hc⟩
   cases hc with
   | load _ hacc hl hwc =>
     cases hacc
     obtain ⟨rfl, rfl⟩ := loadV_at hl
-    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+    exact hwc ⟨wTouch true, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vload_sim`'s undefined branch, end to end**: the lowered `*p`
 steps (`e2e_load_steps`), but C's read, with an unsettled write of the
 same bytes in its designator's footprint, clashes with it (C17 6.5p2),
 so C has no step and the access is undefined (`VolUBAt`). -/
-theorem e2e_load_clash_ub : VolUBAt L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+theorem e2e_load_clash_ub : VolUBAt L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
     [.loc (.blk 0 4 .whole) [wTouch true]]) (mem 8 seven vI2) := by
   obtain ⟨m', h⟩ := e2e_load_steps
-  rcases vload_sim (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+  rcases vload_sim (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := [wTouch true]) (q := .blk 0 4 .whole) minv7 objPos7 rfl rfl rfl rfl rfl h with
     ⟨_, _, _, -, hc⟩ | hub
   · exact absurd ⟨_, _, _, hc⟩ clash_noStep
@@ -619,7 +674,7 @@ theorem e2e_load_clash_ub : VolUBAt L (.op (.conv .lvalue (lv vintTy) false fals
 gives C's `*p` its step, as the lowered one has (`e2e_load_clash_ub`
 needs the write). -/
 theorem e2e_load_read_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
-    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+    ∃ r', VolStep L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
       [.loc (.blk 0 4 .whole) [wTouch false]]) (mem 8 seven vI2) ev r' m' := by
   obtain ⟨-, -, _, hc⟩ := e2e_load h
   cases hc with
@@ -638,10 +693,10 @@ def cStoreFp (f₁ f₂ : C.Footprint) : C.RExpr :=
 /-- Where C's `v = 7` with footprints `f₁`, `f₂` has no step, it is
 undefined (`VolUBAt`), from the lowered `*p = 7`'s step
 (`e2e_store_steps`) through `vstore_sim`. -/
-theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
-    VolUBAt L (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
+theorem store_sim_at (f₁ f₂ : C.Footprint) (hno : ¬ ∃ ev r' m', VolStep L a (cStoreFp f₁ f₂) (mem 8 zeros vI2) ev r' m') :
+    VolUBAt L a (cStoreFp f₁ f₂) (mem 8 zeros vI2) := by
   obtain ⟨m', h⟩ := e2e_store_steps
-  rcases (vstore_sim (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy)
+  rcases (vstore_sim (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy)
       (ty := C.SemTestsVolatile.intTy) (f₁ := f₁) (f₂ := f₂) (q := .blk 0 4 .whole) rfl rfl (.inl rfl) rfl rfl rfl rfl h).2 with
     ⟨_, _, hc⟩ | hub
   · exact absurd ⟨_, _, _, hc⟩ hno
@@ -655,30 +710,30 @@ theorem store_at {c : Nat → C.AByte} {v : C.Val} {b off : Nat} {m₁ : Mem}
 
 /-- **`vstore_sim`'s undefined branch, by a write clash**: an unsettled
 write of `*p`'s bytes pending in the designator's footprint (C17 6.5p2). -/
-theorem e2e_store_clash_ub : VolUBAt L (cStoreFp [wTouch true] []) (mem 8 zeros vI2) :=
+theorem e2e_store_clash_ub : VolUBAt L a (cStoreFp [wTouch true] []) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- **`vstore_sim`'s undefined branch, by a conflict of the operands**:
 the designator writes `v[0]` and the right operand reads it,
 unsequenced (C17 6.5p2); neither touches `*p`'s bytes. -/
-theorem e2e_store_conflict_ub : VolUBAt L (cStoreFp [oTouch true] [oTouch false]) (mem 8 zeros vI2) :=
+theorem e2e_store_conflict_ub : VolUBAt L a (cStoreFp [oTouch true] [oTouch false]) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ _ hnc =>
       exact hnc 0 1 _ _ (by decide) rfl rfl
-        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+        ⟨oTouch true, by simp, oTouch false, by simp, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- Mutant: **with neither, C's `*p = 7` steps**: both operands only
 read `v[0]`. -/
-theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L (cStoreFp [oTouch false] [oTouch false]) (mem 8 zeros vI2) ev r' m' := by
+theorem e2e_store_reads_steps : ∃ ev r' m', VolStep L a (cStoreFp [oTouch false] [oTouch false]) (mem 8 zeros vI2) ev r' m' := by
   obtain ⟨m', h⟩ := e2e_store_steps
   obtain ⟨-, b, off, m₁, base, m₂, bits, hst, hr, hvv, -, hstep⟩ :=
-    vstore_volStep (L := L) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy)
+    vstore_volStep (L := L) (a := a) (fl := false) (l := lv vintTy) (r := rv C.SemTestsVolatile.intTy) (ty := C.SemTestsVolatile.intTy)
       (f₁ := [oTouch false]) (f₂ := [oTouch false]) (q := .blk 0 4 .whole) (v := .int 7) rfl rfl (.inl rfl) rfl rfl rfl rfl h
   cases hvv with
   | int =>
@@ -698,7 +753,7 @@ def sTouch : C.Touch := ⟨true, 0, 4, 4, true, false, false, C.touchKind (.int 
 C's `*p` steps, as the lowered one does. -/
 theorem e2e_load_settled_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep G ρ vl (mem 8 seven vI2) ev ρ' m') :
-    ∃ r', VolStep L (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
+    ∃ r', VolStep L a (.op (.conv .lvalue (lv vintTy) false false []) C.SemTestsVolatile.intTy
       [.loc (.blk 0 4 .whole) [sTouch]]) (mem 8 seven vI2) ev r' m' := by
   obtain ⟨-, -, _, hc⟩ := e2e_load h
   cases hc with
@@ -708,13 +763,13 @@ theorem e2e_load_settled_steps {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
 
 /-- **The right operand's write clashes too**: `v = (v = 1)`'s inner
 store pending in `f₂`, with `f₁` empty (C17 6.5.16p3). -/
-theorem e2e_store_clash_right_ub : VolUBAt L (cStoreFp [] [wTouch true]) (mem 8 zeros vI2) :=
+theorem e2e_store_clash_right_ub : VolUBAt L a (cStoreFp [] [wTouch true]) (mem 8 zeros vI2) :=
   store_sim_at _ _ fun ⟨_, _, _, hc⟩ => by
     cases hc with
     | store _ hacc _ hst hwc =>
       cases hacc
       obtain ⟨rfl, rfl⟩ := store_at hst
-      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
+      exact hwc ⟨wTouch true, by simp, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
 /-- The conflict fixture has no write clash: `e2e_store_conflict_ub`
 fails by `NoConflict` alone, its write being of `v[0]`, not `*p`. -/
@@ -756,7 +811,7 @@ theorem e2e_load_pick (y0 y1 y2 y3 : BitVec 8) :
     ∃ base m', VolInstrStep G ρ vl (mem 8 undefs vI2)
       (.vol false (base + 4) (.mk 32 (BitVec.ofInt 32 (C.intOfBytes true [y0, y1, y2, y3]))))
       (ρ.set ⟨.int .b32 true, ⟨2⟩⟩ (.int (C.intOfBytes true [y0, y1, y2, y3]))) m' ∧
-      ∃ r', VolStep L cLoad (mem 8 undefs vI2)
+      ∃ r', VolStep L a cLoad (mem 8 undefs vI2)
         (.vol false (base + 4) (.mk 32 (BitVec.ofInt 32 (C.intOfBytes true [y0, y1, y2, y3])))) r' m' := by
   have h₁ : (mem 8 undefs vI2).Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 _
       (.mixed ((Mem.getBytes (blk 8 undefs vI2) 4 4).map (Mem.intAByte (mem 8 undefs vI2)))) :=
@@ -781,7 +836,7 @@ theorem e2e_load_pick (y0 y1 y2 y3 : BitVec 8) :
       (.wide (xs := [y0, y1, y2, y3]) rfl h₁ (by simp [Cfg.chunkOf, Bits.bytes, Bits.n, C.Chunk.size]) (.mk rfl rfl rfl ⟨0, Nat.zero_lt_succ _, rfl⟩) h₂) hr .int
   refine ⟨base, m₁, hs, ?_⟩
   obtain ⟨b, off, m₁', v, base', m₂, bits, -, -, hvv, -, hρ, hstep⟩ :=
-    vload_volStep (L := L) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
+    vload_volStep (L := L) (a := a) (e := lv vintTy) (fl := false) (cst := false) (fe := false) (rp := [])
       (ty := C.SemTestsVolatile.intTy) (fp := []) (q := .blk 0 4 .whole) rfl rfl rfl rfl rfl hs
   have hv : v = .int (C.intOfBytes true [y0, y1, y2, y3]) := by
     have := congrFun hρ ⟨.int .b32 true, ⟨2⟩⟩
@@ -802,5 +857,184 @@ theorem e2e_load_pick_any :
   exact ⟨⟨base, m', h⟩, base', m'', h'⟩
 
 end E2E
+
+/-! ### Volatile automatic objects (c-2a-iii-2d)
+
+For the scalar types the lowering supports (`volOk`: integers and object
+pointers), the initialisation of a volatile scalar subobject of an
+automatic object by a `.store` step is a `vstore` into its slot
+(`Lower.initI`; `C.Step.initVol`, a volatile write with its event), in
+the order of the initialiser's steps, and reads and writes through the
+object's volatile-qualified scalar lvalues are `vload` and `vstore`;
+other volatile scalar types (floating, function pointers) are refused,
+as the fixtures below show. A non-volatile scalar subobject's
+initialiser is `init` as before. The
+object's slot keeps its declared type, `volatile` included
+(`SlotDecl.type`), which is what makes a plain access to it undefined in
+Lc (`NoVolHit`). The intake still refuses these objects
+(`Slice.checkLocal`, until the third flip of `vol`), so they are lowered
+here without the source predicates (`Lower.unit`). -/
+
+/-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
+the innermost element's own qualifier (`leafVol`). -/
+def noArrVol : Ast.QualType → Bool
+  | .mk (.array e _) q _ => !q.volatile && noArrVol e
+  | _ => true
+def leafVol : Ast.QualType → Bool
+  | .mk (.array e _) _ _ => leafVol e
+  | q => q.quals.volatile
+
+/-- The slots of the source's lowered functions (`Lower.unit`), at the
+floats flag `fl := false` and at `fl := true`: each one's id, whether its
+declared type is volatile itself, and its innermost element's qualifier
+(`leafVol`). -/
+def slotVol (src : String) : List (List (Nat × Bool × Bool)) := match parse src with
+  | .error _ => []
+  | .ok p => [false, true].map fun fl => match Lower.unit Target.x86_64_linux p fl with
+    | .ok u => u.funcs.flatMap fun fn => fn.slots.map fun d => (d.id, d.type.quals.volatile, leafVol d.type)
+    | .error _ => []
+
+#guard accBoth "int f(void) { volatile int x = 3; return x; }" =
+  ["scope [0]", "vstore i32 @&slot0 3:i32 al4", "t0 := vload i32 @&slot0 al4 char", "ret t0", "end"]
+-- An array: its elements' stores in order, then the accesses.
+#guard accBoth "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" =
+  ["scope [0]", "vstore i32 @&slot0 1:i32 al4", "t0 := ptrAdd &slot0 4:i64 x1 whole none", "vstore i32 @t0 2:i32 al4",
+   "t1 := i64(1:i32)", "t2 := ptrAdd &slot0 t1 x4 whole none", "t3 := i64(0:i32)",
+   "t4 := ptrAdd &slot0 t3 x4 whole none", "t5 := vload i32 @t4 al4 char", "vstore i32 @t2 t5 al4", "t6 := i64(1:i32)",
+   "t7 := ptrAdd &slot0 t6 x4 whole none", "t8 := vload i32 @t7 al4 char", "ret t8", "end"]
+-- The slots keep `volatile`: on the scalar's type, and on the array's
+-- element (the array type itself carries none, C17 6.7.3p10); the
+-- non-volatile control's slot has none; at both floats flags.
+#guard slotVol "int f(void) { volatile int x = 3; return x; }" = List.replicate 2 [(0, true, true)]
+#guard slotVol "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = List.replicate 2 [(0, false, true)]
+#guard slotVol "int f(void) { int x = 3; return x; }" = List.replicate 2 [(0, false, false)]
+-- The stores follow the initialiser's steps, not the elements' offsets
+-- (C17 6.7.9p19 orders the explicit initialisations), and each store
+-- comes just after its value's evaluation, which is this lowering's
+-- choice (p23 leaves the evaluations' order unspecified, so `h()` could
+-- be evaluated first and its value held): `a[1]`'s call and store, then
+-- `a[0]`'s. (The source predicates refuse the
+-- designators; `Lower.unit` does not check them.)
+#guard accBoth "int g(void); int h(void); int f(void) { volatile int a[2] = {[1] = g(), [0] = h()}; return 0; }" =
+  ["scope [0]", "t0 := call g()", "t1 := ptrAdd &slot0 4:i64 x1 whole none", "vstore i32 @t1 t0 al4", "t2 := call h()",
+   "vstore i32 @&slot0 t2 al4", "ret 0:i32", "end"]
+-- The initialiser's value is converted first (a character, a `long`),
+-- and read from a parameter, which is not volatile.
+#guard accBoth "int f(int c) { volatile unsigned char b = c; volatile long l = b; return l; }" =
+  ["scope [1, 2]", "t0 := load i32 @&slot0 al4 char", "t1 := u8(t0)", "vstore u8 @&slot1 t1 al1",
+   "t2 := vload u8 @&slot1 al1 char", "t3 := i64(t2)", "vstore i64 @&slot2 t3 al8", "t4 := vload i64 @&slot2 al8 char",
+   "t5 := i32(t4)", "ret t5", "end"]
+-- The same without `volatile`: `init` and plain loads.
+#guard accBoth "int f(void) { int x = 3; return x; }" =
+  ["scope [0]", "init i32 @&slot0 3:i32 al4", "t0 := load i32 @&slot0 al4 char", "ret t0", "end"]
+-- A volatile pointer object's initialisation (a null pointer constant,
+-- C17 6.3.2.3p3) is a `vstore` at `ptr`; a volatile function pointer's is
+-- refused, as its accesses are (`volOk`).
+#guard accBoth "int f(void) { int *volatile p = 0; return 0; }" =
+  ["scope [0]", "vstore ptr @&slot0 null al8", "ret 0:i32", "end"]
+#guard accBoth "void g(void); int f(void) { void (*volatile p)(void) = g; return 0; }" =
+  ["internal: a volatile initialisation outside the lowering's scalar types"]
+-- A volatile floating object's initialisation is refused, as its
+-- accesses are (`volOk`); `Typed` refuses it at every flag (below).
+#guard accOf "double f(void) { volatile double d = 1.0; return d; }" true =
+  ["internal: a volatile initialisation outside the lowering's scalar types"]
+-- A function whose result is in memory: the result pointer is the entry
+-- temporary 0 (kept for the `return`), with no load at entry, then the
+-- volatile object's `vstore`, then the result object's initialisation (a
+-- whole zero, then its members).
+#guard accBoth "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
+  ["scope [0, 1]", "vstore i32 @&slot0 3:i32 al4", "t1 := 0:i64", "loop",
+   "if (t1 < 24:i64)", "else", "exit 0", "end", "t2 := ptrAdd &slot1 t1 x1 whole none", "init u8 @t2 0:u8 al1",
+   "t1 := (t1 + 1:i64)", "end", "t3 := i64(1:i32)", "init i64 @&slot1 t3 al8", "t4 := i64(2:i32)",
+   "t5 := ptrAdd &slot1 8:i64 x1 whole none", "init i64 @t5 t4 al8", "t6 := i64(3:i32)",
+   "t7 := ptrAdd &slot1 16:i64 x1 whole none", "init i64 @t7 t6 al8", "instr", "instr", "ret t0", "end"]
+
+/-- Whether `Typed` accepts `src`, with floats, at `vol := false` and at
+`vol := true`. -/
+def typedV (src : String) : List Bool := match parse src with
+  | .ok p => [false, true].map fun vo => Frontend.Typed.checkAt true p false vo
+  | .error _ => []
+
+-- An initialised volatile automatic object, and an array of them with an
+-- initialiser for each element, are typed at `vol := true` only; so is
+-- the scalar's initialiser alone.
+#guard typedV "int f(void) { volatile int x = 3; return x; }" = [false, true]
+#guard typedV "void f(void) { volatile int x = 3; }" = [false, true]
+#guard typedV "int f(void) { volatile int a[2] = {1, 2}; a[1] = a[0]; return a[1]; }" = [false, true]
+#guard typedV "int f(void) { volatile int a[3] = {1}; return a[2]; }" = [false, false]
+#guard typedV "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }" = [false, false]
+-- The result-in-memory function above is typed at `vol := true`.
+#guard typedV "struct S { long a, b, c; }; struct S f(void) { volatile int x = 3; struct S r = {1, 2, 3}; return r; }" =
+  [false, true]
+-- A volatile `double`'s initialiser alone is refused at both flags; a
+-- plain one is typed (both with floats).
+#guard typedV "void f(void) { volatile double d = 1.0; }" = [false, false]
+#guard typedV "void f(void) { double d = 1.0; }" = [true, true]
+
+/-- A subobject path, by its element indices and member numbers. -/
+def pathS (p : Array Ast.SubobjectStep) : String :=
+  toString (p.toList.map fun | .element i => s!"[{i}]" | .member _ i => s!".{i}")
+
+/-- Each initialiser step of the source's definitions, and whether
+`Typed.initStep` accepts it at the floats flag `fl`, at `vol := false` and
+at `vol := true`. Only the `.init` statements directly in a function's
+body block are visited (enough for the fixtures here), with their steps
+as `C.initPre` gives them: a leading whole zero for a structure, a union
+or an array containing one, none for an array of scalars. -/
+def initTyped (src : String) (fl : Bool) : List (String × List Bool) := match parse src with
+  | .ok p => (p.functions.toList.filterMap (·.body)).flatMap fun b =>
+      let X : Frontend.Typed.Ctx := { P := p, vars := b.params.toList.map (·.var) ++ b.locals.toList }
+      match b.body with
+      | .block _ ss => ss.toList.flatMap fun s => match s with
+        | .init x steps => match X.varTy x with
+          | some ty => (C.initPre ty steps).map fun st =>
+              (match st with
+                | .store p _ => s!"store {pathS p}"
+                | .zero p => s!"zero {pathS p}"
+                | .string p _ n => s!"string {pathS p} {n}",
+               [false, true].map fun vo => Frontend.Typed.initStep X ty st fl false vo)
+          | none => []
+        | _ => []
+      | _ => []
+  | .error _ => []
+
+-- The steps themselves: the zero steps of an array's omitted elements
+-- (C17 6.7.9p10, p21) are refused at both flags when the elements are
+-- volatile (`C.hasVolatile`) and typed when they are not, the explicit
+-- store at `vol := true` only; a string step into a volatile array is
+-- refused at both flags (`Slice.strArrOk`), into a plain one typed. So
+-- the lowering's plain zero and string stores (`init`) meet no volatile
+-- scalar or array subobject of a typed program (completeness limits: C
+-- makes each element's zero a volatile write, `Step.initZeroVol`, and
+-- has no rule for the string). `C.hasVolatile` does not look through
+-- structure members, so this does not cover an omitted member with a
+-- volatile field; the intake excludes such objects today, and the third
+-- flip must keep them out (docs/design/VOLATILE.md). At both floats flags.
+#guard [false, true].map (initTyped "void f(void) { volatile int a[3] = {1}; }") = List.replicate 2
+  [("store [[0]]", [false, true]), ("zero [[1]]", [false, false]), ("zero [[2]]", [false, false])]
+#guard [false, true].map (initTyped "void f(void) { int a[3] = {1}; }") = List.replicate 2
+  [("store [[0]]", [true, true]), ("zero [[1]]", [true, true]), ("zero [[2]]", [true, true])]
+#guard [false, true].map (initTyped "void f(void) { volatile char s[3] = \"ab\"; }") = List.replicate 2
+  [("string [] 3", [false, false])]
+#guard [false, true].map (initTyped "void f(void) { char s[3] = \"ab\"; }") = List.replicate 2
+  [("string [] 3", [true, true])]
+
+/-- For each array local of the source's definitions: `noArrVol` and `leafVol`. -/
+def arrVol (src : String) : List (Bool × Bool) := match parse src with
+  | .ok p => (p.functions.toList.filterMap (·.body)).flatMap fun b => b.locals.toList.filterMap fun v =>
+      match v.type with
+      | .mk (.array _ _) _ _ => some (noArrVol v.type, leafVol v.type)
+      | _ => none
+  | .error _ => []
+
+-- The frontend puts an array's `volatile` on its elements (C17 6.7.3p10),
+-- written on the declaration, through a typedef of the array type, on a
+-- typedef of it, and for an array of arrays: no array type carries it
+-- itself, so C's `initVol` (by the element's qualifier) and the object's
+-- volatile bits agree for these shapes.
+#guard arrVol "int f(void) { volatile int a[2] = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "typedef int A[2]; typedef volatile A B; int f(void) { B a = {1, 2}; return a[0]; }" = [(true, true)]
+#guard arrVol "int f(void) { volatile int a[2][2] = {1, 2, 3, 4}; return a[0][0]; }" = [(true, true)]
 
 end VerifiedCC.IR.Lc.LowerTestsVolatile

@@ -254,6 +254,27 @@ run = true
 stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
 
 [[program]]
+name = "nauty-dreadnaut-dense-w64"
+title = "nauty 2.9.3 dreadnaut, WORDSIZE 64 (dense graph isomorphism: dense nauty)"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# nauty-dreadnaut-dense's units and script, built at WORDSIZE 64 (setword
+# unsigned long; the release's configured nauty.h defaults to 32) with no
+# MAXN, so MAXN is 0 and the arrays are allocated to fit the graph.
+# HAVE_HWLZCNT and HAVE_HWPOPCNT are given as 0, which only repeats the
+# configured nauty.h's own defaults.
+# The script's 121-vertex graphs are two setwords a row (m = 2), so nauty
+# refines with refine (naugraph.c), not refine1, which handles m = 1 only.
+srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
+        "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
+incs = ["."]
+defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+link = true
+run = true
+stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
+
+[[program]]
 name = "quake"
 title = "Quake (WinQuake, null drivers; linked, not run)"
 kind = "software"
@@ -719,6 +740,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["membyte.c"]
+link = true
+run = true
+
+[[program]]
+name = "memflip"
+title = "A record's words scrambled byte by byte (a byte store through a member's view written inline)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["memflip.c"]
 link = true
 run = true
 witness = "provenance"

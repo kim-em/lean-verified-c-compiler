@@ -206,7 +206,7 @@ theorem mem1_placement (blk : Block) (hal : blk.align = 1) (hf : blk.Fits) (hna 
 theorem cMem_placement (k : Nat) (h0 : 0 < k) (hk : k + 4 ≤ Mem.addrBound) : Mem.Placement cMem (fun _ => k) :=
   mem1_placement cBlk rfl (by decide) rfl k h0 hk
 
-theorem acc_c : accessOf ctxA.L.target uQT = some (.int 4 false, 4) := rfl
+theorem acc_c : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) uQT = some (.int 4 false, 4) := rfl
 
 /- The `c` and `x` blocks below are synthetic: an object of alignment 1
 read through an `unsigned int` or `int` lvalue, standing for a location
@@ -215,7 +215,7 @@ so would also raise C17 6.5p7). -/
 
 /-- **The read of `c` resolves only once its address is revealed** ... -/
 theorem c_resolves_after_reveal :
-    (¬ ∃ al b off, accessOf ctxA.L.target uQT = some (.int 4 false, al) ∧ cMem.Resolve (.blk 0 0 .whole) 4 al b off) ∧
+    (¬ ∃ al b off, accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) uQT = some (.int 4 false, al) ∧ cMem.Resolve (.blk 0 0 .whole) 4 al b off) ∧
       cMemA.Resolve (.blk 0 0 .whole) 4 4 0 0 := by
   refine ⟨?_, .blk rfl rfl rfl (by decide) fun pl hp => ?_⟩
   · rintro ⟨al, b, off, ha, hr⟩
@@ -231,7 +231,7 @@ theorem c_resolves_after_reveal :
 address followed by a pick of its 4 bytes is a choice a redex reading
 `c` is judged over (`RevealPick.pick`, as `RedUB.picked` has it). -/
 theorem pick_after_reveal (ys : List (BitVec 8)) (hy : ys.length = 4) :
-    RevealPick ctxA.L.target loadC cMem
+    RevealPick ctxA.L.target (ctxA.L.enums ctxA.act.unit) loadC cMem
       (cMemA.update 0 (Mem.setBytes { cBlk with addr := some 4096 } 0
         (Mem.fillUndef (Mem.getBytes { cBlk with addr := some 4096 } 0 ys.length) ys))) := by
   have hv : Mem.ValidAddr cMem 0 cBlk 4096 :=
@@ -265,7 +265,7 @@ def one : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
 def addR : RExpr :=
   .op (.compoundAssign .add (.signed 32) xL one intTy .usualArith .assign false) intTy [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
 
-theorem acc_x : accessOf ctxA.L.target xL.ty = some (.int 4 true, 4) := rfl
+theorem acc_x : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) xL.ty = some (.int 4 true, 4) := rfl
 
 theorem decode_ints {m m' : Mem} {n : Nat} {s : Bool} {l : List (BitVec 8)} {v : Val}
     (h : Mem.Decode m (.int n s) (l.map .int) m' v) : m' = m ∧ v = .int (intOfBytes s l) := by
@@ -349,7 +349,7 @@ theorem addR_picked_after_reveal : RedUB ctxA addR xMem := by
 `INT_MAX` there, and no step after the pick. (`RedUB` itself also holds
 through `RedUB.placed`, a misaligned placement with no reveal.) -/
 theorem addR_pick_witness :
-    Mem.RevealMore xMem xMemA ∧ RedReadsPick ctxA.L.target xMemA addR 0 0 maxBytes.length ∧
+    Mem.RevealMore xMem xMemA ∧ RedReadsPick ctxA.L.target (ctxA.L.enums ctxA.act.unit) xMemA addR 0 0 maxBytes.length ∧
       Mem.PickAt xMemA 0 0 maxBytes (xMemP maxBytes) ∧ ¬ ∃ r' m', Red ctxA addR (xMemP maxBytes) r' m' := by
   have hv : Mem.ValidAddr xMem 0 xBlk 4096 :=
     ⟨by decide, by decide, by decide, fun b' _ _ hne hb' _ _ => by simp [xMem, mem1, hne] at hb',

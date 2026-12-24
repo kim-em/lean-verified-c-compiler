@@ -36,7 +36,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **`switch`, its controlling expression's code done**: the lowered
 `switch` jumps as C's does, or C goes wrong. -/
 theorem done_switch {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e body k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.switchCond body)) (hinv : InvAt fl vo ps (.expr e (.switchCond body) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X (.switchCond body) k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -50,8 +50,8 @@ theorem done_switch {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e
     obtain ⟨rfl, hK⟩ := cfg_consD hT hns
     subst hK hB
     have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := hk
-    have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.switchBody.E.slotOf a'.fn.slots a := by
-      rw [hS.units.target, CStep.comps_of_unit hx.act.prog]; show SlotsOK _ _ X.E.slotOf _ _
+    have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) X.switchBody.E.slotOf a'.fn.slots a := by
+      rw [hS.units.target, CStep.comps_of_unit hx.act.prog, CStep.enums_of_unit hx.act.prog]; show SlotsOK _ _ _ X.E.slotOf _ _
       rw [hx.ctx]; exact hx.act.ok
     have hr : SlotR X.switchBody.E.slotOf a'.slots a.locals := by
       show SlotR X.E.slotOf _ _; rw [hx.ctx]; exact hx.act.slots
@@ -78,7 +78,7 @@ theorem done_switch {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e
         have ha₂ := lc_enter_act hen
         have hA₂ : ActRAt fl ps us P a₂ a₂' := by
           rw [ha₂]
-          exact hx.act.alloc (by rw [← hx.ctx]; exact hr₂) hfn hbd hu (enter_va heC)
+          exact hx.act.alloc (by rw [← hx.ctx]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
         have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hx.dst
         have hms : MSAt (exprMatchAt fl us) ps us fl (meas t₀ K₂) (.stmt t₀ K₂ a₂' stk' m₂') (.stmt t k₂ a₂ stk m₂) :=
           .stmt hA₂ (by rw [hp.ctx.1, hbd]; exact hx.ctx) (by rw [hp.ctx.2.1, hbd]; exact hx.vars)

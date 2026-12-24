@@ -740,21 +740,38 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {g : α → Except ε β} {
   | error e => rw [hx] at h; cases h
   | ok a => rw [hx] at h; exact ⟨a, rfl, h⟩
 
-/-- A definition lowered without `sret` (every lowering but the tests of
-`LowerTestsRetMem`) is lowered by `Lower.funcScalar`. -/
-theorem func_eq_scalar (T : Target) (P : Lower.UnitView) (f : FunctionDecl) (b : FunctionBody) (fl : Bool) :
+/-- A definition whose result is not returned in memory is lowered by
+`Lower.funcScalar`. -/
+theorem func_eq_scalar {T : Target} {P : Lower.UnitView} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) :
     Lower.func T P f b fl = Lower.funcScalar T P f b fl := by
-  simp [Lower.func]
+  simp [Lower.func, hm]
+
+/-- A definition whose result is returned in memory is lowered by
+`Lower.funcMem`. -/
+theorem func_eq_mem {T : Target} {P : Lower.UnitView} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
+    Lower.func T P f b fl = Lower.funcMem T P f b fl := by
+  simp [Lower.func, hm]
 
 theorem func_name {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (h : Lower.func T P.view f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
-  rw [func_eq_scalar] at h; unfold Lower.funcScalar at h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  cases h; rfl
+  cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
+  · rw [func_eq_scalar hm] at h; unfold Lower.funcScalar at h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    cases h; rfl
+  · rw [func_eq_mem hm] at h; unfold Lower.funcMem at h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    split at h
+    · cases h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    cases h; rfl
 
 /-- The functions of a lowered unit. -/
 theorem unit_funcs {T : Target} {P : Program} {fl : Bool} {k : List String} {U : Lc.Unit} (h : Lower.unit T P fl k = .ok U) :

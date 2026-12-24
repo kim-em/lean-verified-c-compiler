@@ -373,7 +373,7 @@ volatile one. -/
 theorem common_vol_refused : ¬ LFam.WF := fun h => by
   have hd : LFam.objDecls ⟨none, "c"⟩ = [(0, gF), (1, gF)] := rfl
   obtain ⟨-, -, -, -, n, hn, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gF) (by rw [hd]; simp) rfl
-  have h16 : objSize LFam.target (LFam.comps 0) gF.type.ty = some 16 := by decide
+  have h16 : objSize LFam.target (LFam.comps 0) (LFam.enums 0) gF.type.ty = some 16 := by decide
   rw [h16] at hn; cases hn
   exact absurd (hal (1, gF) (by rw [hd]; simp) rfl).2 (by decide)
 
@@ -396,7 +396,7 @@ theorem common_block {blk : Block} (h : InitBlock LArr ⟨none, "c"⟩ blk) :
   | objEnv _ hn => rw [hd] at hn; cases hn
   | objUnit hu hn hb hs ha _ ho hc hty =>
     rw [hd] at hu; cases hu
-    have h24 : objSize LArr.target (LArr.comps 0) gcArr.type.ty = some 24 := by decide
+    have h24 : objSize LArr.target (LArr.comps 0) (LArr.enums 0) gcArr.type.ty = some 24 := by decide
     rw [h24] at hn; cases hn
     have hz : initBytes LArr 0 gcArr 24 = some (List.replicate 24 (.int 0 : AByte)) := by
       simp [initBytes, gcArr, gc, gv]

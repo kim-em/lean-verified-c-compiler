@@ -312,7 +312,6 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vmCompoundHeld _ _ hb _ ih => exact (setBytes hb _ _).trans ih
   | load _ _ hl => exact loadV hl
   | conv hc => exact conv hc
-  | convEnumFlt _ _ hc => exact conv hc
   | ptrRel _ _ hs => exact sameObj hs
   | ptrAdd => exact commitAdd _ _ _
   | member => exact commitAdd _ _ _
@@ -376,14 +375,15 @@ theorem rstar {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem} (h : CS
 
 /-- The ABI value of a volatile access's event reveals at most a pointer's
 block (`VolAbi.ptr`). -/
-theorem volAbi {T : Target} {m m' : C.Mem} {t v av} (h : C.VolAbi T m t v m' av) : TyKeep m m' := by
-  cases h with
+theorem volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m m' : C.Mem} {t v av} (h : C.VolAbi T es m t v m' av) : TyKeep m m' := by
+  induction h with
   | ptr _ hr _ => exact revealPtr hr
+  | enum _ _ ih => exact ih
   | _ => exact refl _
 
 /-- A volatile load or assignment (`C.VolStep`) keeps every block's
 declared type and size. -/
-theorem volStep {L : C.Linked} {r r' : C.RExpr} {m m' : C.Mem} {ev} (h : C.VolStep L r m ev r' m') : TyKeep m m' := by
+theorem volStep {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} {ev} (h : C.VolStep L a r m ev r' m') : TyKeep m m' := by
   cases h with
   | load _ _ hl _ hr ha => exact (loadV hl).trans ((reveal hr).trans (volAbi ha))
   | store _ _ _ hs _ hr ha => exact (store hs).trans ((reveal hr).trans (volAbi ha))
@@ -583,22 +583,6 @@ theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List 
       · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
       · exact h₃ b hb, h₄⟩
 
-/-- The result slot `BindRes` allocates is a pointer object whose own type
-`resSlotTy` gives no volatile qualifier, so it has no volatile byte: the memory grows as `bindParams_grow`'s does. -/
-theorem bindRes_grow {L : C.Linked} {a : C.Act} {m m' : C.Mem} {dest : Option C.Ptr} {rs : List C.BlockId}
-    (h : BindRes L a m dest m' rs) (hw : MInv m) :
-    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' rs ∧ MInv m' := by
-  rcases h with _ | ⟨_, _, hc, hin⟩
-  · exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
-  · have hw₁ := (alloc_pres hc hw).1
-    have hk := TyKeep.initialise hin
-    have hn : IR.NoVolTy (L.declTy a.unit (resSlotTy a.fn)) :=
-      VolFree.tyNoVol_noComp (cs := L.comps a.unit) rfl rfl _ _ _
-    exact ⟨(tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow, (nvBack_alloc _ _ _ _ hn).trans hk.nvBack,
-      fun b hb => by
-        rcases List.mem_singleton.1 hb with rfl
-        exact (localNoVol_alloc _ _ _ _ hn).back hk.nvBack, (initialise_pres hin hw₁).1⟩
-
 theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     a'.body = a.body ∧ a'.unit = a.unit := by
   induction h with
@@ -669,7 +653,7 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
       rcases (hA _ _ hP).globals g hg (Bool.or_eq_true_iff.2 (.inl hdef)) with hgood | hv
       · refine .inl (IR.NoVolTy.block ?_)
         rw [hty]
-        have : WellTyped.Good (L.comps u) g.type := by rw [CStep.comps_of_unit hP]; exact hgood
+        have : WellTyped.Good (L.comps u) (L.enums u) g.type := by rw [CStep.comps_of_unit hP, CStep.enums_of_unit hP]; exact hgood
         exact noVolTy_good this _ _ _
       · exact .inr hv
     | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
@@ -682,12 +666,12 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
         rw [hdty]
         obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
         obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
-        have hgv : WellTyped.Good P₀.composites d₀.2.type ∨ hasVolatile d₀.2.type = true := by
+        have hgv : WellTyped.Good P₀.composites P₀.enums d₀.2.type ∨ hasVolatile d₀.2.type = true := by
           rcases hk₀ with hk₀ | hk₀
           · exact (hA _ _ hP₀).globals _ hg₀ hk₀
           · exact (hk _ _ hP₀ _ hg₀ hk₀).1
         rcases hgv with hgood | hv
-        · have hgood : WellTyped.Good (L.comps d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀]; exact hgood
+        · have hgood : WellTyped.Good (L.comps d₀.1) (L.enums d₀.1) d₀.2.type := by rw [CStep.comps_of_unit hP₀, CStep.enums_of_unit hP₀]; exact hgood
           obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
           have hq := congrArg Quals.volatile hcvr
           refine noVolTy_compat (b := d₀.2.type) hR ?_ hq hty hgood _ _ _

@@ -26,7 +26,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, of 8 bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
-  M.alloc 8 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+  M.alloc 8 (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 /-- The memory once `main`'s four locals are allocated. -/
@@ -85,7 +85,7 @@ structure MPre (m₀ : Mem) (f : Nat → Option Nat) (M : Mem) : Prop where
   ok : MemOK M
   next : M.next = m₀.next + 4
   old : ∀ c, c < m₀.next → M.blocks c = m₀.blocks c
-  ext : M.extDefs = m₀.extDefs
+  ext : M.extCalls = m₀.extCalls
   cell : ∀ k, k < 4 → CellAt M (m₀.next + k) 8 8
   val : ∀ k, k < 4 → ∀ v, f k = some v → cellVal M (m₀.next + k) 8 false 8 = some (v : Int)
   blk : ∀ k, k < 4 → ∃ blk, M.blocks (m₀.next + k) = some blk ∧ blk.alive = true ∧ blk.shared = false
@@ -95,7 +95,7 @@ structure Allocd (m₀ : Mem) (n : Nat) (M : Mem) : Prop where
   ok : MemOK M
   next : M.next = m₀.next + n
   old : ∀ c, c < m₀.next → M.blocks c = m₀.blocks c
-  ext : M.extDefs = m₀.extDefs
+  ext : M.extCalls = m₀.extCalls
   cell : ∀ k, k < n → CellAt M (m₀.next + k) 8 8
   blk : ∀ k, k < n → ∃ blk, M.blocks (m₀.next + k) = some blk ∧ blk.alive = true ∧ blk.shared = false
 
@@ -152,7 +152,7 @@ theorem MPre.store (h : MPre m₀ f M) {k : Nat} (hk : k < 4) {v : Nat} (hv : v 
     obtain ⟨blk', hb', -, hs⟩ := h.blk k hk; rw [hb] at hb'; cases hb'; exact hs) _ _
   next := by rw [storeMem_next]; exact h.next
   old c hc := by rw [storeMem_blocks_ne (by bomega), h.old c hc]
-  ext := storeMem_extDefs'.trans h.ext
+  ext := storeMem_extCalls'.trans h.ext
   cell k' hk' := by
     by_cases e : k' = k
     · subst e; exact cellAt_of_cellVal (cellVal_storeMem' (s := false) (h.cell k' hk') (v : Int))
@@ -179,7 +179,7 @@ theorem MPre.reset (h : MPre m₀ f M) {k : Nat} (hk : k < 4) (hf : f k = none)
     obtain ⟨blk', hb', -, hs⟩ := h.blk k hk; rw [hb] at hb'; cases hb'; exact hs) hr
   next := by rw [resetOf_next hr]; exact h.next
   old c hc := by rw [resetOf_blocks_ne hr (by bomega), h.old c hc]
-  ext := (resetOf_extDefs hr).trans h.ext
+  ext := (resetOf_extCalls hr).trans h.ext
   cell k' hk' := resetOf_cellAt hr (h.cell k' hk')
   val k' hk' v' hv' := by
     by_cases e : k' = k

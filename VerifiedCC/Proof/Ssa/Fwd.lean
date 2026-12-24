@@ -26,7 +26,7 @@ theorem rest_eq (f : Func) (l : Label) (done : List Inst) (i : Inst) (rest : Lis
         rest := by
   rw [RunAt.σAt_snoc]; simp [Nat.add_assoc]
 
-theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Event} {s' : State}
+theorem step_fwd (hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Event} {s' : State}
     (hr : SR 0 t s) (hs : Step instrSem gs E log s lb s') : ∃ t', Step instrSem (gs.map ssa) E log t lb t' := by
   cases hr with
   | run hrr hstk =>
@@ -37,14 +37,25 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
       exact ⟨_, .op (by rwa [isCall_renI]) (by rwa [isVol_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact hx')⟩
-    | opUB hcall hvol hno =>
+    | opUB hcall hvol hno hnf =>
       rw [h.cbody]
-      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_⟩
-      rintro ⟨ρ', m', hx⟩
-      change InstrStep _ _ _ _ _ _ at hx
-      rw [h.same.ctx] at hx
-      obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
-      exact hno ⟨ρs', m', hx'⟩
+      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_ ?_⟩
+      · rintro ⟨ρ', m', hx⟩
+        change InstrStep _ _ _ _ _ _ at hx
+        rw [h.same.ctx] at hx
+        obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
+        exact hno ⟨ρs', m', hx'⟩
+      · intro ht
+        change ExposeFails (instrSem.eval _ _) _ _ at ht
+        rw [h.same.ctx] at ht
+        exact hnf ((exposeFails_ren h.uses).1 ht)
+    | @exposeRefused p n _ _ _ _ _ hf =>
+      rw [h.cbody]
+      refine ⟨_, .exposeRefused ?_⟩
+      change ExposeFails (instrSem.eval _ _) _ _
+      rw [h.same.ctx]
+      -- The renaming of definitions (`d`) does not touch an exposure.
+      exact (exposeFails_ren (i := .exposeFrags p n) (d := fun _ => 0) h.uses).2 hf
     | vol hvol _ hx =>
       rw [h.cbody]
       obtain ⟨ρ', hx', _⟩ := vstep_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
@@ -68,7 +79,7 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       refine ⟨_, .callUB ?_⟩
       rintro ⟨lb', s'', hc⟩
       rw [← rest_eq, dRen_call _ (σAt _ l done)] at hc
-      obtain ⟨s, hcs, _⟩ := callStep_back hall hstk h hc
+      obtain ⟨s, hcs, _⟩ := callStep_back hG hall hstk h hc
       exact hno ⟨_, _, hcs⟩
     | alloc ha =>
       rw [h.cbody]

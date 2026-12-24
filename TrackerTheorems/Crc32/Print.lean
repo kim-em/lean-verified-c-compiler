@@ -143,15 +143,15 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
   rw [hbody]
   have hP₀ : P log := by simpa using hP [] ⟨[], phText v, [], rfl, .nil, .inl rfl⟩
   have hloc : ∀ x ∈ ["k"], ∃ lv n al, (phPA u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (phPA u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (phPA u m.next).unit) (L.enums (phPA u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
-    exact ⟨_, 4, 4, phPA_k, (phLVk_int hT).obj.local _⟩
+    exact ⟨_, 4, 4, phPA_k, (phLVk_int hT).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine reach_of_rule (exec_block hal) hP₀ ?_
-  have hck₁ : CellAt M₁ (m.next + 1) 4 4 := by simpa using hc₁ 0 (by decide) phPA_k ((phLVk_int hT).obj.local _)
+  have hck₁ : CellAt M₁ (m.next + 1) 4 4 := by simpa using hc₁ 0 (by decide) phPA_k ((phLVk_int hT).obj.local _ _)
   have hpE₁ : PushedE (phEntry L u m v) M₁ 1 := PushedE.of_pushed hp₁
   -- `int k;`
   refine reach_of_rule exec_nullSeq hP₀ ?_
@@ -172,7 +172,7 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
     refine ⟨hokR.storeMem (PushedE.priv hpR (c := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) (by rw [hEn]; bomega)) 4 28, ?_, PushedE.store hpR (b := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) 4 28,
       ?_, ?_, ?_, ?_⟩
     · refine hext.of_ext ?_
-      rw [storeMem_extDefs, resetOf_extDefs hR, hp₁.ext, hE.ext]
+      rw [storeMem_extCalls, resetOf_extCalls hR, hp₁.ext, hE.ext]
     · rw [cellVal_storeMem' hckR, (phLVk_int hT).wrap (by simp [Fits])]; rfl
     · rw [cellVal_storeMem_ne (by bomega), cellVal_eqB (PushedE.old hpR (by rw [hEn]; bomega)), hEv]
     · obtain ⟨blk, hb, hr⟩ := hpc
@@ -184,10 +184,10 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
     (fun j M hh t knr y hj hi hx => ?_)
     log (pre := []) (rest := ['\n']) (fun p hp => hP p (by rw [← phText_eq]; exact hp))
     (fun evs M hw hi => ?_) 8 0 rfl _ [] hInv₀ (by simpa [hexPreN] using Writes.nil)
-  · have hpB := PushedE.bindExt hi.pushed "putchar" hh t knr
-    refine ⟨(hi.ok.bindExt _ _ _ _).storeMem (PushedE.priv hpB (c := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) (by rw [hEn]; bomega)) _ _,
-      (ExtInv.bindExt rfl hx).of_ext (storeMem_extDefs _ _ _ _), PushedE.store hpB (b := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) 4 _, ?_, ?_, ?_, ?_⟩
-    · rw [cellVal_storeMem' (m := M.bindExt "putchar" hh t knr) (cellAt_of_cellVal hi.ck),
+  · have hpB := PushedE.recordExt hi.pushed "putchar" hh (ExtCallOK.record hx)
+    refine ⟨(hi.ok.recordExt _ _ _).storeMem (PushedE.priv hpB (c := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) (by rw [hEn]; bomega)) _ _,
+      (ExtInv.recordExt rfl hx).of_ext (storeMem_extCalls _ _ _ _), PushedE.store hpB (b := m.next + 1) (by rw [hEn]; exact Nat.le_refl _) 4 _, ?_, ?_, ?_, ?_⟩
+    · rw [cellVal_storeMem' (m := M.recordExt "putchar" hh (ExtCallOK.record hx)) (cellAt_of_cellVal hi.ck),
         (phLVk_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]
     · rw [cellVal_storeMem_ne (by bomega)]; exact hi.cv
     · obtain ⟨blk, hb, hr⟩ := hi.pc
@@ -215,11 +215,11 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
   rw [List.append_assoc]
   refine reach_of_rule exec_bodyEnd hPc ?_
   -- The frame dies.
-  have hpB := PushedE.bindExt hi.pushed "putchar" hh t' knr
-  have hokB := hi.ok.bindExt "putchar" hh t' knr
+  have hpB := PushedE.recordExt hi.pushed "putchar" hh (ExtCallOK.record hx)
+  have hokB := hi.ok.recordExt "putchar" hh (ExtCallOK.record hx)
   have hK := KeepsE.frame hok.fresh hokE.fresh hE hpB hokB.fresh
   rw [hEn] at hK
-  have hal₂ : ∀ c ∈ [m.next + 1, m.next], (M.bindExt "putchar" hh t' knr).isAlive c := by
+  have hal₂ : ∀ c ∈ [m.next + 1, m.next], (M.recordExt "putchar" hh (ExtCallOK.record hx)).isAlive c := by
     intro c hc
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl
@@ -227,9 +227,9 @@ theorem ph_spec (hL : CLink L E u I) {P : List Event → Prop} {W Q : State × L
     · obtain ⟨blk, hb', hok'⟩ := cellAt_of_cellVal hi.cv; exact ⟨blk, hb', hok'.2.1⟩
   have hokF := hokB.freeAll_alive (by simp) hal₂
   rw [show [m.next + 1, m.next] = [m.next + 1] ++ [m.next] from rfl, freeAll_append] at hokF
-  refine hk _ _ hw' (by simpa using hK) (by simpa using hokF) ?_
-  refine (ExtInv.bindExt rfl hx).of_ext ?_
-  rw [extDefs_freeAll, extDefs_freeAll]
+  refine hk _ _ hw' (by simpa [ExtCallOK.record, cI, tI, Ast.Expr.ty, QualType.ty] using hK) (by simpa [ExtCallOK.record, cI, tI, Ast.Expr.ty, QualType.ty] using hokF) ?_
+  refine (ExtInv.recordExt rfl hx).of_ext ?_
+  rw [extCalls_freeAll, extCalls_freeAll]
 end
 
 /-! ### A call of `print_hex` -/

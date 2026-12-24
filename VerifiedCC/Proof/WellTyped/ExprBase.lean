@@ -61,9 +61,9 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
   /-- The functions and objects the unit uses pass the slice's checks
   (`Slice.check`, `SliceRefs.used_refs`). -/
   funChecked : ∀ d ∈ X.P.functions.toList, d.symbol ∈ C.usedSyms X.P →
-    (Slice.checkFunction d true).rejections.isEmpty = true
+    (Slice.checkFunction X.P.enums d true).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
-    (Slice.checkGlobal g true).rejections.isEmpty = true
+    (Slice.checkGlobal X.P.enums g true).rejections.isEmpty = true
   /-- The unit's string literals are as the compiler emits them
   (`Slice.checkStrings`). -/
   strs : Slice.stringsOk X.P = true
@@ -73,23 +73,41 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
 structure SOk (X : Typed.Ctx) (e : Expr) (d : Bool := false) : Prop where
-  check : (checkExpr e d true).rejections.isEmpty = true
-  comp : (compExpr X.P.composites X.P.functions e).rejections.isEmpty = true
+  /-- At some `rd` (`Slice.checkExpr`'s read-in-place flag: false for a
+  full expression, set for an lvalue conversion's operand, which
+  `SOk.child` passes on). -/
+  checkRd : ∃ rd, (checkExpr X.P.enums e d true rd).rejections.isEmpty = true
+  comp : (compExpr X.P.composites X.P.enums X.P.functions e).rejections.isEmpty = true
   /-- The symbols it refers to are the unit's used ones: it is part of a
   definition of the unit (`C.usedSyms`). -/
   refs : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P
 
 /-- The slice's checks of an operand of `e`, from `e`'s. -/
-theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' : Bool} (hs : SOk X e d)
-    (hc : (checkExpr x d' true).rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.functions x).rejections.isEmpty = true)
+theorem SOk.child {X : Typed.Ctx} {e x : Expr} {d d' rd' : Bool} (hs : SOk X e d)
+    (hc : (checkExpr X.P.enums x d' true rd').rejections.isEmpty = true) (hm : (compExpr X.P.composites X.P.enums X.P.functions x).rejections.isEmpty = true)
     (hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs e) : SOk X x d' :=
-  ⟨hc, hm, fun s h => hs.refs s (hsub s h)⟩
+  ⟨⟨rd', hc⟩, hm, fun s h => hs.refs s (hsub s h)⟩
+
+/-- A read-in-place flag at which `e`'s check succeeds (`SOk.checkRd`; a chosen witness, not necessarily the flag the enclosing check passed). -/
+noncomputable def SOk.rd {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) : Bool :=
+  Classical.choose hs.checkRd
+
+/-- The slice's checks of `e`, at `hs.rd`. -/
+theorem SOk.check {X : Typed.Ctx} {e : Expr} {d : Bool} (hs : SOk X e d) :
+    (checkExpr X.P.enums e d true hs.rd).rejections.isEmpty = true :=
+  Classical.choose_spec hs.checkRd
+
+/-- `SOk` from the checks of a full expression (`rd` false). -/
+theorem SOk.of {X : Typed.Ctx} {e : Expr} {d : Bool} (hc : (checkExpr X.P.enums e d true).rejections.isEmpty = true)
+    (hm : (compExpr X.P.composites X.P.enums X.P.functions e).rejections.isEmpty = true)
+    (hr : ∀ s ∈ C.exprRefs e, s ∈ C.usedSyms X.P) : SOk X e d :=
+  ⟨⟨false, hc⟩, hm, hr⟩
 
 /-- The composite pass of an expression has no rejections only if that of
 its node has none (`Slice.compExpr`). -/
-theorem compNode_of {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNode} {ty : QualType} {c : ValueCat}
-    {loc : SrcPos} (h : (compExpr cs fs (.mk n ty c loc)).rejections.isEmpty = true) :
-    (compNode cs fs loc n).rejections.isEmpty = true := by
+theorem compNode_of {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fs : Array FunctionDecl} {n : ExprNode} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (h : (compExpr cs es fs (.mk n ty c loc)).rejections.isEmpty = true) :
+    (compNode cs es fs loc n).rejections.isEmpty = true := by
   simpa only [compExpr] using h
 
 /-- An object type of the slice: a scalar, structure or union, or an
@@ -103,11 +121,13 @@ def ObjTy (q : QualType) : Prop :=
 
 The object and value types of the invariant at the flag `vo`: those of
 the slice (`ObjTy`, `ValTy`), and with `vo`, the volatile objects of the
-slice (`volObjTy`, with a volatile part) and the pointers to them that an
-array's decay or pointer arithmetic on it gives (`VolPtrTy`). The slice
-admits them (`Slice.volObjTy`, `Slice.volDecay`); an operand its volatile
+slice (`volObjTy`, with a volatile part) and the pointers to volatile
+(`VolPtrTy`, #1190 (a)): addresses, stored and passed values, call
+results, an array's decay and pointer arithmetic. The slice admits them
+(`Slice.volObjTy`, `Slice.QualType.sliceP?`); an operand its volatile
 check asks free of volatile parts (`freeOps`) has the strict facts
-(`Res.strictIn`). -/
+(`Res.strictIn`) when its type is no `ScalV` one (`¬ ScalV e.ty`): a
+`volatile int *` operand passes the check and is a `ScalV` value. -/
 
 /-- The object shapes the volatile slice admits (`Slice.volObjTy`), with
 `volatile` permitted but not required: an integer type of the slice
@@ -126,27 +146,6 @@ def VolPtrTy (q : QualType) : Prop := Lower.volPtrG q = true
 one whose signature has a pointer to volatile (#1190 (a)). -/
 def FnPtrV (q : QualType) : Prop :=
   Slice.CType.isFnPtr q.ty = true ∧ (Slice.QualType.sliceV? q).isSome = true ∧ Slice.QualType.slice? q = none
-
-/-- No pointer to a function is of `sliceV?` alone: `CType.sliceV?` keeps
-a pointer to a function's signature strict, so a signature with a pointer
-to volatile is refused. -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem not_fnPtrV (q : QualType) : ¬ FnPtrV q := by
-  rintro ⟨hf, hs, hn⟩
-  obtain ⟨t, qs, w⟩ := q
-  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-  simp only [QualType.ty] at hf
-  cases t
-  case pointer p =>
-    obtain ⟨pt, pq, pw⟩ := p
-    cases pt
-    case function f =>
-      simp only [Slice.QualType.sliceV?, Slice.volOkTy, Slice.CType.sliceV?] at hτ
-      simp only [Slice.QualType.slice?,
-        show Slice.sliceQuals = Slice.sliceQualsAt false from rfl] at hn
-      by_cases hq : Slice.sliceQualsAt false qs = true <;> simp_all
-    all_goals simp [Slice.CType.isFnPtr] at hf
-  all_goals simp [Slice.CType.isFnPtr] at hf
 
 /-- The scalars of the invariant at `true` that are of no slice type: the
 pointers to volatile and the pointers to functions over them. -/
@@ -584,16 +583,6 @@ theorem sliceP_fn {q : QualType} {r : Ty} {ps : Slice.TyList}
   unfold Lower.slicePG
   simp [isFnPtr_of_sliceV_fn h, h]
 
-/-- A pointer to a function of `sliceV?` is one of `slice?` (`not_fnPtrV`). -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem slice_of_sliceV_fn {q : QualType} {r : Ty} {ps : Slice.TyList}
-    (h : Slice.QualType.sliceV? q = some (.ptr (.fn r ps))) : Slice.QualType.slice? q = some (.ptr (.fn r ps)) := by
-  cases hs : Slice.QualType.slice? q with
-  | none => exact absurd ⟨isFnPtr_of_sliceV_fn h, by simp [h], hs⟩ (not_fnPtrV q)
-  | some σ =>
-    have := Lower.sliceV?_of_slice? hs
-    rw [h] at this; cases this; rfl
-
 /-- `slicePG` on a scalar of `ScalV` is `sliceV?`. -/
 theorem sliceP_of_scalV {q : QualType} (h : ScalV q) : Lower.slicePG q = Slice.QualType.sliceV? q := by
   unfold Lower.slicePG
@@ -601,22 +590,20 @@ theorem sliceP_of_scalV {q : QualType} (h : ScalV q) : Lower.slicePG q = Slice.Q
   · simp [show Lower.volPtrG q = true from h]
   · simp [h]
 
-/-- What `checkObjTy` admits, at `floats`: an object type of the slice
-(no pointer to volatile). -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem checkObjTy_okS {loc : SrcPos} {w : String} {q : QualType}
-    (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by
-  unfold Slice.checkObjTy at h
-  unfold ObjTy
-  cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
-    cases hf : Slice.CType.fnTyOut q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
-
 /-- What `checkObjTy` admits, at `floats`: an object type of the slice,
 or a scalar of `ScalV`. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
-    (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q ∨ ScalV q :=
-  .inl (checkObjTy_okS h)
+    (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q ∨ ScalV q := by
+  by_cases hp : (Slice.QualType.sliceP? q).isSome = true
+  · rcases sliceP_cases (by rw [Lower.slicePG_eq]; exact hp) with hs | hs
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
+      exact .inl (.inl (by rw [object_of_slice hτ]; rfl))
+    · exact .inr hs
+  · left
+    unfold Slice.checkObjTy at h
+    unfold ObjTy
+    cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
+      cases hf : Slice.CType.fnTyOut q.ty <;> cases hf' : Slice.QualType.flt? q <;> simp_all [reject_ne]
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
@@ -714,9 +701,9 @@ def isMemcpyNode : ExprNode → Bool
 /-- Whether its value is discarded does not change the checks of a node
 other than `__builtin_memcpy` and a structure assignment
 (`Slice.isAggAssign`). -/
-theorem checkExpr_disc {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool)
+theorem checkExpr_disc {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool) {rd : Bool}
     (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false) :
-    checkExpr (.mk n ty c loc) d true = checkExpr (.mk n ty c loc) false true := by
+    checkExpr es (.mk n ty c loc) d true rd = checkExpr es (.mk n ty c loc) false true rd := by
   cases d
   · rfl
   · cases n
@@ -731,7 +718,7 @@ assignment whose value is discarded are its checks. -/
 theorem SOk.undisc {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
     (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false := by rfl) :
     SOk X (.mk n ty c loc) :=
-  ⟨checkExpr_disc d hn ha ▸ hs.check, hs.comp, hs.refs⟩
+  ⟨⟨hs.rd, checkExpr_disc d hn ha ▸ hs.check⟩, hs.comp, hs.refs⟩
 
 /-- The slice admits `__builtin_memcpy` only where its value is discarded. -/
 theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
@@ -751,8 +738,8 @@ theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : Value
 /-- The form of an expression the slice's checks admit is in the slice,
 whether or not its value is discarded, unless it is a floating constant
 (which `checkExpr` with `floats` checks first). -/
-theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
-    (h : (checkExpr (.mk n ty c loc) d true).rejections.isEmpty = true)
+theorem forbidden_none {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d rd : Bool}
+    (h : (checkExpr es (.mk n ty c loc) d true rd).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
     Slice.ExprNode.forbidden? n = none := by
   unfold checkExpr at h
@@ -763,53 +750,32 @@ theorem forbidden_none {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcP
   | none => rfl
 
 /-- `Slice.checkObjTyV` (with `floats`) admits an object type of the
-slice, or a volatile object of the slice (c-2c), and no pointer to
-volatile. -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem checkObjTyV_okS {loc : SrcPos} {w : String} {q : QualType}
+slice, a volatile object of the slice (c-2c), or a scalar of `ScalV`. -/
+theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTyV loc w q true).rejections.isEmpty = true) :
-    ObjTy q ∨ (C.hasVolatile q = true ∧ volObjTy q = true) := by
+    ObjTy q ∨ (C.hasVolatile q = true ∧ volObjTy q = true) ∨ ScalV q := by
   unfold Slice.checkObjTyV at h
   cases hv : C.hasVolatile q
-  · rw [hv] at h; exact .inl (checkObjTy_okS (by simpa using h))
+  · rw [hv] at h
+    rcases checkObjTy_ok (by simpa using h) with h | h
+    · exact .inl h
+    · exact .inr (.inr h)
   · rw [hv] at h
     cases ho : Slice.volObjTy q
     · rw [ho] at h; simp [reject_append_ne'] at h
-    · exact .inr ⟨rfl, ho⟩
+    · exact .inr (.inl ⟨rfl, ho⟩)
 
-/-- `Slice.checkObjTyV` (with `floats`) admits an object type of the
-slice, a volatile object of the slice (c-2c), or a scalar of `ScalV`. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
-theorem checkObjTyV_ok {loc : SrcPos} {w : String} {q : QualType}
-    (h : (Slice.checkObjTyV loc w q true).rejections.isEmpty = true) :
-    ObjTy q ∨ (C.hasVolatile q = true ∧ volObjTy q = true) ∨ ScalV q :=
-  (checkObjTyV_okS h).imp_right .inl
-
-/-- A pointer, with the slice's qualifiers, to a volatile object of the
-slice is a pointer to volatile. -/
-theorem volPtr_of_obj {p : QualType} {qs : Quals} {w : Option String} (hq : Slice.sliceQuals qs = true)
-    (hv : C.hasVolatile p = true) (ho : Slice.volObjTy p = true) : VolPtrTy (.mk (.pointer p) qs w) := by
-  obtain ⟨t, pq, pw⟩ := p
-  cases t <;> simp_all [VolPtrTy, Lower.volPtrG, Slice.volObjTy]
-
-/-- A volatile array's decay, or pointer arithmetic on it, that the slice
-admits (`Slice.volDecay`) has a pointer to a volatile object's type. -/
-theorem volDecay_volPtr {n : ExprNode} {ty : QualType} (h : Slice.volDecay n ty = true) : VolPtrTy ty := by
-  unfold Slice.volDecay at h
-  split at h
-  all_goals first
-    | (simp only [Bool.and_eq_true] at h; exact volPtr_of_obj h.1.1 h.1.2 h.2)
-    | (cases h)
-
-/-- `checkExpr_mk`, with no pointer to volatile but a volatile array's
-decay (`Slice.volDecay`). -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem checkExpr_mkS {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
+/-- **What `checkExpr` says of one node** other than a floating constant:
+its form is in the slice, its operands' checks (`checkNode`) find
+nothing, and it has a slice type, a floating type or `void`, or, a
+designator, an object type of the slice, or (c-2c) a volatile object of the slice,
+or a pointer to volatile or to a function (`ScalV`, through `sliceP?`). -/
+theorem checkExpr_mk {es : Array LeanCFrontend.Ast.EnumInfo} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {rd : Bool}
+    (h : (checkExpr es (.mk n ty c loc) false true rd).rejections.isEmpty = true)
     (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
-    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n true).rejections.isEmpty = true ∧
-      ((Desig n ∧ (ObjTy ty ∨ (C.hasVolatile ty = true ∧ volObjTy ty = true))) ∨
-        (¬ Desig n ∧ (ValTy ty ∨ (Slice.volDecay n ty = true ∧ VolPtrTy ty)))) := by
+    Slice.ExprNode.forbidden? n = none ∧ (checkNode es loc ty rd n true).rejections.isEmpty = true ∧
+      ((Desig n ∧ (ObjTy ty ∨ (C.hasVolatile ty = true ∧ volObjTy ty = true) ∨ ScalV ty)) ∨
+        (¬ Desig n ∧ (ValTy ty ∨ ScalV ty))) := by
   have hf0 := forbidden_none h hn
   unfold checkExpr at h
   split at h
@@ -820,17 +786,16 @@ theorem checkExpr_mkS {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPo
   all_goals first
     | (simp [reject_ne] at h; done)
     | (rw [rej_append, isEmpty_append] at h
-       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTyV_okS h.1⟩⟩)
+       exact ⟨hf0, h.2, .inl ⟨trivial, checkObjTyV_ok h.1⟩⟩)
     | (split at h
        · rename_i hv
          refine ⟨hf0, h, .inr ⟨fun hd => ?_, ?_⟩⟩
          · unfold Desig at hd; split at hd <;> simp_all
          simp only [Bool.or_eq_true] at hv
-         rcases hv with ((hv | hv) | hv) | hv
+         rcases hv with (hv | hv) | hv
          · exact .inl (.inl hv)
-         · exact .inl (.inr (.inl hv))
+         · exact (sliceP_cases (by rw [Lower.slicePG_eq]; exact hv)).imp_left fun hv => .inr (.inl hv)
          · exact .inl (.inr (.inr hv))
-         · exact .inr ⟨hv, volDecay_volPtr hv⟩
        · split at h
          · simp [reject_ne] at h
          · rw [rej_append, isEmpty_append] at h
@@ -845,21 +810,6 @@ theorem checkExpr_mkS {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPo
                · exfalso; simp_all
                · simp [reject_ne] at h
              · simp [reject_ne] at h)
-
-/-- **What `checkExpr` says of one node** other than a floating constant:
-its form is in the slice, its operands' checks (`checkNode`) find
-nothing, and it has a slice type, a floating type or `void`, or, a
-designator, an object type of the slice, or (c-2c) a volatile object of the slice
-or a volatile array's decay (`Slice.volDecay`). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
-theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (h : (checkExpr (.mk n ty c loc) false true).rejections.isEmpty = true)
-    (hn : ∀ v, n ≠ .floatConst v := by intro _ h; cases h) :
-    Slice.ExprNode.forbidden? n = none ∧ (checkNode loc ty n true).rejections.isEmpty = true ∧
-      ((Desig n ∧ (ObjTy ty ∨ (C.hasVolatile ty = true ∧ volObjTy ty = true) ∨ ScalV ty)) ∨
-        (¬ Desig n ∧ (ValTy ty ∨ ScalV ty))) := by
-  obtain ⟨h1, h2, h3⟩ := checkExpr_mkS h hn
-  refine ⟨h1, h2, h3.imp (fun h => ⟨h.1, h.2.imp_right .inl⟩) fun h => ⟨h.1, h.2.imp_right fun h => .inl h.2⟩⟩
 
 end VerifiedCC.Proof.WellTyped
 
@@ -1017,13 +967,6 @@ theorem addrOf_vol {x : Expr} (h : Slice.ExprNode.volForbidden? (.addrOf x) = no
     (!C.hasVolatile x.ty || Slice.volObjTy x.ty) = true := by
   simp only [Slice.ExprNode.volForbidden?] at h
   cases hv : C.hasVolatile x.ty <;> cases ho : Slice.volObjTy x.ty <;> simp_all
-
-/-- The operand of an `&` the slice admits has no volatile part. -/
--- refusal of pointers to volatile: generalised by #1190 (a)-2
-theorem addrOf_nonvol {x : Expr} (h : Slice.ExprNode.volForbidden? (.addrOf x) = none) :
-    C.hasVolatile x.ty = false := by
-  simp only [Slice.ExprNode.volForbidden?] at h
-  cases hv : C.hasVolatile x.ty <;> simp_all
 
 /-- A check `if b then none else some m` passes only if `b` holds. -/
 theorem use_none {b : Bool} {m : String × String} (h : (if b = true then none else some m) = none) : b = true := by
@@ -1345,14 +1288,16 @@ theorem qual_sliceV_erase : ∀ q : QualType, Slice.QualType.sliceV? q.erase = S
     simp only [QualType.erase, Slice.QualType.sliceV?, volOkTy_erase]
     rw [ctype_sliceV_erase t]
 
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem fn_ptr_sliceV_erase : ∀ (f : FunType) (q : Quals) (w : Option String),
     Slice.CType.sliceV? (.pointer (.mk (.function f.erase) q none)) =
       Slice.CType.sliceV? (.pointer (.mk (.function f) q w))
-  | f, q, w => by
-    have := ctype_slice_erase (.pointer (.mk (.function f) q w))
-    simp only [CType.erase, QualType.erase] at this
-    simp only [Slice.CType.sliceV?]; exact this
+  | .mk r ps v p, q, w => by
+    have hs : Lower.sigSelG r.erase = Lower.sigSelG r := by
+      simp only [Lower.sigSelG, qual_sliceV_erase, volPtrG_erase, qual_slice_erase]
+    have he : (QualType.eraseList ps).isEmpty = ps.isEmpty := by cases ps <;> rfl
+    simp only [FunType.erase, Slice.CType.sliceV?]
+    rw [← Lower.sigSelG_eq, ← Lower.sigSelG_eq, ← Lower.sliceParamsVG_eq, ← Lower.sliceParamsVG_eq,
+      paramsV_erase, hs, fnRet_erase, sigPart_erase, he]
 
 theorem paramsV_erase : ∀ ps : List QualType,
     Lower.sliceParamsVG (QualType.eraseList ps) = Lower.sliceParamsVG ps

@@ -260,8 +260,8 @@ theorem styOf?_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
   · exact styOf?_int hk
   · rfl
 
-theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    (C.alignOf Target.x86_64_linux q.ty).isSome := by
+theorem alignOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    (C.alignOf Target.x86_64_linux es q.ty).isSome := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
@@ -296,8 +296,8 @@ theorem succ_styOf {q : QualType} {τ : Ty} {fl : Bool} (h : Slice.QualType.slic
     Succ (styOf Target.x86_64_linux q fl) (· = sty τ) := by
   unfold styOf; rw [styOf?_sliceFl h]; exact Succ.pure rfl
 
-theorem succ_alignOfQ {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    Succ (alignOfQ Target.x86_64_linux q) (fun _ => True) := by
+theorem succ_alignOfQ {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Succ (alignOfQ Target.x86_64_linux es q) (fun _ => True) := by
   unfold alignOfQ
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (alignOf_slice h)
   rw [ha]; exact Succ.pure trivial
@@ -523,7 +523,7 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
-      storeI X.T a v (← alignOfQ X.T l.ty) l.ty
+      storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
       pure (some ⟨t, v⟩)) := by
   rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hc; exact absurd hc (h _)
@@ -533,14 +533,14 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
 conversion): the two addresses, then the `copy` of the structure's size. -/
 theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe : Bool} {rp} {rty : QualType} {c : ValueCat}
     {lc : LeanCFrontend.SrcPos} {fl : Bool} {k : Nat} (h : l.ty.ty = .composite k)
-    (hok : Frontend.Slice.copyOk X.P.composites k = true) (hlv : l.ty.quals.volatile = false)
+    (hok : Frontend.Slice.copyOk X.P.composites X.P.enums k = true) (hlv : l.ty.quals.volatile = false)
     (hev : e.ty.quals.volatile = false) :
     rvalueNode X ty (.assign l (.mk (.conv .lvalue e cf fe rp) rty c lc)) fl = (do
       let a ← lvalue X l fl
       let b ← lvalue X e fl
-      match C.objSize X.T X.P.composites l.ty.ty with
+      match C.objSize X.T X.P.composites X.P.enums l.ty.ty with
       | some n =>
-        emitI (.copy a b n (Compile.aggPad X.T X.P.composites k n))
+        emitI (.copy a b n (Compile.aggPad X.T X.P.composites X.P.enums k n))
         pure none
       | none => fail "a structure or union assignment of unknown size") := by
   rw [rvalueNode]; split
@@ -578,8 +578,8 @@ theorem succ_styOf' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {
     (h : Slice.QualType.slice? q = some τ) : Succ (styOf T q fl) (· = sty τ) := by
   subst hT; exact succ_styOf h
 
-theorem succ_alignOfQ' {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.slice? q = some τ) : Succ (alignOfQ T q) (fun _ => True) := by
+theorem succ_alignOfQ' {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
+    (h : Slice.QualType.slice? q = some τ) : Succ (alignOfQ T es q) (fun _ => True) := by
   subst hT; exact succ_alignOfQ h
 
 theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
@@ -910,8 +910,8 @@ theorem valOk_ptrFn {ty : QualType} (h : (Typed.qIsPtr ty || Typed.qIsFnPtr ty) 
 pointer or `void *` from an object pointer, or between two pointers to
 functions (fn-ptr F3b-i). -/
 theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType} {vo : Bool}
-    (h : (Typed.isPtr e vo && (Typed.qIsPtr ty vo || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e && Typed.qIsFnPtr ty) = true) :
-    Typed.qIsPtr ty vo = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty = true := by
+    (h : (Typed.isPtr e vo && (Typed.qIsPtr ty vo || Typed.qIsVoidPtr ty) || Typed.isFnPtrE e vo && Typed.qIsFnPtr ty vo) = true) :
+    Typed.qIsPtr ty vo = true ∨ Typed.qIsVoidPtr ty = true ∨ Typed.qIsFnPtr ty vo = true := by
   simp only [Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with ⟨-, h | h⟩ | ⟨-, h⟩
   · exact .inl h
@@ -921,9 +921,10 @@ theorem ptrConvTy_of {e : Ast.Expr} {ty : QualType} {vo : Bool}
 /-- The result type of an address `Typed` accepts: an object pointer, or a
 pointer to a function (`&f`, fn-ptr F3b-i). -/
 theorem addrOf_ty {e : Ast.Expr} {ty : QualType} {vo : Bool}
-    (h : (Typed.qIsPtr ty vo || Typed.fnDesignator e && Typed.qIsFnPtr ty &&
-      Slice.QualType.slice? ty == Slice.CType.slice? (.pointer e.ty)) = true) :
-    (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty) = true := by
+    (h : (Typed.qIsPtr ty vo || Typed.fnDesignator e && Typed.qIsFnPtr ty vo &&
+      (match vo with | false => Slice.QualType.slice? ty | true => Slice.QualType.sliceV? ty) ==
+        (match vo with | false => Slice.CType.slice? (.pointer e.ty) | true => Slice.CType.sliceV? (.pointer e.ty))) = true) :
+    (Typed.qIsPtr ty vo || Typed.qIsFnPtr ty vo) = true := by
   simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
   rcases h with h | ⟨⟨-, h⟩, -⟩
   · exact .inl h

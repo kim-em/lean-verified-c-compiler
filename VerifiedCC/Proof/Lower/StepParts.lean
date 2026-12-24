@@ -39,7 +39,7 @@ together in `exprMatch_step_all`). The fields of `StepPartsAt` are:
   (`Wrongs`).
 
 The node-level statements are in one memory, C's. The lowered memory
-equals it but for `extDefs` (`MemEq`), which no instruction reads.
+equals it but for `extCalls` (`MemEq`), which no instruction reads.
 
 The head shapes are indexed by the flag of the lowering (`CondHeadAt`,
 `PtrConvHeadAt`, `OvfHeadAt`, `CopyHeadAt`), for the decomposition at
@@ -64,8 +64,13 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
-/-- A statement of an operand's lowered code with no step
-(`Lc.Step.instrUB`, `Lc.Step.iteUB`). -/
+/-- A statement of an operand's lowered code with no `CodeStep`: an
+instruction that is no call and has no `InstrStep` (a volatile access,
+which has a `VolInstrStep` instead, included), or an `ite` whose
+condition has no truth value. For a non-volatile head (`CodeHead`),
+`lcStep_code` gives the target's outcome: it goes wrong
+(`Lc.Step.instrUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
+(`Lc.Step.exposeRefused`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ ¬ ∃ ρ' m', InstrStep G ρ i m ρ' m'
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
@@ -93,6 +98,8 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   pos : ObjPos m
   /-- The unit's table of structures and unions is the lowering's. -/
   comps : L.comps a.unit = X.P.composites
+  /-- And its enum table. -/
+  enums : L.enums a.unit = X.P.enums
   /-- The ordinary accesses of the redexes C reaches from the node hit
   no volatile byte where the redex is not undefined (`InvAt.volAcc`),
   for `Lc`'s accesses (`NoVolHit`). -/
@@ -234,10 +241,9 @@ theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     have hi : Typed.isIntTy e vo = false := by
       cases vo <;> simp only [Typed.isIntTy, Typed.qIsIntTy] <;>
         simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
-    have hid : ∀ k, Slice.identityPtrCast k e.ty ty = false := fun k => by
-      cases hb : Slice.identityPtrCast k e.ty ty
-      · rfl
-      · obtain ⟨τ, hτ⟩ := (identityPtrCast_spec hb).2.1; rw [hsl] at hτ; cases hτ
+    have hid : Typed.isPtr e vo = false := by
+      cases vo <;> simp only [Typed.isPtr, Typed.tyOf] <;>
+        simp only [Slice.QualType.sliceAt?] at hsa <;> rw [hsa]
     have hc : Slice.fltConvOk ck e.ty ty = false := by
       simp [Slice.fltConvOk, hfl, hsl]
     rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
@@ -281,14 +287,14 @@ inductive OvfHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → P
   | start {o a b p ty ks n wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
       C.ovfTarget [a, b, p] = some (k, pq) →
       MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
-      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T X.P.enums pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
       OvfHeadAt (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ _ _) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | tail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
       C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty fl = some (.int wk sk) →
-      C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
+      C.alignOf X.T X.P.enums pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
       OvfHeadAt (.op (.builtin (.overflow o) args _ _) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
@@ -307,12 +313,12 @@ inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
   | agg {lv e cf fe rp rty c' l' ty kl n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → LowLAt X fl e n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
-        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))] none n₂
+        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))] none n₂
   /-- The same, the right operand unfolded (`MRAt.assignAggOp`). -/
   | aggOp {lv e cf fe rp rty c' l' ty kl ke n a n₁ b n₂ k sz} : lv.ty.ty = .composite k →
       MLAt X G ρ m fl kl n [] a n₁ → MLAt X G ρ m fl ke n₁ [] b n₂ → AggCopy X k sz →
       CopyHeadAt (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
-        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites k sz))] none n₂
+        n [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))] none n₂
 
 /-- **`va_start` and `va_end` at their own code**: the operand's code
 has run (`MRAt.vaStart`, `MRAt.vaEnd`), and the `vaStart` or `vaEnd` is
@@ -344,11 +350,11 @@ def NoStutter (S : St) (K : Lc.Cont) : Prop :=
 
 /-- The parts of a matched expression state (`MSAt.expr` with
 `exprMatchAt`) other than the expression match itself, with the memories
-equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
+equal but for `extCalls`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
 structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
-    (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx) :
-    Prop where
+    (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx)
+    (c : C.ExprCont) : Prop where
   act : ActRAt fl ps us P a a'
   ctx : X.E = (funcCtx Target.x86_64_linux P a.body).E
   vars : X.vars = funcVars a.body
@@ -356,15 +362,39 @@ structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat)
   stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
   dst : DstChain a'.fn.sig.ret stk'
   mem : MemEq m m'
+  /-- When the function is `MemBody`, the code sets no `resTemp`
+  (`ActRes`, the statement part of `LcRes`). -/
+  res : ActRes a'.fn S K
+  /-- A full expression returning its value is of an activation with no
+  result object (`MSAt.expr`). -/
+  retRes : c = .ret → a.resDest = none
+
+/-- The activation after a target step that keeps the stack is related
+(`ActRAt.temps`): when the C activation has a result object, the step
+keeps `resTemp` (`ActRAt.stepStk_resTemp`). -/
+theorem ExprAtAt.stepAct {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.stepStk_resTemp hx.res hst)
+
+/-- So is the activation after a step that is not a call
+(`ActRAt.step_resTemp`). -/
+theorem ExprAtAt.stepActNC {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {l S' K' ρ stk'' m''}
+    (hst : Lc.Step us' E log (.stmt S K a' stk' m') l (.stmt S' K' { a' with temps := ρ } stk'' m'')) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
+  hx.act.temps ρ (hx.act.step_resTemp hx.res hst hnc)
 
 /-- `ExprAtAt` without the floats slice. -/
 abbrev ExprAt := ExprAtAt false
 
 /-- The match of the state, from its parts and `FullMAt`. -/
-theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X} (h : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
-    {e c k} (hf : FullMAt fl us X e c k m (cfg S K).1 (cfg S K).2 a') :
+theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X c} [Profiles ps] (h : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
+    {e k} (hf : FullMAt fl us X e c k m (cfg S K).1 (cfg S K).2 a') :
     MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
-  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
+  .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst h.retRes
 
 /-- What a full-expression step concludes, at the flag `fl`. -/
 abbrev StepOutAt (fl : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
@@ -385,17 +415,17 @@ structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
   done : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
   dec : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
   ready : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
@@ -412,27 +442,27 @@ structure StepPartsAt (fl : Bool) : Prop where
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →
-    C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
-    CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') →
+    C.accessOf L.target (L.enums a.unit) e.ty = some (c, al) → ChunkR c t →
+    CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') →
     VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},
-    C.NodeInSlice L.target (.unary op ak e) ty → KindR ak (.int w s) → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    C.NodeInSlice L.target (L.enums a.unit) (.unary op ak e) ty → KindR ak (.int w s) → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ
       (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v)) m ρ' m') →
     Wrongs L a (.op (.unary op ak e) ty [k]) m
   /-- An integer comparison with no lowered step. -/
   cmpIntStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp} {ck : CmpKind}
     {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {w s} {ea eb : Expr (.int w s)} {n₂ : Nat} {fe : Bool},
-    C.cmpIsInt ck = true → C.NodeInSlice L.target (.cmp op ck x y fe) ty →
+    C.cmpIsInt ck = true → C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty →
     CU L a G ρ ka m (some ⟨.int w s, ea⟩) → CU L a G ρ kb m (some ⟨.int w s, eb⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb)) m ρ' m') →
     Wrongs L a (.op (.cmp op ck x y fe) ty [ka, kb]) m
   /-- A pointer comparison with no lowered step. -/
   cmpPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : CmpOp}
     {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat} {fe : Bool},
-    C.NodeInSlice L.target (.cmp op .pointer x y fe) ty →
+    C.NodeInSlice L.target (L.enums a.unit) (.cmp op .pointer x y fe) ty →
     CU L a G ρ ka m (some ⟨.ptr, pa⟩) → CU L a G ρ kb m (some ⟨.ptr, pb⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb) m ρ' m') →
     Wrongs L a (.op (.cmp op .pointer x y fe) ty [ka, kb]) m
@@ -440,13 +470,13 @@ structure StepPartsAt (fl : Bool) : Prop where
   intToPtrStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr}
     {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat} {q : QualType} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind},
     ty.ty = .pointer q → (∀ f, q.ty ≠ .function f) →
-    C.NodeInSlice L.target (.conv .intToPointer e cf fe rp) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
+    C.NodeInSlice L.target (L.enums a.unit) (.conv .intToPointer e cf fe rp) ty → CU L a G ρ k m (some ⟨.int w s, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.intToPtr ⟨n₁⟩ v) m ρ' m') →
     Wrongs L a (.op (.conv .intToPointer e cf fe rp) ty [k]) m
   /-- An assignment with no lowered step. -/
   assignStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {kl kr : C.RExpr} {t : Sty} {pa : Expr .ptr} {v : Expr t} {al : Nat} {c : C.Chunk},
-    lv.ty.quals.volatile = false → C.accessOf L.target lv.ty = some (c, al) → ChunkR c t →
+    lv.ty.quals.volatile = false → C.accessOf L.target (L.enums a.unit) lv.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ kl m pa → CU L a G ρ kr m (some ⟨t, v⟩) →
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
     VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m → Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
@@ -464,7 +494,8 @@ def MidStepAt (fl : Bool) : Prop :=
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    (c = .ret → a.resDest = none) →
+    InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K → ActRes a'.fn S K →
     MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 

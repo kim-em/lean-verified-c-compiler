@@ -37,12 +37,13 @@ theorem sliceV_pointer {q : QualType} {σ : Slice.Ty} (h : Slice.CType.sliceV? (
   rcases q with ⟨t, qs, w⟩
   cases t
   case function f =>
+    obtain ⟨r, ps, v, p⟩ := f
     simp only [Slice.CType.sliceV?] at h
-    rcases ptr_slice h with ⟨_, _, _, h', -⟩ | ⟨_, _, h', -⟩ | ⟨_, -, rfl⟩ | ⟨_, _, _, _, _, -, rfl⟩
-    · cases h'
-    · cases h'
-    · rfl
-    · rfl
+    split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
   all_goals simp only [Slice.CType.sliceV?] at h <;>
     first
     | (obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.1 h; rfl)
@@ -73,10 +74,10 @@ theorem isPtrTy_of_isPtr {vo : Bool} {e : Ast.Expr} (h : Typed.isPtr e vo = true
   · next τ hτ => rw [isPtrTy_of_slice hτ]; rfl
   · cases h
 
-theorem isPtrTy_of_isFnPtrE {e : Ast.Expr} (h : Typed.isFnPtrE e = true) : isPtrTy e.ty = true := by
-  simp only [Typed.isFnPtrE, Option.any_eq_true] at h
+theorem isPtrTy_of_isFnPtrE {vo : Bool} {e : Ast.Expr} (h : Typed.isFnPtrE e vo = true) : isPtrTy e.ty = true := by
+  simp only [Typed.isFnPtrE, Typed.tyOf, Option.any_eq_true] at h
   obtain ⟨σ, hσ, hf⟩ := h
-  rw [isPtrTy_of_slice (vo := false) hσ]
+  rw [isPtrTy_of_slice (vo := vo) hσ]
   cases σ <;> simp_all [Slice.Ty.isFnPtr, tyIsPtr]
 
 theorem isPtrTy_of_flt {q : QualType} {k} (h : Slice.QualType.flt? q = some k) : isPtrTy q = false := by
@@ -216,7 +217,7 @@ theorem tyOf_composite {vo : Bool} {e : Ast.Expr} {k : Nat} (h : e.ty.ty = .comp
 `Slice.copyOk`, `copyTyOk_laidOut`), as `RedUB.volAgg` asks. -/
 theorem srcT_assign_laidOut {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
     (h : SrcTAt Y fl vo (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
-    LaidOut Target.x86_64_linux Y.P.composites l.ty.ty := by
+    LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
   have hagg : Typed.aggAssignOk Y l q ty fl false vo = true := by
     rcases h with h | h | h | h
     · have hs := tyOf_composite (vo := vo) hk

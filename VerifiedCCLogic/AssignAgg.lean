@@ -88,8 +88,8 @@ theorem bytesAt_setMem_ne {m : Mem} {b b' : BlockId} {off off' n : Nat} {bs : Li
 
 /-- A structure or union value without padding bytes is stored as it is
 (`PadStore` forces every byte). -/
-theorem padStore_eq {T : Target} {cs : Array Composite} {t : CType} {n : Nat} {bs bs' : List AByte}
-    (hn : bs.length = n) (hp : ∀ i < n, ¬ PadAt T cs t i) (h : PadStore T cs t bs bs') : bs' = bs := by
+theorem padStore_eq {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat} {bs bs' : List AByte}
+    (hn : bs.length = n) (hp : ∀ i < n, ¬ PadAt T cs es t i) (h : PadStore T cs es t bs bs') : bs' = bs := by
   obtain ⟨-, hl, hb⟩ := h
   apply List.ext_getElem hl
   intro i h1 h2
@@ -97,8 +97,8 @@ theorem padStore_eq {T : Target} {cs : Array Composite} {t : CType} {n : Nat} {b
   · exact he
   · exact absurd hpad (hp i (hn ▸ h2))
 
-theorem padStore_self {T : Target} {cs : Array Composite} {t : CType} {n : Nat} {bs : List AByte}
-    (hl : LaidOut T cs t) (hn : bs.length = n) (hp : ∀ i < n, ¬ PadAt T cs t i) : PadStore T cs t bs bs := by
+theorem padStore_self {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType} {n : Nat} {bs : List AByte}
+    (hl : LaidOut T cs es t) (hn : bs.length = n) (hp : ∀ i < n, ¬ PadAt T cs es t i) : PadStore T cs es t bs bs := by
   refine ⟨hl, rfl, ?_⟩
   intro i b b' h1 h2
   rw [h1] at h2; cases h2
@@ -143,8 +143,8 @@ theorem not_volTouchAgg {X : Ctx} {e : Option Ast.Expr} {blk : Block} {off n : N
     · exact hn
   · exact hn
 
-theorem accessOf_composite {T : Target} {t : QualType} {c : CompositeId} (h : t.ty = .composite c) :
-    accessOf T t = none := by
+theorem accessOf_composite {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : QualType} {c : CompositeId} (h : t.ty = .composite c) :
+    accessOf T es t = none := by
   simp [accessOf, chunkOf, h]
 
 /-! ### The premises -/
@@ -176,10 +176,10 @@ structure AsgAgg (X : Ctx) (m : Mem) (lhs src : Ast.Expr) (b off b' off' n al : 
   sameTy : src.ty.ty = lhs.ty.ty
   comp : ∃ c, lhs.ty.ty = .composite c
   noVolIn : ¬ VolIn (X.L.comps X.act.unit) lhs.ty
-  size : objSize X.L.target (X.L.comps X.act.unit) lhs.ty.ty = some n
-  align : objAlign X.L.target (X.L.comps X.act.unit) lhs.ty.ty = some al
-  laid : LaidOut X.L.target (X.L.comps X.act.unit) lhs.ty.ty
-  noPad : ∀ i < n, ¬ PadAt X.L.target (X.L.comps X.act.unit) lhs.ty.ty i
+  size : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lhs.ty.ty = some n
+  align : objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lhs.ty.ty = some al
+  laid : LaidOut X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lhs.ty.ty
+  noPad : ∀ i < n, ¬ PadAt X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lhs.ty.ty i
   read : ReadAt m b' off' n al
   bytes : bytesAt m b' off' n = some bs
   slot : SlotAt m b off n al
@@ -215,28 +215,39 @@ theorem AsgAgg.lhs_done (h : AsgAgg X m lhs src b off b' off' n al bs) {k : RExp
   rw [h.loc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
 /-- The footprint of the source's read (`Red.loadAgg`). -/
-def aggReadFp (fp : Footprint) (b off n : Nat) : Footprint := fp ++ aggBits b off n ++ aggTouches false b off n
+def aggReadFp (m : Mem) (src : Ast.Expr) (fp : Footprint) (b off n : Nat) : Footprint :=
+  fp ++ aggBitsAt m src false b off n ++ aggTouchesAt m src false b off n
 
-theorem reads_aggReadFp {fp : Footprint} (hf : Reads fp) (b off n : Nat) : Reads (aggReadFp fp b off n) := by
+theorem reads_aggReadFp {m : Mem} {src : Ast.Expr} {fp : Footprint} (hf : Reads fp) (b off n : Nat) :
+    Reads (aggReadFp m src fp b off n) := by
   intro t ht
   simp only [aggReadFp, List.mem_append] at ht
   rcases ht with (ht | ht) | ht
   · exact hf t ht
-  · simp only [aggBits, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
-  · simp only [aggTouches, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+  · simp only [aggBitsAt, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+  · simp only [aggTouchesAt, List.mem_map] at ht; obtain ⟨_, -, rfl⟩ := ht; rfl
+
+/-- The source's byte reads, their opacity taken off, are `aggTouches`. -/
+theorem base_aggTouchesAt (m : Mem) (src : Ast.Expr) (w : Bool) (b off n : Nat) :
+    Footprint.base (aggTouchesAt m src w b off n) = aggTouches w b off n := by
+  simp only [Footprint.base, aggTouchesAt, aggTouches, List.map_map]
+  congr 1; funext i
+  simp only [Function.comp_apply, aggKindAt]
+  split <;> rfl
 
 /-- The copy is no inexact overlap (C17 6.5.16.1p3). -/
 theorem AsgAgg.not_overlap (h : AsgAgg X m lhs src b off b' off' n al bs) {fp : Footprint} :
-    ¬ AggSrcOverlap (aggReadFp fp b' off' n) b off n := by
+    ¬ AggSrcOverlap (aggReadFp m src fp b' off' n) b off n := by
   rintro ⟨o, he, hne, h1, h2⟩
-  have hdrop : (aggReadFp fp b' off' n).drop ((aggReadFp fp b' off' n).length - n) = aggTouches false b' off' n := by
-    have : (aggTouches false b' off' n).length = n := by simp [aggTouches]
+  have hdrop : (aggReadFp m src fp b' off' n).drop ((aggReadFp m src fp b' off' n).length - n) =
+      aggTouchesAt m src false b' off' n := by
+    have : (aggTouchesAt m src false b' off' n).length = n := by simp [aggTouchesAt]
     simp only [aggReadFp, List.length_append]
     rw [List.drop_append_of_le_length (by simp [this])]
-    rw [show fp.length + (aggBits b' off' n).length + (aggTouches false b' off' n).length - n =
-      (fp ++ aggBits b' off' n).length by simp [this]]
+    rw [show fp.length + (aggBitsAt m src false b' off' n).length + (aggTouchesAt m src false b' off' n).length - n =
+      (fp ++ aggBitsAt m src false b' off' n).length by simp [this]]
     simp
-  rw [hdrop] at he
+  rw [hdrop, base_aggTouchesAt] at he
   have h0 := congrArg (·[0]?) he
   simp [aggTouches, h.pos] at h0
   obtain ⟨rfl, rfl⟩ := h0
@@ -257,7 +268,7 @@ variable {X : Ctx} {m : Mem} {lhs src : Ast.Expr} {b off b' off' n al : Nat} {bs
 /-- **The steps of the source's read**: its bytes, the memory unchanged. -/
 theorem AsgAgg.red_conv (h : AsgAgg X m lhs src b off b' off' n al bs) {ks : RExpr} (hk : PE X m src ks)
     {r' : RExpr} {m' : Mem} (hred : Red X (.op (.conv .lvalue src cst fe rp) ty [ks]) m r' m') :
-    ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp fp b' off' n) ∧ m' = m := by
+    ∃ fp, Reads fp ∧ r' = .val (.agg bs) (aggReadFp m src fp b' off' n) ∧ m' = m := by
   obtain ⟨c, hc⟩ := h.srcComp
   cases hred with
   | load _ hacc => rw [accessOf_composite hc] at hacc; cases hacc
@@ -291,8 +302,8 @@ theorem AsgAgg.red_conv_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {f
   exact ⟨_, _, .loadAgg h.srcNonvol h.srcNoVolIn hc (by rw [h.sameTy]; exact h.size)
     (by rw [h.sameTy]; exact h.align) (.mk (resolve_at hb hok) hb) (fun t _ => not_writeClash_reads hf t)⟩
 
-theorem not_slice_conv_comp {T : Target} {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
-    {kids : List RExpr} : ¬ RedInSlice T (.op (.conv .lvalue src cst fe rp) ty kids) := by
+theorem not_slice_conv_comp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ RedInSlice T es (.op (.conv .lvalue src cst fe rp) ty kids) := by
   simp [RedInSlice, NodeInSlice, accessOf_composite hc]
 
 theorem not_nullptr_conv_comp {src : Ast.Expr} {c : CompositeId} (hc : src.ty.ty = .composite c)
@@ -361,7 +372,7 @@ theorem AsgAgg.inertA_conv (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al b
       obtain ⟨fp, hf, rfl⟩ := h.src_done hk (hall _ (by simp))
       exact h.red_conv_exists hf (readAt_revealMore hrm h.read)
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by cases ks <;> simp [VolRMWRedex]
     notUB := h.not_redUB_conv hk
     slice := fun hs => absurd hs (not_slice_conv_comp hc) }
@@ -376,7 +387,7 @@ inductive AggR (X : Ctx) (m : Mem) (src : Ast.Expr) (cst fe : Bool) (rp : List C
     (b' off' n : Nat) (bs : List AByte) : RExpr → Prop
   | src : AggR X m src cst fe rp ty rc rl b' off' n bs (.src (.mk (.conv .lvalue src cst fe rp) ty rc rl))
   | node {ks} : PE X m src ks → AggR X m src cst fe rp ty rc rl b' off' n bs (.op (.conv .lvalue src cst fe rp) ty [ks])
-  | val {fp} : Reads fp → AggR X m src cst fe rp ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp fp b' off' n))
+  | val {fp} : Reads fp → AggR X m src cst fe rp ty rc rl b' off' n bs (.val (.agg bs) (aggReadFp m src fp b' off' n))
 
 section
 variable {X : Ctx} {m : Mem} {lhs src rhs : Ast.Expr} {b off b' off' n al : Nat} {bs : List AByte}
@@ -400,7 +411,7 @@ theorem AggR.not_pend {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' 
   cases h <;> cases he
 
 theorem AggR.done {kr : RExpr} (h : AggR X m src cst fe rp ty rc rl b' off' n bs kr) (hd : kr.done.isSome) :
-    ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp fp b' off' n) := by
+    ∃ fp, Reads fp ∧ kr = .val (.agg bs) (aggReadFp m src fp b' off' n) := by
   cases h with
   | val hf => exact ⟨_, hf, rfl⟩
   | _ => simp [RExpr.done] at hd
@@ -445,17 +456,17 @@ theorem AsgAgg.red_node (h : AsgAgg X m lhs src b off b' off' n al bs) {kl kr : 
 the destination is a slot. -/
 theorem AsgAgg.red_node_exists (h : AsgAgg X m lhs src b off b' off' n al bs) {f₁ fp : Footprint}
     (hf₁ : Reads f₁) (hf : Reads fp) {m₁ : Mem} (hs : SlotAt m₁ b off n al) :
-    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off .whole) f₁, .val (.agg bs) (aggReadFp fp b' off' n)])
+    ∃ r' m', Red X (.op (.assign lhs rhs) ty' [.loc (.blk b off .whole) f₁, .val (.agg bs) (aggReadFp m src fp b' off' n)])
       m₁ r' m' := by
   obtain ⟨c, hc⟩ := h.comp
   obtain ⟨blk, hb, hok, hw⟩ := hs
-  have hf₂ := reads_aggReadFp hf b' off' n
+  have hf₂ := reads_aggReadFp (m := m) (src := src) hf b' off' n
   exact ⟨_, _, .assignAgg h.nonvol h.noVolIn hc h.size h.align (noConflict_reads (by simp [hf₁, hf₂]))
     (padStore_self h.laid h.len h.noPad) (.mk (resolve_at hb hok) hb hw h.len)
     (fun t _ => not_writeClash_reads (reads_append hf₁ hf₂) t) h.not_overlap⟩
 
-theorem not_slice_assign_comp {T : Target} {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs.ty.ty = .composite c)
-    {kids : List RExpr} : ¬ RedInSlice T (.op (.assign lhs rhs) ty' kids) := by
+theorem not_slice_assign_comp {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs.ty.ty = .composite c)
+    {kids : List RExpr} : ¬ RedInSlice T es (.op (.assign lhs rhs) ty' kids) := by
   simp [RedInSlice, NodeInSlice, accessOf_composite hc]
 
 theorem not_nullptr_assign_comp {lhs rhs : Ast.Expr} {c : CompositeId} (hc : lhs.ty.ty = .composite c)
@@ -524,7 +535,7 @@ theorem AsgAgg.inertA_node (h : AsgAgg ⟨L, a⟩ m lhs src b off b' off' n al b
       obtain ⟨fp, hf, rfl⟩ := hr.done (hall _ (by simp))
       exact h.red_node_exists hf₁ hf (slotAt_revealMore hrm h.slot)
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB_node hl hr
     slice := fun hs => absurd hs (not_slice_assign_comp hc) }
@@ -763,27 +774,27 @@ theorem noVolIn_ints {cs : Array Composite} {c : CompositeId} {d : Composite} (h
     exact noVolIn_int h2 h3 hv
 
 /-- **A structure of integer members is laid out.** -/
-theorem laidOut_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
-    (hm : d.members.toList.all intMember = true) : LaidOut T cs (.composite c) := by
+theorem laidOut_ints {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
+    (hm : d.members.toList.all intMember = true) : LaidOut T cs es (.composite c) := by
   have hm' : ∀ mb ∈ d.members, ∃ k, mb.type.ty = .int k := fun mb hmb =>
     (intMember_ty (List.all_eq_true.mp hm _ (Array.mem_toList_iff.mpr hmb))).2.2
   refine .comp hd (fun mb hmb _ _ => ?_) fun mb hmb _ => ?_
   · obtain ⟨k, hk⟩ := hm' mb hmb; simp [hk, layoutSize, scalarSize]
   · obtain ⟨k, hk⟩ := hm' mb hmb; exact .leaf (by simp [hk]) (by simp [hk])
 
-theorem not_padAt_int {T : Target} {cs : Array Composite} {k : IntKind} {o : Nat} : ¬ PadAt T cs (.int k) o := by
+theorem not_padAt_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {k : IntKind} {o : Nat} : ¬ PadAt T cs es (.int k) o := by
   intro h; cases h
 
 /-- Byte `o` of the structure `d` is a byte of an integer member. -/
-def intCovered (T : Target) (cs : Array Composite) (d : Composite) (o : Nat) : Bool :=
-  d.members.toList.any fun mb => intMember mb && match layoutSize T cs mb.type.ty with
+def intCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (d : Composite) (o : Nat) : Bool :=
+  d.members.toList.any fun mb => intMember mb && match layoutSize T cs es mb.type.ty with
     | some s => decide (mb.offset ≤ o) && decide (o < mb.offset + s)
     | none => false
 
 /-- **A structure every byte of which is an integer member's has no
 padding byte** (C17 6.2.6.1p6: padding is a byte no member covers). -/
-theorem noPad_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
-    (hc : (List.range d.size).all (intCovered T cs d) = true) (o : Nat) : ¬ PadAt T cs (.composite c) o := by
+theorem noPad_ints {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : CompositeId} {d : Composite} (hd : cs[c]? = some d)
+    (hc : (List.range d.size).all (intCovered T cs es d) = true) (o : Nat) : ¬ PadAt T cs es (.composite c) o := by
   intro h
   cases h with
   | comp hd' hlt _ hp =>
@@ -797,7 +808,7 @@ theorem noPad_ints {T : Target} {cs : Array Composite} {c : CompositeId} {d : Co
     split at hcov
     · rename_i s hs
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcov
-      have hcv : memberCovers T cs mb o := by
+      have hcv : memberCovers T cs es mb o := by
         simp only [memberCovers, hbf]
         exact ⟨hcov.1, fun s' hs' => by rw [hs] at hs'; cases hs'; exact hcov.2⟩
       have := hp _ (Array.mem_toList_iff.mp hmb) hcv

@@ -25,7 +25,9 @@ rule for rule wherever the two meet:
   as ABI values and the sharing closure (as in `Lc`, the library clauses
   of the contract, its precondition and permitted responses, which the
   C semantics reads at the calling unit's edition, are not checked);
-* the parameters allocated and assigned at entry (`BindParams`), slots
+* the parameters allocated and assigned at entry (`BindParams`), but the
+  temp entry parameter (`Func.resParam`), which holds the first argument
+  in its temporary (`Act.start`, `Temps.start`) and has no block; slots
   allocated with the placement condition (`AllocSlots`, C's
   `AllocLocals`), an object that cannot be placed undefined;
 * returns: into a caller of the units (`retInternal`, an indeterminate
@@ -57,7 +59,10 @@ They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
 is proved (`Linearise.correct`). A non-call instruction with
 no step under `R` is undefined (as the C semantics' `exprUB`), as is an
-expression that does not evaluate.
+expression that does not evaluate, but for a failed exposure of a valid
+operand (`ExposeFails`), which refuses (`Step.exposeRefused`). The
+rules' successful exposures have the premises of success
+(`InstrSem.exec_expose`), so the two never overlap.
 
 Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
 external linkage is one block across the units, one with internal
@@ -216,6 +221,13 @@ def Temps.setAll (ρ : Temps) : List (ATemp × Val) → Temps
   | [] => ρ
   | (x, v) :: xs => (ρ.set x v).setAll xs
 
+/-- The temporaries at a function's entry, given its arguments `vs`: none
+assigned but the temp entry parameter `r` (`Func.resParam`), which holds
+the first argument. -/
+def Temps.start (r : Option ATemp) (vs : List Val) : Temps := Temps.init.setAll (r.toList.zip vs)
+
+@[simp] theorem Temps.start_none (vs : List Val) : Temps.start none vs = Temps.init := rfl
+
 /-- What expression evaluation and instructions may consult besides the
 temporaries and the memory: the block of each symbol the unit names, and
 the current instance of each slot. -/
@@ -227,16 +239,6 @@ structure Ctx where
   other. -/
   va : Option C.VaFrame := none
 
-/-- The instruction rules shared with `Lc` (lane A): the value of a pure
-expression (`none`: undefined, for example signed overflow), and the
-steps of an instruction other than a call or a volatile access (none:
-undefined), and the steps of a volatile access (`isVol`), each with its
-event (none: undefined). -/
-structure InstrSem where
-  eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
-  exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
-  vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
-
 /-- Calls are this semantics' own (they suspend the activation). -/
 def isCall : Instr → Bool
   | .call .. => true
@@ -247,6 +249,64 @@ successful one makes an event (`VolEv`), a failed one none (`volUB`). -/
 def isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
+
+/-- **A failed exposure** (`Instr.exposeFrags`, with `eval` the
+operands' values): the operand is a range of a live object, as the
+instruction's rule asks (`IR.InstrStep.exposeFrags`), but the pointer
+fragments among its bytes cannot all be exposed (`Mem.ExposeFrags` has
+no witness). Such an instruction refuses (`Step.exposeRefused`): a
+fault, not undefined behaviour. Any other failure of the exposure
+instruction, of its operand included, is undefined (`Step.opUB`). -/
+def ExposeFails (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
+  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
+      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
+      ¬ ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
+  | _ => False
+
+/-- **A successful exposure's premises** (`Instr.exposeFrags`, with
+`eval` the operands' values): the operand is a range of a live object
+and the pointer fragments among its bytes can all be exposed
+(`Mem.ExposeFrags` has a witness), as `IR.InstrStep.exposeFrags` asks.
+True of every other instruction. Every instruction rules' successful
+exposure has them (`InstrSem.exec_expose`), so a failed exposure
+(`ExposeFails`) has no successful step. -/
+def ExposeOk (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
+  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
+      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
+      ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
+  | _ => True
+
+/-- An exposure with the premises of success has not failed. -/
+theorem ExposeOk.not_fails {eval : {t : Sty} → Expr t → Option Val} {m : Mem} {i : Instr}
+    (h : ExposeOk eval m i) : ¬ ExposeFails eval m i := by
+  cases i with
+  | exposeFrags p n =>
+    obtain ⟨pp, b, off, sub, blk, hp, hn, hb, -, -, -, hw⟩ := h
+    rintro ⟨pp', b', off', sub', blk', hp', hn', hb', -, -, -, hno⟩
+    rw [hp] at hp'; cases hp'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    exact hno hw
+  | _ => exact id
+
+/-- The instruction rules shared with `Lc` (lane A): the value of a pure
+expression (`none`: undefined, for example signed overflow), and the
+steps of an instruction other than a call or a volatile access (none:
+undefined, but for a failed exposure, `ExposeFails`, which refuses),
+and the steps of a volatile access (`isVol`), each with its event
+(none: undefined). A successful exposure has the premises of
+`IR.InstrStep.exposeFrags` (`exec_expose`), so a failed one has no
+step and refuses only. -/
+structure InstrSem where
+  eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
+  exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
+  vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
+  exec_expose : ∀ {c ρ m i ρ' m'}, exec c ρ m i ρ' m' → ExposeOk (eval c ρ) m i
+
+/-- An instruction the rules step has not failed to expose. -/
+theorem InstrSem.exec_not_exposeFails (R : InstrSem) {c ρ m i ρ' m'} (h : R.exec c ρ m i ρ' m') :
+    ¬ ExposeFails (R.eval c ρ) m i :=
+  (R.exec_expose h).not_fails
 
 /-- The width of a volatile access's value at IR type `t` (as
 `Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/
@@ -372,8 +432,12 @@ inductive State where
   | halted
   /-- The program has trapped (`Term.trap`). -/
   | trapped
-  /-- The units refused at a handover whose shared dead fragments cannot
-  all be resolved (`C.State.refused`): a fault. -/
+  /-- The units refused (`C.State.refused`): a fault. At a handover, where
+  a placement-dependent preparation (for example a return's ABI value,
+  `ToAbiRet`) has no witness at the memory but has one at some choice of
+  addresses, or where the shared dead fragments cannot all be resolved;
+  or at an exposure instruction whose fragments cannot all be exposed
+  (`exposeRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -487,9 +551,11 @@ inductive BindParams (f : Func) (u : Nat) : (SlotId → Option BlockId) → Mem 
       BindParams f u (setSlot σ s (m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2) m₂ ps vs σ' m' bs →
       BindParams f u σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (f.tables.declTy u d.type) (.object true) .unit false).2 :: bs)
 
-/-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
-def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
-  { unit := u, fn, slots := σ, live := bs, temps := Temps.init }
+/-- A fresh activation of `fn` of unit `u`, its parameters bound: the
+slot parameters' instances `σ` and `bs`, and the temp entry parameter
+holding the first of the arguments `vs` (`Temps.start`). -/
+def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) (vs : List Val) : Act :=
+  { unit := u, fn, slots := σ, live := bs, temps := Temps.start fn.resParam vs }
 
 section Semantics
 
@@ -503,22 +569,24 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   /-- A call to a function defined by one of the units (C11
   6.5.2.2p4–10): its signature must be the call's (6.5.2.2p9; the slice
   asks for identical types), no argument indeterminate (the C
-  semantics' explicit restriction), the parameters allocated and
-  assigned; the callee starts at its entry block. -/
+  semantics' explicit restriction), the first argument initialising the
+  temp entry parameter (`Func.resParam`, `Act.start`), if the callee has
+  one, and the slot parameters allocated and assigned the arguments
+  after it (`Func.slotArgs`); the callee starts at its entry block. -/
   | internal {p vs b blk u sym fn σ m' bs eb va bva m''} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
       funcIn gs u sym = some fn → SigFits fn.va fn.sig sig → (∀ v ∈ vs, ¬ v.Indet) →
-      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length vs) σ m' bs →
-      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys (vs.drop fn.params.length) m' bs va bva m'' →
+      BindParams fn u (fun _ => none) m fn.params (namedArgs fn.va fn.params.length (fn.slotArgs vs)) σ m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys ((fn.slotArgs vs).drop fn.params.length) m' bs va bva m'' →
       fn.block fn.entry = some eb →
       CallStep log a dst f sig args body term stk m none
-        (.run eb.body eb.term { Act.start u fn σ bva with va } (.internal dst body term a :: stk) m'')
+        (.run eb.body eb.term { Act.start u fn σ bva vs with va } (.internal dst body term a :: stk) m'')
   /-- A call to a function of the environment: the arguments become ABI
   values at their types (exposing the blocks of pointers), everything
   reachable from them is shared, and the environment has control. As in
   `Lc`, the contract's precondition is not checked, and the environment's
-  definition of `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked
+  definition of `sym` (`C.ExtCallOK`, `Mem.extCalls`) is neither checked
   nor recorded; the call's signature agrees with every declaration of
   `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
   with the declaration's parameters and has its result). -/
@@ -570,7 +638,7 @@ def RetShape : List Frame → Option AbiVal → Prop
 be called, any arguments; at a function, its parameters' shapes. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
   (¬ ∃ u fn, CallInTarget gs m fa u fn) ∨
-    ∃ u fn, CallInTarget gs m fa u fn ∧ ArgsFit (fn.params.map (·.2)) args
+    ∃ u fn, CallInTarget gs m fa u fn ∧ ArgsFit fn.paramTys args
 
 /-- The environment broke its contract with event `ev`, after the trace
 `log` (as `C.EnvViolation`). A response without the shapes of the
@@ -638,9 +706,20 @@ inductive Step : State → Option Event → State → Prop
   | op {i body term a stk m ρ' m'} : isCall i = false → isVol i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
       Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
   /-- An instruction with no step is undefined (the rules give a step to
-  every defined case). -/
+  every defined case), but for a failed exposure (`exposeRefused`). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
-      Step (.run (.op i :: body) term a stk m) none .wrong
+      ¬ ExposeFails (R.eval (a.ctx gs) a.temps) m i → Step (.run (.op i :: body) term a stk m) none .wrong
+  /-- A failed exposure (`ExposeFails`) refuses: a fault, never undefined
+  behaviour. The operand is a valid range of a live object (any one, not
+  only a returned object), but `Mem.ExposeFrags` has no witness for its
+  bytes. A dead fragment may have no address to reveal, and a live
+  fragment with an offset past its block's end cannot be converted
+  (`PtrToInt`), whatever the placement. The lowering emits the
+  instruction for a memory return, whose placement refusal in C is
+  `C.Step.retOutMemRefused`. No rule's successful step overlaps it
+  (`InstrSem.exec_expose`). -/
+  | exposeRefused {p n body term a stk m} : ExposeFails (R.eval (a.ctx gs) a.temps) m (.exposeFrags p n) →
+      Step (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused
   /-- A volatile access, by the shared rules, with its event, appended to
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/
@@ -782,13 +861,13 @@ inductive Step : State → Option Event → State → Prop
   or as a callback during an external call. -/
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
+      BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs → fn.block fn.entry = some eb → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
-        (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops lo w)) m₃)
+        (.run eb.body eb.term (Act.start u fn σ bs vs) (recordEv stk (.callIn f args ops lo w)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget gs m₁ f u fn → m.EnvOps (E.area log) ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ m₃ bs, BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   /-- The environment terminates the process, after its operations (as
   the top-level caller's contract allows, when no call is pending). -/

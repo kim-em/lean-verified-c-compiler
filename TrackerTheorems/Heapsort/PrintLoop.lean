@@ -86,7 +86,7 @@ theorem reach_pcReadyM (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (h
   rw [← hch] at hr ⊢
   rw [he, hA.unit] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (by rw [hA.unit]; exact hi.recordExt hx))
 end
 
 theorem pieces_prefix {j m : Nat} (h : j ≤ m) : ∃ rest, pieces m = pieces j ++ rest := by

@@ -87,7 +87,7 @@ def tyShape (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType
     | some .f32 => some (.sse 32)
     | some .f64 => some (.sse 64)
     | none => none
-  | .composite c => (objSize T cs (.composite c)).map .agg
+  | .composite c => (objSize T cs es (.composite c)).map .agg
   | .enum e =>
     match es[e]? with
     | some info => if info.complete then int info.compatible else none
@@ -145,9 +145,9 @@ caller provides the space for the value and passes its address as the
 first argument; the callee stores the value there and returns the
 address. This is only the part of the MEMORY class the semantics
 supports (sketch; the definition is normative); the rest is outside the
-domain (`DefCovered`). Its rules are `InArgs.mem` and `BindRes` at
-entry, and `Step.retOutMem` and `Step.retOutMemMissing` at the return. -/
-def retInMem (T : Target) (cs : Array Composite) : CType → Bool
+domain (`DefCovered`). Its rules are `InArgs.mem` at entry, and
+`Step.retOutMem` and `Step.retOutMemMissing` at the return. -/
+def retInMem (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
   | .composite c =>
     T.vaList == .sysvX86_64 &&
       match cs[c]? with
@@ -171,7 +171,7 @@ the domain itself, a `long double` (`noAbiTy`) or a structure or union
 definition's parameters. -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
-    (RetCovered T es r || (d == .outbound && retInMem T cs r.ty)) && p &&
+    (RetCovered T es r || (d == .outbound && retInMem T cs es r.ty)) && p &&
     ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
     (d == .outbound || !v)
 
@@ -180,8 +180,14 @@ in memory (`retInMem`: the call in passes its address first), it is not
 variadic, and each parameter its body binds is covered: the type the
 caller passes (`Param.incoming`, the promoted type for a K&R definition)
 is a scalar of the slice, neither it nor the declared type is a `va_list`
-(atomic or not), and the declared type is no enumerated type, atomic or
-not, as no rule binds one (`EnumParams`). The parameters are the body's,
+(atomic or not), and a declared type that is enumerated, atomic or not,
+has a chunk in the unit's enum table `es` (`chunkOf`: the compatible
+type's, for a complete enumeration wider than a byte), as `BindParams`
+binds only such a one: an atomic, one-byte, bit-precise or incomplete
+one is bound by no rule (`EnumParams`). The argument for a covered one is
+read as its compatible integer type (`OfAbi.enum`), or for a K&R
+definition as its promoted type, and converted at entry (`entryVal`).
+The parameters are the body's,
 not the type's: the type can be an earlier compatible declaration's
 (`int cb(enum E);` then `int cb(int x) {...}`, or the other way round),
 or have no prototype (a K&R definition, or `int cb() {...}`, C17
@@ -195,10 +201,10 @@ promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
 `Linked.WF.knrProto` distinguishes them. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
-  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs r.ty) && !v) &&
+  (match ft with | .mk r _ v _ => (RetCovered T es r || retInMem T cs es r.ty) && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
-    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
+    (!isEnum q.var.type.ty.nonAtomic || (chunkOf T es q.var.type.ty).isSome) && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
 
 end VerifiedCC.C

@@ -35,13 +35,13 @@ namespace TrackerTheorems.Revcast
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
-theorem freeAll_extDefs : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem freeAll_extCalls : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [freeAll_extDefs]; rfl
-    · exact freeAll_extDefs m bs
+    · rw [freeAll_extCalls]; rfl
+    · exact freeAll_extCalls m bs
 
 theorem freeAll_next : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).next = m.next
   | _, [] => rfl
@@ -60,7 +60,7 @@ theorem TxHas.congr {m : Mem} {f g : Nat → Int} (h : TxHas m f) (e : ∀ x, x 
 (module documentation). -/
 structure RB (m P : Mem) : Prop where
   ok : MemOK P
-  ext : P.extDefs = m.extDefs
+  ext : P.extCalls = m.extCalls
   low : ∀ c, c < m.next → c ≠ 0 → P.blocks c = m.blocks c
   tx : TxBlk P
   pos : 0 < m.next
@@ -76,7 +76,7 @@ theorem setMem (h : RB m P) {c : BlockId} (hc : c = 0 ∨ m.next ≤ c)
     (hp : ∀ blk, P.blocks c = some blk → blk.shared = false) (off : Nat) (bs : List AByte) :
     RB m (VerifiedCC.Logic.setMem P c off bs) where
   ok := h.ok.setMem hp off bs
-  ext := by rw [setMem_extDefs]; exact h.ext
+  ext := by rw [setMem_extCalls]; exact h.ext
   low c' h1 h2 := by rw [setMem_blocks_ne (by bomega)]; exact h.low c' h1 h2
   tx := by
     rcases hc with rfl | hc
@@ -127,7 +127,7 @@ theorem observed (h : RB m P) (ho : Observed P P') : RB m P' where
 /-- **A block from `m.next + 4` on dies.** -/
 theorem free (h : RB m P) {D : BlockId} (hD : m.next + 4 ≤ D) (hal : P.isAlive D) : RB m (P.freeAll [D]) where
   ok := by obtain ⟨blk, hb, ha⟩ := hal; exact h.ok.freeAll_one hb ha
-  ext := by rw [freeAll_extDefs]; exact h.ext
+  ext := by rw [freeAll_extCalls]; exact h.ext
   low c h1 h2 := by
     rw [freeAll_blocks_notMem _ _ (b := c) (by simp; bomega)]; exact h.low c h1 h2
   tx := h.tx.of_blocks (freeAll_blocks_notMem _ _ (b := 0) (by simp; bomega))
@@ -197,14 +197,14 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
     have h₁ : RS m o n f j P₁ := h.of_blocks (h.rb.observed ho) (by rw [ho.blocks]) (by rw [ho.blocks])
       (by rw [ho.blocks])
     -- The pass's block: `t` allocated.
-    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
       intro x hx
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx
-      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _⟩
+      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _ _⟩
     obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc h₁.rb.ok
     have hcd₁ : CellAt M₁ P₁.next 1 1 := by
-      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _)
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _ _)
     refine exec_block hal (exec_nullSeq ?_)
     generalize hD : P₁.next = D at hcd₁ hp₁
     have hDn : m.next + 4 ≤ D := hD ▸ h₁.rb.next
@@ -319,7 +319,7 @@ end
 other than `text`'s, a `next` no lower, and `text`'s block the same
 object with the `n` bytes from `o` reversed. -/
 def RvRet (m : Mem) (o n : Nat) (f : Nat → Int) (M : Mem) : Prop :=
-  M.extDefs = m.extDefs ∧ (∀ c, c < m.next → c ≠ 0 → M.blocks c = m.blocks c) ∧ m.next ≤ M.next ∧ TxBlk M ∧
+  M.extCalls = m.extCalls ∧ (∀ c, c < m.next → c ≠ 0 → M.blocks c = m.blocks c) ∧ m.next ≤ M.next ∧ TxBlk M ∧
     TxHas M (revF f o n)
 
 /-- **`reverse(text + o, n)` reverses the word** (module documentation):
@@ -363,20 +363,20 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   obtain ⟨l2, lc₁, lc₂, ll, a, c, d, lw, lt, lsl, lsh, a₁, lhl, l₁, l₂, a₂, i₁, i₂, d₁, d₂, hbody⟩ := rvBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["lo", "hi"], ∃ lv n al, (rvAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (rvAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (rvAct u m.next).unit) (L.enums (rvAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _⟩
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal (exec_nullSeq ?_)
   have hA : RvA u m.next (rvBAct u m.next) := rvA_start
   have hclo : CellAt M₁ (m.next + 2) 8 8 := by
-    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _)
   have hchi : CellAt M₁ (m.next + 3) 8 8 := by
-    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hold : ∀ c, c < m.next + 2 → M₁.blocks c = (rvEntry L u m o n).blocks c := fun c hc =>
     hp₁.old c (by rw [hEn]; exact hc)
@@ -455,7 +455,7 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   · show RvRet m o n f F
     refine ⟨?_, fun c h1 h2 => ?_, ?_, h.rb.tx.of_blocks (eF 0 hpos),
       TxHas.congr (h.has.of_blocks (eF 0 hpos)) fun x _ => swF_half f o n x⟩
-    · rw [← hF, freeAll_extDefs, freeAll_extDefs]; exact h.rb.ext
+    · rw [← hF, freeAll_extCalls, freeAll_extCalls]; exact h.rb.ext
     · rw [eF c h1]; exact h.rb.low c h1 h2
     · rw [← hF, freeAll_next, freeAll_next]; have := h.rb.next; bomega
   · show MemOK F

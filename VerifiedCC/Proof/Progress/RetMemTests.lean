@@ -16,10 +16,14 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
 
 * **`f`'s unit has `UnitsAt.memRes`'s predicate** (`MemResOK`,
   `unitT_memRes`): its result is laid out, with a size and an alignment,
-  and no non-volatile view of it has a volatile member. **A unit with a
+  no non-volatile view of it has a volatile member, and it satisfies
+  `Slice.copyTyOk` (`unitT_copy`). **A unit with a
   definition whose result is returned in memory and has a volatile
   member is not `UnitsAt`, through `memRes` alone** (`unitV_not_memRes`,
-  `not_unitsAt_vol`), so the hypothesis does work.
+  `not_unitsAt_vol`), so the hypothesis does work. **A laid-out,
+  non-volatile result with a `long double` member fails `memRes`
+  through `Slice.copyTyOk` alone** (`unitL_old`, `unitL_not_copy`,
+  `unitL_not_memRes`).
 * **The typed `return x;` takes `RetMemE`'s first form**
   (`retE_good`, `retE_shape`, `GoodSAt.retMem`), which unfolds to the
   second (`retE_unfold`), designates `x`'s object in the third
@@ -79,8 +83,8 @@ def unitV : Program := unitOf #[vComp]
 
 def linkOf (P : Program) : Linked := { target := Target.x86_64_linux, profile := fun _ => Profile.base, units := [P] }
 
-theorem retInMem_t : retInMem Target.x86_64_linux #[tComp] (.composite 0) = true := by decide
-theorem retInMem_v : retInMem Target.x86_64_linux #[vComp] (.composite 0) = true := by decide
+theorem retInMem_t : retInMem Target.x86_64_linux #[tComp] #[] (.composite 0) = true := by decide
+theorem retInMem_v : retInMem Target.x86_64_linux #[vComp] #[] (.composite 0) = true := by decide
 
 /-- The fixture is scoped and typed, at either flag of the floats slice
 and of volatile accesses: `UnitsAt`'s other facts are those of a real
@@ -98,8 +102,16 @@ theorem longTy_notVolIn {cs : Array Composite} : ¬ VolIn cs longTy := by
   | elem h => cases h
   | member h => cases h
 
+/-- `struct t` is of the types a structure assignment of the slice
+copies (`Slice.copyTyOk`). -/
+theorem unitT_copy : Slice.copyTyOk unitT.composites unitT.enums (unitT.composites.size + 1) fF.type.ret.ty = true := by
+  show Slice.copyTyOk #[tComp] #[] 2 (.composite 0) = true
+  simp [Slice.copyTyOk, tComp, mem, longTy, Slice.maxCopySize]
+  exact ⟨⟨rfl, rfl⟩, by simp [QualType.ty, Slice.copyTyOk]⟩
+
 /-- `memRes` of `unitT`: `struct t` is laid out, 24 bytes aligned to 8,
-and its members are not volatile. -/
+its members are not volatile, and it satisfies `Slice.copyTyOk`
+(`unitT_copy`). -/
 theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
   intro d hd b _ _
   simp only [unitT, unitOf, List.mem_singleton] at hd
@@ -108,7 +120,7 @@ theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
     intro mb hmb
     simp only [tComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
     rcases hmb with rfl | rfl | rfl <;> rfl
-  refine ⟨.comp (d := tComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_⟩
+  refine ⟨.comp (d := tComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_, unitT_copy⟩
   · rw [hty mb hmb]; decide
   · rw [hty mb hmb]; exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
   · intro q hq hv h
@@ -126,7 +138,7 @@ theorem unitT_memRes : MemResOK Target.x86_64_linux unitT := by
 /-- `memRes` fails of `unitV`: the non-volatile `struct v` has volatile
 members. -/
 theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
-  (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2 tTy rfl rfl
+  (h fF (List.mem_singleton_self _) fBody rfl retInMem_v).2.2.2.1 tTy rfl rfl
     (.member (i := 0) (mb := mem "a" vLongTy 0) rfl rfl (.here rfl) (.inl rfl))
 
 /-- **A unit with a definition whose result is returned in memory and has
@@ -134,6 +146,68 @@ a volatile member is not `UnitsAt`**, by `memRes`: the rest of
 `UnitsAt` is not used. -/
 theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt fl vo (linkOf unitV) := fun hU =>
   unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
+
+/-- `struct l { long double x; long y; }`: 32 bytes aligned to 16, laid
+out, with no volatile part, but with a `long double` member, which
+`Slice.copyTyOk` refuses. -/
+def ldTy : QualType := .mk (.float .longDouble) {} none
+def lComp : Composite :=
+  { tag := some "l", isUnion := false,
+    members := #[{ name := some "x", type := ldTy, offset := 0, align := 16 }, mem "y" longTy 16],
+    size := 32, align := 16, complete := true, hasFlexibleArray := false, packed := false }
+/-- `f` returning `struct l`. -/
+def unitL : Program := unitOf #[lComp]
+
+theorem retInMem_l : retInMem Target.x86_64_linux #[lComp] #[] (.composite 0) = true := by decide
+
+theorem ldTy_notVolIn {cs : Array Composite} : ¬ VolIn cs ldTy := by
+  intro h
+  cases h with
+  | here h => cases h
+  | elem h => cases h
+  | member h => cases h
+
+/-- `struct l` has every conjunct of `MemResOK` but the last: it is laid
+out, has a size and an alignment, and no non-volatile view of it has a
+volatile member. -/
+theorem unitL_old : LaidOut Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty ∧
+    (objSize Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty).isSome ∧
+    (objAlign Target.x86_64_linux unitL.composites unitL.enums fF.type.ret.ty).isSome ∧
+    (∀ q : QualType, q.ty = fF.type.ret.ty → q.quals.volatile = false → ¬ VolIn unitL.composites q) := by
+  have hty : ∀ mb ∈ lComp.members, mb.type = ldTy ∨ mb.type = longTy := by
+    intro mb hmb
+    simp only [lComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
+    rcases hmb with rfl | rfl
+    · exact .inl rfl
+    · exact .inr rfl
+  refine ⟨.comp (d := lComp) rfl (fun mb hmb _ _ => ?_) (fun mb hmb _ => ?_), by decide, by decide, ?_⟩
+  · rcases hty mb hmb with h | h <;> rw [h] <;> decide
+  · rcases hty mb hmb with h | h <;> rw [h] <;> exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
+  · intro q hq hv h
+    cases h with
+    | here h => rw [hv] at h; cases h
+    | elem h => rw [hq] at h; cases h
+    | @member _ c i mb h hm hvm _ =>
+      rw [hq] at h; cases h
+      have hmb : mb ∈ lComp.members := by
+        simp only [memberOf, unitL, unitOf, fF, fTy, tTy] at hm
+        exact Array.mem_of_getElem? hm
+      rcases hty mb hmb with h | h <;> rw [h] at hvm
+      · exact ldTy_notVolIn hvm
+      · exact longTy_notVolIn hvm
+
+/-- ... and fails the last: `Slice.copyTyOk` refuses the `long double`
+member. -/
+theorem unitL_not_copy : Slice.copyTyOk unitL.composites unitL.enums (unitL.composites.size + 1) fF.type.ret.ty = false := by
+  show Slice.copyTyOk #[lComp] #[] 2 (.composite 0) = false
+  simp [Slice.copyTyOk, lComp, mem, ldTy, longTy, Slice.maxCopySize, QualType.ty]
+
+/-- **`memRes` fails of `unitL` through `copyTyOk` alone**: the other
+conjuncts hold (`unitL_old`). -/
+theorem unitL_not_memRes : ¬ MemResOK Target.x86_64_linux unitL := fun h => by
+  have := (h fF (List.mem_singleton_self _) fBody rfl retInMem_l).2.2.2.2
+  rw [unitL_not_copy] at this
+  cases this
 
 /-! ### The forms of `return x;` -/
 
@@ -182,7 +256,7 @@ theorem xLoad : Red ⟨linkOf unitT, aT.bind "x" 2⟩ (.op (.conv .lvalue xE fal
     mX (.val (.agg xBytes) (aggBits 2 0 24 ++ aggTouches false 2 0 24)) (mX.commit (.blk 2 0 .whole) true) := by
   rw [← xBlk_bytes]
   refine .loadAgg (X := ⟨linkOf unitT, aT.bind "x" 2⟩) (e := xE) (fp := []) (c := 0) (n := 24) (al := 8) rfl
-    ((unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).2.2.2 tTy rfl rfl) rfl (by decide) (by decide)
+    ((unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).2.2.2.1 tTy rfl rfl) rfl (by decide) (by decide)
     (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl) fun _ _ => by simp [WriteClash]
   simp only [Mem.locOf, Ptr.loc, (hc.1.1 2 xBlk rfl).2.2.2 4096 rfl]
 

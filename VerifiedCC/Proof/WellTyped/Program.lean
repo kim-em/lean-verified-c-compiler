@@ -74,7 +74,7 @@ declarations' part, which the definitions' references reach,
 `used_refs`) and `compGlobal`. -/
 theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
+    (checkGlobal p.enums g true).rejections.isEmpty = true ∧ (compGlobal p.composites p.enums p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts (fl := true) h
   have hused : (g.status == .declaration) = true → (defsOf true p).refs.toList.contains g.symbol = true := by
     intro hdecl
@@ -90,14 +90,14 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
       have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf true p).refs.toList.contains g.symbol
-        then (checkGlobal g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+        then (checkGlobal p.enums g true).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
       rw [if_pos (by simp [hdecl, hm])] at this
       exact this
     · unfold defsOf defs₀Of at hd
       rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
       have hgs := hd.1.1
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g true).rejections)
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g true).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
   · have hcc := check_comps h
@@ -105,7 +105,7 @@ theorem global_checked {p : Program} (h : InSlice p) {g : GlobalVar} (hg : g ∈
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol
-      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.enums p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf true p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf true p).refs := by simpa using hused hdecl
@@ -132,7 +132,7 @@ theorem deepAll_root {cs : Array Composite} {P : Composite → Bool} {c : Nat} (
     exact ⟨d, rfl, h.1⟩
 
 /-- A structure or union of the slice (`compOk`) has a positive size. -/
-theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
+theorem compOk_size {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} (h : compOk cs es c = true) :
     ∃ sz, C.compSize cs c = some sz ∧ 0 < sz := by
   obtain ⟨d, hd, hp⟩ := deepAll_root h
   simp only [compShallowOk, Bool.and_eq_true, decide_eq_true_eq] at hp
@@ -141,14 +141,14 @@ theorem compOk_size {cs : Array Composite} {c : Nat} (h : compOk cs c = true) :
 
 /-- A structure or union object, or an array of them to any depth, has
 the size of its entry times the number of structures or unions. -/
-theorem compObject_objSize {cs : Array Composite} : ∀ {q : QualType} {c n sz : Nat},
+theorem compObject_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} : ∀ {q : QualType} {c n sz : Nat},
     QualType.compObject? q = some (c, n) → C.compSize cs c = some sz →
-    C.objSize Target.x86_64_linux cs q.ty = some (n * sz)
+    C.objSize Target.x86_64_linux cs es q.ty = some (n * sz)
   | .mk t qs w, c, n, sz, hco, hsz => by
     rcases compObject_cases hco with ⟨h1, -, rfl⟩ | ⟨⟨et, eq, ew⟩, k, m, h1, -, -, he, rfl⟩
     · simp only [QualType.ty] at h1; subst h1; simp [QualType.ty, C.objSize, hsz]
     · simp only [QualType.ty] at h1; subst h1
-      have := compObject_objSize he hsz
+      have := compObject_objSize (es := es) he hsz
       simp only [QualType.ty] at this
       simp [QualType.ty, C.objSize, this, Nat.mul_assoc]
 termination_by q => sizeOf q
@@ -156,15 +156,15 @@ decreasing_by all_goals (subst_vars; simp_wf; omega)
 
 /-- A structure or union object, or an array of them, of an entry of
 positive size has a positive size. -/
-theorem compObject_pos {cs : Array Composite} {q : QualType} {c n sz : Nat}
+theorem compObject_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {c n sz : Nat}
     (hco : QualType.compObject? q = some (c, n)) (hsz : C.compSize cs c = some sz) (hpos : 0 < sz) :
-    (C.objSize Target.x86_64_linux cs q.ty).any (0 < ·) = true := by
+    (C.objSize Target.x86_64_linux cs es q.ty).any (0 < ·) = true := by
   have hn : 0 < n := compObject_count_pos hco
   simp [compObject_objSize hco hsz, Nat.mul_pos hn hpos]
 
 /-- A floating object has a positive size. -/
-theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q).isSome = true) :
-    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+theorem flt_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} (h : (QualType.flt? q).isSome = true) :
+    ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨-, ht, hk'⟩ := flt_parts hk
   rw [ht]
@@ -176,16 +176,16 @@ theorem flt_objSize {cs : Array Composite} {q : QualType} (h : (QualType.flt? q)
   · exact absurd rfl hk'
 
 /-- A pointer object has a positive size. -/
-theorem ptr_objSize {cs : Array Composite} {q : QualType} (h : ∃ p, q.ty = .pointer p) :
-    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+theorem ptr_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} (h : ∃ p, q.ty = .pointer p) :
+    ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨p, hp⟩ := h
   rw [hp]
   exact ⟨Target.x86_64_linux.pointer.size, by simp [C.objSize, C.scalarSize], by decide⟩
 
 /-- An object of a type of `sliceV?` (an integer or a pointer) has a
 positive size. -/
-theorem sliceV_objSize {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
-    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n := by
+theorem sliceV_objSize {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.sliceV? q = some τ) :
+    ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n := by
   obtain ⟨t, qs, w, rfl, ht⟩ := Lower.sliceV_ty h
   rcases Lower.ctype_sliceV ht with ⟨k, hk, rfl, -⟩ | ⟨p, -, rfl, -⟩
   · refine ⟨(Target.x86_64_linux.intLayout k).size, by simp [QualType.ty, C.objSize, C.scalarSize], ?_⟩
@@ -193,11 +193,11 @@ theorem sliceV_objSize {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slic
   · exact ptr_objSize ⟨p, rfl⟩
 
 /-- A volatile object of the slice (`Slice.volObjTy`) has a positive size. -/
-theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy q = true →
-    ∃ n, C.objSize Target.x86_64_linux cs q.ty = some n ∧ 0 < n
+theorem volObjTy_pos {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} : ∀ {q : QualType}, Slice.volObjTy q = true →
+    ∃ n, C.objSize Target.x86_64_linux cs es q.ty = some n ∧ 0 < n
   | .mk (.array e (.fixed n)) _ _, h => by
     simp only [Slice.volObjTy, Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨m, hm, hp⟩ := volObjTy_pos (cs := cs) h.2
+    obtain ⟨m, hm, hp⟩ := volObjTy_pos (cs := cs) (es := es) h.2
     obtain ⟨t, _, _⟩ := e
     exact ⟨n * m, by simp_all [QualType.ty, C.objSize], Nat.mul_pos h.1.2 hp⟩
   | .mk (.int k) _ _, h => by
@@ -210,16 +210,16 @@ theorem volObjTy_pos {cs : Array Composite} : ∀ {q : QualType}, Slice.volObjTy
   | .mk (.pointer _) _ _, h | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
 
 /-- **An object the slice checks has a type of positive size.** -/
-theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal g true).rejections.isEmpty = true)
-    (h2 : (compGlobal cs fs g).rejections.isEmpty = true) :
-    (C.objSize Target.x86_64_linux cs g.type.ty).any (0 < ·) = true := by
+theorem global_pos {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalVar} (h1 : (checkGlobal es g true).rejections.isEmpty = true)
+    (h2 : (compGlobal cs es fs g).rejections.isEmpty = true) :
+    (C.objSize Target.x86_64_linux cs es g.type.ty).any (0 < ·) = true := by
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   have hobj := h1.1.1.1.1.1
   unfold checkObjTyV at hobj
   split at hobj
   · split at hobj
-    · obtain ⟨n, hn, hpos⟩ := volObjTy_pos (cs := cs) ‹_›
+    · obtain ⟨n, hn, hpos⟩ := volObjTy_pos (cs := cs) (es := es) ‹_›
       simp [hn, hpos]
     · simp [reject_append_ne] at hobj
   unfold checkObjTy at hobj
@@ -237,12 +237,20 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
       simp only at hobj
       cases hfp : Slice.CType.fnTyOut g.type.ty
       rotate_left
-      · rw [hfp] at hobj; simp [reject_ne] at hobj
+      · by_cases hp : (QualType.sliceP? g.type).isSome = true
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
+          obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
+          simp [hn, hpos]
+        rw [hfp] at hobj; simp [hp, reject_ne] at hobj
+      by_cases hp : (QualType.sliceP? g.type).isSome = true
+      · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hp
+        obtain ⟨n, hn, hpos⟩ := sliceV_objSize (cs := cs) (es := es) (Lower.sliceV_of_sliceP hτ)
+        simp [hn, hpos]
       rw [hfp] at hobj
-      simp only [Bool.false_eq_true, ↓reduceIte] at hobj
+      simp only [hp, Bool.false_eq_true, ↓reduceIte] at hobj
       split at hobj
       · rename_i hf
-        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hf
+        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) (es := es) hf
         simp [hn, hpos]
       · simp [reject_ne] at hobj
     | some cn =>
@@ -263,23 +271,21 @@ theorem global_pos {cs : Array Composite} {fs : Array FunctionDecl} {g : GlobalV
 
 /-- A checked parameter or result type is one of `Typed.sigTyOk` at `vol
 := true` (with its pointers to volatile, #1190 (a)). -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sig {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q).rejections.isEmpty = true) : Typed.sigTyOk q true = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht]
+  · rename_i t ht; simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht]
   · split at h <;> simp [reject_ne] at h
 
 /-- A checked parameter or result type of the floats slice is one of
 `Typed.sigTyOk` or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigF {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     Typed.sigTyOk q true = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV?_of_slice? ht])
+  · rename_i t ht; exact .inl (by simp [Typed.sigTyOk, Lower.sliceV_of_sliceP ht])
   · split at h
     · simp [reject_ne] at h
     · simp only at h
@@ -317,13 +323,12 @@ theorem checkFunType_sliceSig {loc : SrcPos} {name : String} {f : FunType}
 /-- A checked parameter or result type of the floats slice, as the proofs
 have it (`Lower.slicePG`, with its pointers to volatile and the pointers
 to functions over them), or a floating type. -/
--- interface of #1190 (a)-2: re-proved there, statement unchanged
 theorem checkTy_sigP {loc : SrcPos} {w : String} {q : QualType}
     (h : (checkTy loc w q true).rejections.isEmpty = true) :
     (Lower.slicePG q).isSome = true ∨ (Slice.QualType.flt? q).isSome = true := by
   unfold checkTy at h
   split at h
-  · rename_i t ht; exact .inl (by unfold Lower.slicePG; split <;> simp [Lower.sliceV?_of_slice? ht, ht])
+  · rename_i t ht; exact .inl (by rw [Lower.slicePG_eq, ht]; rfl)
   · split at h
     · simp [reject_ne] at h
     · simp only at h

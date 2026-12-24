@@ -81,7 +81,7 @@ theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit.view dblFn dblAc
 `double`'s. -/
 example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) :
     (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
-  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h
+  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h (by decide)
   refine ⟨hb, ?_⟩
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
   rw [this] at hsig; rw [← Option.some.inj hsig]
@@ -98,6 +98,8 @@ theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view
   ok := ⟨fun x _ s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx,
     fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
   va := rfl
+  res := by decide
+  resVal := fun _ h => by cases h
 
 /-- `return 1.0;` typed at the flag. -/
 theorem ret_tinv {vo : Bool} (m : C.Mem) : TInvAt [dblUnit] true vo (.expr (.src oneD) .ret .stop dblAct [] m) :=
@@ -113,10 +115,10 @@ example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.v
     FullMAt true us dblX (.src oneD) .ret .stop m (code ++ [.ret r]) .stop
       { unit := 0, fn, slots := σ, temps := ρ } ∧ r.map (·.1) = some (.flt .f64) := by
   have hA := dbl_actR h us ρ σ
-  refine ⟨exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret hl (.stop rfl rfl)), ?_⟩
-  have hr := retR_start hA rfl (ret_tinv (vo := vo) m) hl
+  refine ⟨exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl)), ?_⟩
+  have hr := retR_start hA rfl (ret_tinv (vo := vo) m) (fun _ h => nomatch h) hl
   have : sigOf? Target.x86_64_linux (Frontend.Slice.defType dblFn dblAct.body) true = some { params := [], ret := some (.flt .f64) } := by decide
-  have hsig := (func_inv h).2.1
+  have hsig := (func_inv h (by decide)).2.1
   rw [this] at hsig
   exact hr.1.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
 
@@ -153,8 +155,9 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
 def cDblTy : Ast.QualType := .mk (.float .double) { const := true } none
 
 /-- `volatile double`, refused as an initialised subobject by
-`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004), though the
-lowering stores to it. -/
+`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004); the
+lowering refuses its initialisation too (`initI`: a volatile floating
+access is outside `volOk`). -/
 def vDblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
 
 /-- The match's guard, `initTy`, independently of the scalar lowering: at
@@ -224,7 +227,7 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
 (`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
 the redex at the top, its own code, then the full expression's use. -/
 example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
-    (hh : MidHAt (a'.ctx us) ρ₀ m true h n₀ a'.temps mL cs r₀ n₀')
+    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums true h n₀ a'.temps mL cs r₀ n₀')
     (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
     MidMAt true us X h c k m mL (cs ++ []) B a' :=
   ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,

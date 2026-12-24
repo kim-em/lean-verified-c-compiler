@@ -17,8 +17,8 @@ writes to it, `OneMore.setNew`) whose block is freed at its end keeps
 the memory before it (`Keeps.scope`); a call's parameter cell is a case
 (`Keeps.call`).
 `KeepsE m m₂` is `Keeps` for a call that may call the environment, which
-binds the definitions of its functions (`Mem.bindExt`): the definitions
-bound are set aside.
+records its calls of the environment's functions (`Mem.recordExt`): the
+record of the calls is set aside.
 -/
 
 namespace VerifiedCC.Logic
@@ -40,9 +40,9 @@ structure Keeps (m m₂ : Mem) : Prop where
   priv : ∀ b blk, m.next ≤ b → m₂.blocks b = some blk → blk.shared = false ∧ blk.exposed = false
   fresh : Mem.Fresh m₂
   clock_le : m.clock ≤ m₂.clock
-  rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
-  /-- No external call bound a definition (`Mem.bindExt`). -/
-  ext : m₂.extDefs = m.extDefs
+  rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock, extCalls := m.extCalls } = m
+  /-- No external call bound a definition (`Mem.recordExt`). -/
+  ext : m₂.extCalls = m.extCalls
 
 /-- **`X` is `T` with one more block, at `T.next`**, live and private
 (neither shared with the environment nor its address exposed), the
@@ -52,8 +52,8 @@ structure OneMore (T X : Mem) : Prop where
   clock : X.clock = T.clock + 1
   old : ∀ b, b < T.next → X.blocks b = T.blocks b
   new : ∃ blk, X.blocks T.next = some blk ∧ blk.shared = false ∧ blk.exposed = false ∧ blk.alive = true
-  rest : { X with blocks := T.blocks, next := T.next, clock := T.clock, extDefs := T.extDefs } = T
-  ext : X.extDefs = T.extDefs
+  rest : { X with blocks := T.blocks, next := T.next, clock := T.clock, extCalls := T.extCalls } = T
+  ext : X.extCalls = T.extCalls
 
 theorem OneMore.constraints {T X : Mem} (h : OneMore T X) : X.constraints = T.constraints := by
   have e := h.rest; rw [← e]
@@ -81,7 +81,7 @@ theorem setNew {T X : Mem} (h : OneMore T X) (off : Nat) (bs : List AByte) :
     exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hs, by simpa [Mem.setBytes] using he,
       by simpa [Mem.setBytes] using ha⟩
   rest := by rw [setMem_eq]; exact h.rest
-  ext := by rw [setMem_extDefs]; exact h.ext
+  ext := by rw [setMem_extCalls]; exact h.ext
 
 end OneMore
 
@@ -201,8 +201,8 @@ theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n
   exact scope ((OneMore.alloc m size align ty kd .unit false).setNew 0 _) h
 
 /-- The frame with the definitions bound set to `X` on both sides. -/
-theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    Keeps { m with extDefs := X } { m₂ with extDefs := X } where
+theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × List ExtCall)) :
+    Keeps { m with extCalls := X } { m₂ with extCalls := X } where
   next_le := h.next_le
   old := h.old
   dead := h.dead
@@ -219,8 +219,8 @@ theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × 
 
 end Keeps
 
-theorem freeAll_setExt (X : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    ∀ (m : Mem) (bs : List BlockId), ({ m with extDefs := X } : Mem).freeAll bs = { m.freeAll bs with extDefs := X }
+theorem freeAll_setExt (X : String → Option (Nat × List ExtCall)) :
+    ∀ (m : Mem) (bs : List BlockId), ({ m with extCalls := X } : Mem).freeAll bs = { m.freeAll bs with extCalls := X }
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
@@ -233,7 +233,7 @@ theorem freeAll_setExt (X : String → Option (Nat × LeanCFrontend.Ast.FunType 
 
 /-- **The frame of a call that may call the environment** (module
 documentation). -/
-def KeepsE (m m₂ : Mem) : Prop := Keeps m { m₂ with extDefs := m.extDefs }
+def KeepsE (m m₂ : Mem) : Prop := Keeps m { m₂ with extCalls := m.extCalls }
 
 namespace KeepsE
 
@@ -242,11 +242,11 @@ theorem of_keeps {m m₂ : Mem} (h : Keeps m m₂) : KeepsE m m₂ := by
 
 theorem refl {m : Mem} (h : Mem.Fresh m) : KeepsE m m := Keeps.refl h
 
-theorem bindExt {m m₂ : Mem} (hk : KeepsE m m₂) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
-    KeepsE m (m₂.bindExt sym h t knr) := hk
+theorem recordExt {m m₂ : Mem} (hk : KeepsE m m₂) (sym : String) (h : Nat) (c : ExtCall) :
+    KeepsE m (m₂.recordExt sym h c) := hk
 
 theorem trans {m₁ m₂ m₃ : Mem} (h₁ : KeepsE m₁ m₂) (h₂ : KeepsE m₂ m₃) : KeepsE m₁ m₃ :=
-  Keeps.trans h₁ (h₂.setExt m₁.extDefs)
+  Keeps.trans h₁ (h₂.setExt m₁.extCalls)
 
 theorem next_le {m m₂ : Mem} (h : KeepsE m m₂) : m.next ≤ m₂.next := by
   unfold KeepsE at h; exact h.next_le
@@ -263,7 +263,7 @@ theorem blocks_of {m m₂ : Mem} (hk : KeepsE m m₂) (hf : Mem.Fresh m) {b : Bl
 theorem call {m m₂ : Mem} {size align : Nat} {ty : DeclTy} {kd : BlockKind} {n : Nat} {x : Int}
     (hf : Mem.Fresh m) (h : KeepsE (storeMem (m.alloc size align ty kd .unit false).1 m.next n x) m₂) :
     KeepsE m (m₂.freeAll [m.next]) := by
-  have e : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).extDefs = m.extDefs := by
+  have e : (storeMem (m.alloc size align ty kd .unit false).1 m.next n x).extCalls = m.extCalls := by
     unfold storeMem; split <;> rfl
   unfold KeepsE at h ⊢
   rw [e] at h
@@ -322,7 +322,7 @@ theorem old (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) : m₂.blocks b 
 theorem blocks_of (h : KeepsP m m₂) (hf : Mem.Fresh m) {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) : m₂.blocks b = some blk := Keeps.blocks_of h hf hb
 
-theorem ext (h : KeepsP m m₂) : m₂.extDefs = m.extDefs := (show Keeps _ _ from h).ext
+theorem ext (h : KeepsP m m₂) : m₂.extCalls = m.extCalls := (show Keeps _ _ from h).ext
 
 theorem cellVal (h : KeepsP m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
     VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := Keeps.cellVal h hb n s al

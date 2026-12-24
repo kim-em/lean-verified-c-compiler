@@ -277,11 +277,13 @@ theorem multidim_programs : True := by
   run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
   -- Through `void *`, by a row-pointer variable; the same read through a
   -- cast in place is in since #361 P1 (an `int` access, `Slice.wideChunk`),
-  -- and a byte read through one stays refused (`slice.pun`, as for any
-  -- pointer).
+  -- and a byte read through one since the `slice.pun` read lift (a read
+  -- in place); a byte store through one stays refused (`slice.pun`, as
+  -- for any pointer).
   run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { int (*p)[3] = v; return (*p)[0]; }") []
   run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }") []
-  run_tac expectEq ((rejections "static unsigned char m[2][3] = {{7}}; void *v = m; int f(void) { return (*(unsigned char (*)[3])v)[0]; }").contains "slice.pun") true
+  run_tac expectEq (rejections "static unsigned char m[2][3] = {{7}}; void *v = m; int f(void) { return (*(unsigned char (*)[3])v)[0]; }") []
+  run_tac expectEq ((rejections "static unsigned char m[2][3] = {{7}}; void *v = m; void f(void) { (*(unsigned char (*)[3])v)[0] = 1; }").contains "slice.pun") true
   trivial
 
 /-- **What stays outside**: an automatic array of arrays of structures
@@ -328,7 +330,8 @@ theorem multidim_outside : True := by
   run_tac expectEq (rejections "struct __attribute__((packed)) S { char c; int x; }; long f(struct S (*p)[2], struct S (*q)[2]) { return q - p; }") ["slice.type", "slice.type"]
   run_tac expectEq ((rejections "int f(void) { int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }").contains "slice.init") true
   run_tac expectEq ((rejections "int f(void) { char a[2][3] = {\"ab\", \"cd\"}; return a[1][0]; }").contains "slice.init") true
-  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  -- A pointer to a volatile array is a pointer to volatile (#1190 (a)).
+  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") []
   trivial
 
 end VerifiedCC.MultidimTests

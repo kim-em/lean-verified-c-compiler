@@ -446,7 +446,7 @@ its entry here is a placeholder, and so are `void`'s and an array's
 An `arr`'s value is never read: the readers of `Ty.size` are
 `checkAlign` (of `QualType.object?`'s element, a slice type or, since
 #869, `flt`, whose size is its type's) and
-`accessSize` (of `QualType.slice?`), and `QualType.slice?` is never an `arr`
+`accessSize` (of `QualType.sliceV?`, never an `arr`: `Lower.sliceAt_ne_arr`), nor is `QualType.slice?`
 (`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
 and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
 `sizeofType`). -/
@@ -686,6 +686,32 @@ def volOkTy : CType → Bool
   | .pointer (.mk (.function _) _ _) => false
   | _ => true
 
+/-- **A volatile object type of the slice** (c-2c): an integer type of the
+slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
+length of such types, to any depth. Each level has the slice's
+qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
+no `_Bool` (completeness limits: a volatile pointer object assigned a
+dangling pointer or read after its pointee died, and a volatile `_Bool`
+assigned an indeterminate `_Bool` read through an address, would have no
+volatile access in the semantics, `VolAbi`, where C17 allows an execution
+that completes it, the value being possibly an unspecified valid one;
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
+structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
+volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
+def volObjTy : QualType → Bool
+  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
+  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
+  | _ => false
+
+/-- **A pointer to volatile of the slice** (#1190 (a)): a pointer, with the
+slice's qualifiers (not itself volatile), to a volatile object of the
+slice (`volObjTy`, with a volatile part), to `volatile void`, or to such
+a pointer, at any depth (`volatile int **`). -/
+def volPtrTy : QualType → Bool
+  | .mk (.pointer (.mk .void pq _)) q _ => sliceQuals q && sliceQualsAt true pq && pq.volatile
+  | .mk (.pointer p) q _ => sliceQuals q && (VerifiedCC.C.hasVolatile p && volObjTy p || volPtrTy p)
+  | _ => false
+
 mutual
 /-- `CType.slice?`, with `volatile` admitted (`sliceQualsAt true`). -/
 def CType.sliceV? : CType → Option Ty
@@ -694,8 +720,14 @@ def CType.sliceV? : CType → Option Ty
   | .pointer (.mk .void q _) => if sliceQualsAt true q then some (.ptr .void) else none
   -- A pointer to a function (fn-ptr F3a), as `CType.slice?` has it: a
   -- function type has no `volatile` (C17 6.7.3p9), and its signature is
-  -- the strict one.
-  | t@(.pointer (.mk (.function _) _ _)) => CType.slice? t
+  -- the strict one, but for its pointers to volatile (`volPtrTy`, #1190 (a)).
+  | .pointer (.mk (.function (.mk r ps v p)) q _) =>
+    if plainQuals q && (p || (ps.isEmpty && !v)) then
+      match fnRet? r (sigPart? r (if volPtrTy r then QualType.sliceV? r else QualType.slice? r)),
+        QualType.sliceParamsV? ps with
+      | some r', some ps' => some (.ptr (.fn r' (if v then ps'.vaEnd else ps')))
+      | _, _ => none
+    else none
   | .pointer q => (QualType.elemV? q).map .ptr
   | _ => none
 
@@ -721,6 +753,14 @@ def QualType.elemV? : QualType → Option Ty
   | .mk (.float .double) q _ => if sliceQuals q then some (.flt .double) else none
   -- Not `volatile` on a pointer to a function, as in `QualType.sliceV?`.
   | .mk t q _ => if sliceQualsAt (volOkTy t) q then CType.sliceV? t else none
+
+/-- `QualType.sliceParams?`, with the pointers to volatile (`volPtrTy`). -/
+def QualType.sliceParamsV? : List QualType → Option TyList
+  | [] => some .nil
+  | q :: qs => match sigPart? q (if volPtrTy q then QualType.sliceV? q else QualType.slice? q),
+      QualType.sliceParamsV? qs with
+    | some t, some ts => if plainQuals q.quals then some (.cons t ts) else none
+    | _, _ => none
 end
 
 /-- The slice type of a qualified type at the flag `vol`: `slice?`, or
@@ -1116,6 +1156,12 @@ def derefCallCheck (loc : SrcPos) (e : Expr) : Result :=
     else ok
   | _ => ok
 
+/-- The slice type of a value: `sliceV?`'s for a pointer to volatile
+(`volPtrTy`) or a direct pointer to a function (its signature at
+`sliceV?`), and `slice?`'s for every other type. -/
+def QualType.sliceP? (q : QualType) : Option Ty :=
+  if volPtrTy q || CType.isFnPtr q.ty then QualType.sliceV? q else QualType.slice? q
+
 /-- The refusal of `q`'s type for `what` (`checkTy`, `checkObjTy`), one
 rejection: `slice.va-list-ptr` for a type holding a pointer to a
 `va_list` object (`CType.vaRowPtr`) that `QualType.vmHeld` does not
@@ -1140,7 +1186,7 @@ abbrev typeReject (loc : SrcPos) (what : String) (q : QualType) (scope : String)
 /-- Check that `q` is a slice type, for `what`; with `floats`, also a
 floating type (`QualType.flt?`). -/
 def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  match QualType.slice? q with
+  match QualType.sliceP? q with
   | some _ => ok
   | none =>
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
@@ -1158,6 +1204,7 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   match QualType.object? q, QualType.compObject? q with
   | some _, _ | _, some _ => ok
   | none, none =>
+    if (QualType.sliceP? q).isSome then ok else
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else typeReject loc what q
@@ -1168,32 +1215,13 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
 
 /-! ### Volatile objects (volatile part (c), c-2c's first flip)
 
-The objects with a volatile part the slice admits, and the one pointer
-value to one it admits: a volatile array's decay, for indexing or as a
-whole statement-level expression (an expression statement, a `for`'s
-third expression, a statement's controlling expression; not the operand
-of a cast to `void` or of a comma, which a parent refuses). Every other
-pointer to an object with a volatile part stays refused (#1190
-(a), a completeness limit): as an object, a parameter or a result
-(`checkObjTy`, `checkTy`: `CType.slice?` admits no volatile pointee), as
-an address (`&`) and as a conversion's operand (`ExprNode.volForbidden?`). -/
-
-/-- **A volatile object type of the slice** (c-2c): an integer type of the
-slice (`intKindOk`) other than `_Bool`, or an array of a fixed, positive
-length of such types, to any depth. Each level has the slice's
-qualifiers with `volatile` admitted (`sliceQualsAt true`). No pointer and
-no `_Bool` (completeness limits: a volatile pointer object assigned a
-dangling pointer or read after its pointee died, and a volatile `_Bool`
-assigned an indeterminate `_Bool` read through an address, would have no
-volatile access in the semantics, `VolAbi`, where C17 allows an execution
-that completes it, the value being possibly an unspecified valid one;
-docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 2), no
-structure or union, and no enumerated, floating, complex or atomic type. Whether the type has a
-volatile part is `C.hasVolatile`'s, asked separately (`checkObjTyV`). -/
-def volObjTy : QualType → Bool
-  | .mk (.array e (.fixed n)) q _ => sliceQualsAt true q && decide (0 < n) && volObjTy e
-  | .mk (.int k) q _ => sliceQualsAt true q && intKindOk k && k != .bool
-  | _ => false
+The objects with a volatile part the slice admits, and the pointers to
+them: a volatile array's decay, and the pointers to volatile
+(`volPtrTy`, #1190 (a)) as objects, parameters, results, addresses (`&`)
+and operands. Any other pointer type with a volatile part, at any depth (`volatile _Bool **`), stays
+refused (a completeness limit) as an object, a parameter or a result by the recursive value
+view (`checkObjTy`, `checkTy`: `sliceP?`); an address and an operand by the immediate pointee
+(`ExprNode.volForbidden?`, `volFreeOperand`: not `volatile _Bool **`'s, an ordinary slot). -/
 
 /-- A type with `volatile` dropped from its qualifiers and its array
 elements' (to any depth), for `checkAlign`: a volatile object of the
@@ -1305,7 +1333,7 @@ def namedType (f : FunType) : FunType := .mk f.ret f.params false f.prototyped
 /-- The conversions between identical slice types (`int` to `int`, or a
 pointer type to itself): value-preserving no-ops. -/
 def identityConv (src dst : QualType) : Bool :=
-  match QualType.slice? src, QualType.slice? dst with
+  match QualType.sliceP? src, QualType.sliceP? dst with
   | some a, some b => a == b
   | _, _ => false
 
@@ -1317,7 +1345,7 @@ for a `char *s`; the frontend's identity `cast`, lean-c-frontend
 fn-ptr F3a), which stays refused (`identityMsg`). -/
 def identityPtrCast (k : ConvKind) (src dst : QualType) : Bool :=
   k == .cast &&
-    (match QualType.slice? src with
+    (match QualType.sliceP? src with
       | some (.ptr (.fn _ _)) => false
       | some (.ptr _) => true
       | _ => false) &&
@@ -1354,7 +1382,7 @@ pointer constant's (`nullToPointer`). Its value is the
 operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
 none (`C.Red.convQualImplicit`). -/
 def ptrToPtrConv (src dst : QualType) : Bool :=
-  match QualType.slice? src, QualType.slice? dst with
+  match QualType.sliceP? src, QualType.sliceP? dst with
   | some (.ptr (.fn _ _)), some (.ptr (.fn _ _)) => true
   | some (.ptr (.fn _ _)), _ | _, some (.ptr (.fn _ _)) => false
   | some (.ptr _), some (.ptr _) => true
@@ -1402,7 +1430,7 @@ def intToPtrConv (src dst : QualType) : Bool :=
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
 `_Bool` (C17 6.3.1.2: 0 if the value compares equal to 0, else 1). -/
 def toBoolConv (src dst : QualType) : Bool :=
-  (QualType.slice? src).isSome && QualType.slice? dst == some (.int .bool)
+  (QualType.sliceP? src).isSome && QualType.slice? dst == some (.int .bool)
 
 /-- **The floats slice.** A conversion between an integer type of the
 slice and a floating type, or between the floating types (C17 6.3.1.4,
@@ -1516,6 +1544,11 @@ def checkBuiltinTy (loc : SrcPos) (b : Builtin) (args : Array Expr) (ty : QualTy
   | .bswap _, [e] =>
     if QualType.slice? e.ty == QualType.slice? ty then ok else
       reject "slice.builtin" loc "a byte swap whose result type is not its operand's is outside the slice"
+  -- Not through a pointer to volatile (#1190 (a): `Typed.ovfTargetOk`).
+  | .overflow _, [_, _, p] =>
+    if volPointee p.ty then
+      reject "slice.volatile" loc "an overflow builtin whose result is stored through a pointer to volatile is outside the slice"
+    else ok
   | _, _ => ok
 
 /-- What an expression node is, for diagnostics. -/
@@ -1653,9 +1686,7 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   -- The decay of a volatile array of the slice (`volObjTy`; c-2c), to a
-  -- pointer to its element, `volatile` kept (C17 6.3.2.1p3): only for
-  -- indexing, or as a whole statement-level expression (`volDecay`,
-  -- `ExprNode.volForbidden?`).
+  -- pointer to its element, `volatile` kept (`volPtrTy`, C17 6.3.2.1p3).
   | .arrayDecay =>
     if VerifiedCC.C.hasVolatile src then
       match src with
@@ -1717,9 +1748,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
   -- The operand is a function designator (`checkFnDesignator` checks it),
   -- and the result a pointer to its type (C17 6.3.2.1p4).
   | .functionDecay =>
-    match QualType.slice? dst with
+    match QualType.sliceP? dst with
     | some (.ptr (.fn r ps)) =>
-      if CType.slice? (.pointer src) == some (.ptr (.fn r ps)) then ok else
+      if CType.sliceV? (.pointer src) == some (.ptr (.fn r ps)) then ok else
         reject "slice.conv" loc "a function-to-pointer decay to another type"
     | _ => reject "slice.type" loc (fnPtrTyMsg "a function-to-pointer decay" dst)
   | .toTransparentUnion =>
@@ -1926,22 +1957,18 @@ def ExprNode.volOperands (n : ExprNode) : List Expr :=
     | _ => []
 
 /-- An operand that is neither a designator with a volatile part nor a
-pointer to an object with one. -/
-def volFreeOperand (e : Expr) : Bool := !VerifiedCC.C.hasVolatile e.ty && !volPointee e.ty
+pointer to an object with one, but for a pointer to volatile
+(`volPtrTy`, #1190 (a)), which is an operand wherever a pointer is. -/
+def volFreeOperand (e : Expr) : Bool :=
+  !VerifiedCC.C.hasVolatile e.ty && (!volPointee e.ty || volPtrTy e.ty)
 
 /-- The volatile operations outside c-2c's first flip (completeness
 limits): a compound assignment, `++` or `--` of a volatile lvalue
 (`C.VolRMW`; `Typed.node'` refuses it too), the address of an object
-with a volatile part, and any other use of an operand with a volatile
-part or of a pointer to one (#1190 (a): pointers to volatile objects
-stay refused). Only these are admitted: a designator with a volatile
-part read (`ConvKind.lvalue`), decayed (`arrayDecay`) or assigned to (the
-left operand of `assign`), and a pointer to a volatile object (a
-volatile array's decay, `volDecay`) indexed: the operand of `*` and the
-pointer operand of pointer arithmetic. A decay with no parent (an
-expression statement, a `for`'s third expression, a statement's
-controlling expression) meets no operand check; one under a cast to
-`void` or a comma is refused as their operand. -/
+with a volatile part outside `volObjTy`, and any other use of an operand
+that is not `volFreeOperand`. A designator with a volatile part is read
+(`ConvKind.lvalue`), decayed (`arrayDecay`), assigned to (the left
+operand of `assign`) or has its address taken. -/
 def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
   let use (ok : Bool) : Option (String × String) := if ok then none else
     some ("slice.volatile", "an operand with a volatile part, or a pointer to an object with one, is outside the slice here (a volatile object is only read, assigned to or decayed, and a volatile array's decay only indexed, or used as an expression statement, a 'for' statement's third expression or a statement's controlling expression)")
@@ -1951,27 +1978,14 @@ def ExprNode.volForbidden? (n : ExprNode) : Option (String × String) :=
       some ("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice (a volatile read-modify-write)")
     else use ((ExprNode.volOperands n).all volFreeOperand)
   | .addrOf e =>
-    if VerifiedCC.C.hasVolatile e.ty then
+    if VerifiedCC.C.hasVolatile e.ty && !volObjTy e.ty then
       some ("slice.volatile", "the address of an object with a volatile part is outside the slice (pointers to volatile objects)")
-    else use (!volPointee e.ty)
-  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty)
+    else use (volFreeOperand e || volObjTy e.ty)
+  | .conv .lvalue e .. | .conv .arrayDecay e .. => use (!volPointee e.ty || volPtrTy e.ty)
   | .deref p _ => use (!VerifiedCC.C.hasVolatile p.ty)
   | .ptrAdd p i _ _ => use (!VerifiedCC.C.hasVolatile p.ty && volFreeOperand i)
-  | .assign l r => use (!volPointee l.ty && volFreeOperand r)
+  | .assign l r => use ((!volPointee l.ty || volPtrTy l.ty) && volFreeOperand r)
   | _ => use ((ExprNode.volOperands n).all volFreeOperand)
-
-/-- **A volatile array's decay** (C17 6.3.2.1p3), or pointer arithmetic
-on one, of type `ty`: a pointer to a volatile object of the slice
-(`volObjTy`), the node through which `a[i]` and `*(a + i)` designate a
-volatile element. It is admitted for indexing (and as an expression
-statement, a `for`'s third expression or a statement's controlling
-expression, where no parent checks it) only: no object, parameter
-or result has its type (`checkObjTy`, `checkTy`), and every other use of
-it as an operand is refused (`ExprNode.volForbidden?`). -/
-def volDecay : ExprNode → QualType → Bool
-  | .conv .arrayDecay .., .mk (.pointer pq) q _ | .ptrAdd .., .mk (.pointer pq) q _ =>
-    sliceQuals q && VerifiedCC.C.hasVolatile pq && volObjTy pq
-  | _, _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
 the identifier and the reason. -/
@@ -2091,7 +2105,7 @@ def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)
 a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
 manual, *Pointer Arith*) is an extension the slice refuses. -/
 def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
-  match QualType.slice? p.ty with
+  match QualType.sliceP? p.ty with
   | some (.ptr .void) =>
     reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
   | some (.ptr (.fn _ _)) =>
@@ -2106,7 +2120,7 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
 a relational one (6.5.8p2 asks pointers to object types) is outside the
 slice. -/
 def checkFnCmp (loc : SrcPos) (op : CmpOp) (a : Expr) : Result :=
-  match QualType.slice? a.ty, op with
+  match QualType.sliceP? a.ty, op with
   | some (.ptr (.fn _ _)), .eq | some (.ptr (.fn _ _)), .ne => ok
   | some (.ptr (.fn _ _)), _ =>
     reject "slice.expr" loc "a relational comparison of pointers to functions is outside the slice (C17 6.5.8p2)"
@@ -2283,13 +2297,15 @@ a byte view of `x` is an access to `x`. A union member's address
 (`(unsigned char *)&g.i`) or a structure's is no such start: a view of
 a member of a union could designate another member it overlaps. Nor is a
 pointer variable's (`((unsigned char *)&p)[0]`): a byte read of a
-pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s, whose
-inline spellings stay refused. -/
-def varView : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _ _) .. => varView x
-  | .mk (.conv .cast x _ _ _) .. => varView x
-  | .mk (.ptrAdd q _ _ _) .. => varView q
-  | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux vty.ty matches some (.int ..))
+pointer object is docs/C-SEMANTICS.md `c17-143` and `c17-144`'s (`varView`
+is false of it; its inline read passes `checkCondArms` since the
+`slice.pun` read lift, as a read in place, and its inline store stays
+refused). -/
+def varView (es : Array EnumInfo) : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _ _) .. => varView es x
+  | .mk (.conv .cast x _ _ _) .. => varView es x
+  | .mk (.ptrAdd q _ _ _) .. => varView es q
+  | .mk (.addrOf (.mk (.var _) vty _ _)) .. => (C.chunkOf Target.x86_64_linux es vty.ty matches some (.int ..))
   | _ => false
 termination_by structural q => q
 
@@ -2302,8 +2318,8 @@ byte (`Touch.Same`), so for such an access it changes nothing
 `C.Touch.same_repr_right`, `C.writeClash_repr`). A type with no chunk (a
 structure, a union, an array, a bit-field) is not one: an access of a
 member or element of it is classified through it. -/
-def wideChunk (ty : QualType) : Bool :=
-  match C.chunkOf Target.x86_64_linux ty.ty with
+def wideChunk (es : Array EnumInfo) (ty : QualType) : Bool :=
+  match C.chunkOf Target.x86_64_linux es ty.ty with
   | some c => c.size != 1
   | none => false
 
@@ -2376,10 +2392,11 @@ does `*p`, whatever the conversion; and since #361 P1 an element access
 through a chain applied to the address of a variable of a scalar type
 (`varView`: `*(unsigned char *)&x`). A member access through such a
 chain is refused (`((struct s *)n)->c`) unless its type is wider than a
-byte (`wideChunk`, `checkCondArms`). -/
-def goodPun : ReprMode → Expr → Bool
+byte (`wideChunk`, `checkCondArms`), its member path is one the semantics
+recognises (`memberPun`), or it is read in place (`checkCondArms`'s `rd`). -/
+def goodPun (es : Array EnumInfo) : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, q => punBase q || varView q
+  | _, q => punBase q || varView es q
 
 /-- Since #599's C2 (ledger 182:a): the accesses through a type-changing
 conversion whose member path the semantics recognises, by its own
@@ -2401,11 +2418,18 @@ def memberPun : ReprMode → QualType → Expr → Bool
   | .arr, _, _ => false
 
 /-- An access of type `ty` through `q` that `slice.pun` admits only by
-`memberPun`: a byte, or an aggregate (a structure, union or array, which
-has no chunk), such as the `struct T` operand of `.c` in
-`((struct S *)&g)->t.c`, whose own member is not checked again. -/
-def pun2 (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
-  tcIn q && !goodPun m q && !wideChunk ty && memberPun m ty q
+`memberPun` or, since the `slice.pun` read lift, because it is read in
+place (`checkCondArms`'s `rd`): a type-changing conversion (`tcIn`) outside
+the recognised forms (`goodPun`), of a byte, or of an aggregate (a
+structure, union or array, which has no chunk), such as the `struct T`
+operand of `.c` in `((struct S *)&g)->t.c`, whose own member is not
+checked again. `slice.pun-unseq` refuses every such access beside a
+nested write through a union member or a pointer (`fullChecks`;
+docs/C-SEMANTICS.md, *`slice.pun` and member chains*). It is computed for
+every such node, refused or not: a node `slice.pun` refuses is out
+whatever this says. -/
+def pun2 (es : Array EnumInfo) (m : ReprMode) (ty : QualType) (q : Expr) : Bool :=
+  tcIn q && !goodPun es m q && !wideChunk es ty
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -2447,7 +2471,22 @@ classification only for a byte access (`Touch.Same`), so it cannot be
 spurious for this one. `mixedConv` is checked first, so where it
 applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
 refusal is `slice.expr`'s, not this one's.
-Everything else is refused, conservatively: a byte access written
+Since the `slice.pun` read lift (docs/C-SEMANTICS.md, *`slice.pun` and
+member chains*, the second class), an access outside those forms is
+admitted when it is read in place (`rd`, computed by `checkNode`): its
+lvalue is the operand of an lvalue conversion, possibly through member
+accesses (`E.m`, to `E`) and through `*` of an array's decay or of that
+decay plus an index (`E.a[i]`, `*(E.a + i)`, to the array lvalue `E.a`),
+which consume its designation in the same expression. The access is then
+a load, and it stays under `slice.pun-unseq` (`pun2`). A store, a
+read-modify-write, the operand of `&` (`&*` included), an array's decay
+used as a value (an argument, a returned pointer, an operand of `+` not
+under `*`), and the operand of a structure assignment, which `checkNode`
+checks without its lvalue conversion, are not read in place: these stay
+refused (a copy or store of a pointer's bytes is `c17-143`'s and
+`c17-152`'s, and an address that leaves the expression is #455's).
+
+Without `rd`, everything else is refused, conservatively: a byte access written
 inline through the address of a member or of a structure or union
 (`*(unsigned char *)&g.i`, `((unsigned char *)&s)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
@@ -2462,20 +2501,34 @@ unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone and qualifier-only conversions pass
 this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
-def checkCondArms (m : ReprMode) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
+def checkCondArms (es : Array EnumInfo) (m : ReprMode) (rd : Bool) (loc : SrcPos) (ty : QualType) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
-  else if tcIn q && !goodPun m q && !wideChunk ty && !memberPun m ty q then
+  else if tcIn q && !goodPun es m q && !wideChunk es ty && !memberPun m ty q && !rd then
     reject "slice.pun" loc
-      "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
+      "a type-changing pointer conversion used inline for an access other than a read in place (a store, a read-modify-write, an address taken or an array decay used as a value) is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
+
+/-- The pointer is an array's decay (`a` decayed, as a value). -/
+def Expr.isDecay : Expr → Bool
+  | .mk (.conv .arrayDecay ..) .. => true
+  | _ => false
+
+/-- The pointer operand of `*` is an array's decay, or that decay plus or
+minus one offset (`a[i]`, `*(a + i)`, `*(a - i)`): the element it designates is in the array, so
+the array lvalue's designation is consumed by the `*` (`checkNode`'s `rd`). -/
+def Expr.decayProj : Expr → Bool
+  | .mk (.conv .arrayDecay ..) .. => true
+  | .mk (.ptrAdd p _ _ _) .. => Expr.isDecay p
+  | _ => false
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
-(`C.memberBaseCast`); `ty` is the member's type. -/
-def checkMemberCondArms (loc : SrcPos) (ty : QualType) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms .base loc ty q
+(`C.memberBaseCast`); `ty` is the member's type, and `rd` whether the
+member access is read in place (`checkCondArms`). -/
+def checkMemberCondArms (es : Array EnumInfo) (rd : Bool) (loc : SrcPos) (ty : QualType) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms es .base rd loc ty q
   | _ => ok
 
 /-- The callee is a named function's decay (a direct call, `checkCallee`),
@@ -2552,53 +2605,58 @@ expression statement, the third clause of a `for`, the operand of a cast to
 6.5.17p2). With `floats` (the floats slice, the compiled language
 since #692's S3b, `check`), a floating constant of type `float` or `double` is in the
 slice, and so is an expression or a variable of a floating type
-(`QualType.flt?`). -/
-def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false) → Result
-  | .mk node ty _ loc, discarded, false =>
+(`QualType.flt?`). `rd` says that the expression is part of a designation
+that the eventual load consumes, read in place (`checkCondArms`): set by
+an lvalue conversion for its operand, and passed on only through member
+accesses, `*` of an array's decay (or of that decay plus one pointer
+offset), that offset's pointer operand and that decay; every other operand
+is checked with `rd` false. -/
+def checkExpr (es : Array EnumInfo) : Expr → (discarded : Bool := false) → (floats : Bool := false) → (rd : Bool := false) → Result
+  | .mk node ty _ loc, discarded, false, rd =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode loc ty node else ok)
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty rd node else ok)
     | none =>
       match node with
       -- A string literal designates its array object (`C.Red.stringLit`;
       -- the unit's literals are checked by `checkStrings`).
-      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV loc (ExprNode.what node) ty ++ checkNode loc ty node
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTyV loc (ExprNode.what node) ty ++ checkNode es loc ty rd node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
       | .builtin .memcpy .. =>
-        if discarded then checkNode loc ty node else
+        if discarded then checkNode es loc ty rd node else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || volDecay node ty then checkNode loc ty node
+        if isVoidTy ty || (QualType.sliceP? ty).isSome then checkNode es loc ty rd node
         -- A structure assignment, only where its value is discarded; its
         -- operands are `checkNode`'s.
         else if isAggAssign ty node then
-          (if discarded then checkNode loc ty node else reject "slice.expr" loc aggValueMsg)
+          (if discarded then checkNode es loc ty rd node else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty ++ refusedOpWhy loc ty node
-  | .mk node ty _ loc, discarded, true =>
+  | .mk node ty _ loc, discarded, true, rd =>
     match node with
     -- A floating constant of type `float` or `double` (`C.Red.floatConst`;
     -- `Typed` checks that its bit pattern is of the type's format).
     | .floatConst _ => checkTy loc (ExprNode.what node) ty true
     | _ =>
     match ExprNode.forbidden? node with
-    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode loc ty node true else ok)
+    | some (id, msg) => reject id loc msg ++ (if ExprNode.isVla node then checkNode es loc ty rd node true else ok)
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
-        checkObjTyV loc (ExprNode.what node) ty true ++ checkNode loc ty node true
+        checkObjTyV loc (ExprNode.what node) ty true ++ checkNode es loc ty rd node true
       | .builtin .memcpy .. =>
-        if discarded then checkNode loc ty node true else
+        if discarded then checkNode es loc ty rd node true else
           reject "slice.expr" loc
             "the value of __builtin_memcpy is used; the slice admits it only where its value is discarded (as a statement, or cast to void)"
       | _ =>
-        if isVoidTy ty || (QualType.slice? ty).isSome || (QualType.flt? ty).isSome || volDecay node ty then checkNode loc ty node true
+        if isVoidTy ty || (QualType.sliceP? ty).isSome || (QualType.flt? ty).isSome then checkNode es loc ty rd node true
         else if isAggAssign ty node then
-          (if discarded then checkNode loc ty node true else reject "slice.expr" loc aggValueMsg)
+          (if discarded then checkNode es loc ty rd node true else reject "slice.expr" loc aggValueMsg)
         else checkTy loc (ExprNode.what node) ty true ++ refusedOpWhy loc ty node
 
-def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := false) → Result
+def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) (rd : Bool) : ExprNode → (floats : Bool := false) → Result
   | .var (.local _), _ => ok
   | .var (.global s none), _ => refer s
   | .var (.global _ (some n)), _ =>
@@ -2612,30 +2670,36 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- Refused by `ExprNode.forbidden?` before this is reached.
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
-  | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
+  | .conv .toVoid e _ _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr es e (discarded := true) (floats := fl)
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
-  | .conv .functionDecay e _ _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator loc e fl
-  | .conv k e _ _ _, fl => checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)
+  | .conv .functionDecay e _ _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator es loc e fl
+  -- The operand of an lvalue conversion is read in place (`rd`, for
+  -- `checkCondArms`), and so is an array lvalue whose decay is read in
+  -- place: the designations of `*`, `[]` and `.` above it are consumed
+  -- by the read.
+  | .conv k e _ _ _, fl =>
+    checkConv loc k e.ty ty fl (nullVoidConst e) ++
+      checkExpr es e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
-      checkExpr e
+      checkExpr es e
   -- With `floats`, also `-x` on a floating operand (`C.Red.fneg`).
   | .unary op k e, true =>
     (if intKind k || (op == .neg && fltKind k) then ok else
       reject "slice.expr" loc
         s!"a unary operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating negation") ++
-      checkExpr e (floats := true)
-  | .logNot e, fl => checkExpr e (floats := fl)
+      checkExpr es e (floats := true)
+  | .logNot e, fl => checkExpr es e (floats := fl)
   | .arith _ k a b _, false =>
     (if intKind k then ok else reject "slice.expr" loc "an arithmetic operator outside integer arithmetic") ++
-      checkExpr a ++ checkExpr b
+      checkExpr es a ++ checkExpr es b
   -- With `floats`, also `+ - * /` in a floating type (`C.Red.farith`).
   | .arith op k a b _, true =>
     (if intKind k || (fltKind k && fltOp op) then ok else
       reject "slice.expr" loc
         s!"an arithmetic operator computed in type '{ArithKind.showIn k ty}', outside integer arithmetic and floating + - * /") ++
-      checkExpr a (floats := true) ++ checkExpr b (floats := true)
+      checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
   | .cmp op k a b _, false =>
     -- The operands' type is named. After `checkExpr`'s early checks (a
     -- comparison node on which the frontend has set `fenvAccess` is
@@ -2649,14 +2713,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a ++ checkExpr b
+      checkFnCmp loc op a ++ checkExpr es a ++ checkExpr es b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp op k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer, floating and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
+      checkFnCmp loc op a ++ checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
+  | .ptrAdd p i _ _, fl =>
+    checkNoVoidArith loc p ++ checkExpr es p (floats := fl) (rd := rd && Expr.isDecay p) ++ checkExpr es i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete
   -- object types), which GNU C defines with an element size of 1. Not
@@ -2665,10 +2730,10 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     checkNoVoidArith loc a ++ checkNoVoidArith loc b ++
       (if ptrDiffScaleOk sz then ok else
         reject "slice.expr" loc "a pointer subtraction whose element size is 2^63 bytes or more is outside the slice") ++
-      checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+      checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   | .comma a b, fl =>
-    checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
-  | .logAnd a b, fl | .logOr a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+    checkDiscarded a ++ checkExpr es a (discarded := true) (floats := fl) ++ checkExpr es b (floats := fl)
+  | .logAnd a b, fl | .logOr a b, fl => checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   -- A structure assignment (`aggAssignShape`; whether the slice assigns the
   -- structure is `checkAggAssign`'s): its operands are designators, the
   -- right one under its lvalue conversion, which is checked here, not as
@@ -2678,13 +2743,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     | .composite _ =>
       match b with
       | .mk (.conv .lvalue e _ _ _) rty _ _ =>
-        if aggAssignShape ty a e rty then checkExpr a (floats := fl) ++ checkExpr e (floats := fl)
+        if aggAssignShape ty a e rty then checkExpr es a (floats := fl) ++ checkExpr es e (floats := fl)
         else reject "slice.type" loc aggShapeMsg
       | _ => reject "slice.type" loc aggRhsMsg
-    | _ => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
-  | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+    | _ => checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
+  | .cond c a b, fl => checkExpr es c (floats := fl) ++ checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms .elem loc ty e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms es .elem rd loc ty e ++ checkExpr es e (floats := fl) (rd := rd && Expr.decayProj e)
   -- Of a function designator (`&f`, `&*fp`; C17 6.5.3.2p3, fn-ptr
   -- F3b-i): its operand is no object, so it is checked as a designator,
   -- as a decay's is, and the result is a pointer to its type.
@@ -2698,13 +2763,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     match e.ty.ty with
     | .function _ =>
       derefCallCheck loc e ++
-      (match QualType.slice? ty with
+      (match QualType.sliceP? ty with
        | some (.ptr (.fn r ps)) =>
-         if CType.slice? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
+         if CType.sliceV? (.pointer e.ty) == some (.ptr (.fn r ps)) then ok else
            reject "slice.expr" loc "the address of a function at another type"
        | _ => reject "slice.type" loc (fnPtrTyMsg "the address of a function" ty)) ++
-      checkFnDesignator loc e fl
-    | _ => derefCallCheck loc e ++ checkExpr e (floats := fl)
+      checkFnDesignator es loc e fl
+    | _ => derefCallCheck loc e ++ checkExpr es e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`). A member of a type outside the slice (a pointer to
@@ -2712,13 +2777,13 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- every node using it has a type outside the slice (an lvalue
   -- conversion, `&`, a decay), refused before its operands are reached.
   | .member e _ _, fl =>
-    checkMemberCondArms loc ty e ++ checkExpr e (floats := fl)
+    checkMemberCondArms es rd loc ty e ++ checkExpr es e (floats := fl) (rd := rd)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
-      checkExpr a ++ checkExpr b
+      checkExpr es a ++ checkExpr es b
   -- With `floats`, also one computed in a floating type, `+ - * /`
   -- (`C.Red.fcompound`, `C.FltCompoundInSlice`), converting to it by the
   -- usual arithmetic conversions and back as if by assignment.
@@ -2729,24 +2794,24 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
         s!"a compound assignment computed in type '{ArithKind.showIn k ct}', outside integer arithmetic and floating + - * /") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
-      checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrCompoundAssign a i _ _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl) ++ checkExpr i (floats := fl)
+      checkExpr es a (floats := true) ++ checkExpr es b (floats := true)
+  | .ptrCompoundAssign a i _ _, fl => checkNoVoidArith loc a ++ checkExpr es a (floats := fl) ++ checkExpr es i (floats := fl)
   | .incDec _ _ a k ct _, false =>
     (if intKind k && isIntTy ct then ok else
       reject "slice.expr" loc "'++' or '--' outside integer arithmetic") ++
     (if notBoolTy a.ty then ok else
-      reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a
+      reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr es a
   -- With `floats`, also on a floating object (`C.Red.fincDec`).
   | .incDec _ _ a k ct _, true =>
     (if intKind k && isIntTy ct || fltKind k && (QualType.flt? ct).isSome then ok else
       reject "slice.expr" loc
         s!"'++' or '--' computed in type '{ArithKind.showIn k ct}', outside integer and floating arithmetic") ++
     (if notBoolTy a.ty then ok else
-      reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
-  | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
+      reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr es a (floats := true)
+  | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr es a (floats := fl)
   | .call fn args fty _, fl =>
-    checkCallee loc fn fty args fl ++ (if calleeDirect fn then ok else checkExpr fn (floats := fl)) ++
-      checkArgs args fl
+    checkCallee loc fn fty args fl ++ (if calleeDirect fn then ok else checkExpr es fn (floats := fl)) ++
+      checkArgs es args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
@@ -2755,7 +2820,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _, fl =>
     (if isPlainVoidPtrTy ty then ok else
       reject "slice.expr" loc "a __builtin_memcpy whose type is not 'void *'") ++
-    checkMemcpyPtr loc d fl ++ checkMemcpyPtr loc s fl ++
+    checkMemcpyPtr es loc d fl ++ checkMemcpyPtr es loc s fl ++
       (if (memcpyLen? n).isSome then ok
        else if (match n.node with | .sizeofType _ _ true | .alignofType _ _ true => true | _ => false) then
         reject "slice.vla" n.loc
@@ -2770,15 +2835,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- are rejected by `checkExpr`, `ExprNode.forbidden?`); `Typed` checks
   -- their operand and result types. The name the builtin was called by
   -- (`__builtin_clzl` or `__builtin_clzll`) does not change what it does.
-  | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
+  | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs es args fl
   -- The VLA nodes (`ExprNode.isVla`), refused by `checkExpr`
   -- (`slice.vla`), which checks their operands here beside the refusal:
   -- a bound, a canonical size and a stride, as ordinary expressions.
-  | .vlaSizeof _ e, fl => checkExpr e (floats := fl)
-  | .vlaBoundExpr _ e r, fl => checkExpr e (floats := fl) ++ checkExpr r (floats := fl)
+  | .vlaSizeof _ e, fl => checkExpr es e (floats := fl)
+  | .vlaBoundExpr _ e r, fl => checkExpr es e (floats := fl) ++ checkExpr es r (floats := fl)
   | .vmPtrAdd a b c _, fl | .vmPtrDiff a b c, fl | .vmPtrCompoundAssign a b c _, fl =>
-    checkExpr a (floats := fl) ++ checkExpr b (floats := fl) ++ checkExpr c (floats := fl)
-  | .vmPtrIncDec _ _ a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
+    checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl) ++ checkExpr es c (floats := fl)
+  | .vmPtrIncDec _ _ a b, fl => checkExpr es a (floats := fl) ++ checkExpr es b (floats := fl)
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
   | .floatConst _, _ | .complexConst .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
@@ -2795,15 +2860,15 @@ converted to `void *` is no C17 conversion but a cast of a null pointer
 violation whatever the value, 6.5.2.2p2, 6.5.16.1p1), and stays
 outside the slice after fn-ptr F3b-i; a copy of a function pointer
 object's bytes passes `&fp`, which designates that object. -/
-def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
+def checkMemcpyPtr (es : Array EnumInfo) (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e cast _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
       reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4{if cast then "" else "; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1"}; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     -- Not of or to a pointer to a volatile object (#1190 (a), c-2c;
     -- `Typed.node'`'s `pointerToPointer` arm).
-    else if volPointee e.ty || volPointee ty then
-      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to a volatile object is outside the slice (pointers to volatile objects)"
-    else if isVoidPtrTy ty then checkExpr e (floats := fl) else
+    else if volPointee e.ty || volPtrTy e.ty || volPointee ty then
+      reject "slice.volatile" loc "a __builtin_memcpy operand that is, or is converted to, a pointer to volatile is outside the slice (pointers to volatile objects)"
+    else if isVoidPtrTy ty then checkExpr es e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
@@ -2848,7 +2913,7 @@ default argument promotions (C17 6.5.2.2p7): a scalar type of the slice
 `float` argument is promoted to `double`, so none is passed as a `float`;
 one would be refused, as would a `long double`. -/
 def checkVaArgTy (loc : SrcPos) (name : String) (q : QualType) (floats : Bool) : Result :=
-  match floats, QualType.slice? q, QualType.flt? q with
+  match floats, QualType.sliceP? q, QualType.flt? q with
   | _, some _, _ => ok
   | true, none, some .double => ok
   | true, none, _ => typeReject loc s!"a variadic argument of '{name}'" q
@@ -2925,7 +2990,7 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- through `void (*)()`) lists no parameters; its arguments are
   -- `unprotoCallOk`'s.
   | _ =>
-    match QualType.slice? fn.ty with
+    match QualType.sliceP? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++
       (if fty.params.length ≤ maxCallArgs then ok else
         reject "slice.call" loc
@@ -2945,19 +3010,19 @@ named as a GNU builtin is a declaration that shadows the builtin, as in
 GCC 14: the frontend refuses an external one
 (`unsupported.builtin-redeclaration`, lean-c-frontend #477), so a
 designator of that name is the unit's own internal function. -/
-def checkFnDesignator (loc : SrcPos) : Expr → (floats : Bool := false) → Result
+def checkFnDesignator (es : Array EnumInfo) (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.var (.global f none)) _ _ _, _ => refer f
   | .mk (.var (.global _ (some n))) _ _ _, _ =>
     reject "slice.asm-shared" loc s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
-  | .mk (.deref p _) _ _ _, fl => checkExpr p (floats := fl)
+  | .mk (.deref p _) _ _ _, fl => checkExpr es p (floats := fl)
   | _, _ => reject "slice.expr" loc "only a named function or the dereference of a pointer to a function decays to a pointer in the slice"
 
-def checkArgs : Array Expr → (floats : Bool := false) → Result
-  | ⟨es⟩, fl => checkExprList es fl
+def checkArgs (es : Array EnumInfo) : Array Expr → (floats : Bool := false) → Result
+  | ⟨xs⟩, fl => checkExprList es xs fl
 
-def checkExprList : List Expr → (floats : Bool := false) → Result
+def checkExprList (es : Array EnumInfo) : List Expr → (floats : Bool := false) → Result
   | [], _ => ok
-  | e :: es, fl => checkExpr e (floats := fl) ++ checkExprList es fl
+  | e :: xs, fl => checkExpr es e (floats := fl) ++ checkExprList es xs fl
 end
 
 /-! ## Statements -/
@@ -2970,11 +3035,11 @@ def pathOk : Array SubobjectStep → Bool
 
 /-- An initialisation step of a local: a store into, or the zero
 initialisation of, the whole object or a subobject (`pathOk`). -/
-def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Result
+def checkInitStep (es : Array EnumInfo) (loc : SrcPos) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if pathOk path then ok else
       reject "slice.init" v.loc "an initialiser of this subobject is outside the slice") ++
-      checkExpr v (floats := fl)
+      checkExpr es v (floats := fl)
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
@@ -3693,12 +3758,12 @@ statement expression at statement position (`Stmt.voidStmtExpr?`),
 which the view does not make: a conversion's or a comma's own node, as
 any node (`ExprNode.forbidden?`, `slice.fenv` among its refusals), and a
 comma's left operand, as any discarded expression (`checkExpr`). -/
-def checkSEShell (fl : Bool) : Expr → Result
+def checkSEShell (es : Array EnumInfo) (fl : Bool) : Expr → Result
   | .mk (.stmtExpr ..) _ _ _ => ok
   | .mk n@(.comma l _) _ _ loc =>
     (match ExprNode.forbidden? n with
       | some (id, msg) => reject id loc msg
-      | none => ok) ++ checkDiscarded l ++ checkExpr l (discarded := true) (floats := fl)
+      | none => ok) ++ checkDiscarded l ++ checkExpr es l (discarded := true) (floats := fl)
   | .mk n _ _ loc =>
     match ExprNode.forbidden? n with
     | some (id, msg) => reject id loc msg
@@ -3710,20 +3775,20 @@ before it that has one. An expression statement that is a statement
 expression at statement position (`Stmt.voidStmtExpr?`) is its
 statements, which are checked as statements (`seStmtsOk` and
 `checkStmts`), with the expression around it (`checkSEShell`). -/
-def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
+def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body =>
       (if seStmtsOk body then ok else
         reject "slice.stmt-expr" e.loc
           "a statement expression at statement position is in the slice only if its statements are expression statements, null statements, blocks without objects, if statements and loops: not a label, a jump (goto, break, continue, return), a declaration of an object with automatic storage, a switch, an asm statement or a pragma") ++
-      checkSEShell fl e ++ checkStmts e.loc body fl
-    | none => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
+      checkSEShell es fl e ++ checkStmts es e.loc body fl
+    | none => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
   | .init x steps, fl =>
-    steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
-  | .block _ body, fl => checkStmts loc body fl
-  | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
-  | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
+    steps.foldl (fun acc st => acc ++ checkInitStep es loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
+  | .block _ body, fl => checkStmts es loc body fl
+  | .ite c t e, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc t fl ++ checkStmt es c.loc e fl
+  | .while c b, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc b fl
   | .ret (some e), fl =>
     -- `return e` with a `void` `e` as a node (in a `void` function, C17
     -- 6.8.6.4p1 makes it a constraint violation; in a non-`void` one the
@@ -3739,26 +3804,26 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
     (match e.ty.ty with
       | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"
       | _ => ok) ++
-    checkExpr e (floats := fl)
+    checkExpr es e (floats := fl)
   | .ret none, _ | .null, _ => ok
-  | .doWhile b c, fl => checkStmt loc b fl ++ checkExpr c (floats := fl)
+  | .doWhile b c, fl => checkStmt es loc b fl ++ checkExpr es c (floats := fl)
   -- The record of the first clause (`ForInit`) does not change what the
   -- loop does: the clause is the statements before it in its block.
   | .for c st b _, fl =>
     (match c with
-      | some c => checkExpr c (floats := fl)
+      | some c => checkExpr es c (floats := fl)
       | none => ok) ++
     (match st with
-      | some e => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
-      | none => ok) ++ checkStmt loc b fl
+      | some e => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
+      | none => ok) ++ checkStmt es loc b fl
   | .switch e b, fl =>
-    checkExpr e (floats := fl) ++ checkStmt e.loc b fl ++
+    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl ++
       (if casePastInit false b then
         reject "slice.jump-init" e.loc
           "a case or default label of this switch is past the initialisation of an object in whose scope it is (the jump would bypass the initialiser), outside the slice"
       else ok)
-  | .case _ _ s, fl | .default s, fl => checkStmt loc s fl
-  | .label _ s, fl => checkStmt loc s fl
+  | .case _ _ s, fl | .default s, fl => checkStmt es loc s fl
+  | .label _ s, fl => checkStmt es loc s fl
   | .goto _, _ => ok
   -- GNU `goto *e` (lean-c-frontend#283, docs/AST.md, *Labels as values*):
   -- the semantics has no rule for it. Its operand is not checked: the
@@ -3781,10 +3846,10 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
      else ok) ++
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
-    checkStmt loc j fl
+    checkStmt es loc j fl
   | .vlaBound _ e, fl | .vlaAlloc _ e _, fl =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
-    checkExpr e (floats := fl)
+    checkExpr es e (floats := fl)
   | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
@@ -3792,15 +3857,15 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def checkStmts (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
-  | ⟨ss⟩, fl => checkStmtList loc ss fl
+def checkStmts (es : Array EnumInfo) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
+  | ⟨ss⟩, fl => checkStmtList es loc ss fl
   termination_by ss => sizeOf ss
 
-def checkStmtList (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
+def checkStmtList (es : Array EnumInfo) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
   | [], _ => ok
   | st :: ss, fl =>
     let loc' := (Stmt.loc? st).getD loc
-    checkStmt loc' st fl ++ checkStmtList loc' ss fl
+    checkStmt es loc' st fl ++ checkStmtList es loc' ss fl
   termination_by ss => sizeOf ss
 end
 
@@ -3825,6 +3890,12 @@ def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floa
     if align == t.size || (n > 1 && t.size * n ≥ 16 && align == 16) then ok else
       reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
   | none =>
+    -- A pointer to volatile or to a function of `sliceP?` alone (#1190
+    -- (a)) has its type's alignment, as a pointer of `object?` has.
+    match QualType.sliceP? q with
+    | some t => if align == t.size then ok else
+      reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
+    | none =>
     match floats with
     | false => if align ≤ 16 then ok else
       reject "slice.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
@@ -3964,15 +4035,15 @@ flattened data see `checkGlobal`); for a literal used as a pointer
 value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
-def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
+def checkStaticInit (es : Array EnumInfo) (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
   | .scalar e, fl =>
-    let r := checkExpr e (floats := fl)
+    let r := checkExpr es e (floats := fl)
     r ++ (if r.rejections.isEmpty && Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
       reject "slice.init" e.loc
         "a pointer-to-integer conversion retained in a static initializer is outside the slice, conservatively: the semantics' startup memory does not keep the exposure it may make (see Slice.checkStaticInit)"
     else ok)
-  | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
-  | .union _ i, fl => checkStaticInit loc i fl
+  | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits es loc is fl
+  | .union _ i, fl => checkStaticInit es loc i fl
   | .zero, _ => ok
   -- A character or wide array initialised from a string literal: its
   -- bytes are among the flattened ones, as for any other array (the
@@ -3983,12 +4054,12 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   -- by `prune`).
   | .string _, _ => ok
 
-def checkStaticInits (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result
+def checkStaticInits (es : Array EnumInfo) (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result
   | [], _ => ok
-  | i :: is, fl => checkStaticInit loc i fl ++ checkStaticInits loc is fl
+  | i :: is, fl => checkStaticInit es loc i fl ++ checkStaticInits es loc is fl
 end
 
-def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
+def checkGlobal (es : Array EnumInfo) (g : GlobalVar) (floats : Bool := false) : Result :=
   let what := s!"the global '{g.name}'"
   checkObjTyV g.loc what g.type floats ++ checkAlign g.loc what g.type g.align floats ++ checkAttrs g.loc what g.attrs ++
   (if g.threadLocal then
@@ -4015,7 +4086,7 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
   (match g.init with
     | none => ok
     | some i =>
-      let typed := checkStaticInit g.loc i.typed floats
+      let typed := checkStaticInit es g.loc i.typed floats
       typed ++
       -- A folded floating operation whose result C does not fix.
       (match i.freeFloat with
@@ -4132,7 +4203,7 @@ def unprotoDeclOk (t : FunType) : Bool :=
     | .void | .int _ | .float _ => true
     | _ => false
 
-def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
+def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
   -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): one the
@@ -4223,7 +4294,7 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
         reject "slice.fenv" p.var.loc s!"a parameter of {what} is converted at entry in the scope of #pragma STDC FENV_ACCESS ON, outside the slice"
        else ok)) ok ++
     b.locals.foldl (fun acc v => acc ++ checkLocal f.name v floats) ok ++
-    checkStmt f.loc b.body floats ++
+    checkStmt es f.loc b.body floats ++
     checkGotos f.loc (b.locals.toList.filterMap fun v => match v.type.ty with
       | .array .. | .composite .. => some v.name
       | _ => none) b.body
@@ -4431,9 +4502,9 @@ def linkFree (d : Composite) : Bool :=
 through arrays of arrays at any depth, of any length (`C.objAlign` sees
 through arrays of fixed length only, and has none for a flexible array
 member, which would leave its alignment unchecked). -/
-def memberAlign (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) _ => memberAlign cs t
-  | t => VerifiedCC.C.objAlign Target.x86_64_linux cs t
+def memberAlign (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
+  | .array (.mk t _ _) _ => memberAlign cs es t
+  | t => VerifiedCC.C.objAlign Target.x86_64_linux cs es t
 
 
 /-- A member of `d` the slice admits: not `const` (C11 6.7.3p6: storing
@@ -4459,26 +4530,26 @@ type (`CType.unmodelled`); and, unless it is a bit-field, placed at its type's o
 frontend's `Member.align`), at an offset that alignment divides, in a
 structure or union whose alignment it divides: never misaligned for its
 type, so that its accesses meet `C.Mem.Load`'s alignment. -/
-def memberOk (cs : Array Composite) (d : Composite) (m : Member) : Bool :=
+def memberOk (cs : Array Composite) (es : Array EnumInfo) (d : Composite) (m : Member) : Bool :=
   !QualType.constHeld m.type && !QualType.volatileHeld m.type && !QualType.hasEnum m.type &&
     !CType.boolHeld m.type.ty && !CType.unmodelled m.type.ty &&
     (m.bitField.isSome ||
-      match memberAlign cs m.type.ty with
+      match memberAlign cs es m.type.ty with
       | some a => decide (0 < a) && m.align == a && m.offset % a == 0 && d.align % a == 0
       | none => true)
 
 /-- The facts of one table entry the slice needs (`compOk`): complete, of
 positive size, not packed, without a flexible array member, of an
 alignment dividing 16 (the stack frame's), with members of `memberOk`. -/
-def compShallowOk (cs : Array Composite) (d : Composite) : Bool :=
+def compShallowOk (cs : Array Composite) (es : Array EnumInfo) (d : Composite) : Bool :=
   d.complete && decide (0 < d.size) && !d.packed && !d.hasFlexibleArray &&
-    decide (0 < d.align) && 16 % d.align == 0 && d.members.all (memberOk cs d)
+    decide (0 < d.align) && 16 % d.align == 0 && d.members.all (memberOk cs es d)
 
 /-- A structure or union whose objects and members the slice has: it,
 and every structure or union it holds by value at any depth (`deepAll`),
 are of `compShallowOk`. -/
-def compOk (cs : Array Composite) (c : Nat) : Bool :=
-  deepAll cs (compShallowOk cs) c
+def compOk (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Bool :=
+  deepAll cs (compShallowOk cs es) c
 
 /-! ### Structure assignment (the aggregates unblocker's PR B)
 
@@ -4516,15 +4587,15 @@ cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
 so no such table exhausts it. `long double`, enumerated, complex and
 atomic members, and nested unions, are refused. -/
-def copyTyOk (cs : Array Composite) : Nat → CType → Bool
+def copyTyOk (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Bool
   | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
-  | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs fuel t
+  | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs es fuel t
   | fuel + 1, .composite c =>
     match cs[c]? with
     | some d =>
       !d.isUnion && d.complete && !d.hasFlexibleArray && decide (d.size ≤ maxCopySize) &&
         d.members.all (fun mb => mb.bitField.isNone && !mb.type.quals.volatile &&
-          (VerifiedCC.C.layoutSize Target.x86_64_linux cs mb.type.ty).isSome && copyTyOk cs fuel mb.type.ty)
+          (VerifiedCC.C.layoutSize Target.x86_64_linux cs es mb.type.ty).isSome && copyTyOk cs es fuel mb.type.ty)
     | none => false
   | _, _ => false
 termination_by fuel t => (fuel, sizeOf t)
@@ -4532,20 +4603,20 @@ termination_by fuel t => (fuel, sizeOf t)
 /-- A structure the slice assigns (`checkAggAssign`): of the slice
 (`compOk`), with no volatile part, union, bit-field or `long double` at
 any depth (`copyTyOk`), of a size from 1 to `maxCopySize` bytes. -/
-def copyOk (cs : Array Composite) (c : Nat) : Bool :=
-  compOk cs c &&
+def copyOk (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Bool :=
+  compOk cs es c &&
     (match VerifiedCC.C.compSize cs c with
     | some n => decide (0 < n) && decide (n ≤ maxCopySize)
     | none => false) &&
-    copyTyOk cs (cs.size + 1) (.composite c)
+    copyTyOk cs es (cs.size + 1) (.composite c)
 
 /-- The left operand `l` of an assignment: if it is a structure or union,
 the structure is one the slice assigns (`copyOk`; the operands' shape is
 `checkExpr`'s). -/
-def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
+def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (l : Expr) : Result :=
   match l.ty.ty with
   | .composite c =>
-    if copyOk cs c then ok else
+    if copyOk cs es c then ok else
       reject "slice.type" loc
         s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
@@ -4562,8 +4633,8 @@ def compOkMsg : String :=
 /-- Member `i` of the structure or union `c` (which `.member` accesses):
 in a structure or union of the slice (`compOk`), and at an offset below
 `maxMemberOffset`. -/
-def checkMember (cs : Array Composite) (loc : SrcPos) (c i : Nat) : Result :=
-  if compOk cs c then
+def checkMember (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (c i : Nat) : Result :=
+  if compOk cs es c then
     match VerifiedCC.C.memberOf cs c i with
     | some mb => if decide (mb.offset < maxMemberOffset) then ok else
         reject "slice.member" loc "a member at an offset of 2^62 bytes or more is outside the slice"
@@ -4576,10 +4647,10 @@ union, or an array of them, the structure or union is of the slice
 least 16 bytes (of any number of elements, one included), 16 if that is
 more (System V AMD64 ABI §3.1.2, as the frontend gives a global array;
 `C.localAlign` gives a local one the same). -/
-def checkCompObj (cs : Array Composite) (loc : SrcPos) (what : String) (q : QualType) (align : Nat) : Result :=
+def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (align : Nat) : Result :=
   match QualType.compObject? q with
   | some (c, n) =>
-    if compOk cs c then
+    if compOk cs es c then
       match VerifiedCC.C.compAlign cs c, VerifiedCC.C.compSize cs c with
       | some a, some sz =>
         let isArr := match q with | .mk (.array _ _) _ _ => true | _ => false
@@ -4615,8 +4686,8 @@ definition of a unit, an old-style body (the intake refuses a K&R
 definition whose merged type has a prototype, so the two agree on what
 it admits); for the environment's, `C.ExtCallOK` applies it when the
 contract gives the type and says the definition is old-style, and
-whenever the contract gives no type, whatever `knr` the first call
-recorded (docs/C-SEMANTICS.md c17-46). Each such parameter
+whenever the contract gives no type, whatever `knr` is
+(docs/C-SEMANTICS.md c17-46). Each such parameter
 is a pointer to an object type or to `void`, so the call's signature
 (`callType`, the arguments' types) is the definition's. An integer
 argument is refused (a completeness limit): for an old-style
@@ -4741,17 +4812,17 @@ whose size the arithmetic uses. A pointer
 to any structure or union may be carried, passed and compared; its
 pointee's layout is checked where it is used (here for arithmetic,
 `checkMember` for members). -/
-def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
+def checkPtrComp (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (e : Expr) : Result :=
   match e.ty with
   | .mk (.pointer (.mk (.composite c) _ _)) _ _ =>
-    if compOk cs c then ok else
+    if compOk cs es c then ok else
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   -- A pointer to an array (of arrays) of them (the arrays-of-structures
   -- unblocker): the structure or union of its rows, whose size is then
   -- positive (`compOk`), so is the row's.
   | .mk (.pointer (.mk (.array e _) _ _)) _ _ =>
     match QualType.heldComp? e with
-    | some c => if compOk cs c then ok else
+    | some c => if compOk cs es c then ok else
         reject "slice.type" loc "pointer arithmetic on a pointer to an array of structures or unions outside the slice"
     | none => ok
   | _ => ok
@@ -4776,8 +4847,7 @@ the callee of a direct call (`compNode`): refused. Its type gives no
 parameter information (C17 6.7.6.3p14), and a call through the address
 may pass arguments (fn-ptr F3e admits `T (*)()`), which the image
 check's contract for the declaration (`ImageCheck.protosOf`, arity 0)
-and the binding of the environment's definition at a first call
-(`C.ExtDefAgrees`) do not follow: with only `void ping();` declared,
+does not follow: with only `void ping();` declared,
 `void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int *)`.
 A completeness limit; declare a prototype to take the address. -/
 def unprotoDeclAddr (fs : Array FunctionDecl) (loc : SrcPos) (f : String) : Result :=
@@ -4800,55 +4870,55 @@ mutual
 (`checkPtrComp`); and, with the unit's functions `fs`, its calls without
 a prototype (`checkUnprotoCall`, `slice.call`, as for `knr-long-arg.c`,
 which has no structure). -/
-def compExpr (cs : Array Composite) (fs : Array FunctionDecl) : Expr → Result
-  | .mk node _ _ loc => compNode cs fs loc node
+def compExpr (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) : Expr → Result
+  | .mk node _ _ loc => compNode cs es fs loc node
 
-def compNode (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) : ExprNode → Result
-  | .member e c i => checkMember cs loc c i ++ compExpr cs fs e
+def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) : ExprNode → Result
+  | .member e c i => checkMember cs es loc c i ++ compExpr cs es fs e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. => ok
   -- The address of a function declared without a prototype and not
   -- defined (`unprotoDeclAddr`), by decay or `&`, outside a direct call.
   | .conv .functionDecay e _ _ _ | .addrOf e =>
-      (match fnAddrName? e with | some f => unprotoDeclAddr fs loc f | none => ok) ++ compExpr cs fs e
+      (match fnAddrName? e with | some f => unprotoDeclAddr fs loc f | none => ok) ++ compExpr cs es fs e
   | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .bitField e _ _
-  | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs fs e
-  | .ptrIncDec _ _ e _ => checkPtrComp cs loc e ++ compExpr cs fs e
+  | .incDec _ _ e _ _ _ | .vaArg e => compExpr cs es fs e
+  | .ptrIncDec _ _ e _ => checkPtrComp cs es loc e ++ compExpr cs es fs e
   | .ptrAdd a b _ _ | .ptrDiff a b _ | .ptrCompoundAssign a b _ _ =>
-      checkPtrComp cs loc a ++ checkPtrComp cs loc b ++ compExpr cs fs a ++ compExpr cs fs b
+      checkPtrComp cs es loc a ++ checkPtrComp cs es loc b ++ compExpr cs es fs a ++ compExpr cs es fs b
   | .arith _ _ a b _ | .cmp _ _ a b _ | .logAnd a b | .logOr a b
   | .comma a b | .compoundAssign _ _ a b _ _ _ _ =>
-      compExpr cs fs a ++ compExpr cs fs b
-  | .assign a b => checkAggAssign cs loc a ++ compExpr cs fs a ++ compExpr cs fs b
-  | .cond c a b => compExpr cs fs c ++ compExpr cs fs a ++ compExpr cs fs b
+      compExpr cs es fs a ++ compExpr cs es fs b
+  | .assign a b => checkAggAssign cs es loc a ++ compExpr cs es fs a ++ compExpr cs es fs b
+  | .cond c a b => compExpr cs es fs c ++ compExpr cs es fs a ++ compExpr cs es fs b
   -- A direct call's callee is a decay of the named function, not its
   -- address taken (`unprotoDeclAddr`).
   | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
-      (if calleeDirect fn then ok else compExpr cs fs fn) ++ compArgs cs fs args
-  | .builtin _ args _ _ => compArgs cs fs args
+      (if calleeDirect fn then ok else compExpr cs es fs fn) ++ compArgs cs es fs args
+  | .builtin _ args _ _ => compArgs cs es fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
   -- a bound, a canonical size, a stride, which only they may reach.
-  | .vlaSizeof _ e => compExpr cs fs e
-  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => compExpr cs fs a ++ compExpr cs fs b
+  | .vlaSizeof _ e => compExpr cs es fs e
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => compExpr cs es fs a ++ compExpr cs es fs b
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .vmPtrCompoundAssign a b c _ =>
-      compExpr cs fs a ++ compExpr cs fs b ++ compExpr cs fs c
+      compExpr cs es fs a ++ compExpr cs es fs b ++ compExpr cs es fs c
   -- Rejected by `checkExpr`.
   | .compoundLit _ _ | .stmtExpr _ _ _ | .complexPart ..
   | .intPtrAddAssign .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
 
-def compArgs (cs : Array Composite) (fs : Array FunctionDecl) : Array Expr → Result
-  | ⟨es⟩ => compExprList cs fs es
+def compArgs (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) : Array Expr → Result
+  | ⟨xs⟩ => compExprList cs es fs xs
 
-def compExprList (cs : Array Composite) (fs : Array FunctionDecl) : List Expr → Result
+def compExprList (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) : List Expr → Result
   | [] => ok
-  | e :: es => compExpr cs fs e ++ compExprList cs fs es
+  | e :: xs => compExpr cs es fs e ++ compExprList cs es fs xs
 end
 
 /-- The subobject at offset `off` of type `sty` lies within the object
 of type `ty` (`Typed.fits`). -/
-def initFits (cs : Array Composite) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
-  match VerifiedCC.C.objSize Target.x86_64_linux cs sty.ty, VerifiedCC.C.objSize Target.x86_64_linux cs ty.ty with
+def initFits (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
+  match VerifiedCC.C.objSize Target.x86_64_linux cs es sty.ty, VerifiedCC.C.objSize Target.x86_64_linux cs es ty.ty with
   | some n, some N => decide (off + n ≤ N)
   | _, _ => false
 
@@ -4894,13 +4964,13 @@ past its `rowsOnPath` check: the premise of `initFits` and
 `strArrOk` that fails, for the diagnostic, in this order: the shape of
 the array (for an enumerated element type see `C.objSize`), the element kind (`intKindOk`), the fit,
 the volatility, then the counts. -/
-def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
+def strWhy (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=
   let what := s!"a string initialiser of a destination of type '{QualType.show sty}'"
   match sty.ty with
   | .array (.mk (.int k) _ _) (.fixed n) =>
     if !intKindOk k then s!"{what} is outside the slice (its element type)"
-    else if !initFits cs ty off sty then s!"{what} that does not fit in its object is outside the slice"
+    else if !initFits cs es ty off sty then s!"{what} that does not fit in its object is outside the slice"
     else if VerifiedCC.C.hasVolatile sty || VerifiedCC.C.volAbove cs ty path.toList then
       s!"{what} is outside the slice (a volatile array, or one inside a volatile object)"
     else s!"{what} is outside the slice (the literal's {units.size} code units, {count} copied, are not a step of the semantics into {n} elements)"
@@ -4912,37 +4982,37 @@ asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
 branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
 `Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
 zero case's volatility check, with `C.hasVolatile`). -/
-def compInitStepNV (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+def compInitStepNV (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
       reject "slice.init" v.loc "an initialiser of an array of arrays is outside the slice" else
-    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    match VerifiedCC.C.subobject Target.x86_64_linux cs es ty path.toList with
      | some (off, sty) =>
-       if ((QualType.slice? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs ty off sty ||
+       if ((QualType.sliceP? sty).isSome || fl && (QualType.flt? sty).isSome) && initFits cs es ty off sty ||
          (QualType.object? ty).isNone && (QualType.compObject? ty).isNone then ok else
          reject "slice.init" v.loc s!"an initialiser of a subobject of type '{QualType.show sty}' is outside the slice"
      | none => reject "slice.init" v.loc "an initialiser of this subobject (a bit-field, say) is outside the slice") ++
-    compExpr cs fs v
+    compExpr cs es fs v
   | .zero path, _ =>
     if rowsOnPath cs ty path.toList then
       reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
-    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
-    | some (off, sty) => if initFits cs ty off sty then ok else
+    match VerifiedCC.C.subobject Target.x86_64_linux cs es ty path.toList with
+    | some (off, sty) => if initFits cs es ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
   | .string path units count, _ =>
-    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    match VerifiedCC.C.subobject Target.x86_64_linux cs es ty path.toList with
     | some (off, sty) =>
         if rowsOnPath cs ty path.toList then
           reject "slice.init" loc "a string initialiser into or through an array of arrays is outside the slice"
-        else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
-        reject "slice.init" loc (strWhy cs ty path off sty units count)
+        else if initFits cs es ty off sty && strArrOk cs ty path sty units count then ok else
+        reject "slice.init" loc (strWhy cs es ty path off sty units count)
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 
 
 /-- An initialisation step of a local of type `ty`: `compInitStepNV`, or
 the refusal of an initialiser of an object with a volatile part. -/
-def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
+def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   -- The initialisation of an automatic object with a volatile part, any
   -- step, is refused here as well as by `checkLocal` (a completeness limit
   -- of c-2c's first flip). For a volatile scalar or array of scalars, the
@@ -4961,66 +5031,66 @@ def compInitStep (cs : Array Composite) (fs : Array FunctionDecl) (loc : SrcPos)
       -- The step's diagnostics for the type without its volatile
       -- qualifiers, as `volRestTy`'s: only added to the refusal.
       ++ (let r := QualType.unVol ty
-          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs fs loc r st fl)
-    else compInitStepNV cs fs loc ty st fl
+          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs es fs loc r st fl)
+    else compInitStepNV cs es fs loc ty st fl
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
 whose objects are `vars`, and its calls without a prototype
 (`checkUnprotoCall`, through `compExpr`). -/
-def compStmt (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
+def compStmt (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
-    | some body => compStmts cs fs vars e.loc body fl
-    | none => compExpr cs fs e
+    | some body => compStmts cs es fs vars e.loc body fl
+    | none => compExpr cs es fs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
     -- The declaration's own position (`v.loc`): a zero or string step
     -- has none, and `loc` is only the position available, of an earlier
     -- statement, of this one's first store, or of the enclosing one.
-    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs fs v.loc v.type st fl) ok
+    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs es fs v.loc v.type st fl) ok
     | none => ok
-  | .block _ body, fl => compStmts cs fs vars loc body fl
-  | .ite c t e, fl => compExpr cs fs c ++ compStmt cs fs vars c.loc t fl ++ compStmt cs fs vars c.loc e fl
-  | .while c b, fl => compExpr cs fs c ++ compStmt cs fs vars c.loc b fl
-  | .doWhile b c, fl => compStmt cs fs vars loc b fl ++ compExpr cs fs c
+  | .block _ body, fl => compStmts cs es fs vars loc body fl
+  | .ite c t e, fl => compExpr cs es fs c ++ compStmt cs es fs vars c.loc t fl ++ compStmt cs es fs vars c.loc e fl
+  | .while c b, fl => compExpr cs es fs c ++ compStmt cs es fs vars c.loc b fl
+  | .doWhile b c, fl => compStmt cs es fs vars loc b fl ++ compExpr cs es fs c
   | .for c st b _, fl =>
     (match c with
-      | some c => compExpr cs fs c
+      | some c => compExpr cs es fs c
       | none => ok) ++
     (match st with
-      | some e => compExpr cs fs e
-      | none => ok) ++ compStmt cs fs vars loc b fl
-  | .switch e b, fl => compExpr cs fs e ++ compStmt cs fs vars e.loc b fl
-  | .case _ _ b, fl | .default b, fl | .label _ b, fl => compStmt cs fs vars loc b fl
-  | .ret (some e), _ => compExpr cs fs e
+      | some e => compExpr cs es fs e
+      | none => ok) ++ compStmt cs es fs vars loc b fl
+  | .switch e b, fl => compExpr cs es fs e ++ compStmt cs es fs vars e.loc b fl
+  | .case _ _ b, fl | .default b, fl | .label _ b, fl => compStmt cs es fs vars loc b fl
+  | .ret (some e), _ => compExpr cs es fs e
   -- The VLA statements (refused by `checkStmt`, `slice.vla`): a bound, a
   -- canonical size, and the jump a `vlaExit` wraps (a return's value).
-  | .vlaBound _ e, _ | .vlaAlloc _ e _, _ => compExpr cs fs e
-  | .vlaExit _ j, fl => compStmt cs fs vars loc j fl
+  | .vlaBound _ e, _ | .vlaAlloc _ e _, _ => compExpr cs es fs e
+  | .vlaExit _ j, fl => compStmt cs es fs vars loc j fl
   | _, _ => ok
 
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def compStmts (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
-  | ⟨ss⟩, fl => compStmtList cs fs vars loc ss fl
+def compStmts (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
+  | ⟨ss⟩, fl => compStmtList cs es fs vars loc ss fl
   termination_by ss => sizeOf ss
 
-def compStmtList (cs : Array Composite) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
+def compStmtList (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (vars : List LocalVar) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
   | [], _ => ok
   | st :: ss, fl =>
     let loc' := (Stmt.loc? st).getD loc
-    compStmt cs fs vars loc' st fl ++ compStmtList cs fs vars loc' ss fl
+    compStmt cs es fs vars loc' st fl ++ compStmtList cs es fs vars loc' ss fl
   termination_by ss => sizeOf ss
 end
 
 /-- The structures and unions of a global object: its type
 (`checkCompObj`), and the member accesses of its typed initialiser. -/
-def compGlobal (cs : Array Composite) (fs : Array FunctionDecl) (g : GlobalVar) : Result :=
-  checkCompObj cs g.loc s!"the global '{g.name}'" g.type g.align ++
+def compGlobal (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (g : GlobalVar) : Result :=
+  checkCompObj cs es g.loc s!"the global '{g.name}'" g.type g.align ++
   match g.init with
-  | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ compExpr cs fs e) ok
+  | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ compExpr cs es fs e) ok
   | none => ok
 
 mutual
@@ -5050,7 +5120,7 @@ pointer type, `float` or `double`, whose size (`C.scalarSize`) is the
 union's. An ordinary scalar store to any member (`C.Mem.Store`) then
 writes every byte of the union, so no byte corresponds to another member
 but not to the one stored (C17 6.2.6.1p7), and none is padding (p6). -/
-def unionFull (d : Composite) : Bool :=
+def unionFull (es : Array EnumInfo) (d : Composite) : Bool :=
   d.complete && !d.members.isEmpty &&
     d.members.all (fun mb => mb.name.isSome && mb.bitField.isNone && mb.offset == 0 &&
       !mb.type.quals.volatile &&
@@ -5059,7 +5129,7 @@ def unionFull (d : Composite) : Bool :=
        | .int .long | .int .ulong | .int .llong | .int .ullong
        | .pointer _ | .float .float | .float .double => true
        | _ => false) &&
-      VerifiedCC.C.scalarSize Target.x86_64_linux mb.type.ty == some d.size)
+      VerifiedCC.C.scalarSize Target.x86_64_linux es mb.type.ty == some d.size)
 
 /-- An automatic object of a structure or union type, or of an array of
 them, declared without an initialiser (`.init x #[]`). Reaching the
@@ -5120,12 +5190,12 @@ padding in one member but another member's value byte is copied from
 the value). A GNU range temporary (`isRangeTemp`), which the program
 does not declare and `checkLocal` refuses already (`slice.range`), gets
 no advice to initialise it. -/
-def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
+def checkCompInit (cs : Array Composite) (es : Array EnumInfo) (fb : FunctionBody) (inits : List String) (fn : String)
     (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
   | some c => if inits.contains v.name || isRangeTemp v then ok else
       let nm := if v.source.isEmpty then v.name else v.source
-      if !deepAll cs (fun d => !d.isUnion || unionFull d) c then
+      if !deepAll cs (fun d => !d.isUnion || unionFull es d) c then
         reject "slice.init" v.loc
           s!"'{nm}' in '{fn}' has no initialiser and is, or holds by value, a union whose layout is not known, complete and nonempty, or some member of which is not a named, non-volatile, non-bit-field member at offset 0, of the union's size and of a standard integer type other than _Bool, a pointer type, float or double; such an object needs an initialiser in this step"
       else if C.regLikeIn fb v then
@@ -5138,15 +5208,15 @@ def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List Strin
 types, its structures and unions' initialisers (`checkCompInit`), and its body's
 member accesses and initialisations; and its body's calls without a
 prototype (`checkUnprotoCall`, through `compStmt`). -/
-def compFunction (cs : Array Composite) (fs : Array FunctionDecl) (f : FunctionDecl) (floats : Bool := false) : Result :=
+def compFunction (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (f : FunctionDecl) (floats : Bool := false) : Result :=
   match f.body with
   | none => ok
   | some b =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let inits := stmtInits b.body
-    vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
-    b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
-    compStmt cs fs vars f.loc b.body floats
+    vars.foldl (fun acc v => acc ++ checkCompObj cs es v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit cs es b inits f.name v) ok ++
+    compStmt cs es fs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names
 (`QualType.comps`); of a definition, the type it is entered at
@@ -5249,7 +5319,10 @@ def Expr.derefBase : Expr → Bool
 /-- The lvalue may share bytes with an object distinct from it: it is
 reached through a union member (`Expr.unionPath`) or a dereference
 (`Expr.derefBase`). A named object, or a member of one with no union on
-the way, does not. -/
+the way, does not. The `slice.pun` read lift's soundness argument reads
+this definition, and `FullFacts.riskyWrite`, as they are (docs/C-SEMANTICS.md,
+*Accesses read in place*, **Premise**): a change to either needs that
+argument re-checked (tests/lean/IntakeTests.lean, `pun_read_premise`). -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
@@ -5285,7 +5358,7 @@ def Expr.ptrBase? : Expr → Option (Bool × String)
 end
 
 /-- The size of an access of type `t`, when it is a slice scalar. -/
-def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
+def accessSize (t : QualType) : Option Nat := (QualType.sliceV? t).map Ty.size
 
 /-- Accesses of these sizes may be to the same object without a type
 mismatch C17 already makes undefined (6.5p7): the same size, a character
@@ -5460,7 +5533,8 @@ whether it writes, other than at its root, to an lvalue whose member path
 passes through a union (`unionWrite`), whether it has a dereference
 (`deref`) and a write, other than at its root, to an lvalue through a
 union member or a dereference (`riskyWrite`: one that may share bytes
-with a distinct object), whether it has a builtin that acts
+with a distinct object, `Expr.mayOverlap`; a premise of the `slice.pun`
+read lift, docs/C-SEMANTICS.md, *Accesses read in place*), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
 assignment) other than at its root (`rmw`, each by its target: the
@@ -5559,19 +5633,19 @@ instance : Append FullFacts := ⟨FullFacts.join⟩
 mutual
 /-- The facts of an expression; `root` says that it is the root of its
 full expression, whose own write is exempt from `unionWrite`. -/
-def Expr.facts (cs : Array Composite) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
+def Expr.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (track : Bool) : Expr → (root : Bool := false) → FullFacts
   | .mk n ty _ _, root =>
     { pun2 := match n with
-        | .deref q _ => pun2 .elem ty q
-        | .member (.mk (.deref q _) ..) _ _ => pun2 .base ty q
-        | _ => false } ++ ExprNode.facts cs addr track n root
+        | .deref q _ => pun2 es .elem ty q
+        | .member (.mk (.deref q _) ..) _ _ => pun2 es .base ty q
+        | _ => false } ++ ExprNode.facts cs es addr track n root
   termination_by structural x => x
 
-def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
-  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr track e
-  | .conv .toVoid e _ _ _, root => Expr.facts cs addr track e root
+def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (track : Bool) : ExprNode → (root : Bool := false) → FullFacts
+  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs es addr track e
+  | .conv .toVoid e _ _ _, root => Expr.facts cs es addr track e root
   | .assign a b, root =>
-    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
+    let ops := FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
@@ -5581,7 +5655,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
       (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
+    let ops := FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b)
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
@@ -5593,7 +5667,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
       (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
-    let fa := Expr.facts cs addr track a
+    let fa := Expr.facts cs es addr track a
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
@@ -5610,8 +5684,8 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- reads the saved bounds, a value computation before the store
   -- (lean-c-frontend docs/AST.md, *Variably modified types*).
   | .vmPtrCompoundAssign a b s _, root =>
-    let ops := FullFacts.sib track (FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b))
-      (Expr.facts cs addr track s)
+    let ops := FullFacts.sib track (FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b))
+      (Expr.facts cs es addr track s)
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
@@ -5623,7 +5697,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       nestedWrites := if nested then [{ access := w, reach := 0 < ops.calls }] else [] } ++
       (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .vmPtrIncDec _ _ a s, root =>
-    let ops := FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track s)
+    let ops := FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track s)
     let w : Access := if track then Access.of addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
@@ -5636,14 +5710,14 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       (if nested then { ops with nestedWrites := NestedWrite.pairAccess track ops.nestedWrites w } else ops)
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
-      (Expr.argsFacts cs addr track args).callee
+      (Expr.argsFacts cs es addr track args).callee
   | .call f args _ _, _ =>
-    (FullFacts.sib track (Expr.facts cs addr track f) (Expr.argsFacts cs addr track args)).callee
+    (FullFacts.sib track (Expr.facts cs es addr track f) (Expr.argsFacts cs es addr track args)).callee
   -- The decay of a dereferenced function pointer (`(*p)(0)`, `*p != 0`)
   -- designates a function, no object (C17 6.5.3.2p4, 6.3.2.1p4): only
   -- the pointer operand's own accesses count (fn-ptr F3a's eighteenth
   -- review).
-  | .conv .functionDecay (.mk (.deref e _) _ _ _) _ _ _, _ => Expr.facts cs addr track e
+  | .conv .functionDecay (.mk (.deref e _) _ _ _) _ _ _, _ => Expr.facts cs es addr track e
   -- `&*E`, of an object or a function pointer: `&` and `*` cancel (C17
   -- 6.5.3.2p3), so it reads no object through the pointer; only `E`'s own
   -- accesses (its subscript arithmetic, say) count (fn-ptr F3b-i; a
@@ -5651,49 +5725,49 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   -- evaluates the `*`, so a converted aggregate `*E` keeps its `pun2`
   -- fact (#599 C2's conservative `slice.pun-unseq`), as `Expr.facts`
   -- gives the `*` node.
-  | .addrOf (.mk (.deref e _) dty _ _), _ => { pun2 := pun2 .elem dty e } ++ Expr.facts cs addr track e
-  | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
+  | .addrOf (.mk (.deref e _) dty _ _), _ => { pun2 := pun2 es .elem dty e } ++ Expr.facts cs es addr track e
+  | .deref e _, _ => { deref := true } ++ Expr.facts cs es addr track e
   | .conv .lvalue e _ _ _, _ =>
-    let fe := Expr.facts cs addr track e
+    let fe := Expr.facts cs es addr track e
     let r := Access.of addr e
     { accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
       { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
-  | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
-  | .comma a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
+  | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b) false
+  | .comma a b, _ => FullFacts.seq track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b) true
   | .cond c t e, _ =>
-    let ft := Expr.facts cs addr track t
-    let fe := Expr.facts cs addr track e
+    let ft := Expr.facts cs es addr track t
+    let fe := Expr.facts cs es addr track e
     -- The arms never both run: their accesses are not paired, and no call
     -- of one arm runs with an access of the other.
     let arms := { ft ++ fe with
       sureCall := ft.sureCall && fe.sureCall,
       accsN := if ft.manyAccs || fe.manyAccs || 64 < ft.accs.length + fe.accs.length then [] else
         AccSet.union ft.accsN fe.accsN }
-    FullFacts.seq track (Expr.facts cs addr track c) arms true
+    FullFacts.seq track (Expr.facts cs es addr track c) arms true
   | .vlaSizeof _ e, _ | .conv _ e _ _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
-  | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs addr track e
+  | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _ _, _ => Expr.facts cs es addr track e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _ _, _
   | .atomicExchange a b _ _, _ | .atomicRMW _ a b _ _, _
   -- The VLA nodes are refused (`slice.vla`; IntakeTests
   -- `vla_nodes_forbidden`); the updates' own writes are counted above.
   | .vlaBoundExpr _ a b, _ =>
-    FullFacts.sib track (Expr.facts cs addr track a) (Expr.facts cs addr track b)
+    FullFacts.sib track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b)
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _ =>
-    FullFacts.sib track (FullFacts.sib track (Expr.facts cs addr track c) (Expr.facts cs addr track t))
-      (Expr.facts cs addr track e)
+    FullFacts.sib track (FullFacts.sib track (Expr.facts cs es addr track c) (Expr.facts cs es addr track t))
+      (Expr.facts cs es addr track e)
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
   | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .labelAddr .., _ => {}
   termination_by structural x => x
 
-def Expr.argsFacts (cs : Array Composite) (addr : List String) (track : Bool) : Array Expr → FullFacts
-  | ⟨es⟩ => Expr.listFacts cs addr track es
+def Expr.argsFacts (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (track : Bool) : Array Expr → FullFacts
+  | ⟨xs⟩ => Expr.listFacts cs es addr track xs
   termination_by structural x => x
 
-def Expr.listFacts (cs : Array Composite) (addr : List String) (track : Bool) : List Expr → FullFacts
+def Expr.listFacts (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (track : Bool) : List Expr → FullFacts
   | [] => {}
-  | e :: es => FullFacts.sib track (Expr.facts cs addr track e) (Expr.listFacts cs addr track es)
+  | e :: xs => FullFacts.sib track (Expr.facts cs es addr track e) (Expr.listFacts cs es addr track xs)
   termination_by structural x => x
 end
 
@@ -5772,17 +5846,17 @@ initialiser's value).
   and its deferred store, an outcome the call model excludes (*Known
   imprecisions*, *Callee-like builtins and deferred read-modify-write
   stores*). -/
-def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
+def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String) (e : Expr) : Result :=
   -- The call-order counts only when the expression has a call (`track`).
-  let f0 := Expr.facts cs addr false e (root := true)
-  let f := if f0.call then Expr.facts cs addr true e (root := true) else f0
+  let f0 := Expr.facts cs es addr false e (root := true)
+  let f := if f0.call then Expr.facts cs es addr true e (root := true) else f0
   (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
       "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
-      "an expression with a designation through a type-changing pointer conversion, of a member path or of an aggregate through `*`, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a designation through a type-changing pointer conversion, of a byte or an aggregate, and a write through a union member or a pointer that is not the root of the elaborated full expression (an implicit conversion, such as of a returned value, is a root above it): the semantics may keep the representation flag of the designated bytes where C17 has a distinct member, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc
@@ -6231,51 +6305,51 @@ def checkAggPlaced (e : Expr) : Result :=
 
 /-- The decision-72 refusals of a full expression: those of its parts
 (`d72Expr`) and those of the whole (`fullChecks`, `checkAggPlaced`). -/
-def d72Full (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) (e : Expr) : Result :=
-  d72Expr cs conf e ++ fullChecks cs addr e ++ checkAggPlaced e
+def d72Full (cs : Array Composite) (es : Array EnumInfo) (conf : String → Nat → Bool) (addr : List String) (e : Expr) : Result :=
+  d72Expr cs conf e ++ fullChecks cs es addr e ++ checkAggPlaced e
 
 mutual
 /-- The decision-72 refusals of the full expressions of a statement:
 its expressions, conditions, `for` clauses, `return` values and the
 values of its initialisers (each a full expression, C17 6.8p4). -/
-def d72Stmt (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Stmt → Result
+def d72Stmt (cs : Array Composite) (es : Array EnumInfo) (conf : String → Nat → Bool) (addr : List String) : Stmt → Result
   | .expr e =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
-    | some body => d72Stmts cs conf addr body
-    | none => d72Full cs conf addr e
+    | some body => d72Stmts cs es conf addr body
+    | none => d72Full cs es conf addr e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ d72Full cs conf addr v
+      | .store _ v => acc ++ d72Full cs es conf addr v
       | _ => acc) ok
-  | .block _ body => d72Stmts cs conf addr body
-  | .ite c t e => d72Full cs conf addr c ++ d72Stmt cs conf addr t ++ d72Stmt cs conf addr e
-  | .while c b => d72Full cs conf addr c ++ d72Stmt cs conf addr b
-  | .doWhile b c => d72Stmt cs conf addr b ++ d72Full cs conf addr c
+  | .block _ body => d72Stmts cs es conf addr body
+  | .ite c t e => d72Full cs es conf addr c ++ d72Stmt cs es conf addr t ++ d72Stmt cs es conf addr e
+  | .while c b => d72Full cs es conf addr c ++ d72Stmt cs es conf addr b
+  | .doWhile b c => d72Stmt cs es conf addr b ++ d72Full cs es conf addr c
   | .for c st b _ =>
     (match c with
-      | some c => d72Full cs conf addr c
+      | some c => d72Full cs es conf addr c
       | none => ok) ++
     (match st with
-      | some e => d72Full cs conf addr e
-      | none => ok) ++ d72Stmt cs conf addr b
-  | .switch e b => d72Full cs conf addr e ++ d72Stmt cs conf addr b
-  | .case _ _ b | .default b | .label _ b => d72Stmt cs conf addr b
-  | .ret (some e) => d72Full cs conf addr e
+      | some e => d72Full cs es conf addr e
+      | none => ok) ++ d72Stmt cs es conf addr b
+  | .switch e b => d72Full cs es conf addr e ++ d72Stmt cs es conf addr b
+  | .case _ _ b | .default b | .label _ b => d72Stmt cs es conf addr b
+  | .ret (some e) => d72Full cs es conf addr e
   -- A VLA declarator's bound (`vlaBound`) and its allocation's canonical
   -- size (`vlaAlloc`), each a full expression (C17 6.7.6.2p5, 6.8p4), and
   -- the jump a `vlaExit` wraps (a return's value).
-  | .vlaBound _ e | .vlaAlloc _ e _ => d72Full cs conf addr e
-  | .vlaExit _ j => d72Stmt cs conf addr j
+  | .vlaBound _ e | .vlaAlloc _ e _ => d72Full cs es conf addr e
+  | .vlaExit _ j => d72Stmt cs es conf addr j
   | _ => ok
   termination_by x => sizeOf x
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def d72Stmts (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : Array Stmt → Result
-  | ⟨ss⟩ => d72StmtList cs conf addr ss
+def d72Stmts (cs : Array Composite) (es : Array EnumInfo) (conf : String → Nat → Bool) (addr : List String) : Array Stmt → Result
+  | ⟨ss⟩ => d72StmtList cs es conf addr ss
   termination_by x => sizeOf x
 
-def d72StmtList (cs : Array Composite) (conf : String → Nat → Bool) (addr : List String) : List Stmt → Result
+def d72StmtList (cs : Array Composite) (es : Array EnumInfo) (conf : String → Nat → Bool) (addr : List String) : List Stmt → Result
   | [] => ok
-  | st :: ss => d72Stmt cs conf addr st ++ d72StmtList cs conf addr ss
+  | st :: ss => d72Stmt cs es conf addr st ++ d72StmtList cs es conf addr ss
   termination_by x => sizeOf x
 end
 
@@ -6301,12 +6375,20 @@ compatible with it, are checked by the link check (`Driver.CLinkCheck`,
 `twinUnitsOK`), for two units whose entries one foreign type is
 compatible with. -/
 
-/-- The member data of an entry that a completed compatible structure or
-union of another unit shares with it under `C.CompMatch`
-(`C.memberMatch`): names, offsets and bit-field layouts, not types. An
-incomplete entry matches without sharing them. -/
-def compKeys (d : Composite) : List (Option String × Nat × Option BitFieldLayout) :=
-  d.members.toList.map fun m => (m.name, m.offset, m.bitField)
+/-- The member data that the corresponding members of a completed
+compatible structure or union of another translation unit must share
+with an entry under C17 6.2.7p1, projected to names and bit-field widths.
+p1 also asks for compatible member types; the key deliberately leaves
+them out, which matches more pairs and so only refuses more. Offsets are
+left out too. GNU layout
+attributes (`packed`, `aligned`) can change the offsets, and a bit-field's
+storage unit, between two entries a single type of a third unit is
+compatible with (an environment's definition, which has no table, may be
+such a unit: #1404, docs/C-SEMANTICS.md, the home of an external
+definition). An incomplete entry
+matches without sharing them. -/
+def compKeys (d : Composite) : List (Option String × Option Nat) :=
+  d.members.toList.map fun m => (m.name, m.bitField.map (·.width))
 
 /-- **Twins** (`slice.fnptr-twin`): two entries that a single structure
 or union type of another unit may be compatible with (C17 6.2.7p1),
@@ -6315,10 +6397,12 @@ over-approximated. Both are structures or both unions, and
   that tag elsewhere is compatible with each (p1 asks for corresponding
   members only of types completed in both units); or
 * both are untagged, and either is incomplete, or they have the same
-  member names, offsets and bit-field layouts (`compKeys`), in order for
+  member names and bit-field widths (`compKeys`), in order for
   structures and in any order for unions, which a completed third entry
-  that `C.CompMatch` relates to both forces on them (`memberMatch`,
-  `MembersCorrespond`). An untagged structure or union type is
+  compatible with both forces on them (C17 6.2.7p1). Offsets are not
+  compared (since #1404): GNU layout attributes can change them between
+  compatible types, so `struct { char c; int i; }` and the same with
+  `__attribute__((packed))` are twins. An untagged structure or union type is
   declared only by its member list and is complete after it (C17
   6.7.2.1p8), so an incomplete untagged entry, a bridge that would match
   both without sharing their keys, is no type of C17 source: the first
@@ -6552,7 +6636,7 @@ def twinReject (cs : Array Composite) (h : TwinHit) : Result :=
     | some (_, j) => compDesc cs j
     | none => "another entry"
   reject "slice.fnptr-twin" h.loc
-    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names, offsets and bit-field layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
+    s!"{h.what} has type '{QualType.show h.type}', whose function type names {compDesc cs h.comp}, and the unit has another structure or union, {other}, of the same tag and kind or, untagged, of the same member names and bit-field widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two, or a call without a prototype passing an argument whose type names one to a definition taking the other (C17 6.5.2.2p6), may be defined in C17 where the semantics, which compares them as distinct types when this unit is the home of the function's definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition)"
 
 /-- **The twin refusal of a unit** (`slice.fnptr-twin`, in `checkD72`):
 each site naming a twinned entry (`twinHits`, `twinned`), refused.
@@ -6635,7 +6719,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     else acc) ok ++
   p.functions.toList.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ d72Stmt p.composites (confinedParam p) (Stmt.addrLocals b.body) b.body
+    | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
   checkTwins p used
@@ -6744,8 +6828,8 @@ def checkMayAlias (p : Program) : Result :=
 `check` checks them), and its function definitions. -/
 def checkComps (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
   p.globals.toList.foldl (fun acc g =>
-    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.functions g else acc) ok ++
-  p.functions.toList.foldl (fun acc f => acc ++ compFunction p.composites p.functions f floats) ok ++
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites p.enums p.functions g else acc) ok ++
+  p.functions.toList.foldl (fun acc f => acc ++ compFunction p.composites p.enums p.functions f floats) ok ++
   checkLinkReach p used
 
 /-! ## Programs -/
@@ -6809,9 +6893,9 @@ an over-aligned `int`), by the function type's checks. -/
 def checkProtoParams (f : FunctionDecl) (b : FunctionBody) : Result :=
   if !f.type.prototyped then ok
   else if (b.params.toList.zip f.type.params).all (fun (pa, q) =>
-      (QualType.slice? pa.var.type == QualType.slice? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
-        ((QualType.slice? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone) ||
-        ((QualType.slice? q).isNone && (QualType.flt? q).isNone)) then ok
+      (QualType.sliceV? pa.var.type == QualType.sliceV? q && decide (QualType.flt? pa.var.type = QualType.flt? q)) ||
+        ((QualType.sliceV? pa.var.type).isNone && (QualType.flt? pa.var.type).isNone) ||
+        ((QualType.sliceV? q).isNone && (QualType.flt? q).isNone)) then ok
   else reject "slice.function" f.loc
     s!"a parameter of the function '{f.name}' is declared with a type whose function types differ in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different slice types), outside the slice (fn-ptr F3e)"
 
@@ -7036,10 +7120,11 @@ slice records, as of a retained static initialiser), which must be
 defined (`checkStaticDecl`). Its `refs` are the symbols the unit refers
 to (`checkAt`'s `used`). -/
 def defsCheck (floats : Bool) (p : Program) : Result :=
+  let es := p.enums
   let defs₀ : Result :=
-    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
+    p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
   -- and flattened initialisers (`C.usedSyms`), and by what the slice
   -- refers to besides: a function designator a retained typed
@@ -7115,6 +7200,7 @@ With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is the language
 the compiler accepts since #692's S3b (`check := checkAt true`). -/
 def checkAt (floats : Bool) (p : Program) : Array Rejection :=
+  let es := p.enums
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
   -- The target, and with `floats` the floating environment's pragmas.
   let tgt : Result := if p.target == targetName then fenvPragmas floats p else
@@ -7125,9 +7211,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let used (s : String) : Bool := refs.contains s
   let decls : Result :=
     p.globals.toList.foldl (fun acc g =>
-      if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal es g floats else acc) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
+      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction es f floats else acc) ok
   -- File-scope `asm` statements put assembler text among the unit's
   -- symbols, which the slice does not see.
   let asms : Result := p.fileAsms.toList.foldl (fun acc a =>

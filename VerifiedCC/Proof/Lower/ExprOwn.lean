@@ -55,8 +55,8 @@ theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : O
 
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
     (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
-    (hag : ¬ AggOK L.target (L.comps a.unit) nd ty := by simp [AggOK])
-    (hvo : ¬ VolOK L.target nd ty := by simp [VolOK]) : C.NodeInSlice L.target nd ty :=
+    (hag : ¬ AggOK L.target (L.comps a.unit) (L.enums a.unit) nd ty := by simp [AggOK])
+    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty := by simp [VolOK]) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
   nodeOK_slice (gr_op hg).1 hnc htr hag hvo
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
@@ -121,7 +121,7 @@ integer one, has no C step. -/
 theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s}
     {v : Expr (.int w s)} {fk : FloatKind} {k₂ : IntKind}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hn : C.NodeInSlice L.target (.conv ck e cf fe rp) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv ck e cf fe rp) ty)
     (he : e.ty.ty = .float fk) (hty : ty.ty = .int k₂) (hk : CU L a G ρ k m (some ⟨.int w s, v⟩)) :
     Wrongs L a (.op (.conv ck e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hs, hx⟩ | hw
@@ -132,10 +132,9 @@ theorem conv_flt_wrongs {cf fe : Bool} {rp} {ck : ConvKind} {e : Ast.Expr} {ty :
     | conv hc =>
       rw [he, hty] at hc
       rcases hck with rfl | rfl | rfl | rfl | rfl <;> cases hc <;>
-        first | (simp_all [TyOK]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
+        first | (simp_all [TyOK, C.intKindIn]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
     | convQualImplicit hq => rw [he, hty] at hq; simp [C.qualsOnly] at hq
-    | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)
 
@@ -208,15 +207,15 @@ theorem head_convInt {fl cf fe : Bool} {rp} {ck e ty k n w s v n₁ w' s'} (hT :
   -- An identity pointer cast's result is a pointer, not an integer.
   have hnid : ∀ k' q, Slice.identityPtrCast k' q ty ≠ true := fun k' q hid => by
     obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
-    obtain ⟨t, qs, w₀, hq, -, ht⟩ := slice_ty (hd.trans hτ)
+    obtain ⟨t, qs, w₀, hq, ht⟩ := sliceV_ty (hd.trans hτ)
     rw [hq] at hk₂
-    rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
+    rcases ctype_sliceV ht with ⟨_, -, -, h'⟩ | ⟨_, _, rfl, -⟩
     · cases h'
     · cases hk₂
   have hA : Typed.isIntTy e vo = true ∧ Typed.qIsIntTy ty vo = true ∧ Typed.qIsBool ty vo = false := by
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hty
-      exact hty.2.resolve_right (hnid _ _)
+      exact hty.2.resolve_right (fun h => hnid _ _ h.1.1)
   have hnb : k₂ ≠ .bool := ne_bool_ofAt hA.2.1 hA.2.2 hk₂
   have he : ∃ k₁, e.ty.ty = .int k₁ := intTy_tyAt (q := e.ty) hA.1
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
@@ -289,7 +288,7 @@ omit hA in
 /-- An integer comparison of a kind that is not an integer one, of
 integer values, has no C step. -/
 theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.int w s)}
-    (hck : ck ≠ .pointer) (hci : C.cmpIsInt ck = false) (hn : C.NodeInSlice L.target (.cmp op ck x y fe) ty)
+    (hck : ck ≠ .pointer) (hci : C.cmpIsInt ck = false) (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op ck x y fe) ty)
     (ha : CU L a G ρ ka m (some ⟨.int w s, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int w s, eb⟩)) :
     Wrongs L a (.op (.cmp op ck x y fe) ty [ka, kb]) m := by
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
@@ -333,9 +332,9 @@ theorem isFnPtr_inv {t : CType} (h : IsFnPtr t) : ∃ f qs w, t = .pointer (.mk 
 /-- An access of a type the lowering types (`styOf?`), as the lowering's
 chunk and alignment: the same chunk, but `.bool` for `_Bool` and
 `.fnPtr` for a pointer to a function (`ChunkR`). -/
-theorem access_chunkR {T : Target} {q : QualType} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
-    (hs : styOf? T q.ty = some t) (hal : C.alignOf T q.ty = some al)
-    (ha : (C.accessOf T q).isSome) : ∃ c, C.accessOf T q = some (c, al) ∧ ChunkR c t := by
+theorem access_chunkR {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
+    (hs : styOf? T q.ty = some t) (hal : C.alignOf T es q.ty = some al)
+    (ha : (C.accessOf T es q).isSome) : ∃ c, C.accessOf T es q = some (c, al) ∧ ChunkR c t := by
   obtain ⟨⟨c, al'⟩, hacc⟩ := Option.isSome_iff_exists.mp ha
   by_cases hb : q.ty = .int .bool
   · obtain ⟨rfl, hal'⟩ := chunk_of_bool hb hacc
@@ -347,7 +346,7 @@ theorem access_chunkR {T : Target} {q : QualType} {t : Sty} {al : Nat} (hT : T =
       -- lowered pointer's marked read.
       obtain ⟨f, qs, w, hq⟩ := isFnPtr_inv hf
       rw [hq] at hs; simp only [styOf?, Option.some.injEq] at hs; subst hs
-      have hc : C.chunkOf T q.ty = some .fnPtr := by rw [hq]; rfl
+      have hc : C.chunkOf T es q.ty = some .fnPtr := by rw [hq]; rfl
       unfold C.accessOf at hacc ⊢; rw [hc, hal] at hacc ⊢
       exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
     · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs hf hb hacc
@@ -355,8 +354,8 @@ theorem access_chunkR {T : Target} {q : QualType} {t : Sty} {al : Nat} (hT : T =
 
 /-- An access of a slice type, at either flag `vol`, other than a
 pointer to a function is at no `fnPtr` chunk. -/
-theorem access_notFnAt {vo : Bool} {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
-    (h : Slice.QualType.sliceAt? vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
+theorem access_notFnAt {vo : Bool} {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
+    (h : Slice.QualType.sliceAt? vo q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T es q = some (c, al)) :
     c ≠ .fnPtr := by
   rintro rfl
   have hn := (isFnPtr_sliceAt h).trans hnf
@@ -377,21 +376,21 @@ load revealed fixed in advance (`load_placed`), C's load has no step
 (`RedUB.placed`). -/
 theorem step_loadBool {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
     (hw : C.MInv m) (hpos : ObjPos m)
-    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target e.ty)) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
-  have hf : readKind L.target e.ty = .plain := by unfold readKind; rw [hacc]; rfl
+  have hf : readKind L.target (L.enums a.unit) e.ty = .plain := by unfold readKind; rw [hacc]; rfl
   rw [hf] at h
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e, C.touchKind C.Chunk.bool e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e, C.touchKindAt m b off C.Chunk.bool e⟩
     · exact CUm.loadClash hv hacc hl hc
     have hok := valR_set (G := G) (ρ := ρ) (x := n₁) (load_tyOK hl)
-    have hin : C.RedInSlice L.target (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) :=
+    have hin : C.RedInSlice L.target (L.enums a.unit) (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) :=
       inSlice1 rfl ⟨hv, by rw [hacc]; rfl⟩
     have hL := hl
     cases hl with
@@ -431,10 +430,11 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
     (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
     (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k]))
-    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al)
+    (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
     (hnv' : e.ty.quals.volatile = false) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  rw [← hA.enums] at hal ⊢
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
   have hna : ∀ c l, ¬ AggSrcT Y fl vo (.mk (.conv .lvalue e cf fe rp) ty c l) := by
@@ -454,7 +454,7 @@ theorem head_load {fl cf fe : Bool} {rp} {fl₀ : Bool} (hP : StepPartsAt fl₀)
   obtain ⟨hv, hacc⟩ := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     (fun ⟨_, _, ⟨c, hc⟩, _⟩ => hne c hc) (fun h => by simp only [VolOK, hnv'] at h; exact Bool.false_ne_true h.1)
   rw [hT] at hs hal
-  have hfin : ∃ c, C.accessOf L.target e.ty = some (c, al) ∧ ChunkR c t := by
+  have hfin : ∃ c, C.accessOf L.target (L.enums a.unit) e.ty = some (c, al) ∧ ChunkR c t := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) hna with ⟨-, -, hty⟩ | hty
     · -- A floating load: the chunk of the format.
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
@@ -487,9 +487,10 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (hT' : L.target = Target.x86_64_linux) (hnv : VolAccAt L a (.op (.assign lv rv) ty [kl, kr]) m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl vo (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
-    (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (hnv' : lv.ty.quals.volatile = false) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv rv) ty [kl, kr]) n (.instr (.store p v al)) [] (some ⟨t, v⟩) n₂ := by
+  rw [← hA.enums] at hal
   have hcl := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcr := MRAt.catchUp (m := m) hA hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have bl := MLAt.bounds hl; have br := MRAt.bounds hr
@@ -499,7 +500,7 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (fun ⟨⟨c, hc⟩, _⟩ => styOf?_noComp hs c hc) (fun h => by simp only [VolOK, hnv'] at h; exact Bool.false_ne_true h.1)
   have hnc := styOf?_noComp hs
   rw [hT] at hs hal
-  have hfin : ∃ c, C.accessOf L.target lv.ty = some (c, al) ∧ ChunkR c t := by
+  have hfin : ∃ c, C.accessOf L.target (L.enums a.unit) lv.ty = some (c, al) ∧ ChunkR c t := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, -, hty⟩ | hty
     · -- A floating assignment: the chunk of the format.
       simp only [Typed.nodeF, Bool.and_eq_true] at hty
@@ -555,13 +556,9 @@ theorem qIsPtr_objAt {ty : QualType} (h : Typed.qIsPtr ty vo = true) :
       refine ⟨q, rfl, fun f hf => ?_⟩
       obtain ⟨qt, qq, qw⟩ := q
       simp only [QualType.ty] at hf; subst hf
-      have hs : Slice.CType.slice? (.pointer (.mk (.function f) qq qw)) = some (.ptr τ) := by
-        simpa [Slice.CType.sliceV?] using ht
-      rcases ptr_slice hs with ⟨_, _, _, h1, -⟩ | ⟨_, _, h1, -⟩ | ⟨_, h1, -⟩ | ⟨_, _, _, r, ps, -, h1⟩
-      · cases h1
-      · cases h1
-      · simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
-      · cases h1; exact hnf r ps rfl
+      obtain ⟨r, ps, v, p⟩ := f
+      obtain ⟨-, -, r', ps', -, -, h1⟩ := ctype_sliceV_fn ht
+      cases h1; exact hnf _ _ rfl
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/

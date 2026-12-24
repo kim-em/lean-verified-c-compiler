@@ -207,13 +207,13 @@ theorem start_disc {fn : Func} (hfn : FuncDisc fn) (hfo : FuncOk fn) {u₀ : Nat
     {m' : Mem} {bs : List BlockId} (hbp : Cfg.BindParams fn u₀ (fun _ => none) m fn.params vs σ m' bs)
     {T : LeanCFrontend.Target} {u₁ : Nat} {tys : List LeanCFrontend.Ast.CType} {vs' : List Val} {vf : Option C.VaFrame}
     {bs' : List BlockId} {m'' : Mem} (hva : VaEntry T u₁ fn.va tys vs' m' bs vf bs' m'')
-    {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) :
-    ActDisc m''.next { Act.start u fn σ bs' with va := vf } eb.body eb.term := by
+    {eb : Block} (heb : fn.block fn.entry = some eb) (u : Nat) (vs₀ : List Val) :
+    ActDisc m''.next { Act.start u fn σ bs' vs₀ with va := vf } eb.body eb.term := by
   obtain ⟨A, hA⟩ := hfn
   obtain ⟨-, -, hsl⟩ := bindParams_fresh hbp
   obtain ⟨hk, hf⟩ := Compile.Linearise.bindParams_fresh hbp
   obtain ⟨hk', hf'⟩ := Compile.Linearise.vaEntry_fresh hva hk.next hf
-  have hok := Compile.Linearise.start_ok hbp u fn
+  have hok := Compile.Linearise.start_ok hbp u fn vs₀
   refine ⟨⟨A, hA, A fn.entry, funcOk_block hA heb, fun s hs _ => ?_⟩,
     fun x b hx => Nat.lt_of_lt_of_le (hok.1 x b hx) hk'.next, fun b hb => (hf'.2 b hb).2.1, hf'.1, hfo,
     hfo.allocs _ _ (Bridge.CallStep.lookup_mem' heb)⟩
@@ -292,6 +292,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     have hn := (OwnK.instr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
+  | exposeRefused => trivial
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
@@ -301,7 +302,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
     | internal _ _ _ _ _ _ hf _ _ hbp hva heb =>
       have hn := Nat.le_trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1.next
         (VerifiedCC.Bridge.LiveOwner.vaEntry hva (VerifiedCC.Bridge.LiveOwner.bindParams hbp).2).1.next
-      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp hva heb _, ?_⟩
+      refine ⟨start_disc (funcIn_disc hg hf) (funcIn_ok hok hf) hbp hva heb _ _, ?_⟩
       intro fr hf'
       rcases List.mem_cons.1 hf' with rfl | hf'
       · exact h.1.op.mono hn
@@ -449,7 +450,7 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
   | callIn _ hct hops hoa hbp heb =>
     have hn := (((OwnK.envOps hops).trans (OwnK.ofAbiList hoa)).trans (VerifiedCC.Bridge.LiveOwner.bindParams hbp).1).next
     exact ⟨start_disc (callInTarget_disc hg hct) (callInTarget_ok hok hct) hbp
-      (VaEntry.ofNone (T := LeanCFrontend.Target.x86_64_linux) (u := 0) (tys := []) (vs := []) hct.va) heb _,
+      (VaEntry.ofNone (T := LeanCFrontend.Target.x86_64_linux) (u := 0) (tys := []) (vs := []) hct.va) heb _ _,
       stk_recordEv (stk_mono h hn) _⟩
   | callInUB => trivial
   | exit => trivial

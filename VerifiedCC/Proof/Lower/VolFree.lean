@@ -52,8 +52,8 @@ open VerifiedCC.Proof.WellTyped (Good Reach Edge deepAll_reach heldComp_ty hasVo
 
 /-- Entry `c` and every entry it holds by value, at any depth, are of
 the slice (`compShallowOk`; what `deepAll_reach` gives of `compOk`). -/
-def GoodC (cs : Array Composite) (c : Nat) : Prop :=
-  ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Frontend.Slice.compShallowOk cs d = true
+def GoodC (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Prop :=
+  ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Frontend.Slice.compShallowOk cs es d = true
 
 /-- `C.topComps` and the slice's `QualType.heldComp?` name the same
 entry, so a member's top-level entry is an `Edge`. -/
@@ -75,7 +75,7 @@ theorem heldComp_of_topComps : ∀ {t : QualType} {c : Nat}, c ∈ topComps t �
 (`memberOk`) has `hasVolatile = false`: its own and its array elements'
 qualifiers. A member's structures and unions are checked in turn by
 `GoodC`, not here. -/
-theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Slice.compShallowOk cs d = true) :
+theorem shallow_members {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {d : Composite} (h : Frontend.Slice.compShallowOk cs es d = true) :
     ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   intro m hm
   simp only [Frontend.Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true'] at h
@@ -86,8 +86,8 @@ theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Sli
 /-- `GoodC` is closed under `heldComps`, and its entries' immediate
 member types have `hasVolatile = false` (the closure covers the
 members' own structures and unions). -/
-theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : GoodC cs c) (hd : cs[c]? = some d) :
-    (∀ c' ∈ heldComps d, GoodC cs c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
+theorem goodC_closed {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} {d : Composite} (hc : GoodC cs es c) (hd : cs[c]? = some d) :
+    (∀ c' ∈ heldComps d, GoodC cs es c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   obtain ⟨d', hd', hok⟩ := hc c (.refl c)
   rw [hd] at hd'; cases hd'
   refine ⟨fun c' hc' c'' hr => ?_, shallow_members hok⟩
@@ -95,12 +95,12 @@ theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : Good
   exact hc c'' (.step ⟨d, hd, m, hm, heldComp_of_topComps hmc⟩ hr)
 
 /-- The top-level entries of a `Good` type are `GoodC`. -/
-theorem good_topComps {cs : Array Composite} {t : QualType} (h : Good cs t) : ∀ c ∈ topComps t, GoodC cs c :=
+theorem good_topComps {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : QualType} (h : Good cs es t) : ∀ c ∈ topComps t, GoodC cs es c :=
   fun c hc => h.2 c (by rw [← heldComp_ty]; exact heldComp_of_topComps hc)
 
 /-- **An object of a `Good` type has no volatile bit.** -/
-theorem noVolTy_good {cs : Array Composite} {t : QualType} (h : Good cs t) : TyNoVol cs t :=
-  noVolTy_nil (GoodC cs) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h)
+theorem noVolTy_good {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : QualType} (h : Good cs es t) : TyNoVol cs t :=
+  noVolTy_nil (GoodC cs es) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h)
 
 /-! ### The intake -/
 
@@ -108,11 +108,12 @@ open Frontend Frontend.Slice
 open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' check_functionAt
   checkFunction_paramsAt)
 
-/-- An object type `checkObjTy` admits, at either flag, whose structures
-and unions `checkCompObj` admits, is `Good`. -/
-theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
-    {al : Nat} (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
-    (h2 : (checkCompObj cs loc' what' q al).rejections.isEmpty = true) : Good cs q := by
+/-- An object type without a volatile part that `checkObjTy` admits, at
+either flag, whose structures and unions `checkCompObj` admits, is
+`Good`. -/
+theorem good_of_checks {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
+    {al : Nat} (hv : hasVolatile q = false) (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
+    (h2 : (checkCompObj cs es loc' what' q al).rejections.isEmpty = true) : Good cs es q := by
   unfold checkObjTy at h1
   cases ho : QualType.object? q with
   | some tn => exact (good_of_object ho).1
@@ -129,6 +130,20 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
     | none =>
       rw [hco] at h1
       simp only at h1
+      split at h1
+      · -- A pointer of `sliceP?` alone holds no structure or union.
+        rename_i hsp
+        refine ⟨hv, fun c hc => ?_⟩
+        rcases Option.isSome_iff_exists.1 hsp with ⟨τ, hτ⟩
+        obtain ⟨t, qs, w⟩ := q
+        unfold QualType.sliceP? at hτ
+        split at hτ
+        · obtain ⟨t', qs', w', he, ht⟩ := Proof.Lower.sliceV_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_sliceV ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+        · obtain ⟨t', qs', w', he, -, ht⟩ := Proof.Lower.slice_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
       split at h1
       · simp [reject_ne] at h1
       cases fl with
@@ -236,11 +251,11 @@ theorem compMatch_members {R : Nat → Nat → Bool} {E : EnumCmp} {e₁ e₂ : 
 slice in unit `u₀`'s are closed under `heldComps`, with no volatile
 member, given that an incomplete entry of `u₁`'s has no members
 (`hinc`): `CompMatch` compares the members of complete entries only. -/
-theorem transfer_closed {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
+theorem transfer_closed {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[]) :
-    ∀ c d, (∃ c', R c c' = true ∧ GoodC cs₀ c') → cs₁[c]? = some d →
-      (∀ c' ∈ heldComps d, ∃ c'', R c' c'' = true ∧ GoodC cs₀ c'') ∧
+    ∀ c d, (∃ c', R c c' = true ∧ GoodC cs₀ es c') → cs₁[c]? = some d →
+      (∀ c' ∈ heldComps d, ∃ c'', R c' c'' = true ∧ GoodC cs₀ es c'') ∧
         ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   intro c d ⟨c', hr, hg⟩ hd
   obtain ⟨e₁, e₂, h₁, h₂, hm⟩ := hR c c' hr
@@ -279,13 +294,13 @@ declaring table's incomplete entries list no members (`hinc`):
 `CompMatch` compares members only when both entries are complete
 (C17 6.2.7p1, 6.7.2.3p4), so an incomplete entry's members are not
 constrained by the match. -/
-theorem noVolTy_compat {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
+theorem noVolTy_compat {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[])
     {a b : QualType} (hq : a.quals.volatile = b.quals.volatile) (ht : tyCompatIn R E a.ty b.ty = true)
-    (hb : Good cs₀ b) : TyNoVol cs₁ a := by
+    (hb : Good cs₀ es b) : TyNoVol cs₁ a := by
   obtain ⟨h1, h2⟩ := compat_transfer hq ht hb.1
-  refine noVolTy_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ c') (transfer_closed hR hinc) h1 (fun c hc => ?_)
+  refine noVolTy_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ es c') (transfer_closed hR hinc) h1 (fun c hc => ?_)
   obtain ⟨c', hc', hr⟩ := h2 c hc
   exact ⟨c', hr, good_topComps hb c' hc'⟩
 
@@ -318,7 +333,7 @@ theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
 theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
+    (checkGlobal p.enums g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.enums p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
   have hused : (g.status == .declaration) = true → (defsOf fl p).refs.toList.contains g.symbol = true := by
     intro hdecl
@@ -334,7 +349,7 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
       have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol
-        then (checkGlobal g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+        then (checkGlobal p.enums g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
       exact this
@@ -344,7 +359,7 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
       unfold defs₀Of at hd
       rw [rej_append, isEmpty_append] at hd
       have hgs := hd.1
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g fl).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
   · have hcc := check_compsAt h
@@ -352,7 +367,7 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
     have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol
-      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      then (compGlobal p.composites p.enums p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
     have hc' : (g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
@@ -367,7 +382,7 @@ volatile part** (`global_checkedAt`, `good_of_checks`; the volatile
 objects of the slice, `checkObjTyV`, since c-2c). -/
 theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    Good p.composites g.type ∨ hasVolatile g.type = true := by
+    Good p.composites p.enums g.type ∨ hasVolatile g.type = true := by
   obtain ⟨h1, h2⟩ := global_checkedAt h hg hc
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
@@ -377,14 +392,14 @@ theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVa
   unfold checkObjTyV at h1
   cases hv : hasVolatile g.type
   · simp only [hv, Bool.false_eq_true, ↓reduceIte] at h1
-    exact .inl (good_of_checks h1 h2.1)
+    exact .inl (good_of_checks hv h1 h2.1)
   · exact .inr rfl
 
 /-- **The parameters and locals of a definition of a unit in the slice
 have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/
 theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : FunctionDecl} {b : FunctionBody}
     (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
-    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites v.type := by
+    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites P.enums v.type := by
   have hcf := check_functionAt hc hd (by simp [hb])
   have hps := checkFunction_paramsAt hb hcf
   have hls : ∀ v ∈ b.locals.toList, (checkLocal d.name v fl).rejections.isEmpty = true := by
@@ -396,12 +411,12 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   unfold checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.functions f fl).rejections)
+  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.enums P.functions f fl).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 d hd
   unfold compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
   obtain ⟨⟨hvo, -⟩, -⟩ := hcomp
-  have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites v.loc
+  have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites P.enums v.loc
       s!"'{v.name}' in '{d.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
   intro v hv
   have hloc : (checkLocal d.name v fl).rejections.isEmpty = true := by
@@ -414,7 +429,8 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   have h1 := hloc.1.2
   split at h1
   · simp [reject_append_ne] at h1
-  · exact good_of_checks h1 (hvo v hv)
+  · rename_i hnv
+    exact good_of_checks (by simpa using hnv) h1 (hvo v hv)
 
 /-! ### Declarations of a symbol -/
 
@@ -503,8 +519,8 @@ symbol relies on a unit having one entry per symbol
 (`Names.check`). -/
 def RetainedOK (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
-    (WellTyped.Good P.composites g.type ∨ C.hasVolatile g.type = true) ∧
-      (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) g.type.ty = some n)
+    (WellTyped.Good P.composites P.enums g.type ∨ C.hasVolatile g.type = true) ∧
+      (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) (L.enums u) g.type.ty = some n)
 
 /-- **The retained declarations have `Good` types**: `Good` supplies
 `RetainedOK`'s first disjunct for each and makes its premise about a
@@ -513,7 +529,7 @@ of an incomplete structure type, which C17 6.2.5p22 permits, is not
 `Good`, volatile part or not. -/
 def RetainedGood (L : C.Linked) : Prop :=
   ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
-    WellTyped.Good P.composites g.type
+    WellTyped.Good P.composites P.enums g.type
 
 /-- A link that retains nothing has `RetainedGood`. -/
 theorem RetainedGood.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedGood L := by

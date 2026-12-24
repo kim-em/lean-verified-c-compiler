@@ -50,7 +50,7 @@ elab "hv_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.hv_revealMore, `VerifiedCC.Proof.CStep.hv_readOK,
     `VerifiedCC.Proof.CStep.hv_envOps,
     `VerifiedCC.Proof.CStep.hv_aLoad, `VerifiedCC.Proof.CStep.hv_aStore, `VerifiedCC.Proof.CStep.hv_aRmw, `VerifiedCC.Proof.CStep.hv_aCasFail, `VerifiedCC.Proof.CStep.hv_casWriteBack, `VerifiedCC.Proof.CStep.hv_bfRead, `VerifiedCC.Proof.CStep.hv_bfWrite, `VerifiedCC.Proof.CStep.hv_vaPtrField, `VerifiedCC.Proof.CStep.hv_vaListGet, `VerifiedCC.Proof.CStep.hv_vaListGetFp, `VerifiedCC.Proof.CStep.hv_conv, `VerifiedCC.Proof.CStep.hv_toAbi, `VerifiedCC.Proof.CStep.hv_volAbi, `VerifiedCC.Proof.CStep.hv_toAbiList, `VerifiedCC.Proof.CStep.hv_ofAbi, `VerifiedCC.Proof.CStep.hv_ofAbiList, `VerifiedCC.Proof.CStep.hvf_allocTls,
-    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_bindRes, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_extRetVal, `VerifiedCC.Proof.CStep.hv_allocEq, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
+    `VerifiedCC.Proof.CStep.hv_allocLocals, `VerifiedCC.Proof.CStep.hv_enter, `VerifiedCC.Proof.CStep.hv_inArgs, `VerifiedCC.Proof.CStep.hv_bindParams, `VerifiedCC.Proof.CStep.hv_toAbiRet, `VerifiedCC.Proof.CStep.hv_ofAbiRet, `VerifiedCC.Proof.CStep.hv_extRetVal, `VerifiedCC.Proof.CStep.hv_allocEq, `VerifiedCC.Proof.CStep.hv_asmShare, `VerifiedCC.Proof.CStep.hv_asmOps, `VerifiedCC.Proof.CStep.hv_asmArgs, `VerifiedCC.Proof.CStep.hv_asmStores,
     `VerifiedCC.Proof.CStep.hv_atomicRMWNew, `VerifiedCC.Proof.CStep.hv_atomicSame, `VerifiedCC.Proof.CStep.hv_atomicStep, `VerifiedCC.Proof.CStep.hv_red, `VerifiedCC.Proof.CStep.hv_revealPick, `VerifiedCC.Proof.CStep.hv_redStar, `VerifiedCC.Proof.CStep.hv_volRMW, `VerifiedCC.Proof.CStep.hv_volStep, `VerifiedCC.Proof.CStep.hv_atomicVolStep,
     `VerifiedCC.Proof.CStep.hv_argStrs, `VerifiedCC.Proof.CStep.hv_argsMem]
   let mut facts : Array (Expr × Expr) := #[]
@@ -103,7 +103,7 @@ elab "hv_sat" : tactic => withMainContext do
   | m, R, O, x :: r => by
     unfold Mem.vaInstall; rw [hvf_vaInstall]; split <;> exact hvf_setAt ..
 @[simp] theorem hvf_asmKill (rs) (m : Mem) : (asmKill rs m).handoffViews = m.handoffViews := rfl
-@[simp] theorem hvf_bindExt (m : Mem) (sym h t knr) : (m.bindExt sym h t knr).handoffViews = m.handoffViews := rfl
+@[simp] theorem hvf_recordExt (m : Mem) (sym h c) : (m.recordExt sym h c).handoffViews = m.handoffViews := rfl
 @[simp] theorem hvf_allocArg (m : Mem) (size align c a) : (m.allocArg size align c a).1.handoffViews = m.handoffViews := rfl
 theorem hvf_allocTls {L : Linked} {m m' : Mem} {s b} (h : m.allocTls L s = some (m', b)) : m'.handoffViews = m.handoffViews := by
   unfold Mem.allocTls at h; cases h' : L.tlsBlockOf s m.clock <;> simp [h'] at h; obtain ⟨rfl, -⟩ := h; rfl
@@ -198,7 +198,7 @@ theorem hv_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') :
   induction h <;> hv_sat <;> hv_close
 theorem hv_toAbi {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_volAbi {T} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : m'.handoffViews = m.handoffViews := by
+theorem hv_volAbi {T es} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 theorem hv_toAbiList {T cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
@@ -219,9 +219,6 @@ theorem hv_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs 
 theorem hv_bindParams {L : Linked} {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a m ps vs a' m' bs) :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_bindRes {L : Linked} {a : Act} {m m' : Mem} {p rs} (h : BindRes L a m p m' rs) :
-    m'.handoffViews = m.handoffViews := by
-  cases h <;> hv_sat <;> hv_close
 theorem hv_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs es m t v m' r) :
     m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
@@ -246,7 +243,7 @@ theorem hv_asmOps {A mem rs} {m m' : Mem} {ops} (h : AsmOps A mem rs m ops m') :
 theorem hv_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds fps ts roots}
     (h : AsmArgs T cs es m items m' ins vals rs ds fps ts roots) : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : m'.handoffViews = m.handoffViews := by
+theorem hv_asmStores {es : Array LeanCFrontend.Ast.EnumInfo} {T} {m m' : Mem} {ds vs} (h : AsmStores T es m ds vs m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 
 theorem hv_atomicRMWNew {T P A op} {m m' : Mem} {x y z} (h : AtomicRMWNew T P A op m x y m' z) :
@@ -258,13 +255,13 @@ theorem hv_atomicStep {X r acc r'} {m m' : Mem} (h : AtomicStep X r m acc r' m')
   induction h <;> hv_sat <;> hv_close
 theorem hv_red {X r r'} {m m' : Mem} (h : Red X r m r' m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_revealPick {T r} {m m' : Mem} (h : RevealPick T r m m') : m'.handoffViews = m.handoffViews := by
+theorem hv_revealPick {es : Array LeanCFrontend.Ast.EnumInfo} {T r} {m m' : Mem} (h : RevealPick T es r m m') : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close
 theorem hv_redStar {X e e'} {m m' : Mem} (h : RedStar X e m e' m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_volRMW {T P r evs r'} {m m' : Mem} (h : VolRMW T P r m evs r' m') : m'.handoffViews = m.handoffViews := by
+theorem hv_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
-theorem hv_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : m'.handoffViews = m.handoffViews := by
+theorem hv_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : m'.handoffViews = m.handoffViews := by
   induction h <;> hv_sat <;> hv_close
 theorem hv_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     m'.handoffViews = m.handoffViews := by

@@ -112,8 +112,8 @@ theorem inArgs_agree {L L' : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {bod
   cases h with
   | scalar hr h => exact .scalar (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact h)
   | mem hr ha hn hal hres hb hw hv h =>
-    exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc]; exact hn)
-      (by rw [ht, hc]; exact hal) hres hb hw hv (by rw [ht, hc, he]; exact h)
+    exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc, he]; exact hn)
+      (by rw [ht, hc, he]; exact hal) hres hb hw hv (by rw [ht, hc, he]; exact h)
 
 theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     (h : CallAdmits L' E m fa args ops) : CallAdmits L E m fa args ops := by
@@ -121,10 +121,9 @@ theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : Li
   obtain ⟨_, _, _, _, _, _, _, _, h6, _⟩ := id ht
   have hu := funDefIn_lt h6
   have hA := hx.agreeAt hu
-  obtain ⟨m₂', rs, a', m₃, bs, hr, hb⟩ := h u d body m₁ m₂ vs dest (hx.callInTarget ht)
+  obtain ⟨a', m₃, bs, hb⟩ := h u d body m₁ m₂ vs dest (hx.callInTarget ht)
     (by rw [hA.target, hA.comps, hA.enums]; exact hcov) hops (inArgs_agree hA.target hA.comps hA.enums hd)
-  exact ⟨m₂', rs, a', m₃, bs, bindRes_agree (a := Act.startIn u d body dest) hA.symm hr,
-    bindParams_agree (a := Act.startIn u d body dest) hA.symm hb⟩
+  exact ⟨a', m₃, bs, bindParams_agree (a := Act.startIn u d body dest) hA.symm hb⟩
 
 /-- The definition of `sym` is `L'`'s only one, if it has one. -/
 theorem Extends.funDefs_eq (hx : Extends E L L') {sym : Sym} {u : Nat} {d : FunctionDecl} {b : FunctionBody}

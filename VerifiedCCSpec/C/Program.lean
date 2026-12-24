@@ -92,9 +92,7 @@ def Linked.declTy (L : Linked) (u : Nat) (t : QualType) : DeclTy :=
 (C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
 complete: an incomplete one (a GNU forward reference) has none yet. -/
 def Linked.enumInt (L : Linked) (u : Nat) (e : Nat) : Option IntKind :=
-  match (L.enums u)[e]? with
-  | some i => if i.complete then some i.compatible else none
-  | none => none
+  enumKind (L.enums u) e
 
 /-- The enumerated types of unit `u₁` and unit `u₂` as `tyCompatIn`
 compares them (`EnumCmp`). Compatible entries (C11 6.2.7p1): within one
@@ -486,8 +484,8 @@ is outside it.
 Admitting one needs its environment block's size tied to the image
 (`Main.ImageMem`, with the loader assumption's matching fit), since
 nothing else bounds the block of an object no declaration sizes (#1107). -/
-def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
-  (objSize T cs t).isSome
+def DeclTypeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) : Prop :=
+  (objSize T cs es t).isSome
 
 /-- The declaration `d` of a global object, with its unit, is a
 definition, or its unit uses the symbol (`usedSyms`, as `unitSyms` asks
@@ -629,8 +627,8 @@ structure Linked.WF (L : Linked) : Prop where
   names it (C11 6.7.2.3p8; tests/link-units/inc-decl.c) is completed by
   another unit's definition; the declaration must still be compatible
   (`compat`), and its alignment divide the definition's (`align`). -/
-  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
-  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) (L.enums d.1) d.2.type.ty
+  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome
   /-- The declarations of an object that have a size agree on it: a
   requirement of this model, beyond C11 6.2.7p2's compatible types, so
   that the object is one block at startup (compatible types need not
@@ -638,8 +636,8 @@ structure Linked.WF (L : Linked) : Prop where
   `char data[1]` can have compatible members and sizes 1 and 2; stated
   of the sizes the units' tables give, which the proofs use). -/
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
-    objSize L.target (L.comps d.1) d.2.type.ty = some n →
-    objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
+    objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
+    objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n' → n = n'
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- Every declaration of an object agrees on whether it is thread-local
   (C11 6.7.1p3: "If `_Thread_local` appears in any declaration of an
@@ -708,7 +706,7 @@ structure Linked.WF (L : Linked) : Prop where
   units are undefined). -/
   alignDef : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align
   /-- Every defined object's initialiser is in the slice, and covers it. -/
-  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
+  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
   /-- Every common definition of an object (`GlobalVar.common`) is a
   tentative definition with no initialiser and a size, and all of them
@@ -732,9 +730,9 @@ structure Linked.WF (L : Linked) : Prop where
   commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
     d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
     (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+    ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
       ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-        volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type
+        volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type
   /-- An external symbol that a unit declares `_Noreturn` has one C name
   in the units (`Linked.noreturnNamesOK`). -/
   noreturnNames : L.noreturnNamesOK = true
@@ -786,13 +784,13 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
       blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
-  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
+  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) (L.enums u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = .object true → blk.owner = .unit →
       (∀ i, blk.contents i = bs.getD i .undef) →
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
-      (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
+      (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n → blk.size = n) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
       blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
@@ -900,7 +898,7 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
-  extDefs : ∀ f, m.extDefs f = none
+  extCalls : ∀ f, m.extCalls f = none
   /-- No return to the environment yet, so no snapshot mask (`Mem.retMasks`, #699). -/
   retMasks : m.retMasks = []
   /-- Control is the environment's from the start, with nothing pending,

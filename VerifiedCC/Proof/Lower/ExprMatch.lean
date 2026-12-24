@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Lower.MidStage
 `exprMatch us : EMatch` (`Frame.lean`), the `EM` of `ExprFacts`:
 
 * `cur X e c k a m mL code B a'` (`FullM`, with the C memory `m` equal to
-  the lowered one `mL` but for `extDefs`; or `MidM`): the code still to run is that of
+  the lowered one `mL` but for `extCalls`; or `MidM`): the code still to run is that of
   the operand match (`MR`, in the lowered activation's evaluation context
   and temporaries, and the C memory), then the code of the full
   expression's use and of the continuation (`FullR`). Or a condition of a
@@ -112,7 +112,7 @@ theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B 
   MidMAt.head h
 
 /-- **The expression match**, at the flag `fl`. The memories are equal
-(but for `extDefs`), or a combined redex is in between its lowered load
+(but for `extCalls`), or a combined redex is in between its lowered load
 and store (`MidMAt`). -/
 def exprMatchAt (fl : Bool) (us : List Lc.Unit) : EMatch where
   cur X e c k _ m mL code B a' := (FullMAt fl us X e c k m code B a' ∧ MemEq m mL) ∨ MidMAt fl us X e c k m mL code B a'
@@ -169,7 +169,7 @@ theorem exprMatch_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P :
       obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
-  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl).1 (retR_start hA hX hinv hl).2 hk) rfl
+  | ret hnc hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hnc hl).1 (retR_start hA hX hinv hnc hl).2 hk) rfl
   | init hb _ ht hal hl ho his hk hsl =>
     exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
   | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl

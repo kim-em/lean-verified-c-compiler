@@ -62,7 +62,7 @@ attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs func_inv)
+open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs func_inv func_name)
 open VerifiedCC.Proof.Emit (IfaceMx optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
@@ -142,6 +142,10 @@ theorem LinkRw.get_some (h : LinkRw ps S f) {u : Nat} {P : Ast.Program} (hP : ps
 theorem LinkRw.comps (h : LinkRw ps S f) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) :
     S.comps u = P.composites := by
   unfold C.Linked.comps; rw [h.get_some hP]; rfl
+
+theorem LinkRw.enums (h : LinkRw ps S f) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) :
+    S.enums u = P.enums := by
+  unfold C.Linked.enums; rw [h.get_some hP]; rfl
 
 theorem LinkRw.mem_syms (h : LinkRw ps S f) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym}
     (hs : s ∈ C.unitSyms u (progRw f P) (S.retained u)) : s ∈ S.syms := by
@@ -367,7 +371,7 @@ variable {units : List (Opts × Ast.Program)} {foreign : List Target.Link.Compon
 `Main.sourceContributions` computes it. -/
 def globContrib (P : Ast.Program) (g : GlobalVar) : Target.Link.Contribution :=
   { name := g.symbol, func := false,
-    form := if g.isCommonDef then .common ((C.objSize Target.x86_64_linux P.composites g.type.ty).getD 0) g.align
+    form := if g.isCommonDef then .common ((C.objSize Target.x86_64_linux P.composites P.enums g.type.ty).getD 0) g.align
       else .strong }
 
 /-- A unit's external object definition contributes its definition. -/
@@ -503,7 +507,7 @@ theorem funDefs_nil_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) {n :
   have hm := Proof.Emit.mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (postFunc (optsAt os u) U lf)))
     (by rw [(unit_select_middleAt _ U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
-  simp [selFunc_post, (Proof.Lower.func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
+  simp [selFunc_post, (Proof.Lower.func_name hfn), cfg_symOfRef_refOf, hlk, C.symOf] at this
 
 theorem extDecl_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) (tags : List String) :
     ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un → d ∈ un.decls →
@@ -601,7 +605,7 @@ theorem objDecl_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) (tags : 
   rw [hρ, hlk, hnd, hs]
   show (if true = true then _ else none) = _
   simp only [↓reduceIte]
-  show (C.objSize S.target P.composites g.type.ty).map _ = _
+  show (C.objSize S.target P.composites P.enums g.type.ty).map _ = _
   rw [hS.target, hsz, hn, hal]
   rfl
 
@@ -670,8 +674,8 @@ theorem sameSize_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) (hwf : 
   have h1 := hS.mem_objDecls hP hg
   have h2 := hS.mem_objDecls hP' hg'
   rw [← hsym] at h2
-  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [hS.comps hP, hS.target, hS.rw.type]; exact hsz)
-    (by rw [hS.comps hP', hS.target, hS.rw.type]; exact hsz')
+  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [hS.comps hP, hS.enums hP, hS.target, hS.rw.type]; exact hsz)
+    (by rw [hS.comps hP', hS.enums hP', hS.target, hS.rw.type]; exact hsz')
 
 /-- `alignDiv` at a rewritten link: a defined global `y'` of ours that is
 not common (`isComm`) lowers a definition that is not a common
@@ -743,7 +747,7 @@ theorem oneKind_at (hl : ps.mapM lower = .ok lcs) (hS : LinkRw ps S ρ) (hwf : S
       rw [(unit_select_middleAt _ U').2.2] at hfn
       obtain ⟨lf, hlf, rfl⟩ := List.mem_map.1 hfn
       obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hunit') lf hlf
-      exact ⟨f, hf, by rw [(funcA_post _ _ lf).1]; exact (func_inv hfb).1⟩
+      exact ⟨f, hf, by rw [(funcA_post _ _ lf).1]; exact (func_name hfb)⟩
   obtain ⟨f, hf, rfl⟩ := this
   rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩
   rotate_left
@@ -939,8 +943,8 @@ theorem globContrib_common {P : Ast.Program} {g : GlobalVar} (h : g.isCommonDef 
   simp [globContrib, h]
 
 /-- A common lowers to a common symbol only from a common definition. -/
-theorem commonDef_of_isComm {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) (hc : isComm y = true) : g.isCommonDef = true := by
+theorem commonDef_of_isComm {T : Target} {cs : Array Composite} {es : Array EnumInfo} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) (hc : isComm y = true) : g.isCommonDef = true := by
   rw [← global_common h]
   simp only [isComm, Bool.and_eq_true] at hc
   exact hc.1.1
@@ -1019,7 +1023,7 @@ theorem commEnv_env_at (hl : (units.map (·.2)).mapM lower = .ok lcs) (hos : One
   rw [hS.rw.linkage, hS.rw.symbol, hS.rw.type, hS.rw.align, hlk, hnd, hs]
   show (if true = true then _ else none) = _
   simp only [↓reduceIte]
-  show (C.objSize (Main.srcAt Target.x86_64_linux units foreign).target P.composites g.type.ty).map _ = _
+  show (C.objSize (Main.srcAt Target.x86_64_linux units foreign).target P.composites P.enums g.type.ty).map _ = _
   rw [hS.target, hsz, hal]
   rfl
 

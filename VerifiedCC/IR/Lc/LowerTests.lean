@@ -1225,9 +1225,9 @@ def constDecl (status : Ast.DefStatus) (ty : Ast.QualType) : Ast.GlobalVar :=
     loc := pos0 }
 
 theorem lower_const_decl :
-    ((Lower.global Target.x86_64_linux #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
+    ((Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration cintTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .declaration intTy)).toOption.map (·.readOnly),
+      (Lower.global Target.x86_64_linux #[] #[] (constDecl .tentative cintTy)).toOption.map (·.readOnly)) =
       (some true, some false, some false) := by
   decide
 
@@ -1236,9 +1236,9 @@ definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :
-    ((Lower.global Target.x86_64_linux #[] { constDecl .definition intTy with readOnly := true }).toOption.map
+    ((Lower.global Target.x86_64_linux #[] #[] { constDecl .definition intTy with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .definition cintTy with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
   decide
@@ -1261,10 +1261,10 @@ only when `Compile.constCovered` finds every bit of it `const`: `const
 struct { enum E e; }` is lowered writable, `const struct { int i; }`
 read-only. -/
 theorem lower_readonly_covered :
-    ((Lower.global Target.x86_64_linux #[enumStruct]
+    ((Lower.global Target.x86_64_linux #[enumStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly),
-      (Lower.global Target.x86_64_linux #[intStruct]
+      (Lower.global Target.x86_64_linux #[intStruct] #[]
         { constDecl .definition (.mk (.composite 0) { const := true } none) with readOnly := true }).toOption.map
         (·.readOnly)) =
       (some false, some true) := by
@@ -1277,12 +1277,12 @@ refused (an error here; its code, `lower.const-common`, is checked by
 struct { enum E e; }`); an `int` common is lowered writable and marked
 `common`. -/
 theorem lower_const_common :
-    ((Lower.global Target.x86_64_linux #[enumStruct]
+    ((Lower.global Target.x86_64_linux #[enumStruct] #[]
         { constDecl .tentative (.mk (.composite 0) { const := true } none) with readOnly := true, common := true }).toOption.map
         (fun g => (g.readOnly, g.common)),
-      (Lower.global Target.x86_64_linux #[] { constDecl .tentative cintTy with common := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .tentative cintTy with common := true }).toOption.map
         (fun g => (g.readOnly, g.common)),
-      (Lower.global Target.x86_64_linux #[] { constDecl .tentative intTy with common := true }).toOption.map
+      (Lower.global Target.x86_64_linux #[] #[] { constDecl .tentative intTy with common := true }).toOption.map
         (fun g => (g.readOnly, g.common))) =
       (none, none, some (false, true)) := by
   decide +kernel
@@ -1290,7 +1290,7 @@ theorem lower_const_common :
 /-- The outcome of lowering a global: its rejection identifiers, `["ok"]`
 if it lowers, or `["internal"]` on an internal error. -/
 def globalIds (cs : Array Ast.Composite) (g : Ast.GlobalVar) : List String :=
-  match Lower.global Target.x86_64_linux cs g with
+  match Lower.global Target.x86_64_linux cs #[] g with
   | .error (.rejected rs) => (rs.map (·.id)).toList
   | .error (.internal _ _) => ["internal"]
   | .ok _ => ["ok"]
@@ -2309,8 +2309,9 @@ def fnIntPtrTy : Ast.QualType :=
   .mk (.pointer (.mk (.function (.mk (.mk (.int .int) {} none) [.mk (.int .int) {} none] false true)) {} none)) {} none
 
 /-- **A pointer to a function at `vol := true`** (c-2a-iii-0, with fn-ptr
-F3a): `sliceV?` gives it `slice?`'s type, its signature strict, so
-`vol := true` keeps every function pointer `vol := false` has. -/
+F3a): `sliceV?` gives one with no pointer to volatile in its signature
+`slice?`'s type, so `vol := true` keeps every function pointer
+`vol := false` has. -/
 theorem slice_sliceV_fnptr :
     Frontend.Slice.QualType.sliceAt? true fnIntPtrTy = Frontend.Slice.QualType.sliceAt? false fnIntPtrTy ∧
       (Frontend.Slice.QualType.sliceAt? false fnIntPtrTy).isSome = true := by
@@ -2321,12 +2322,20 @@ theorem slice_sliceV_fnptr :
 -- volatile function pointer object is refused at every flag (`sliceV?`
 -- keeps a pointer to a function strict: the lowering makes no volatile
 -- access of one, `Lower.volOk`; a completeness limit, #1370); a signature
--- with a pointer to volatile stays strict (refused at every flag).
+-- with a pointer to volatile is typed at `vol := true` (#1190 (a)), but
+-- not with `vla`, whose call types stay strict (`Typed.funTypeOkV`).
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p(1); }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = g; return p == g; }" = some [true, true, false, false, true, true, false, false]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*p)(int) = 0; return p != 0; }" = some [true, true, true, true, true, true, true, true]
 #guard typedFlags "int g(int x) { return x; } int f(void) { int (*volatile p)(int) = g; return p(1); }" = some [false, false, false, false, false, false, false, false]
-#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int g(volatile int *x) { return *x; } int f(volatile int *q) { int (*p)(volatile int *) = g; return p(q); }" = some [false, true, false, false, false, true, false, false]
+-- A pointer to volatile as the result of a call through a function
+-- pointer, and as a trailing argument of a variadic call (its type
+-- unchanged by the default argument promotions, C17 6.5.2.2p7): typed at
+-- `vol := true` without `vla`, as the parameter is (their lowering:
+-- `LowerTestsVolatile`, after `accPub`'s identity-cast guard).
+#guard typedFlags "volatile int *g(volatile int *x) { return x + 1; } int f(volatile int *q) { volatile int *(*p)(volatile int *) = g; return *p(q); }" = some [false, true, false, false, false, true, false, false]
+#guard typedFlags "int g(int n, ...); int f(volatile int *p) { return g(1, p); }" = some [false, true, false, false, false, true, false, false]
 
 /-- `void (*volatile)(void)`: a volatile object holding a pointer to a
 function. -/
@@ -2434,9 +2443,9 @@ or are undefined (`Step.volUB`), never a plain `Red.load`/`Red.assign`
 (which ask a non-volatile lvalue). -/
 theorem vol_fnptr_accesses (e l : Ast.Expr) (he : e.ty = volFnPtrTy) (hl : l.ty = volFnPtrTy) :
     (∀ (a b c) (ty : Ast.QualType) p fp,
-      C.VolRedex Target.x86_64_linux (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
+      C.VolRedex Target.x86_64_linux #[] (.op (.conv .lvalue e a b c) ty [.loc p fp])) ∧
     (∀ (r : Ast.Expr) (ty : Ast.QualType) p fp v fv,
-      C.VolRedex Target.x86_64_linux (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
+      C.VolRedex Target.x86_64_linux #[] (.op (.assign l r) ty [.loc p fp, .val v fv])) := by
   refine ⟨fun a b c ty p fp => ?_, fun r ty p fp v fv => ?_⟩ <;>
     simp only [C.VolRedex, he, hl] <;> exact ⟨rfl, by decide, by simp [volFnPtrTy, C.IsCplx, Ast.QualType.ty]⟩
 

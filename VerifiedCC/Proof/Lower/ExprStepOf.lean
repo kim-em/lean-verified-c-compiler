@@ -125,7 +125,7 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
   | _ => left; first | exact rfl | exact trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
-is one in a C memory equal to it but for `extDefs`. -/
+is one in a C memory equal to it but for `extCalls`. -/
 theorem codeStep_memEq {s s' : St} {ρ' : Cfg.Temps} {mC mL mL' : C.Mem} (hm : MemEq mC mL)
     (h : CodeStep G ρ mL s ρ' mL' s') : ∃ mC', CodeStep G ρ mC s ρ' mC' s' ∧ MemEq mC' mL' := by
   cases h with
@@ -157,19 +157,24 @@ theorem codeStep_meas {s s' : St} {ρ' : Cfg.Temps} {m' : C.Mem} (h : CodeStep G
 
 end
 
-/-- **The target's step at a statement of an operand's code**: a step
-of the statement (`CodeStep`), or none, and the target goes wrong. -/
+/-- **The target's step at a statement of an operand's code**, for a
+head that is a non-volatile instruction or an `ite` (`CodeHead`) and no
+call (`NotCall`): a step of the statement (`CodeStep`), or no
+`CodeStep` (`CodeStuck`), and the target goes wrong (`Lc.Step.instrUB`,
+`Lc.Step.iteUB`) or, at a failed exposure, refuses
+(`Lc.Step.exposeRefused`). -/
 theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s K a' stk' mL l t'}
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
         t' = .stmt s' K { a' with temps := ρ' } stk' mL') ∨
-      (CodeStuck (a'.ctx us) a'.temps mL s ∧ t' = .wrong)) := by
+      (CodeStuck (a'.ctx us) a'.temps mL s ∧ (t' = .wrong ∨ t' = .refused))) := by
   cases s with
   | instr i =>
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, h₂⟩, .inl rfl⟩⟩
+    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -177,7 +182,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
-    | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
+    | iteUB h => exact ⟨rfl, .inr ⟨h, .inl rfl⟩⟩
   | _ => exact hs.elim
 
 /-! ### The step of a member's offset -/
@@ -303,7 +308,7 @@ A scaled displacement outside the modelled block is the later
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
@@ -337,12 +342,12 @@ code of one volatile instruction is one of them. -/
 theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.instr i] r n')
     (hi : Cfg.isVol i = true) :
     (∃ e cf fe rp ty kid a n₁ t al, k = .op (.conv .lvalue e cf fe rp) ty [kid] ∧ MLAt X G ρ m fl kid n [] a n₁ ∧
-      styOf? X.T ty.ty fl = some t ∧ C.alignOf X.T e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
-      volOk t (readKind X.T e.ty) = true ∧ i = .vload (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty) ∧
+      styOf? X.T ty.ty fl = some t ∧ C.alignOf X.T X.P.enums e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
+      volOk t (readKind X.T X.P.enums e.ty) = true ∧ i = .vload (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty) ∧
       r = some ⟨t, .temp ⟨n₁⟩⟩ ∧ n' = n₁ + 1) ∨
     (∃ lv rv ty kl kr a n₁ t v n₂ al, k = .op (.assign lv rv) ty [kl, kr] ∧ MLAt X G ρ m fl kl n [] a n₁ ∧
       styOf? X.T lv.ty.ty fl = some t ∧ MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ ∧
-      C.alignOf X.T lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T lv.ty) = true ∧
+      C.alignOf X.T X.P.enums lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T X.P.enums lv.ty) = true ∧
       i = .vstore a v al ∧ r = some ⟨t, v⟩ ∧ n' = n₂) := by
   rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩
   · exact absurd hi (by simpa [HeadOf, CodeHead] using hh)
@@ -377,7 +382,7 @@ variable {L : C.Linked} {a : C.Act}
 volatile access of it (`VolOK`): the other alternatives of `NodeOK`
 read only non-volatile lvalues. -/
 theorem gr_volOK_load {e cf fe rp ty kids} (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty kids))
-    (hv : e.ty.quals.volatile = true) : VolOK L.target (.conv .lvalue e cf fe rp) ty := by
+    (hv : e.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.conv .lvalue e cf fe rp) ty := by
   rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
@@ -387,7 +392,7 @@ theorem gr_volOK_load {e cf fe rp ty kids} (hg : GR L a (.op (.conv .lvalue e cf
 
 /-- The same for a simple assignment to a volatile lvalue. -/
 theorem gr_volOK_assign {lv rv ty kids} (hg : GR L a (.op (.assign lv rv) ty kids))
-    (hv : lv.ty.quals.volatile = true) : VolOK L.target (.assign lv rv) ty := by
+    (hv : lv.ty.quals.volatile = true) : VolOK L.target (L.enums a.unit) (.assign lv rv) ty := by
   rcases (gr_op hg).1 with h | ⟨_, _, _, _, h, -⟩ | ⟨_, _, h⟩ | h | h
   · simp [C.NodeInSlice, hv] at h
   · cases h
@@ -402,7 +407,7 @@ position: C makes it (`Step.vol`), with its event, unless a state on the
 way, or the one with the access, has conflicting accesses. -/
 theorem rstar_vol {x r r' : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ m' : C.Mem} {ev : C.Event}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
-    (h : RStar L a x m (K r) m₁) (hv : C.VolStep L r m₁ ev r' m') :
+    (h : RStar L a x m (K r) m₁) (hv : C.VolStep L a r m₁ ev r' m') :
     Plus (C.openLTS L E) (.expr x c k a stk m, log) [ev]
         (.expr (K r') c k a (C.recordEv stk ev) m', log ++ [ev]) ∨
       SilentBad (C.openLTS L E) (.expr x c k a stk m, log) := by
@@ -418,7 +423,7 @@ theorem rstar_vol {x r r' : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m
 evaluable position: C silently goes wrong (`Step.volUB`). -/
 theorem rstar_volUB {x r : C.RExpr} {K : C.RExpr → C.RExpr} (hK : IsCtx K) {m m₁ : C.Mem}
     {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {log : List C.Event}
-    (h : RStar L a x m (K r) m₁) (hv : VolUBAt L r m₁) :
+    (h : RStar L a x m (K r) m₁) (hv : VolUBAt L a r m₁) :
     SilentBad (C.openLTS L E) (.expr x c k a stk m, log) := by
   obtain ⟨hr, m₂, hp, hn⟩ := hv
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
@@ -439,6 +444,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   cases hst with
   | instr h => have := h.isVol; rw [hv] at this; cases this
   | instrUB _ h => rw [hv] at h; cases h
+  | exposeRefused => simp [Cfg.isVol] at hv
   | call h => cases h <;> simp [Cfg.isCall] at hnc
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
@@ -481,8 +487,8 @@ the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 theorem exprCode_volStep {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ [.instr iv] r₀ n₀') (hiv : Cfg.isVol iv = true)
@@ -501,8 +507,9 @@ theorem exprCode_volStep {vo : Bool}
     have bl := MLAt.bounds hl
     obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
     rw [hTL] at hs hal hk hst
+    rw [← hAt.enums] at hal hk hst
     obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
-    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target e'.ty = some (c, al) ∧ ChunkR c t := by
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) e'.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
@@ -514,9 +521,9 @@ theorem exprCode_volStep {vo : Bool}
     rcases lcStep_vol rfl rfl hst with ⟨ev, ρ', mL', hvi, rfl, rfl⟩ | ⟨hnv, rfl, rfl⟩
     · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
       have hsim : (∃ v fp', ρ' = a'.temps.set ⟨t, ⟨n₁⟩⟩ v ∧
-          C.VolStep (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
-            (mL'.withExt m.extDefs)) ∨
-          VolUBAt (srcL ps) (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
+          C.VolStep (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m ev (.val v fp')
+            (mL'.withExt m.extCalls)) ∨
+          VolUBAt (srcL ps) a (.op (.conv .lvalue e' cf fe rp) ty [.loc q fp]) m := by
         rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
         · rcases vload_sim (cst := cf) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hmi hpos hv h hs' hk hpq hvi' with
             ⟨v, _, _, hρ, hvs⟩ | hub
@@ -528,13 +535,13 @@ theorem exprCode_volStep {vo : Bool}
           · exact .inr hub
       rcases hsim with ⟨v, fp', rfl, hvs⟩ | hub
       · have hty := vload_tyOK hk hvi rfl
-        have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extDefs) fl (.val v fp') n₀ []
+        have hval : MRAt X.E (a'.ctx us) (a'.temps.set ⟨t, ⟨n₁⟩⟩ v) (mL'.withExt m.extCalls) fl (.val v fp') n₀ []
             (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := .val (valR_set hty) (rb_temp (by omega)) (by omega)
         have hme := hmc _ _ _ [] hval (agree_set bl.1 v)
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
         · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-          refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+          refine .expr (hx.stepActNC hnc (by rw [hTL, ← hAt.enums]; exact hst)) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _) hx.retRes
           simp [cfg, flatS, hK₁]
         · exact .inl (.inl hb)
       · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
@@ -552,8 +559,9 @@ theorem exprCode_volStep {vo : Bool}
     have br := MRAt.bounds hr
     obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
     rw [hTL] at hs hal hk
+    rw [← hAt.enums] at hal hk
     obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
-    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target lv.ty = some (c, al) ∧ ChunkR c t := by
+    obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) lv.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
@@ -571,15 +579,15 @@ theorem exprCode_volStep {vo : Bool}
     · obtain ⟨hvi', hmem'⟩ := hvi.memEq hx.mem
       obtain ⟨rfl, hsim⟩ := vstore_sim (r := rv) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc₀ hcr₀ hs' hk hpq hvr.1 hvi'
       rcases hsim with ⟨b, off, hvs⟩ | hub
-      · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extDefs) fl
-            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKind c₀ lv⟩]))
+      · have hval : MRAt X.E (a'.ctx us) a'.temps (mL'.withExt m.extCalls) fl
+            (.val v₀ (f₁ ++ f₂ ++ [⟨true, b, off, c₀.size, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off c₀ lv⟩]))
             n₀ [] (some ⟨t, v⟩) _ :=
           .val hvr br.2.2 (by omega)
         have hme := hmc _ _ _ [] hval (AgreeBelow.refl _)
         rcases rstar_vol (E := E) (c := c) (k := k) (stk := stk) (log := log) hK hrs₁ hvs with hp | hb
         · refine .inl (.inr ⟨meas .skip K, _, .inl hp, .inl ?_⟩)
-          refine .expr (hx.act.temps _) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
-            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _)
+          refine .expr (hx.stepActNC hnc (by first | exact hst | (rw [hTL]; exact hst))) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩)
+            (Nat.le_refl _) (hx.stk.recordEv _) (hx.dst.recordEv _) hx.retRes
           simp [cfg, flatS, hK₁]
         · exact .inl (.inl hb)
       · exact .inl (.inl (rstar_volUB hK hrs₁ hub))
@@ -604,7 +612,7 @@ goes wrong silently in the catch-up or the surrounding expression); at every oth
 lifted through the decomposition. -/
 theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl vo ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -621,7 +629,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hmi hcs ho hgh hth
     rw [hc] at hcode
     obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
-    obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+    obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
     rotate_left
     · exact .inl (.inl (((hok₂ (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
     obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
@@ -635,8 +643,8 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     rotate_left
     · exact .inl (.inl hbad)
     refine .inl (.inr ⟨meas s' K, _, .inr ⟨hstar, by have := codeStep_meas hcs' K; have := hx.meas; omega⟩, .inl ?_⟩)
-    refine .expr (hx.act.temps ρ') hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
-      hx.stk hx.dst
+    refine .expr (hx.stepAct hst) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
+      hx.stk hx.dst hx.retRes
     simp [cfg, hK₁]
   by_cases hcomb : CombinedHead h
   · exact hEnter hS hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
@@ -653,16 +661,16 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   · -- A volatile access (`exprCode_volStep`), from the setting's atoms.
     obtain ⟨iv, rfl, hiv, -⟩ := hvh
     rw [hc] at hcode
-    exact exprCode_volStep hAt hx hinv hns hcode hf hK hrs ho hiv hgh hth hmc hst
+    exact exprCode_volStep hAt hx hinv hnc hns hcode hf hK hrs ho hiv hgh hth hmc hst
   obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
-      (hinv.volAcc.star hrs).ctx hK⟩
+      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
-  obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
+  obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
   · exact .inl (.inl (((hok.2 (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)
   obtain ⟨ρ', mL', s', hcs, rfl⟩ := hstep
@@ -677,8 +685,8 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   rotate_left
   · exact .inl (.inl hbad)
   refine .inl (.inr ⟨meas s' K, _, .inr ⟨hstar, by have := codeStep_meas hcs' K; have := hx.meas; omega⟩, .inl ?_⟩)
-  refine .expr (hx.act.temps ρ') hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
-    hx.stk hx.dst
+  refine .expr (hx.stepAct hst) hx.ctx hx.vars (.inl ⟨.inl ⟨n, _, r, n', tail, hme, ?_, hf⟩, hmem'⟩) (Nat.le_refl _)
+    hx.stk hx.dst hx.retRes
   simp [cfg, hK₁]
 
 
@@ -688,16 +696,16 @@ parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
   by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
-  | expr hA hX hV hcur hi hstk hdc =>
+  | expr hA hX hV hcur hi hstk hdc hrn =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid
-    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem⟩
+    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩
       rcases hfm with ⟨n, code₀, r, n', tail, hmr, hcode, hf⟩ | ⟨v, fp, t, he, ht, hd⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, he, hr, hc, hcond, hf⟩
       · by_cases hne : code₀ = []
@@ -707,7 +715,7 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
         · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
-    · exact hMid hS hA hX hV hi hstk hdc hinv hnc hns hmid hst
+    · exact hMid hS hA hX hV hi hstk hdc hrn hinv hnc hns hlr.1 hmid hst
 
 end
 
@@ -717,13 +725,14 @@ flag `fl`: the proof components left are the two seams of the combined
 redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 `exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
 besides the theorem's own premises (the setting, the matched state, the
-invariant, and a target step from a statement `S` with `NotCall S`). -/
+source invariant, the target invariant `LcRes`, and a target step from a
+statement `S` with `NotCall S`). -/
 theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
-    (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step_of (stepPartsAt fl) hMid hEnter hS hms hinv hnc hst
+  exprMatch_step_of (stepPartsAt fl) hMid hEnter hS hms hinv hnc hlr hst
 
 end VerifiedCC.Proof.Lower

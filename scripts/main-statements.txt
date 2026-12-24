@@ -2,11 +2,21 @@
 # (VerifiedCCSpec/Correctness.lean: definitions `…Statement (compile :
 # Compiler) : Prop`, or of a premise too) and of the hardening guarantees
 # (VerifiedCCSpec/Hardening.lean, milestone 11) and of the image guarantee
-# (VerifiedCCSpec/ImageGuarantee.lean, #240), one per line as "MODULE NAME".
+# (VerifiedCCSpec/ImageGuarantee.lean, #240), and of the tracker's general
+# theorems (scripts/tracker/theorems.toml rows of kind "general":
+# definitions of a Prop with no parameters and no universe parameters,
+# each of which scripts/tracker/theorem-proofs.py requires listed here
+# once, with its module, on every host), one per line as "MODULE NAME"
+# (fields separated by spaces or tabs, lines ending at a line feed, no
+# other whitespace or control character, no name twice: the grammar of
+# scripts/list_grammar.py, which every reader of this list runs).
 # Read by scripts/statement-deps.sh, which tracks what each one depends
 # on (tests/statement-deps/), and by scripts/check-axioms.sh, which
 # cross-checks the lists: each one is proved (a theorem in
-# scripts/main-proved.txt whose type is it applied to the compiler) or
+# scripts/main-proved.txt whose type is it applied to the compiler, or,
+# for a statement that is a Prop, it alone, which is taken only for a
+# statement defined in a module under TrackerTheorems, by the module
+# that defines it, whether or not a tracker row registers it) or
 # listed in scripts/main-unproved.txt, and every proved row's statement
 # is listed here. A statement stays here when it is proved: the listing
 # tracks the statement, the proved theorem only states it
@@ -20,3 +30,4 @@ VerifiedCCSpec.Correctness VerifiedCC.Main.TotalWTStatement
 VerifiedCCSpec.Hardening VerifiedCC.Main.StackFrontierStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageStatement
 VerifiedCCSpec.ImageGuarantee VerifiedCC.Main.ToImageFromStatement
+VerifiedCCSpec.Correctness VerifiedCC.Main.RefinesDynStatement

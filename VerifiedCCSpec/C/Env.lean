@@ -433,11 +433,12 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvPlaceFail A { m with handedOff := true } ops →
       EnvPlaceFail A m (.handoff :: ops)
 
-/-- **The memory as an `asm` block's contract sees it**: `m` with the definitions
-the execution's external calls fixed (`Mem.extDefs`) erased. They are
-the semantics' bookkeeping of which definition each call found
-(`ExtDefAgrees`), not state of the program: no operation of the units or
-of the environment reads them, and the compiled IRs do not keep them.
+/-- **The memory as an `asm` block's contract sees it**: `m` with the record
+of the execution's external calls (`Mem.extCalls`) erased. It is
+the semantics' bookkeeping of the home and the calls every later
+definition must match (`ExtDefAgrees`), not state of the program: no
+operation of the units or of the environment reads it, and the compiled
+IRs do not keep it.
 The views at the last handoffs (`Mem.handoffViews`) and the per-return
 masks (`Mem.retMasks`, #699) are erased too: they are the contracts'
 bookkeeping, an `asm` block's contract receives no second view, and it
@@ -454,13 +455,13 @@ a contract reading them could tell equal executions apart. Whether
 the declared type is `const` stays visible in the kind
 (`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
 def envView (m : Mem) : Mem :=
-  { m with extDefs := fun _ => none, handoffViews := [], retMasks := [],
+  { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],
            blocks := fun b => (m.blocks b).map fun blk =>
              { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
 
-/-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    envView { m with extDefs := d } = envView m := rfl
+/-- The environment's view does not depend on `extCalls`. -/
+@[simp] theorem envView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    envView { m with extCalls := d } = envView m := rfl
 
 end Mem
 
@@ -471,7 +472,7 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases the ghost fields (`extDefs`, `handoffViews`, `retMasks`)
+which erases the ghost fields (`extCalls`, `handoffViews`, `retMasks`)
 and each block's `ty` and `eff`, and still shows every private block. The
 projection:
 
@@ -618,16 +619,16 @@ preserve (one of a laid-out type, `LaidOut`, not padding, `PadAt`) is
 it (C17 6.2.6.1p6), and an indeterminate byte stays `.undef`, which the
 conversion may pass as any byte (C-SEMANTICS `c17-1312`, #1312; the
 completions fill both, `argViewFill`). -/
-noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (t : LeanCFrontend.Ast.CType) : Val → ArgView
   | .agg bs => .agg (bs.mapIdx fun i x =>
-      if LaidOut T cs t ∧ ¬ PadAt T cs t i then m.byteViewRes x else m.byteView x)
+      if LaidOut T cs es t ∧ ¬ PadAt T cs es t i then m.byteViewRes x else m.byteView x)
   | v => m.argView v
 
 /-- The arguments `vs`, of the types `ts`, as `argViewAt` presents them. -/
-noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
-  (ts.zip vs).map fun tv => m.argViewAt T cs tv.1 tv.2
+  (ts.zip vs).map fun tv => m.argViewAt T cs es tv.1 tv.2
 
 open Classical in
 /-- **An argument of type `t` at a completion** (#1294 round 4): as
@@ -644,19 +645,19 @@ no layout here, whose padding is not known, each byte is `.int v` where
 conversion could give it is admitted (#1294 round 5). The completions
 of the argument views, as `viewCompletion` is of the shared view; the
 view at a resolution (`argViewAt`) does not fill them (#1312). -/
-noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (d : Nat → Option (BitVec 8)) (t : LeanCFrontend.Ast.CType) : Val → ArgView
   | .agg bs => .agg (bs.mapIdx fun i x =>
-      if LaidOut T cs t then
-        if x = .undef ∨ PadAt T cs t i then .int ((d i).getD 0) else m.byteViewRes x
+      if LaidOut T cs es t then
+        if x = .undef ∨ PadAt T cs es t i then .int ((d i).getD 0) else m.byteViewRes x
       else (d i).elim (m.byteViewRes x) .int)
   | v => m.argView v
 
 /-- The arguments `vs`, of the types `ts`, as `argViewFill` presents
 them, the `k`-th with the bytes `d k`. -/
-noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
+noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
     (d : Nat → Nat → Option (BitVec 8)) (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
-  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs (d tvk.2) tvk.1.1 tvk.1.2
+  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs es (d tvk.2) tvk.1.1 tvk.1.2
 
 /-- **The shared view of `m`** (`SharedView`): its live shared blocks
 and their bytes, masked where the source has no integer value, and the
@@ -702,13 +703,13 @@ preparation succeeds is judged at the shared view as usual
 def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
   { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
 
-/-- The shared view does not depend on `extDefs`. -/
-@[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    sharedView { m with extDefs := d } = sharedView m := rfl
+/-- The shared view does not depend on `extCalls`. -/
+@[simp] theorem sharedView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    sharedView { m with extCalls := d } = sharedView m := rfl
 
 /-- Nor does a value's presentation. -/
-@[simp] theorem argView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    argView { m with extDefs := d } = argView m := by
+@[simp] theorem argView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    argView { m with extCalls := d } = argView m := by
   funext v; cases v <;> rfl
 
 /-! ### The projected history (#699)
@@ -743,7 +744,7 @@ def recordRet (m : Mem) : Mem :=
 @[simp] theorem recordRet_ambRep (m : Mem) : m.recordRet.ambRep = m.ambRep := rfl
 @[simp] theorem recordRet_ambNext (m : Mem) : m.recordRet.ambNext = m.ambNext := rfl
 @[simp] theorem recordRet_constraints (m : Mem) : m.recordRet.constraints = m.constraints := rfl
-@[simp] theorem recordRet_extDefs (m : Mem) : m.recordRet.extDefs = m.extDefs := rfl
+@[simp] theorem recordRet_extCalls (m : Mem) : m.recordRet.extCalls = m.extCalls := rfl
 @[simp] theorem recordRet_vaSlots (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_vaLive (m : Mem) : m.recordRet.vaLive = m.vaLive := rfl
 @[simp] theorem recordRet_retMasks (m : Mem) : m.recordRet.retMasks = m.retMasks ++ [m.sharedMask] := rfl
@@ -794,7 +795,7 @@ def popView (m : Mem) : Mem := { m with handoffViews := m.handoffViews.tail }
 @[simp] theorem pushView_ambRep (m : Mem) : m.pushView.ambRep = m.ambRep := rfl
 @[simp] theorem pushView_ambNext (m : Mem) : m.pushView.ambNext = m.ambNext := rfl
 @[simp] theorem pushView_constraints (m : Mem) : m.pushView.constraints = m.constraints := rfl
-@[simp] theorem pushView_extDefs (m : Mem) : m.pushView.extDefs = m.extDefs := rfl
+@[simp] theorem pushView_extCalls (m : Mem) : m.pushView.extCalls = m.extCalls := rfl
 @[simp] theorem pushView_vaSlots (m : Mem) : m.pushView.vaSlots = m.vaSlots := rfl
 @[simp] theorem pushView_vaLive (m : Mem) : m.pushView.vaLive = m.vaLive := rfl
 @[simp] theorem pushView_retMasks (m : Mem) : m.pushView.retMasks = m.retMasks := rfl
@@ -805,7 +806,7 @@ def popView (m : Mem) : Mem := { m with handoffViews := m.handoffViews.tail }
 @[simp] theorem popView_ambRep (m : Mem) : m.popView.ambRep = m.ambRep := rfl
 @[simp] theorem popView_ambNext (m : Mem) : m.popView.ambNext = m.ambNext := rfl
 @[simp] theorem popView_constraints (m : Mem) : m.popView.constraints = m.constraints := rfl
-@[simp] theorem popView_extDefs (m : Mem) : m.popView.extDefs = m.extDefs := rfl
+@[simp] theorem popView_extCalls (m : Mem) : m.popView.extCalls = m.extCalls := rfl
 @[simp] theorem popView_vaSlots (m : Mem) : m.popView.vaSlots = m.vaSlots := rfl
 @[simp] theorem popView_vaLive (m : Mem) : m.popView.vaLive = m.vaLive := rfl
 @[simp] theorem popView_retMasks (m : Mem) : m.popView.retMasks = m.retMasks := rfl
@@ -832,9 +833,9 @@ snapshot restricted to the mask `m` recorded at that return
 layout witnesses erased as well, `Event.eraseLog (m.histView log)`. -/
 noncomputable def Mem.histView (m : Mem) (log : List Event) : List Event := histViewOf m.retMasks log
 
-/-- The projected history does not depend on `extDefs`. -/
-@[simp] theorem Mem.histView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    Mem.histView { m with extDefs := d } = Mem.histView m := rfl
+/-- The projected history does not depend on `extCalls`. -/
+@[simp] theorem Mem.histView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    Mem.histView { m with extCalls := d } = Mem.histView m := rfl
 
 /-! ### External contracts
 
@@ -904,7 +905,7 @@ of any memory management function, `aligned_alloc` among them, in
 C17).
 A response, and the divergence clause, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
-definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
+definition (`type`, `knr`, and the record of calls, `Mem.extCalls`) is
 not edition-indexed: it is the environment's one definition of the
 symbol, shared by every unit whatever its edition.
 

@@ -41,8 +41,14 @@ own page.
 | `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks each statement's shape, world and fact, the math module's purity, and that each proof `theorems.toml` names proves its statement through the fact, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/childenv.py` | the environment each program the tracker's checks launch gets (built from nothing: `PATH`, `HOME`, `LC_ALL=C` and what that program needs), and `bench/fetch.sh --verify-only` run in it, accepted only with its success output for the records named (`collect.py`'s verifications, `theorem-ast.py`'s) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
+| `scripts/tracker/externals.toml` | the external theorems: this repository's statements proved in other repositories, each shown on its programs' pages with a status, current, stale, failed or unchecked (docs/design/EXTERNAL-PROOFS.md) |
+| `scripts/tracker/externals-results.json` | at most one check record per external theorem, written by `external-check.py` |
+| `scripts/tracker/externalrows.py` | the rows of `externals.toml` and their records, validated once for `scripts/check-axioms.sh`, `external-check.py` and `generate.py`, and the status the page shows |
+| `scripts/tracker/external-check.py` | checks one external theorem: that the other repository's lvcc pin is on main and its toolchain the pin's, then builds it at its commit and checks the theorem's exact type, its declarations again in the kernel, and its axioms (`scripts/ExternalProbe.lean`), and the statement's listing (local or opt-in, never on the merge path) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
+| `tests/externals_test.py` | the external theorems' unit tests, the checker's against local fixture repositories (run by `tests/run.sh`, tracker area) |
 
 ## Collecting
 
@@ -559,6 +565,7 @@ tracker compiles some packages:
 | `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9`; every unit is compiled with `-DMAXN=WORDSIZE -DWORDSIZE=32`, which the release's `makefile.basic` (and `makefile.in`, its configure template) gives all but `gtools.c` and `schreier.c` (built with `-DWORDSIZE=32` alone) and `naurng.c` (built with neither) (a deliberate difference: one set of flags per row) |
 | `nauty-dreadnaut` | `[nauty]` | nauty's sparse graph isomorphism: the release's `dreadnaut`, its units those the link command of `makefile.basic` and `makefile.in` names (`dreadnaut.c` with `traces.c`, `naututil.c`, `nautinv.c`, `gtools.c` and the nauty objects `nauty.c`, `nautil.c`, `nausparse.c`, `naugraph.c`, `schreier.c` and `naurng.c`), each built with no defines, as there. It reads `scripts/tracker/packages/nauty/dreadnaut-sparse.dre`, written by `dreadnaut-sparse.py` beside it, which tests isomorphism of 6-regular graphs on 512 vertices (the 8 × 8 × 8 torus, the same torus relabelled, and a twisted torus, which is not isomorphic to it) twice: in dreadnaut's sparse mode (`As`: nauty on the sparse representation, `nausparse.c`) and with Traces (`At`, `traces.c`). Each canonical labelling is computed 200 times (`M=200`, so that the run is long enough to time), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs, though dreadnaut seeds its random numbers (which Traces uses) from the clock |
 | `nauty-dreadnaut-dense` | `[nauty]` | nauty's dense graph isomorphism: the same build of `dreadnaut` as `nauty-dreadnaut` (the release builds one `dreadnaut` for all its modes), reading `scripts/tracker/packages/nauty/dreadnaut-dense.dre`, written by `dreadnaut-dense.py` beside it, in dreadnaut's dense mode (`An`: nauty on packed-set graphs, `nauty.c` with `naugraph.c`). It tests isomorphism of strongly regular graphs, read as graph6, in two families of three with equal parameters: the Paley graph on GF(121), the same graph relabelled, and the Peisert graph on GF(121), which is not isomorphic to it (all (121, 60, 29, 30)); and the 4 × 4 rook's graph, the same graph relabelled, and the Shrikhande graph, which is not isomorphic to it (all (16, 6, 2, 2)). The graphs are within the default build's limits (no defines: `MAXN` 0, so its arrays are allocated to fit, and 121 vertices is a few setwords). Each canonical labelling is computed 400 times (`M=400`), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs |
+| `nauty-dreadnaut-dense-w64` | `[nauty]` | `nauty-dreadnaut-dense`'s units and script, every unit compiled with `-DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0` (the release's configured `nauty.h` defaults to `WORDSIZE` 32; the two `HAVE_` defines only repeat its own defaults) and no `MAXN`, so `MAXN` is 0 and the arrays are allocated to fit. At `WORDSIZE` 64 a row of the 121-vertex graphs is two setwords (m = 2), so nauty refines them with `refine`, not `refine1` (m = 1 only): the build of nauty's dense canonical labelling on graphs of more than 64 vertices |
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang, the reference compilers, link it so. lean-cc accepts the option since Q7 PR 5 (`docs/DRIVER.md`; docs/C-SEMANTICS.md, *Common symbols*), which removed its refusal, the row's former blocker, so its units now reach the frontend and the intake, whose refusals the row shows; the `common` unblocker now covers only a common definition of a `const` type (`slice.const-common`). The driver's refusal of an option (`lean-cc: '-fwrapv' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option`, when it names one of the unit's arguments as written; a row of `programs.toml` therefore gives each option in the spelling lean-cc quotes (joined, `-DN`, `--sysroot=V`, `-Wp,X`), and the collector refuses an alias or an option with a separate operand, which the driver rewrites before quoting (`collect.py`, `REWRITTEN_OPTIONS`). The row also goes beyond C17's portable hosted programs apart from `-fcommon`: `WinQuake/sys_null.c` defines `void main (int argc, char **argv)`, which is not one of the forms of C17 5.1.2.2.1p1, only possibly "some other implementation-defined manner", which gcc and clang do not document it as; they accept it in the GNU C17 mode the row is built in (as an extension, which a strict, pedantic build diagnoses), and the row is linked, not run. `WinQuake/view.c` also declares `extern int in_forward, in_forward2, in_back;`, which it never uses, while `cl_input.c` defines `in_forward` and `in_back` as `kbutton_t`, a structure: two declarations of one object with incompatible types, undefined by C17 6.2.7p2 and refused by lean-cc's linked-image check, so the row compiles `view.c` through `scripts/tracker/packages/quake/view-unit.c`, which renames the three by macros. Its startup would also go beyond C17 before it looked for game data: `COM_Init` (`WinQuake/common.c`) tests the byte order by reading a declared `byte swaptest[2]` through a `short` lvalue (`*(short *)swaptest`), which C17 6.5p7 leaves undefined, and the conversion assumes the array is suitably aligned for `short` (6.3.2.3p7); the row does not run, so this is not exercised. `WinQuake/net_main.c` also calls its poll procedures through `void (*procedure)()` as `pp->procedure(pp->arg)`, passing one argument to the ones defined `(void)`, which C17 6.5.2.2p6 leaves undefined. In this build those are `Slist_Send` and `Slist_Poll` (the `slist` command); under the drivers the row does not compile, they are also `Test_Poll` and `Test2_Poll` (`net_dgrm.c`, the `test` and `test2` commands) and `IPX_PollProcedure` (`net_ipx.c`). The compiler's guarantee for a safe source program (`Correctness.lean`'s safe-program corollary) therefore does not cover a run reaching such a call |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits. The row is for an x86-64 glibc host: its `double` is IEEE 754 binary64 (C17 Annex F, which C17 does not require) with the size and byte order of `uint64_t` (both are 8 bytes: the driver's `bits` copies `sizeof (uint64_t)` bytes out of a `double` and its `from_bits` `sizeof (double)` bytes out of a `uint64_t`, and the stand-in `math_private.h` copies 8 each way; with a larger `double`, `from_bits` would read past the `uint64_t` and the other copies would see part of the `double`, and on another layout the bit patterns would not encode the values the driver names), and its `<math.h>` is glibc's, which declares the `__floor`, `__rint` and like entry points the driver calls. `rint` is checked in the default floating-point environment only (round to nearest; nothing changes the rounding mode), and the inputs include signed zeros, subnormals, the infinities and a quiet NaN, for `copysign` too |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |
@@ -794,7 +801,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated parameter with no access, one that is one byte wide, bit-precise, incomplete or atomic, or a `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -876,7 +883,9 @@ byte view of an integer variable written inline (#361 P1,
 type-changing pointer conversion written inline, as expat's
 `SB_BYTE_TYPE` reads it, and `bytetype.c`, once the intake took those
 (#599 C2), by `membyte.c`, a byte view of an array element member
-written inline; and `gcdkr.c`, the `functions` demo until the
+written inline, and `membyte.c`, once the intake took reads in place
+(the `slice.pun` read lift), by `memflip.c`, a store through such a
+view; and `gcdkr.c`, the `functions` demo until the
 intake took static definitions without a prototype (PR B), by
 `powkr.c`, external ones, and `powkr.c`, once the intake took those, by
 `fwdcall.c`, calls through `T f();` declarations of later
@@ -1004,10 +1013,13 @@ program has:
 * **its statements** (`Spec.lean`): the C theorem, that for every choice
   of options of the units (`Common.UnitOpts`: C17, distinct unit tags) the
   link is well formed, the world fits it (`Common.WorldFits`: the
-  output functions `putchar`, `printf`, `puts` and `fputs` only, with
+  output functions `putchar`, `printf`, `puts` and `fputs`, `malloc`
+  and `free` (`free` only with `malloc`), and `getchar`, only, with
   glibc's types, `Common.LibFits`, and in a world with `fputs` glibc's
-  object `stdout`, which the units declare and do not define; no
-  `stdin`, `int main(void)` defined once, and a link whose startup the
+  object `stdout`, which the units declare and do not define; a `stdin`
+  exactly when `getchar` is listed, not `getchar` with `fputs`, and with
+  `getchar` no unit using or defining the object `stdin` (or
+  `_IO_2_1_stdin_`), `Common.StdinFits`; `int main(void)` defined once, and a link whose startup the
   proofs construct, `Common.StartupClass`, an object no unit defines
   being the environment's), the fact is not
   vacuous (`Common.Realizable`: some execution calls `main` in and
@@ -1021,8 +1033,9 @@ program has:
   writes no byte of `stdout`, and for a program that may expose a block,
   `Common.Exposes`, `Libc.noEntryAlloc` of it, whose call in allocates
   nothing, from a startup that leaves room for the exposures,
-  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean` and
-  `VerifiedCCSpec/C/Libc/Stdio.lean`, trusted), no execution has undefined
+  `Common.StartHeadroom`; `VerifiedCCSpec/C/Libc.lean`,
+  `VerifiedCCSpec/C/Libc/Stdio.lean` and
+  `VerifiedCCSpec/C/Libc/Alloc.lean`, trusted), no execution has undefined
   behaviour, every library call is to a function the world lists, with
   the conditions its contract cannot see (`Common.CallsOK`: argument
   types compatible with glibc's, `printf`'s promoted to its conversions',
@@ -1124,7 +1137,36 @@ program has:
   make; and in a world with `fputs`, the units may read the object
   `stdout`, which then holds the library's own open stream of byte or no
   orientation, whose control object the units do not use, and whose
-  buffer is not modeled memory;
+  buffer is not modeled memory. The memory management contracts
+  (`Libc.malloc` and `Libc.free`, `VerifiedCCSpec/C/Libc/Alloc.lean`)
+  inherit them too, and add: each call returns, with one response that
+  lists its whole effect (an allocation or a release) and nothing else;
+  `malloc(n)` for `n > 0` returns a non-null multiple of 16, the block
+  it announces fresh and indeterminate (memory enough: a null result is
+  outside the contract); `malloc(0)` returns null with no operation
+  (C17 lets the implementation choose; glibc returns a non-null pointer,
+  so a call of `malloc(0)` is outside the contract); the allocator's
+  own state (its chunk headers among it) is not modeled memory; and
+  `free` is called with a null pointer or with the start of a block,
+  by its provenance, whose last announcement was a `malloc` response's
+  and which has not been freed since (an interior pointer, a double
+  free, or a block `calloc` or foreign code announced is a call the
+  theorem shows the program does not make).
+  `getchar` (`Libc.getcharFrom`, reading
+  the world's `stdin`, the row's committed stdin file) inherits the
+  same premises on foreign code and the library's own state, and adds:
+  `stdin` is open for input, of byte or no orientation, at the start of
+  a file holding exactly the world's bytes, read unchanged, from which
+  only the units' calls of `getchar` take bytes (no other function of
+  the library is called on it; that no unit uses the object `stdin` is
+  checked, by `Common.StdinFits`); each call returns, with no read error before the end of the
+  bytes (an input failure is a premise, so the fact is "on this
+  input"); its buffer is not modeled memory; the `k`-th call, counting
+  from 0 the earlier calls that returned, returns the `k`-th byte as an
+  `unsigned char` converted to `int`, with that byte as its one input
+  operation, and every call after the last byte returns `EOF` with
+  none, a read error there being indistinguishable from the end of the
+  file;
 * **its proofs**: the full description first, `Common.Outcome {}` of the
   program's whole output (fib's `c_run` and `machine_run`: the run, the
   call in, a segment of calls of `putchar` whose pieces are the output's
@@ -1162,28 +1204,108 @@ that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
-fetched record's files, and a unit whose preprocessing read a fetched
-record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
-are that row's FAIL; a name is a fetched record's if, among the names
+fetched record's files, and, for a row of one unit (a row of several has
+its own rule, below), a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
+and one whose `__has_include`, `__has_include_next` or `__has_embed`
+found one
+(`source.lookups`, #1482: a found file is held to a read's rule; an
+absent lookup is accepted, the record keeping it; a record without the
+list, or with one not in its canonical form, docs/LVCC-COMPILE.md, *The
+record*, `source`, is refused) are that row's FAIL; a name is a fetched record's if, among the names
 the kernel passes through to open it (each component, and each
 component of a symbolic link's target in turn, `bench/run.py`'s
 `kernel_names`), one inside a bench cache is a symbolic link, as
-`bench/run.py` refuses such a name, or if it resolves into a cache; a
+`bench/run.py` refuses such a name, or if it resolves into a cache, the
+innermost root deciding when a cache contains the checkout (a file of
+the checkout there is the repository's, not fetched); a
 source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
-this repository, its module committed; a program built from a bench
+this repository, its module committed, or several units (below); a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
 to the operand: no level, no dialect) and no include directories,
 `FLAGS_STR` or libraries, the one rule the replay and the
 proof checker apply (`theoremrows.workload_recipe`), and programs.toml
-has one row of each name; rows of several units or of a
-fetched record's sources, whose modules are generated, come in a later
-PR (docs/design/TRACKER-THEOREMS.md section 3.6). The area
+has one row of each name.
+*A row of several units* (`theoremrows.units_recipe`, the one rule
+both scripts apply; docs/design/TRACKER-THEOREMS.md sections 3.6 and 7) is a
+programs.toml row with no `bench` whose `srcs` and `repo_srcs` name two
+or more sources, with no generation step and no libraries. Its units,
+in link order, are its `srcs` under its `root`, then its `repo_srcs`
+(collect.py's order), each named `NAME.c` with `NAME` a Lean identifier,
+no two alike; its include directories are its `repo_incs`, then its
+`incs` under its `root`; its defines are of the form above. Its `ast`
+module defines one constant per unit, `NAMESPACE.NAME`, in link order
+(each under `set_option maxRecDepth 200000`: `ast_document%`'s term nests
+a `let` for each entry of the unit's frontend type table, and a real
+program's unit has thousands, beyond Lean's default of 512), and its statements' units
+are the list of them in that order
+(`Common.CSpecOf [NAMESPACE.U1, …, NAMESPACE.Un] W FACT`); a list out of
+order, a unit missing or extra, or a constant of another name, or not
+declared in the `ast` module, refuses both statements. `theorem-ast.py`
+compiles each unit by collect.py's argument order (`-O1 -std=gnu17`, the
+include directories, the defines, `-c -x c`), from a scratch directory in
+which `repo` links to the repository and `cache` to the bench cache
+(`$BENCH_CACHE`), every path named through one of them, so each unit's
+document is the same wherever the checkout and the cache are; each
+unit's record must give the row's include directories and defines as its
+preprocessor arguments, and its compile runs without the include-path
+variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+`OBJC_INCLUDE_PATH`), its record required to say it read none. A fetched
+record's units are read from the bench cache once `bench/fetch.sh
+--verify-only` accepts the record, whatever its kind, against this
+checkout's `tests/MANIFEST` (whatever `BENCH_MANIFEST` says), and the
+record is verified again after the compiles, so a refresh of the cache
+in between fails the row. Every file a unit's preprocessing read must be
+this repository's (`repo/…`, resolving into it), its row's record's
+(`cache/…`, a driver of this repository including a fetched header
+included) or a host system header (an absolute name spelled under an
+absolute directory of `gcc`'s `#include <...>` search list, the host
+compiler `lean-cc`'s intake runs, and resolving under it, or one of the
+frontend's bundled headers in the private header cache the compiles are
+given); another record's file, a host file elsewhere (an absolute
+include of a local SDK's header, a link of the repository's or the
+record's pointing outside, an alias of a system header through a link
+outside the search list) and a file of the row's own by an absolute
+spelling are refused, as is an absolute name whose route passes through
+a symbolic link inside this repository. A file a unit's
+`__has_include`, `__has_include_next` or `__has_embed` found
+(`source.lookups`, #1482) is held to the same rule; an absent lookup is
+accepted, the record keeping it, and a record without a well-formed
+lookup list (each entry canonical, sorted by its JSON text, each once:
+docs/LVCC-COMPILE.md, *The record*, `source`) is refused. When the bench cache contains
+the checkout, the innermost of the two decides whether a file is the
+repository's, as in `collect.py`. The compiles, the search-list probe
+and `bench/fetch.sh` each get an environment built from nothing
+(`scripts/tracker/childenv.py`: `PATH`, `HOME`, `LC_ALL=C` and the
+variables that program needs: an absolute `TMPDIR`, the frontend's
+private header cache for the compiles, the pinned cache and manifest for
+`fetch.sh`), and `fetch.sh` counts only with its success output for the
+record. A unit whose document depends on the time of the replay
+(`__DATE__`, `__TIME__`) or on a source file's modification time
+(`__TIMESTAMP__`, which no digest covers) is not reproduced by the
+check unless those match. The frontend's own headers, named
+`<cfrontend-include>/…`, belong to the pinned frontend and are not
+listed. A row of several units the rule refuses is that row's FAIL, the
+other rows still checked; a record `tests/MANIFEST` does not name, or a
+cache entry for it that is not a real directory, is a FAIL, not a
+missing record's SKIP. The module records each unit's
+command, source digest and document digest, and lists the system headers
+of every unit's record once; its check fails, before any SKIP, if it is
+not the row's module (its units in order, their commands and sources,
+its namespace) or a unit of this repository is not the source it
+records; a record not in the bench cache is a SKIP (under `--gate`, a
+FAIL as a missing prerequisite), and a record that does not verify, or
+whose sources are not the ones the module records, a FAIL. Whether such
+a module, which reproduces a fetched record's text, is committed, and the
+page's attachment of its theorem to a result (`generate.py`'s
+`theorem_of` shows none for a result of several units), are for later
+PRs (section 3.6's replay). The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
-place applied to the row's unit, its world and a fact, the same for both
+place applied to the row's unit (or its units, above), its world and a fact, the same for both
 (`Common.CSpecOf [M.program] W FACT`, then `Common.MachineSpecOf …`
 with the same arguments, `TrackerTheorems/Statements.lean`: those,
 `Common`, `TrackerTheorems/Exposes.lean`, the contracts, the world and
@@ -1211,8 +1333,11 @@ row, none a FAIL, and its log must hold exactly the verdict owed to each
 (program, statement), a PASS or a SKIP. A row with no proofs named yet
 (a draft) has every check but the proofs' own: its statements, its math
 module's closure and fact, and the world's parts `WorldFits` decides
-without the unit (its `libc` among `putchar`, `printf`, `puts` and
-`fputs`, and no `stdin`); whether the unit defines a fitting `main` is left to the proof.
+without the unit (its `libc` among `putchar`, `printf`, `puts`,
+`fputs`, `malloc`, `free` and `getchar`, `free` only with `malloc`, not
+`getchar` with `fputs`, and a `stdin` exactly when it lists `getchar`,
+the bytes of the row's programs.toml `stdin` file, a file git tracks,
+compared byte for byte); whether the unit defines a fitting `main` is left to the proof.
 What needs no Lean (that a row with proofs names `math` and `fact`, that
 its programs.toml row is linked and run, and its `libc`) is checked
 first; the math module's closure and the statement and proof checks run
@@ -1223,7 +1348,14 @@ no math module, a fact not declared in the named math module, a fact the
 proofs do not use, a math module importing the semantics, another world
 and an unsupported `libc`), each refused for that rule's reason, and on
 draft rows of scratch modules of `fib`'s program, written for the run and
-removed after: a world with a `stdin`, a world whose `libc` is not the
+removed after: for the first linked and run programs.toml row of several
+units, a scratch `ast` module of its units' constants whose statements list
+them in link order (two SKIPs), and lists out of order, with a unit missing
+or extra, or with a constant of another name (each refusing both
+statements); a world with a `stdin` for a row with no stdin file,
+getchar worlds of wc's row whose `stdin` differs from wc's file in its
+last byte or is absent (refused) or is exactly its bytes (accepted, a
+draft's SKIP), a world whose `libc` is not the
 row's, a machine statement whose fact differs from the C statement's in
 one literal only, a math module importing the frontend's interpreter
 (`LeanCFrontend.Interp.Run`) and nothing else of the semantics, and a C
@@ -1235,6 +1367,103 @@ file, textually and semantically; `scripts/Audit.lean` audits every
 `TrackerTheorems` module the named roots import. When lean-cc's unit for
 a program changes, regenerate its module with `theorem-ast.py` and fix
 the proofs.
+
+*General theorems.* A row with `kind = "general"` registers a theorem
+whose statement is not one sample run: which inputs it covers is what
+its proposition says, and a reader reviews that (below). nauty's
+canonical labelling for every graph its driver reads is the motivating
+case for this row format. That statement is not provable with today's
+generic statement, by conditions of the tracker's model, not of C17
+(which gives a hosted program a standard input stream, §7.21.3p7):
+`Common.WorldFits` requires the world's `stdin` to be `none` and admits
+only worlds whose `libc` lists output functions (`putchar`, `printf`,
+`puts`, `fputs`), and `Common.CallsOK` requires every external call an
+execution makes (`ExtCallAt`) to be to a function of that list, so a
+driver that reads its graph with `getchar` needs input contracts in the
+model first. Its `ast` module is generated and checked exactly as a
+sample row's (`theorem-ast.py`, rows of several units included), so a
+later change of where the module comes from applies to both kinds
+alike. Its `statements` are one or two distinct definitions of type
+`Prop` in its `file` (not theorems), with no universe parameters: the C
+theorem's, then, optionally, the machine-code corollary's. Each must
+name `NAMESPACE.General.units` and its place's generic statement
+(`Common.CSpecOf` in the first place, `Common.MachineSpecOf` in the
+second), and must be listed exactly once in
+`scripts/main-statements.txt` with the module of `file`, the module that
+declares it, not one that only imports it. Every reader of that list
+checks it against one grammar, `scripts/list_grammar.py` (fields
+separated by spaces and tabs, lines ending at a line feed; a line with
+any other whitespace or control character, such as a CRLF line end, or
+naming a statement twice, refuses the list): `scripts/main-theorems.sh`
+runs it before reading the list, and `theorem-proofs.py` reads the list
+with it. Once listed, `scripts/statement-deps.sh` requires its golden
+file in `tests/statement-deps/` and tracks what it depends on, and
+`scripts/check-axioms.sh` requires one of three things: a proof here (a
+theorem of exactly the statement in `scripts/main-proved.txt`; beside
+the statements of the compiler, a closed `Prop` is accepted only if the
+module defining it is under `TrackerTheorems`, whatever row, if any,
+registers it), a listing in `scripts/main-unproved.txt` (intentionally
+unproved), or a registration in `scripts/main-external.txt`
+(docs/design/EXTERNAL-PROOFS.md). A registration claims nothing: only a
+current record of `scripts/tracker/external-check.py` says an external
+proof checks. `theorem-proofs.py` checks the listing even for a row
+whose program module's check was a SKIP on this host (`--skip`),
+skipping only its Lean checks.
+
+The corollary is optional and, for now, no general row lists it. Its
+closure reaches `Compile.compileObj` and the compiler's code, so a change
+there to the structure the golden file fingerprints (not, for one, a
+bound variable's name) changes that file, and stales a current record of
+an external proof of it. A C-only row records the C
+theorem only: `Common.CSpecOf`, over the linked program `linkOf` of the
+units and the open C semantics' initial states. The machine-code
+guarantee, `Common.MachineSpecOf` (over the resolved link with foreign
+components and a loaded image's start), is not stated by it, and its
+transfer from the C theorem has premises of its own, which the sample
+rows' proofs discharge. If it must be tracked, it is to be stated over a
+compiler parameter, as the milestone-3 statements are. The generic
+statement `Common.CSpecOf` itself reaches only the compiler's option
+types, not its code; a particular statement's own world and fact may
+add dependencies of their own.
+
+`NAMESPACE.General.units` is a definition in `file`, with no universe
+parameters, whose value is, as written, the row's units in link order:
+`[NAMESPACE.U1, …, NAMESPACE.Un]` for a row of several units,
+`[NAMESPACE.program]` for one, each that constant, declared in the `ast`
+module. It lives in the child namespace `General`, so no unit's constant
+(`NAMESPACE.NAME`, `NAME` a plain identifier) can be it, whatever the
+units are called. A list out of order, or with a unit missing, extra or
+of another name, refuses every statement of the row. The checker does
+not check where in a statement the units and the generic statement
+occur, or any fact form: a general statement's world and fact may depend
+on the input (`worldOf G`). A reader reviews the statement's text and
+its golden file. So a general row has none of `proofs`, `world`, `libc`,
+`math` and `fact`, and any other `kind` is refused. Each statement that
+checks is a SKIP of `theorem-proofs.py`: its proof is not that script's.
+`--statements PATH` names another list, for that script's tests only;
+the verdicts then name that list. The page shows no general row in its
+Theorem column. An entry of `scripts/tracker/externals.toml` shows on
+the pages of the programs it names (its `programs`), with its status
+(current, stale, failed or unchecked), whether or not the statement is a
+general row's.
+
+The area tests this on scratch general rows, each with its own
+statements list. For the first linked and run row of several units whose
+units recipe is accepted, if there is one: both statements listed (two
+SKIPs), and the units out of order (both refused). For `fib`, a row of
+one unit, whatever the other rows: its C statement alone (one SKIP);
+the corollary not listed, listed with another module, naming the list
+of units rather than `General.units`, naming `Common.CSpecOf` in its
+place, or not listed on a row named with `--skip` (its FAIL beside the C
+statement's SKIP, under `--skip` one that says the listing was checked);
+a C statement that is a theorem, a predicate of a `Nat` or has a
+universe parameter (its FAIL); and a list of units naming another
+namespace's `program`, declared in the row's `ast` module (refused). A
+statements list naming a statement twice, or with CRLF line ends, is
+refused with no verdict. It also tests tables with a general row broken
+in one key, or in the pair `math` and `fact` (another `kind`, `proofs`,
+`world`, `libc`, `math` alone, `fact` alone, both, three statements, or
+one statement twice), each refused before any statement is checked.
 
 ## Deployment and security
 

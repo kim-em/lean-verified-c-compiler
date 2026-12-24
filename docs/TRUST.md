@@ -1441,10 +1441,17 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `kernel-check.sh` only; `check-axioms.sh` also checks that each one's
   type is, syntactically, its statement constant applied to the compiler
   of `scripts/main-compiler.txt` (`scripts/CheckStatementType.lean`;
-  `compile_refines : RefinesStatement Compile.compileObj`), so that a
+  `compile_refines : RefinesStatement Compile.compileObj`), or, for a
+  statement that is a `Prop`, the statement constant alone, so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  above). With the compiler, as `check-axioms.sh` always runs it, a
+  `Prop` statement is taken only if the module that defines it (by the
+  environment's module index, not the list's text) is under
+  `TrackerTheorems` (the rule is the defining module, not registration
+  as a tracker general row);
+  every other statement must be a predicate of the compiler, applied to
+  it, as before (self-tested both ways). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
   by `kernel-check.sh` too, which imports the modules of `driver` and
   `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
   export's declaration roots by name (#110); the equations' text is
@@ -1456,7 +1463,44 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `main-statements.txt` (so the statement proved is the one tracked), and
   every statement there is proved or listed in `scripts/main-unproved.txt`
   (intentionally unproved: the schema `TotalStatement`), and then not
-  proved; self-tested.
+  proved, or listed in `scripts/main-external.txt` (a theorem of it in
+  another repository, at a pinned commit of this one;
+  docs/design/EXTERNAL-PROOFS.md); self-tested. It also lists the
+  tracker's general statements, each about the inputs of a program its
+  proposition says (a reader reviews which)
+  (`scripts/tracker/theorems.toml` rows with `kind = "general"`,
+  docs/TRACKER.md, *Theorems*). `scripts/tracker/theorem-proofs.py`
+  requires each to be a definition of type `Prop` with no universe
+  parameters, declared in the row's `file`, whose value names the row's
+  units constant `NAMESPACE.General.units` and its place's generic
+  statement (`Common.CSpecOf` first, `Common.MachineSpecOf` second), and
+  listed exactly once in `main-statements.txt` with that module (the
+  list's grammar is `scripts/list_grammar.py`, which every reader of the
+  list runs). The
+  units constant is a definition with no universe parameters in the same
+  file whose value is, as written, the units of the checked program
+  module in link order. The listing is checked on every host; the Lean
+  checks are skipped for a row whose program module's check was a SKIP
+  there. Being listed, the statement must have a golden file
+  (`statement-deps.sh` requires one) and is in the cross-check above; a
+  closed `Prop` statement's proof here is a theorem of exactly it, beside
+  the compiler's statements in `main-proved.txt`, which check-axioms
+  takes only for a statement defined under `TrackerTheorems`. The checker does not
+  check where the units occur in the statement, nor any fact form: the
+  statement's text is what is trusted. A statement registered in
+  `main-external.txt` is
+  *checked externally by the tracker* when
+  `scripts/tracker/external-check.py`'s record of it is current (the
+  theorem's type is exactly the statement, the kernel accepts again its
+  declarations outside lvcc and the toolchain, its axioms are within the
+  standard three, and the statement's listing in that build is the
+  published revision's committed golden file); otherwise (stale, failed or unchecked) it counts as unproved,
+  and it is never counted with this repository's own proofs. The check
+  builds the other repository, which runs its code: it catches honest
+  mistakes and drift, but a hostile external build could forge the
+  results it checks (the artifacts, the axioms, the listing), so an
+  external theorem is only as trustworthy as the repository that proves
+  it.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
   the theorem's own type (never its proof), followed by the
@@ -1501,7 +1545,32 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   closure. That each document is the one `lean-cc` records for its source
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
-  --check` (the `theorems` area).
+  --check` (the `theorems` area). The files a unit may depend on are
+  taken from lean-cc's AST record: `source.reads`, the files its
+  preprocessing read, and `source.lookups`, every `__has_include`,
+  `__has_include_next` and `__has_embed` lookup with the file it found
+  or none (#1482; a `__has_embed` that finds a resource with a parameter
+  it does not support makes no read of its own, and its lookup records
+  the resource, though an operand of it, a nested query in `limit(...)`,
+  may have read one). A found file is held to the rule a read is,
+  for both kinds of row: a row of one unit may not read or find a
+  fetched record's file, and a unit of a row of several may read or find
+  only this repository's files, its row's record's and the host's system
+  headers (`units_reads_ok`). An absent lookup is accepted, the record
+  keeping it. Both lists are lean-cc's own report of its built-in
+  preprocessor (`frontendSliceFull` in `Driver/Frontend.lean`): `reads`
+  the successful content reads (`Host.readFile`), `lookups` the distinct
+  completed searches of the three operators (`Host.onQuery`, made once
+  for each search, whether the host or the contents cache answered it;
+  not the individual candidates asked of the host), and they are trusted
+  to be complete. The compilers, probes and verifiers the script runs are the
+  ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
+  and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
+  environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,
+  `LC_ALL=C` and the few variables that program needs), and
+  `fetch.sh` is accepted only with its success output for the record,
+  but which programs `PATH` names is a premise about the host, not
+  checked.
 
 ## 2. Semantics
 
@@ -1713,7 +1782,7 @@ are written to be read.
     precondition and the admission condition `CallAdmits` (for every
     covered eligible target, in every outcome of the operations over
     `E.imageArea`, every successful decoding of the arguments binds the
-    result slot, if any (`C.BindRes`), and then the parameter list, so
+    parameter list, so
     the entry is no `callInUB`; it says nothing of a call whose
     arguments do not decode) are hypotheses of
     their own, which the contract need not enforce; their check by the
@@ -1946,33 +2015,15 @@ assumes of the other code in the process:
     units there (a local whose address they gave the environment) can
     still be the destination when it meets `C.InArgs.mem`.
 
-  In the source model, the callee keeps the address in an automatic
-  object of its activation, the result slot (`C.BindRes`, bound before
-  the parameters, freed at the body's exit; docs/C-SEMANTICS.md,
-  [the result slot](C-SEMANTICS.md#c17-1360-1)). This is the model's choice
-  of storage for the psABI's hidden pointer. It is an 8-byte object that
-  ordinary C evaluation never reads, and that the projected boundary
-  observations (`SharedView`, `Mem.histView`) never show. Raw observers
-  can see it: a trusted `asm` precondition over `envView`, or a
-  raw-memory invariant (the C-SEMANTICS row lists the cases). To
-  ordinary C and the projected observations, it changes no observable
-  event and no defined behaviour except by running out of address
-  space, as every automatic object does:
-  - a slot that cannot be placed at entry is `C.Step.callInUB`, as a
-    parameter is (restriction 1 (a));
-  - a later reveal or exposure it makes fail takes restriction 1 (b);
-  - a foreign allocation that needs its hole is `EnvBadOps.allocBad`.
-
-  It changes the memory's `next`, `clock` and lifetime history, and it
-  narrows the set of consistent bounded placements in the same way. When
-  it removes the last bounded one, `C.Mem.Placement` ranges over every
-  consistent placement. A `Mem.Aligned` premise can then fail, and
-  `KeepsBound` holds vacuously, as the row describes. PR C1b-ii-b will
-  admit the supported memory-result structure definitions for calls in
-  from the environment only. The slice refuses every call with a
-  structure or union result in the units, direct or through a pointer,
-  so the units' own callers of one (Quake's `trace_t` callers among
-  them) need PR C2.
+  In the source model, the address is call metadata of the callee's
+  activation (`C.Act.resDest`), which only the return reads
+  (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-1504-1)).
+  No automatic object holds it, so it costs no address space and adds no
+  placement case to `C.Step.callInUB`. PR C1b-ii-b will admit the
+  supported memory-result structure definitions for calls in from the
+  environment only. The slice refuses every call with a structure or
+  union result in the units, direct or through a pointer, so the units'
+  own callers of one (Quake's `trace_t` callers among them) need PR C2.
 
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure
@@ -2245,7 +2296,7 @@ assumes of the other code in the process:
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
   (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
-  erases the views and the per-return masks as it erases `extDefs` (an
+  erases the views and the per-return masks as it erases `extCalls` (an
   `asm` precondition sees past returns only through the projected
   history); `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
@@ -2373,6 +2424,15 @@ assumes of the other code in the process:
   that the listed I/O is what the C library really did: that the
   environment's listed operations are its real ones is assumed, as for
   its memory operations.
+- **The library contracts** the tracker's sample theorems install
+  (docs/design/TRACKER-THEOREMS.md, section 4): each contract's premises
+  on the library and the process are stated in its own docstring, in
+  `VerifiedCCSpec/C/Libc.lean` (`putchar`, `getcharFrom`, and the
+  top-level callers `hostedTop`, `hostedTopAt` and `noEntryAlloc`),
+  `VerifiedCCSpec/C/Libc/Stdio.lean` (`printf`, `puts`, `fputs`,
+  `putcharS` and the caller `hostedTopS`) and
+  `VerifiedCCSpec/C/Libc/Alloc.lean` (`malloc` and `free`), and are not
+  repeated here.
 - **Termination, operations during a call, and divergence**: `exit` and
   `abort` at any time it has control, after operations (`EnvMem`); during
   an external call, operations with the call still pending (`envStep`)

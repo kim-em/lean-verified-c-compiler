@@ -119,7 +119,7 @@ theorem vaLayout_rel {u : Nat} : ∀ {tys : List CType} {ts : List Sty} {vs : Li
     cases hk : vaClass LeanCFrontend.Target.x86_64_linux c with
     | none => simp [hk] at h
     | some k =>
-    cases hch : chunkOf LeanCFrontend.Target.x86_64_linux c with
+    cases hch : chunkOf LeanCFrontend.Target.x86_64_linux #[] c with
     | none => simp [hk, hch] at h
     | some ch =>
     simp only [hk, hch] at h

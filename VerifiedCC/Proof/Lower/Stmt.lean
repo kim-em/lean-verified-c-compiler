@@ -116,12 +116,12 @@ theorem succ_loopTest {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   · show (sc.isStatic && (true && true)) = true
     rw [hr.2.2.2]; rfl
 
-theorem stOk_zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) :
-    StOk (.loop (zeroBody base es k w i p)) :=
+theorem stOk_zeroBody (base : Expr .ptr) (wd k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) :
+    StOk (.loop (zeroBody base wd k w i p)) :=
   ⟨fun _ _ => by simp [Lc.Stmt.check, zeroBody, Instr.sigOk], rfl, rfl, rfl⟩
 
-theorem succ_zeroLoop (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSome = true) (k : Nat) :
-    Succ (zeroLoop base es k) (fun _ => True) := by
+theorem succ_zeroLoop (base : Expr .ptr) {wd : Nat} (hb : (bitsOf (8 * wd)).isSome = true) (k : Nat) :
+    Succ (zeroLoop base wd k) (fun _ => True) := by
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hb
   unfold zeroLoop
   rw [hw]
@@ -157,8 +157,8 @@ theorem succ_strStores (s : SlotId) : ∀ (N : Nat) (off : Nat) (bs : List (BitV
 
 /-- The scalar types of the slice have sizes the lowering stores zeros
 of. -/
-theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    ∃ es, C.scalarSize Target.x86_64_linux q.ty = some es ∧ (bitsOf (8 * es)).isSome = true := by
+theorem scalarSize_slice {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    ∃ wd, C.scalarSize Target.x86_64_linux es q.ty = some wd ∧ (bitsOf (8 * wd)).isSome = true := by
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   · cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨_, rfl, rfl⟩
@@ -166,20 +166,20 @@ theorem scalarSize_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q =
 
 /-- A zero initialisation's shape exists for an object with a size, and
 its stores have a width. -/
-theorem zeroShape_ok {T : Target} {cs : Array Composite} {q : QualType} {n : Nat}
-    (h : C.objSize T cs q.ty = some n) :
-    ∃ k es, zeroShape T cs q = some (k, es) ∧ (bitsOf (8 * es)).isSome = true := by
+theorem zeroShape_ok {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {n : Nat}
+    (h : C.objSize T cs es q.ty = some n) :
+    ∃ k wd, zeroShape T cs es q = some (k, wd) ∧ (bitsOf (8 * wd)).isSome = true := by
   unfold zeroShape
   simp only
   split
-  · rename_i n' es' hel
+  · rename_i n' wd' hel
     split
     · rename_i hb; exact ⟨_, _, rfl, hb⟩
     · rw [h]; exact ⟨_, _, rfl, rfl⟩
   · rw [h]; exact ⟨_, _, rfl, rfl⟩
 
-theorem zeroShape_bits {T : Target} {cs : Array Composite} {q : QualType} {k es : Nat}
-    (h : zeroShape T cs q = some (k, es)) : (bitsOf (8 * es)).isSome = true := by
+theorem zeroShape_bits {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {k wd : Nat}
+    (h : zeroShape T cs es q = some (k, wd)) : (bitsOf (8 * wd)).isSome = true := by
   unfold zeroShape at h
   simp only at h
   split at h
@@ -188,8 +188,8 @@ theorem zeroShape_bits {T : Target} {cs : Array Composite} {q : QualType} {k es 
     · obtain ⟨_, _, he⟩ := Option.map_eq_some_iff.1 h; cases he; rfl
   · obtain ⟨_, _, he⟩ := Option.map_eq_some_iff.1 h; cases he; rfl
 
-theorem zeroAt_bits {T : Target} {cs : Array Composite} {ty : QualType} {i : InitStep} {off k es : Nat}
-    (h : zeroAt T cs ty i = some (off, k, es)) : (bitsOf (8 * es)).isSome = true := by
+theorem zeroAt_bits {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {ty : QualType} {i : InitStep} {off k wd : Nat}
+    (h : zeroAt T cs es ty i = some (off, k, wd)) : (bitsOf (8 * wd)).isSome = true := by
   cases i with
   | store _ _ => simp [zeroAt] at h
   | string _ _ _ => simp [zeroAt] at h
@@ -206,33 +206,33 @@ theorem zeroAt_bits {T : Target} {cs : Array Composite} {ty : QualType} {i : Ini
 
 /-- The groups of `initGroups`: a step of the list, or a run of zeros of
 elements of a store width. -/
-theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
-    ∀ {l : List InitStep} {g : InitGroup}, g ∈ initGroups T cs ty l →
-      (∃ i ∈ l, g = .one i) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true
+theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {ty : QualType} :
+    ∀ {l : List InitStep} {g : InitGroup}, g ∈ initGroups T cs es ty l →
+      (∃ i ∈ l, g = .one i) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true
   | [], _, h => by simp [initGroups] at h
   | i :: rest, g, h => by
-    have ih : ∀ g ∈ initGroups T cs ty rest,
-        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true :=
+    have ih : ∀ g ∈ initGroups T cs es ty rest,
+        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true :=
       fun g hg => (initGroups_mem hg).imp (fun ⟨j, hj, e⟩ => ⟨j, List.mem_cons_of_mem _ hj, e⟩) id
-    have hone : ∀ g ∈ InitGroup.one i :: initGroups T cs ty rest,
-        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off es k, g = .run off es k ∧ (bitsOf (8 * es)).isSome = true := by
+    have hone : ∀ g ∈ InitGroup.one i :: initGroups T cs es ty rest,
+        (∃ j ∈ i :: rest, g = .one j) ∨ ∃ off wd k, g = .run off wd k ∧ (bitsOf (8 * wd)).isSome = true := by
       intro g hg
       rcases List.mem_cons.1 hg with rfl | hg
       · exact .inl ⟨i, List.mem_cons_self .., rfl⟩
       · exact ih g hg
     simp only [initGroups] at h
     revert h
-    generalize initGroups T cs ty rest = gs at ih hone
+    generalize initGroups T cs es ty rest = gs at ih hone
     unfold groupCons
     split
-    · rename_i off k es off' es' K gs' hz
+    · rename_i off k wd off' wd' K gs' hz
       split
       · intro h
         rcases List.mem_cons.1 h with rfl | h
         · exact .inr ⟨_, _, _, rfl, zeroAt_bits hz⟩
         · exact ih g (List.mem_cons_of_mem _ h)
       · exact hone g
-    · rename_i off k es j gs' hz
+    · rename_i off k wd j gs' hz
       split
       · split
         · intro h
@@ -247,7 +247,7 @@ theorem initGroups_mem {T : Target} {cs : Array Composite} {ty : QualType} :
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
     (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
   simp only [Typed.initStep] at h
-  rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
+  rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
   rw [hc.T] at h
   split at h
   · rename_i off sty hsub
@@ -261,7 +261,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindS (rvalue_succT hc.E e he) (hts.trans hτ) fun _ =>
-        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
       refine Succ.bind (succ_styOfF rfl hk) fun t ht => ?_
@@ -269,7 +270,9 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindF (rvalue_succT hc.E e he)
         ((fltKind_beq.mp htf).trans hk) fun _ =>
-        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy rfl) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          -- A floating subobject of the slice is not volatile (`flt?`).
+          succ_initI _ _ _ _ _ fun hv => absurd hv (by rw [flt_notVolatile (by rw [hk]; rfl)]; decide))) fun _ hr => ?_
       exact Succ.pure hr.2
   · cases h
 
@@ -280,7 +283,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     cases fl
     case true => exact succ_initStoreT hc h
     simp only [Typed.initStep] at h
-    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
     · rename_i off sty hsub
@@ -293,12 +296,13 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       refine Succ.bind (succ_alignOfQAt rfl hτ) fun _ _ => ?_
       subst ht
       refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bindValAt (rvalue_succ hc.E e he) ((tyOf_eq e vo).symm.trans (hte.trans hτ)) fun v hv =>
-        Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_emitI _)) fun _ hr => ?_
+        Succ.bind (succ_asTy hv) fun _ _ => Succ.bind (succ_offsetAddr _ _) fun _ _ =>
+          succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · cases h
   | zero path =>
     simp only [Typed.initStep] at h
-    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
     · rename_i off sty hsub
@@ -310,7 +314,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       rw [hc.T] at h
       split at h
       · rename_i n N hn _
-        obtain ⟨k, es, hz, hb⟩ := zeroShape_ok hn
+        obtain ⟨k, wd, hz, hb⟩ := zeroShape_ok hn
         rw [hz]
         exact Succ.bind (succ_sub' (P := fun _ => True) (Succ.bind (succ_offsetAddr _ _) fun _ _ =>
           succ_zeroLoop _ hb _)) fun _ hr =>
@@ -319,7 +323,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     · cases h
   | string path units count =>
     obtain ⟨off, sty, k, qs, al, n, hsub, hsty, hk, -, -, -, -, -⟩ := Typed.strStep_facts h
-    rw [initStep, hc.E.T, hc.E.P, Program.view_composites]
+    rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at hsub
     rw [hsub]
     dsimp only
@@ -401,6 +405,18 @@ def RetOk (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
   (∀ τ, Slice.QualType.sliceAt? vo ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k))) ∧
     ∀ k, ret.ty ≠ .composite k
+
+/-- The return facts of a definition whose result is returned in memory
+(`C.retInMem`, `Lower.funcMem`): its lowered result is the pointer to the
+result object (`Lower.entryType`), and its result type has a size, the
+bytes `Lower.retMem` copies. -/
+def RetMemOk (Y : Typed.Ctx) (ret : QualType) (sret : Option Sty) : Prop :=
+  C.retInMem Y.T Y.P.composites Y.P.enums ret.ty = true ∧ (C.objSize Y.T Y.P.composites Y.P.enums ret.ty).isSome ∧ sret = some .ptr
+
+/-- The return facts of either lowering of a definition: `RetOk` for
+`Lower.funcScalar`, `RetMemOk` for `Lower.funcMem`. -/
+def RetKind (Y : Typed.Ctx) (vo fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
+  RetOk vo fl ret sret ∨ RetMemOk Y ret sret
 
 /-- The `exit`s of `break` and `continue` in the context `X` leave only
 enclosing `block`s, `loop`s and `switch`es at depth `d`. -/
@@ -593,11 +609,44 @@ theorem ret_notComp_of_typed {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl
       rw [h2] at htf; revert htf; cases Slice.QualType.flt? ret <;> simp
     simp [he', hf'] at hs
 
+/-- A typed `return e;` of a function whose result type is a
+`.composite` returns the value of an automatic object (`Typed.retMem`):
+the other arm needs a result type of the slices. For a union, or a
+structure of at most 16 bytes, `Typed.retMem` needs `C.retInMem`, which
+fails, so such a return is not typed at all. -/
+theorem typed_retMem_of_comp {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) {k : Nat} (hk : ret.ty = .composite k) :
+    Typed.retMem Y ret e = true := by
+  have h1 : Slice.QualType.sliceAt? vo ret = none := sliceAt_comp hk
+  have h2 : Slice.QualType.flt? ret = none := by
+    revert hk; obtain ⟨t, q, a⟩ := ret; intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  cases fl
+  · have : (Typed.expr Y e false false vo && (Slice.QualType.sliceAt? vo ret).isSome &&
+        Typed.tyOf e vo == Slice.QualType.sliceAt? vo ret || Typed.retMem Y ret e) = true := by
+      cases vo <;> simp only [Typed.stmt] at h <;> exact h
+    simpa [h1] using this
+  · have : (Typed.expr Y e true false vo && ((Slice.QualType.sliceAt? vo ret).isSome || (Slice.QualType.flt? ret).isSome) &&
+        Typed.sameVal e.ty ret vo || Typed.retMem Y ret e) = true := by
+      cases vo <;> simp only [Typed.stmt] at h <;> exact h
+    simpa [h1, h2] using this
+
+/-- The form `Typed.retMem` admits: the lvalue conversion of the name of
+an object of the function not declared volatile, of the result's type. -/
+theorem retMem_shape {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} (h : Typed.retMem Y ret e = true) :
+    ∃ v xt xc xl fc fe rp ty c l, e = .mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l ∧
+      (Y.varTy v).isSome = true ∧ xt.quals.volatile = false ∧ ty.ty = ret.ty := by
+  unfold Typed.retMem at h
+  split at h
+  · simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨-, hv⟩, hx⟩, -⟩, ht⟩ := h
+    exact ⟨_, _, _, _, _, _, _, _, _, _, rfl, by
+      obtain ⟨vt, hvt, -⟩ := (Option.any_eq_true _ _).1 hv; rw [hvt]; rfl, hx, ht⟩
+  · cases h
+
 mutual
-/-- **Statements**: lowering a `Typed` statement of a function whose
-result is no structure or union (`RetOk`) succeeds, with a well-formed
-result. -/
-theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+/-- **Statements**: lowering a `Typed` statement of a function of either
+kind of result (`RetKind`) succeeds, with a well-formed result. -/
+theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (st : Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont → Typed.stmt Y ret st fl false vo = true →
       Typed.jumps brk cont st = true → LabAt X (labs st) → (∀ x ∈ Typed.gotoNames st, (X.lab x).isSome) →
       Succ (stmt X st fl) (SOk sret X st)
@@ -636,10 +685,10 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
           exact Succ.bind (succ_initStep hc h0) fun b hb =>
             Succ.pure (by simpa using hb)
         · exact Succ.pure (by simp)
-      have hgs : Succ ((initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X sl lv.type · fl))
+      have hgs : Succ ((initGroups X.E.T X.E.P.composites X.E.P.enums lv.type steps.toList).mapM (initGroup X sl lv.type · fl))
           (fun ss => ∀ b ∈ ss, StOk b) := by
         refine succ_mapM_all fun g hg => ?_
-        rcases initGroups_mem hg with ⟨i, hi, rfl⟩ | ⟨off, es, k, rfl, hb⟩
+        rcases initGroups_mem hg with ⟨i, hi, rfl⟩ | ⟨off, wd, k, rfl, hb⟩
         · exact succ_initStep hc (h i (by simp [C.initPre, hi]))
         · rw [initGroup]
           exact Succ.bind (succ_sub' (P := fun _ => True) (Succ.bind (succ_offsetAddr _ _) fun _ _ =>
@@ -802,6 +851,36 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
     exact Succ.pure ⟨fun d hd => by simpa [Lc.Stmt.check] using hd.2 n hn, by simp [Typed.blockVars]; rfl,
       rfl, GotoOkL.nil, rfl, rfl⟩
   | X, .ret (some e), _, _, hc, _, h, _, hla, hgo => by
+    rcases hr with hr | ⟨hm, hsz, hsr⟩
+    rotate_left
+    · -- A result returned in memory: `return x;` (`Typed.retMem`), lowered
+      -- by `Lower.retMem`.
+      obtain ⟨k, hk⟩ : ∃ k, ret.ty = .composite k := by
+        revert hm; cases ret.ty <;> simp [C.retInMem]
+      obtain ⟨v, xt, xc, xl, fc, fe, rp, ty, c, l, rfl, hv, hxv, hty⟩ := retMem_shape (typed_retMem_of_comp h hk)
+      obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hsz
+      obtain ⟨sl, hsl⟩ := Option.isSome_iff_exists.mp (hc.E.slot v hv)
+      have hn' : C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some n := by
+        rw [hc.E.T, hc.E.P, hty, ← hc.T]; exact hn
+      rw [stmt]
+      simp only [Ast.Expr.ty, hty, hk]
+      unfold retMem
+      simp only [Ast.Expr.ty, hxv, Bool.false_eq_true, ↓reduceIte, ← hty, hn']
+      refine Succ.bind (succ_sub' (P := fun b => b = .slot sl) ?_) fun ⟨s, b⟩ ⟨hb, hst⟩ =>
+        Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · simp only [lvalue, lvalueNode, hsl]; exact Succ.pure rfl
+      · simp only [Lc.Stmt.check, Bool.and_eq_true, hst.check, hsr]
+        exact ⟨trivial, rfl, rfl, rfl⟩
+      · show s.binders ++ ([] ++ ([] ++ [])) = _
+        rw [hst.2.1]; simp [Typed.blockVars]
+      · show s.labels ++ ([] ++ ([] ++ [])) = _
+        rw [jumpFree_labels hst.2.2.1]; rfl
+      · show GotoOkL X.lab _ (gotoTargets s ++ ([] ++ ([] ++ [])))
+        rw [gotoTargets_jf hst.2.2.1]; exact GotoOkL.nil
+      · show caseRangesLc s ++ ([] ++ ([] ++ [])) = _
+        rw [jumpFree_caseRanges hst.2.2.1]; rfl
+      · show (s.isStatic && (true && (true && true))) = true
+        rw [hst.2.2.2]; rfl
     -- The value has the lowered result type: of a slice type, or, with the
     -- flag, of a floating type.
     have hsucc : Succ (rvalue X.E e fl) (fun r => ∃ v', r = some v' ∧ some v'.1 = sret) := by
@@ -852,8 +931,12 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
   | X, .ret none, _, _, _, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     rw [stmt]
-    exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2.1 h]; rfl, by simp [Typed.blockVars]; rfl,
-      rfl, GotoOkL.nil, rfl, rfl⟩
+    rcases hr with hr | ⟨hm, -, -⟩
+    · exact Succ.pure ⟨fun d _ => by show (none == sret) = true; rw [hr.2.1 h]; rfl, by simp [Typed.blockVars]; rfl,
+        rfl, GotoOkL.nil, rfl, rfl⟩
+    · -- `void` is no structure returned in memory.
+      revert h hm; obtain ⟨t, q, a⟩ := ret
+      cases t <;> simp [Slice.isVoidTy, C.retInMem, QualType.ty]
   | X, .null, _, _, _, _, _, _, hla, hgo => by
     rw [stmt]; exact Succ.pure ⟨fun _ _ => rfl, by simp [Typed.blockVars]; rfl, rfl, GotoOkL.nil, rfl, rfl⟩
   | X, .switch e b, brk, cont, hc, hl, h, hj, hla, hgo => by
@@ -951,7 +1034,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
   termination_by _ st _ _ _ _ _ _ _ _ => sizeOf st
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
 
-theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : Array Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
       Typed.stmts Y ret ss fl false vo = true → Typed.jumpsArr brk cont ss = true → LabAt X (labsArr ss) →
       (∀ x ∈ Typed.gotoNamesArr ss, (X.lab x).isSome) →
@@ -976,7 +1059,7 @@ theorem stmts_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bo
     · rw [seqList_isStatic]; exact List.all_eq_true.2 hl.2.2.2.2.2
   termination_by _ ss _ _ _ _ _ _ _ _ => sizeOf ss
 
-theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetOk vo fl ret sret) :
+theorem stmtList_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Bool} (hr : RetKind Y vo fl ret sret) :
     ∀ (X : SCtx) (ss : List Ast.Stmt) (brk cont : Bool), SCompat X Y → JumpOk X brk cont →
       Typed.stmtList Y ret ss fl false vo = true → Typed.jumpsList brk cont ss = true → LabAt X (labsList ss) →
       (∀ x ∈ Typed.gotoNamesList ss, (X.lab x).isSome) →
