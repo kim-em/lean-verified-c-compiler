@@ -4022,8 +4022,8 @@ link defines, whose type holds an enumerated type, as a result or
 through a pointer parameter, is refused by the link check (the
 environment's definition may take another unit's `packed` enum); the
 same with a unit of the link defining it, unused, or with an integer
-signature links. So does a function of an integer merged type declared
-at block scope in a unit with an enumerated type (round 4), unless
+signature links. A function of an integer merged type declared at block
+scope in a unit with an enumerated type is refused too (round 4), unless
 another unit defines it. -/
 theorem eii_enum_out : True := by
   run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"]) (some (true, false))
@@ -4042,6 +4042,11 @@ theorem eii_enum_out : True := by
   run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { extern enum E get(void); extern int take(enum E *); return get() == V && take(0); } }",
     "unsigned get(void) { return 256; } int take(unsigned *p) { return p == 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? ["unsigned get(void); int run(void) { int get; { extern unsigned get(void); return get() != 0; } }"]) (some (true, true))
+  -- Round 5 P3: after `__builtin_strcmp`, whose prototype the frontend
+  -- records first, a file-scope `enum S strcmp(...)` gives its calls the
+  -- result `enum S` and leaves the merged result `int`: not a candidate,
+  -- and harmless, the merged type being a home (C17 6.2.7p2).
+  run_tac expectEq (wfLinks? ["enum S { LT = -1, EQ, GT }; int g(const char *a, const char *b) { return __builtin_strcmp(a, b); } enum S strcmp(const char *, const char *); int h(const char *a, const char *b) { return strcmp(a, b) == LT; }"]) (some (true, true))
   run_tac expectEq ((["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"].mapM elabUnit?).bind fun ps =>
     (linkProblem ps).map fun e => (e.endsWith "[slice.type]", decide ((e.splitOn "the function 'get'").length > 1))) (some (true, true))
   trivial

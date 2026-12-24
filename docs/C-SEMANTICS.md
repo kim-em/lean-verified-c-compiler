@@ -10594,11 +10594,19 @@ multi-byte enumerated types of the slice (`Slice.enumSliceKind?`) as
 objects since docs/design/ENUMS.md E3-i, and as parameters, results and
 direct calls of the units' own definitions since E3-ii
 (`tests/intake/accept/enum-param.c`, a definition the environment calls),
-so compiled programs meet these rules at those types; a call out to the
-environment's function whose type holds an enumerated type is refused by
-the link check since E3-ii round 3 (`Driver.CLinkCheck.enumOutOK`,
-tests/link-units/enum-return.c), so compiled programs do not yet meet
-the result's rule above; the frontend's
+so compiled programs meet these rules at those types. A call out to the
+environment's function whose merged type holds an enumerated type, or
+which is declared at block scope in a unit with one, is refused by the
+link check since E3-ii round 3 (`Driver.CLinkCheck.enumOutOK`,
+tests/link-units/enum-return.c). The result's rule above is still met by
+a call whose visible type names an enumerated type where the merged type
+keeps its compatible integer type: after `__builtin_strcmp`, whose
+prototype the frontend records first, `enum S strcmp(const char *,
+const char *);` gives its calls the result `enum S` and leaves the
+merged result `int` (`enum S` compatible with `int`). That call is
+defined in the semantics, since the merged type, read in the unit, is
+a home for the environment's definition, which C17 6.2.7p2 makes
+compatible with it (DriverTests `eii_enum_out`). The frontend's
 profile refuses `_Atomic`, so none meets the atomic case yet.
 It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
