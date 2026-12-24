@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Iface.Lower
@@ -672,6 +673,7 @@ section exprs
 variable {N : Nat} {X : ECtx} (hN : ∀ x s, X.slotOf x = some s → s < N) {Y : Typed.Ctx} {vo : Bool}
 include hN
 
+set_option maxHeartbeats 400000 in
 mutual
 theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true →
     CodeOkAt vo N code ∧ ROk N r
@@ -681,6 +683,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
   | _, _, _, _, _, _, .vlaSizeof .., ht | _, _, _, _, _, _, .vlaBoundExpr .., ht
   | _, _, _, _, _, _, .vmPtrAdd .., ht | _, _, _, _, _, _, .vmPtrDiff .., ht
   | _, _, _, _, _, _, .vmPtrCompound .., ht | _, _, _, _, _, _, .vmPtrIncDec .., ht =>
+    -- At `vla := false` only until VLA PR 5: `IOkAt`'s `scaleOkB` refuses `ptrAddDyn`, `ptrDiffDyn`.
     (typed_not_vlaNode ht trivial).elim
   | _, _, _, _, _, _, .vload hl _ _ _ _, ht => by
     have hvo : vo = true := by
@@ -723,6 +726,11 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     cases pre <;> simp_all [constOf]
+  -- atom: generalised by A5-4 (and A4's `scaleOkB`)
+  | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
+  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht => by
+    atom_untyped ht
+  | _, _, _, _, _, _, .asfence, _ => by simp [CodeOkAt, ROk]
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo
@@ -1234,6 +1242,7 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     exact this
   | _, _, _, _, _, .goto _, _, _, _ => trivial
   | _, _, _, _, _, .vlaBound .., _, _, ht | _, _, _, _, _, .vmDecl, _, _, ht | _, _, _, _, _, .vmStatic, _, _, ht =>
+    -- At `vla := false` only until VLA PR 5, with `lowR_ok` (`scaleOkB`).
     (typed_not_vlaStmt ht trivial).elim
 
 theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :

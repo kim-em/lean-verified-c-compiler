@@ -15,8 +15,11 @@ of C7b). This note does not restate them.
 
 - **Sequential first.** Every theorem of this slice is the sequential
   one: an atomic operation is one silent step (`Step.atomic`), its order
-  changes nothing (`Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` are `Mem.Load`
-  and `Mem.Store`).
+  changes nothing (`Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` are the
+  ordinary read and store, `Mem.LoadV` and `Mem.Store`: an indeterminate
+  byte is picked as an ordinary read picks it, and an operation with no
+  step for some pick is undefined, `AtomicUBSome.pickedRMW` and the
+  others, PR A5-1b).
 - **The concurrent mapping anyway.** The lowering emits CONCURRENCY.md
   7.1's instructions (the asm library's `X86Asm.Atomic` building blocks:
   `xchg` for a `seq_cst` store and for an exchange, `lock xadd` for a
@@ -36,9 +39,9 @@ of C7b). This note does not restate them.
 
 | instruction | C rule | x86-64 (7.1) |
 |---|---|---|
-| `aload x p al o fn` | `AtomicStep.load`, read at C's chunk: `Chunk.fnPtr` for a pointer to a function (`fn`, `aChunk`), else the IR type's | `mov` |
+| `aload x p al o k` | `AtomicStep.load`, read as an ordinary `load` of kind `k` reads (`LoadAt`; the lowering's `readKind`, in this order): `fnPtr` (`Chunk.fnPtr`) for a pointer to a function, `char` (`Mem.LoadV`, picking) for another object whose chunk picks, `plain` (`Mem.Load`) for a `_Bool`, whose chunk does not pick | `mov` |
 | `astore p v al o` | `AtomicStep.store` | `mov`, or `xchg` for `seq_cst` |
-| `armw op x p v al o fn` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
+| `armw op x p v al o k` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
 | `afence o` | `AtomicStep.fence` (`atomic_thread_fence`) | nothing, or `mfence` for `seq_cst` |
 
 `AtomicStep.signalFence` (`atomic_signal_fence`) has no form: A5 lowers
@@ -80,10 +83,14 @@ instruction only for a dead result and refuses the rest.
 |---|---|---|---|
 | A1 | the forms of section 2 and their `Lc` and `Cfg` semantics (`InstrStep`), every pass's structural cases; the flat semantics refuses them (`FAct.instr`, so `.wrong`), `Bridge.ProgOk.static` excludes them (`StaticInst`, `OpsStatic`), selection refuses them (`scaleOkB`, the `dyn` fixed rule); this note | no | the cases of the existing pass proofs (linearisation, SSA, the model-only list, the slot and liveness facts) |
 | A2 | the flat semantics of the four forms and the bridge's simulation of them; `StaticInst` no longer excludes them | no | `Bridge.instr_sim`'s four cases |
-| A3 | `Mx` atomic operations through emission, over `X86Asm.Atomic`'s building blocks | no | the emission simulation, from the blocks' contracts; register allocation and destruction |
+| A3-i | the `Mx` atomic forms (section 4) and their semantics (`exec`), their registers (`uses`, `defs`, renaming), allocation and destruction, slots and symbols; `emit` refuses them (`Emit.NoAtomForms`) and no rule's code contains one (`Mx.Instr.straight`) | no | the cases of allocation's and selection's generic proofs; the interim condition through allocation, destruction and selection |
+| A3-ii | `Mx` atomic operations through emission: `mov`'s sequence for `aload`, `X86Asm.Atomic`'s directives, emitted literally, for the others; removes A3-i's interim refusals (section 4) | no | the emission simulation, by Proof/Emit's own stepping lemmas (Proof/Emit/SeqAtomic.lean; `simAt_atomMem` and the forms' cases in Proof/Emit/SimMem.lean); encodability |
 | A4 | selection by 7.1's table, but for a used bitwise result (above); `scaleOkB` no longer refuses them | no | the selection simulation |
-| A5 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers) | no | the lowering simulation against `AtomicStep` and `Step.atomicUB` |
-| A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8) | `Slice.lean`, the driver | the intake tests |
+| A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered atomic instruction (`aload`, `astore`, `armw`, `afence`) is C's `AtomicStep`, or C's step is undefined (`AtomNoStep`, the memory part of `Step.atomicUB`'s premises); the pure `set`s around an `armw` are the operand's conversion and, for a new-value result, its recomputation (`armwNew_sets`); the typing consumers dismiss the atomic cases (section 5) |
+| A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |
+| A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic` and `Step.atomicUB` (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
+| A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 5's pins made real; the lowered-code checks (`IOkAt`) once A4 lands; possibly two PRs | no | `Lower.correct` at `atom := true`, with section 5's obligations |
+| A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8) | `Slice.lean`, `Typed.check` at `atom := true` (`Typed.lean`), the driver | the intake tests |
 | A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`) |
 | A8 | GCC's buffer forms: their source rules, lowering and admission | `Atomic.lean`, `Expr.lean` (`kidsOf`: a buffer node's operands), `Slice.lean` | the new rules' tests, then the lowering |
 
@@ -101,3 +108,138 @@ it holds: more defined only where the block IR is undefined.
 
 Atomic structures and unions are not in this slice
 (docs/design/C17-PROFILE.md section 7, PRs 5 and 5b).
+
+The lowering simulation covers only what `Typed` types, so A5's
+simulation needs the trusted `Typed` change of A5-2, as volatile's
+needed its `vol` flag (docs/design/VOLATILE.md): A6 is not the only
+trusted PR of the sequence.
+
+## 4. The `Mx` forms (PRs A3-i and A3-ii)
+
+`Mx` has six atomic instructions. Each but `afence` reads its operands
+(every register, the address's included) and makes one access of exactly
+`w.bytes` bytes of its object; `aload`, `axchg` and `axadd` then write
+their destination (`astore` and `alock` have none, `afence` neither
+access nor destination). Under the sequential semantics each is an
+ordinary access, silent, run by `exec`. The source operand is a
+register (`xchg` and `xadd` need one).
+
+| `Mx` | meaning | A4 selects it for | code (A3-ii; `X86Asm.Atomic`) |
+|---|---|---|---|
+| `aload w dst a` | `mov`'s from memory | `aload` | `mov`'s sequence (`loadAt`: `movzx` at 8 and 16 bits, `mov` at 32 and 64) |
+| `astore w o a src` | `store`'s; `o` chooses only the code | `astore` | `storeProg`: `mov` for relaxed and release, else `xchg` |
+| `axchg w dst a src` | with `src`'s value and the old word read first: `*a := src`, then `dst :=` the old word, zero-extended | `armw xchg` | `exchangeProg` (`xchg`) |
+| `axadd sub w dst a src` | with `src`'s value `y` and the old word `old` read first: `*a := old ± y`, wrapping, then `dst := old`, zero-extended | `armw add`/`sub`, the old value used | `fetchAddProg` / `fetchSubProg` (`neg`, then `lock xadd`) |
+| `alock op w a src` | `*a := *a op src`, wrapping, no result | `armw add`/`sub`/`and`/`or`/`xor`, the old value unused | `rmwProg` (`lock op`) |
+| `afence` | nothing | `afence seq_cst` | `fenceProg .seqCst` (`mfence`) |
+
+- **A used bitwise result has no form.** `armw and`/`or`/`xor` whose
+  old value is used needs 7.1's `cmpxchg` loop: A4 refuses it until A7,
+  which adds the form.
+- **Weaker fences have no code.** A fence of order consume (an acquire
+  fence, C17 7.17.4.1p2), acquire, release or acq_rel (or relaxed) needs no instruction on x86-64: under x86-TSO
+  plain loads are acquire loads and plain stores release stores, and only
+  a store followed by a load needs a barrier, which a `seq_cst` fence's
+  `mfence` gives (7.1; `X86Asm.Atomic.fenceProg`). So A4 selects no `Mx`
+  code for one, and `afence` is always `mfence` (which also keeps every
+  `Mx` instruction's code nonempty, as the body-step lemmas need).
+- **`aload` is `mov`'s sequence**, not `X86Asm.Atomic.loadIns` (a
+  merging 8- or 16-bit `mov`): both are one load of exactly `w` bytes,
+  which is what the sequential theorem needs, and the proved path is
+  reused. The threads milestone (10) must recheck that an atomic load is
+  one access of its width at its alignment, as it must for every atomic
+  access.
+- **The proof is a port, not the blocks' contracts.** `X86Asm.Atomic`'s
+  contracts (`X86Asm.Atomic.Spec`) are `FragmentSpec`s over the asm
+  library's own step relation, on a standalone executable with
+  separation-logic cells; emission's simulation is over
+  `VerifiedCCSpec/Target/X64` (the image's permissions, faults and data
+  accesses), and nothing bridges them. As for the floats' unsigned
+  conversions (docs/design/FLOATS.md, section 9), A3-ii emits the blocks'
+  directives it uses (all but `aload`'s, above) literally and proves them
+  with Proof/Emit's own stepping lemmas. The contracts stay in the asm library, unused by this proof.
+- **Selection's choice.** The forms are `straight` (A3-ii), so rules
+  may produce them, through `exec`; A4 chooses whether rules or fixed
+  rules, as for the volatile accesses, select them.
+
+**A3-i's interim refusals, which A3-ii removed** (each was marked
+`-- atom: removed by A3-ii` in the code):
+- `Emit.NoAtomForms`, `Emit.noAtomForms`, `Emit.noAtomForms_iff` and its
+  `Decidable` instance, and `emit`'s branch on it (Backend/X64/Emit.lean),
+  with the extra case split in the proofs that unfold `emit`
+  (`emit_passes`, `emit_ok_iff`, `emit_ok_eq`, `emit_tag`, `emit_writable`, `emit_vols_eq`, the text sections' stack
+  probes in StackClash.lean, `emit_fields` in Main/Links.lean);
+- the theorem `emit_noAtomForms` (Proof/Emit/Total.lean), which projects
+  `emit_ok_iff`'s conjunct;
+- the completeness census's row 5d (docs/COMPLETENESS.md; VLA's
+  `Emit.NoDynForms` is row 5c) and the
+  census check's `noAtomForms` guard (tests/run.sh);
+- the `Emit.NoAtomForms` premise of `Emit.total_of_spec`, `Emit.total`
+  and `Emit.total'`, and its discharge in `Main.total_intake`
+  (`noAtomForms_of_lower`, `noAtomForms_prepare`);
+- `Placed.noAtom` and its proof in `placed_link`, which
+  `simAt_instr_bodyM` uses to dismiss the atomic cases;
+- the atomic cases of `NotCall` and `MCall` (TotalSource.lean) and
+  `MCall.not_atomic`, and `vaArgCode_notAtomic`, which dismisses the
+  atomic cases of `va_arg`'s selected code;
+- `Mx.Instr.straight`'s atomic case (false);
+- the empty code of the atomic forms in `SCtx.instr` and the
+  corresponding cases of `allI_instr`, `instr_ok` (TotalText),
+  `enc_instr` and `instr_probed`;
+- the interim section of `Backend/X64/Mx/SemTestsAtomics.lean`, now
+  tests of the code.
+
+## 5. A5's pins and obligations
+
+A5-1 lowers the atomic nodes, but `Typed` has no rule for them (before
+A5-2). The proofs below need typing facts that atomic nodes do not have,
+so they dismiss those cases by a typing contradiction
+(`AtomPins.typed_atomic`, or the slice's refusal of an `_Atomic`
+subobject). Proofs that establish an atomic case directly (the store's
+and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
+`lowR_ok`) are not listed. Each dismissal is labelled
+`-- atom: generalised by A5-4`:
+
+| file | theorem | what A5-4 proves there |
+|---|---|---|
+| `LowRTy.lean` | `lowR_valOkAt`, `lowR_valOkTAt` | the lowered result's type and range |
+| `SimVoid.lean` | `lowR_void` | a load's, exchange's and read-modify-write's result is a value (a store's and the fences' are handled) |
+| `CatchUp.lean` | `LowRAt.catchUp` | `atomic_signal_fence` (below) |
+| `ExprDecomp.lean` | `LowRAt.decomp` | the decomposition of the atomic nodes |
+| `EmitFacts.lean` | `lowR_good` | the emitted instructions' facts |
+| `LinChecks.lean` | `lowR_ok` | the lowered-code checks, which also need A4's `scaleOkB` |
+| `SimStmtInit.lean` | `initStore_init` | the initialisation of an `_Atomic` subobject, at its non-atomic type (`Lower.initStep`) |
+| `Stmt.lean` | `succ_initStoreT`, `succ_initStep` | the same initialisation's lowering succeeds (no volatile atomic subobject) |
+| `RvalueAt.lean` | `rvalue_ok` (its `node_ok` cases) | the atomic value nodes' lowering succeeds |
+
+The obligations beyond them:
+
+- **An `_Atomic` lvalue never designates a volatile byte** (A5-4). The
+  lowered `aload`, `astore` and `armw` are undefined on a volatile byte
+  (`NoVolHit`), but C's `AtomicStep` does not judge an object defined
+  `volatile` through an `_Atomic` lvalue that is not (`AtomicUBSome`,
+  its object operand). So the simulation needs the invariant, from
+  1.4's refusals (no volatile atomic, no conversion between `T *` and
+  `_Atomic T *`) and the designation invariant. If it needs a trusted
+  refusal or premise, that is a coordinator decision before A5-4.
+- **Enumerated atomic objects** (A5-4's prerequisite): `Typed.atomTyOf`
+  refuses an `_Atomic` enumerated object, and the read-modify-write arm
+  an enumerated computation type, at `atom := true` (A5-2,
+  `atom_enum_refused`). `C.chunkOf` has no chunk for an `_Atomic`
+  enumerated type either, so C has no atomic access of one. Admitting
+  them, with tests, comes before A5-4 lifts the intake refusal.
+- **Register-like atomic locals** (#1554): `Expr.addrTaken` does not
+  mark the destination of a direct atomic assignment, so an `_Atomic`
+  local can stay register-like and its reads not pick; fixed before
+  A5-4 lifts the intake refusal.
+- **`atomic_signal_fence`** emits no code (`LowRAt.asfence`), so C's
+  `Step.atomic` of it is a step with no lowered counterpart: A5-4's
+  catch-up takes it, as a silent C-only step.
+- **The typing facts of a read-modify-write** (A5-2's rule, for A5-3 and
+  A5-4): `AtomSim.armw_rmw_sim` takes as premises that the conversions
+  into and out of the computation type are integer conversions
+  (`IntConv`) and that the computation type is no `_Bool`, as
+  `Typed.compoundConv` gives a compound assignment's. The lowering
+  itself checks the rest: the object no `_Bool`, the computation type at
+  least as wide as the object's (`Lower.rvalueNode`, which makes the
+  wrapped locked operation C's, `AtomSim.armw_apply`).

@@ -482,9 +482,11 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
-are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, `long double`,
-enumerated, atomic or complex member, and no flexible array member;
+are only of integer, pointer, `float` and `double` (since #949), enumerated with a kind of the
+slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not one byte wide, bit-precise,
+128-bit, incomplete or a GNU enumeration with a constant outside `int`), array (of a nonzero
+length) or such structure types, none a bit-field or `volatile` (so no union, `long double`,
+atomic or complex member, no other enumerated one, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
 nests deeper is refused). Neither operand is `volatile`.
@@ -1551,6 +1553,10 @@ docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 `Typed`'s `vaArg` arms type it (`node'` for the integer and pointer
 types, `nodeF` for `double`). Every other operand and type is a
 completeness limit with its own message (tests/intake/reject/va-arg-*.c).
+An automatic `va_list` object declared with an initialiser is refused
+at its declaration, whether or not `va_arg` reads it (`slice.va-list-init`,
+tests/intake/reject/va-list-init-*.c): an initialiser can write a list
+the semantics' `va_arg` accepts (`VaEnvArea`, decision 72).
 The list restriction keeps out every list another function could have
 written, a completeness limit: such a list may hold its addresses as
 integer bytes; the register checks then accept any decoding of

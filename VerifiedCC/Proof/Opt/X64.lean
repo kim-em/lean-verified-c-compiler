@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Proof.Opt.CmpBranchCode
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Prune.Basic
 
@@ -18,7 +19,9 @@ preservation obligation for its pass list. `X64Keeps P` is x86-64's;
 folding's is `fold_x64Keeps`: a rewrite in place keeps every check that
 reads only the code's shape, types, slots and the temporaries of branch
 arguments, and folding keeps the slots an expression names and its
-temporaries), and `runOn_x64` carries the checks through the passes of
+temporaries; compare-and-branch's is `cmpbr_x64Keeps`: it drops an
+assignment and moves its comparison, with its slots, to the branch,
+whose edges it keeps), and `runOn_x64` carries the checks through the passes of
 a level.
 -/
 
@@ -214,11 +217,85 @@ theorem fold_x64Keeps : X64Keeps fold := by
       · rfl
       · simp only [mapBlock, mapTerm, retTypedB] at h4 ⊢; exact h4
 
+/-! ### Compare-and-branch and x86-64's checks -/
+
+theorem blockSlots_cbB (en : Bool) (f : Cfg.Func) (b : Cfg.Block) {s : SlotId}
+    (h : s ∈ blockSlots (cbB en f b)) : s ∈ blockSlots b := by
+  rcases cbC_cases en f b.body b.term with he | ⟨y, w, sg, op, a, c, tE, fE, body', -, h1, h2, -, he⟩
+  · simpa only [blockSlots, cbB, he] using h
+  · simp only [blockSlots, cbB, he] at h
+    rw [blockSlots, h1, h2]
+    simp only [termSlots, exprSlots, instSlots, instrSlots, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+      List.append_nil, List.mem_append, List.nil_append] at h ⊢
+    rcases h with h | ((h | h) | h) | h
+    · exact .inl (.inl h)
+    · exact .inl (.inr (.inl h))
+    · exact .inl (.inr (.inr h))
+    · exact .inr (.inl h)
+    · exact .inr (.inr h)
+
+theorem termExtra_cbC (en : Bool) (f : Cfg.Func) (body : List Cfg.Inst) (t : Cfg.Term) :
+    termExtra (cbC en f body t).2 = termExtra t := by
+  rcases cbC_cases en f body t with he | ⟨y, w, sg, op, a, c, tE, fE, body', -, -, rfl, -, he⟩
+  · rw [he]
+  · rw [he]; rfl
+
+theorem retTypedB_cbC (en : Bool) (f fn : Cfg.Func) (body : List Cfg.Inst) (t : Cfg.Term) :
+    retTypedB fn (cbC en f body t).2 = retTypedB fn t := by
+  rcases cbC_cases en f body t with he | ⟨y, w, sg, op, a, c, tE, fE, body', -, -, rfl, -, he⟩
+  · rw [he]
+  · rw [he]; rfl
+
+/-- **Compare-and-branch keeps x86-64's checks after the middle end**: it
+keeps the block parameters, names and headers, keeps or drops
+instructions, and moves a comparison's slots from its assignment to its
+branch, whose edges it keeps. -/
+theorem cmpbr_x64Keeps : X64Keeps cmpbr := by
+  intro g h₁ h₂
+  rw [cmpbr_unit]
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩
+  · intro f' hf' lb hlb
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
+    obtain ⟨l, blk'⟩ := lb
+    obtain ⟨blk, hm, rfl⟩ := mem_cbF_blocks.mp hlb
+    exact h₁.blockParams f hf (l, blk) hm
+  · intro f' hf' lb hlb s hs
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
+    obtain ⟨l, blk'⟩ := lb
+    obtain ⟨blk, hm, rfl⟩ := mem_cbF_blocks.mp hlb
+    exact h₁.slotRefs f hf (l, blk) hm s (blockSlots_cbB _ f blk hs)
+  · simpa [List.map_map, Function.comp_def] using h₁.names
+  · intro f' hf'
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
+    have hx := h₁.funcs f hf
+    refine ⟨?_, ?_, hx.params, hx.dyns⟩
+    · intro lb hlb i hi
+      obtain ⟨l, blk'⟩ := lb
+      obtain ⟨blk, hm, rfl⟩ := mem_cbF_blocks.mp hlb
+      exact hx.insts (l, blk) hm i (cbC_sub hi)
+    · intro lb hlb
+      obtain ⟨l, blk'⟩ := lb
+      obtain ⟨blk, hm, rfl⟩ := mem_cbF_blocks.mp hlb
+      simp only [cbB, termExtra_cbC]
+      exact hx.terms (l, blk) hm
+  · simp only [progExtra, List.all_map, List.all_eq_true, Function.comp_apply, Bool.and_eq_true] at h₂ ⊢
+    intro f hf
+    obtain ⟨h1, h2⟩ := h₂ f hf
+    refine ⟨h1, ?_⟩
+    intro lb hlb
+    obtain ⟨l, blk'⟩ := lb
+    obtain ⟨blk, hm, rfl⟩ := mem_cbF_blocks.mp hlb
+    obtain ⟨h3, h4⟩ := h2 (l, blk) hm
+    refine ⟨fun i hi => h3 i (cbC_sub hi), ?_⟩
+    simp only [cbB, retTypedB_cbC]
+    exact h4
+
 theorem schedule_x64Keeps : ∀ P ∈ schedule, X64Keeps P := by
   intro P h
-  simp only [schedule, List.mem_singleton] at h
-  subst h
-  exact fold_x64Keeps
+  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl
+  · exact fold_x64Keeps
+  · exact cmpbr_x64Keeps
 
 theorem foldl_x64 : ∀ (qs : List Pass), (∀ P ∈ qs, X64Keeps P) → ∀ g,
     Backend.X64.Select.ShapeExtra g → progExtra g = true →

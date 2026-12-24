@@ -899,6 +899,7 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.intPtrAddAssign ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
+  -- atom: generalised by A5-4 (the atomic value nodes' lowering succeeds)
   | _, (.atomicLoad ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.atomicStore ..), fl, h => by

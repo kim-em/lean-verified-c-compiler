@@ -3105,6 +3105,32 @@ theorem va_arg_list_copy :
     ((checkVaUses vaProg (vaFn3 (.block #[] #[cp "ar" "aq", cp "aq" "ap", rd]))).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
+open VerifiedCC.Frontend.Slice (checkVaUses) in
+/-- `checkVaUses` refuses an automatic `va_list` object with an
+initialiser (`slice.va-list-init`; the diagnostics' codes): whether or
+not `va_arg` reads it, a store or a zero-only initialiser (`= {0}` with
+no stores), at any depth (under a label and a loop), and a `const` one;
+and not one declared without an initialiser, nor an initialised `int`,
+`int[2]` or array of two `va_list` structures (not a `va_list`,
+`vaListTy`). -/
+theorem va_list_init :
+    let zero : Ast.Expr := .mk (.intConst 0) intTy .rvalue pos0
+    let rd : Ast.Stmt := .expr (.mk (.vaArg (apD {})) intTy .rvalue pos0)
+    let withX (t : Ast.QualType) (st : Ast.Stmt) : Ast.FunctionDecl :=
+      { (default : Ast.FunctionDecl) with
+        body := some { params := #[], locals := #[{ name := "x", type := t, align := 8, loc := pos0 }], body := st } }
+    let ids (f : Ast.FunctionDecl) := ((checkVaUses vaProg f).rejections.map (·.id)).toList
+    let cvaQ : Ast.QualType := .mk (.array (.mk (.composite 0) { const := true } none) (.fixed 1)) {} none
+    ids (vaFn (.block #[] #[.init "ap" #[.store #[] zero], rd])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.init "ap" #[.store #[] zero])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.label "l" (.while zero (.block #[] #[.init "ap" #[.zero #[]]])))) = ["slice.va-list-init"] ∧
+    ids (withX cvaQ (.init "x" #[.store #[] zero])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.block #[] #[.init "ap" #[], rd])) = [] ∧
+    ids (withX intTy (.init "x" #[.store #[] zero])) = [] ∧
+    ids (withX (.mk (.array intTy (.fixed 2)) {} none) (.init "x" #[.store #[] zero])) = [] ∧
+    ids (withX (.mk (.array compQ (.fixed 2)) {} none) (.init "x" #[.store #[] zero])) = [] := by
+  decide +kernel
+
 open VerifiedCC.Frontend.Slice (checkExpr) in
 /-- `checkExpr` checks `va_arg`'s operand as an expression: a bit-field
 read (outside the slice) on the left of a comma in it is refused, and

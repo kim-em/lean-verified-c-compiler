@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprPtr
+import VerifiedCC.Proof.Lower.PathTyped
 
 /-!
 # Step lemmas: the stuck forms of a node's own instruction
@@ -76,6 +77,7 @@ theorem Wrongs.op2Ls {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a
 theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (c, al)) (hcr : ChunkR c t)
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m')
+    (hne : LocalNoEntryRead a.body e)
     (hva : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) : Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m := by
   refine Wrongs.op1Ls hk fun q fp hq hs => ?_
   have hin := inSlice1 (L := L) (n := .conv .lvalue e cf fe rp) (ty := ty) (k := .loc q fp) rfl ⟨hv, by rw [hacc]; rfl⟩
@@ -88,7 +90,7 @@ theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (.of_noVolHit (readKind_ne_entry _ _ _) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_loadV hl) hin) hu))⟩
+    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (.of_noVolHit (readKind_ne_entry _ _ _) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv (hne.not_entryRead (X := ⟨L, a⟩)) hacc (resolve_of_loadV hl) hin) hu))⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
@@ -202,7 +204,7 @@ theorem step_assign_stuck {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {
   | assign _ hacc' _ hst _ =>
     rw [hacc] at hacc'; cases hacc'
     exact h ⟨_, _, .store hq hy.1 (hcr.store_iff.1 hst)
-      (hcr.size ▸ (hva.star hs).here (.scalar rfl hv hacc (resolve_of_store hst) hin) hu)⟩
+      (hcr.size ▸ (hva.star hs).here (.scalar rfl hv (by simp [C.EntryRead]) hacc (resolve_of_store hst) hin) hu)⟩
   | assignNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | assignAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 

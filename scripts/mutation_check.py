@@ -2434,8 +2434,8 @@ MUTATIONS += [
          what="Typed: a void ?: may have pointer operands, whose value the C semantics keeps (Red.valR) "
               "and the lowering drops",
          file=TYPED,
-         hunks=[('  | .cond c a b, fl, vl, vo => expr X c fl vl vo && isScalar X.P.enums c vo && expr X a fl vl vo && expr X b fl vl vo &&\n      (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||\n',
-                 '  | .cond c a b, fl, vl, vo => expr X c fl vl vo && isScalar X.P.enums c vo && expr X a fl vl vo && expr X b fl vl vo &&\n      (isVoidTy ty ||\n')],
+         hunks=[('  | .cond c a b, fl, vl, vo, atom => expr X c fl vl vo atom && isScalar X.P.enums c vo && expr X a fl vl vo atom && expr X b fl vl vo atom &&\n      (isVoidTy ty && isVoidTy a.ty && isVoidTy b.ty ||\n',
+                 '  | .cond c a b, fl, vl, vo, atom => expr X c fl vl vo atom && isScalar X.P.enums c vo && expr X a fl vl vo atom && expr X b fl vl vo atom &&\n      (isVoidTy ty ||\n')],
          test=(LOWER_TESTS, "typed_voidCond_operands")),
     dict(id="typed1-void-comma",
          what="Typed: a void comma may have a pointer right operand, whose value the C semantics keeps",
@@ -2446,8 +2446,8 @@ MUTATIONS += [
     dict(id="typed1-null-void",
          what="Typed: a null pointer constant may be a void expression",
          file=TYPED,
-         hunks=[('  | .conv .nullToPointer e _ _ _, fl, false, vo => expr X e fl false vo && isScalar X.P.enums e vo && (qIsPtr X.P.enums ty vo || qIsFnPtr X.P.enums ty vo)',
-                 '  | .conv .nullToPointer e _ _ _, fl, false, vo => expr X e fl false vo && (qIsPtr X.P.enums ty vo || qIsFnPtr X.P.enums ty vo)')],
+         hunks=[('  | .conv .nullToPointer e _ _ _, fl, false, vo, atom => expr X e fl false vo atom && isScalar X.P.enums e vo && (qIsPtr X.P.enums ty vo || qIsFnPtr X.P.enums ty vo)',
+                 '  | .conv .nullToPointer e _ _ _, fl, false, vo, atom => expr X e fl false vo atom && (qIsPtr X.P.enums ty vo || qIsFnPtr X.P.enums ty vo)')],
          test=(LOWER_TESTS, "typed_null_of_value")),
 ]
 
@@ -2504,6 +2504,20 @@ MUTATIONS += [
          file=TYPED,
          hunks=[('(!Slice.volPointee ty || vo && Slice.volPtrTy ty)\n', '(!Slice.volPointee ty || Slice.volPtrTy ty)\n')],
          test=("tests/lean/VolFlipTests.lean", "vol_ptr_limits_refused")),
+    dict(id="vla-typed-bound-obj-align",
+         what="Typed: under vla, a bound's object (vlaBound's target) of size_t may have an alignment other than its "
+              "access's, so Step.vlaBoundV's store can fail with no rule (the intake refuses such a tree instead)",
+         file=TYPED,
+         hunks=[("qIsSizeT X.P.enums X.T v.type && (C.accessOf X.T X.P.enums v.type).any fun ca => v.align == ca.2",
+                 "qIsSizeT X.P.enums X.T v.type")],
+         test=(INTAKE_TESTS, "vla_bound_obj_misaligned_refused")),
+    dict(id="vla-typed-bound-expr-obj",
+         what="Typed: under vla, a type name's bound object (vlaBoundExpr's target) needs only size_t's type, not "
+              "its alignment, so C.Red.vlaBoundL's store can fail (the intake refuses such a tree instead)",
+         file=TYPED,
+         hunks=[("(X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo atom &&\n      qIsPromoted",
+                 "(X.varTy b).any (qIsSizeT X.P.enums X.T) && expr X sz fl true vo atom &&\n      qIsPromoted")],
+         test=(INTAKE_TESTS, "vla_bound_expr_obj_misaligned_refused")),
     dict(id="c2c-typed-ptrptr-vla-void",
          what='Typed: under vla, a pointerToPointer conversion to a pointer to qualified volatile void is typed',
          file=TYPED,
@@ -4958,8 +4972,8 @@ MUTATIONS += [
     dict(id="m4a-const-range",
          what="Typed: an integer constant need not be a value of its type (C17 6.4.4.1p5)",
          file=TYPED,
-         hunks=[('  | .intConst v, _, _, vo => qIsIntTy X.P.enums ty vo && constOk X.P.enums ty v',
-                 '  | .intConst v, _, _, vo => qIsIntTy X.P.enums ty')],
+         hunks=[('  | .intConst v, _, _, vo, _ => qIsIntTy X.P.enums ty vo && constOk X.P.enums ty v',
+                 '  | .intConst v, _, _, vo, _ => qIsIntTy X.P.enums ty')],
          test=(INTS_TESTS, "const_in_range")),
     dict(id="m4a-arith-kind",
          what="Typed.arithOk: arithmetic may be made at any kind, not its operands' type's",
@@ -4974,8 +4988,8 @@ MUTATIONS += [
     dict(id="m4a-cmp-int",
          what="Typed: a comparison may have any integer type, not int (C17 6.5.8p6)",
          file=TYPED,
-         hunks=[('  | .cmp _ k a b _, fl, false, vo => cmpOk k (tyOf X.P.enums a vo) && expr X a fl false vo && expr X b fl false vo &&\n      isIntTy X.P.enums a vo && tyOf X.P.enums b vo == tyOf X.P.enums a vo && qIsInt X.P.enums ty',
-                 '  | .cmp _ k a b _, fl, false, vo => cmpOk k (tyOf X.P.enums a vo) && expr X a fl false vo && expr X b fl false vo &&\n      isIntTy X.P.enums a vo && tyOf X.P.enums b vo == tyOf X.P.enums a vo && qIsIntTy X.P.enums ty')],
+         hunks=[('  | .cmp _ k a b _, fl, false, vo, atom => cmpOk k (tyOf X.P.enums a vo) && expr X a fl false vo atom && expr X b fl false vo atom &&\n      isIntTy X.P.enums a vo && tyOf X.P.enums b vo == tyOf X.P.enums a vo && qIsInt X.P.enums ty',
+                 '  | .cmp _ k a b _, fl, false, vo, atom => cmpOk k (tyOf X.P.enums a vo) && expr X a fl false vo atom && expr X b fl false vo atom &&\n      isIntTy X.P.enums a vo && tyOf X.P.enums b vo == tyOf X.P.enums a vo && qIsIntTy X.P.enums ty')],
          test=(INTS_TESTS, "cmp_is_int")),
     dict(id="m4a-ptradd-size",
          what="Typed: pointer arithmetic at element size 0, where an index beyond ptrdiff_t is defined in C "
@@ -5516,61 +5530,61 @@ MUTATIONS += [
     dict(id="m4-func-jumps",
          what="Typed.func: a function body's break and continue need not be inside a loop",
          file=TYPED,
-         hunks=[('    stmt X f.type.ret b.body false false vo &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n    jumps false false b.body',
-                 '    stmt X f.type.ret b.body false false vo &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body')],
+         hunks=[('    stmt X f.type.ret b.body false false vo atom &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n    jumps false false b.body',
+                 '    stmt X f.type.ret b.body false false vo atom &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body')],
          test=(LOWER_TESTS, "typed_func_jumps")),
     dict(id="m4-dowhile-scalar",
          what="Typed.stmt: the condition of a do statement need not be scalar",
          file=TYPED,
-         hunks=[('  | .doWhile b c, false, vl, vo => expr X c false vl vo && isScalar X.P.enums c vo && stmt X ret b false vl vo',
-                 '  | .doWhile b c, false, vl, vo => expr X c false vl vo && stmt X ret b false vl vo')],
+         hunks=[('  | .doWhile b c, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom',
+                 '  | .doWhile b c, false, vl, vo, atom => expr X c false vl vo atom && stmt X ret b false vl vo atom')],
          test=(LOWER_TESTS, "typed_loop_conds")),
     dict(id="m4-dowhile-body",
          what="Typed.stmt: the body of a do statement is not typed",
          file=TYPED,
-         hunks=[('  | .doWhile b c, false, vl, vo => expr X c false vl vo && isScalar X.P.enums c vo && stmt X ret b false vl vo',
-                 '  | .doWhile b c, false, vl, vo => expr X c false vl vo && isScalar X.P.enums c vo')],
+         hunks=[('  | .doWhile b c, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom',
+                 '  | .doWhile b c, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo')],
          test=(LOWER_TESTS, "typed_loop_parts")),
     dict(id="m4-for-scalar",
          what="Typed.stmt: the condition of a for statement need not be scalar",
          file=TYPED,
-         hunks=[('      | some c => expr X c false vl vo && isScalar X.P.enums c vo\n',
-                 '      | some c => expr X c false vl vo\n')],
+         hunks=[('      | some c => expr X c false vl vo atom && isScalar X.P.enums c vo\n',
+                 '      | some c => expr X c false vl vo atom\n')],
          test=(LOWER_TESTS, "typed_loop_conds")),
     dict(id="m4-for-step",
          what="Typed.stmt: the step of a for statement is not typed",
          file=TYPED,
-         hunks=[('      | some e => expr X e false vl vo\n',
+         hunks=[('      | some e => expr X e false vl vo atom\n',
                  '      | some e => true\n')],
          test=(LOWER_TESTS, "typed_loop_parts")),
     dict(id="m4-dowhile-scalar-flt",
          what="Typed.stmt with floats: the condition of a do statement need not be scalar or floating",
          file=TYPED,
-         hunks=[('  | .doWhile b c, true, vl, vo => expr X c true vl vo && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo',
-                 '  | .doWhile b c, true, vl, vo => expr X c true vl vo && stmt X ret b true vl vo')],
+         hunks=[('  | .doWhile b c, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom',
+                 '  | .doWhile b c, true, vl, vo, atom => expr X c true vl vo atom && stmt X ret b true vl vo atom')],
          test=(LOWER_TESTS, "typed_loop_conds_flt")),
     dict(id="m4-dowhile-body-flt",
          what="Typed.stmt with floats: the body of a do statement is not typed",
          file=TYPED,
-         hunks=[('  | .doWhile b c, true, vl, vo => expr X c true vl vo && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo',
-                 '  | .doWhile b c, true, vl, vo => expr X c true vl vo && (isScalar X.P.enums c vo || isFlt c)')],
+         hunks=[('  | .doWhile b c, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom',
+                 '  | .doWhile b c, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c)')],
          test=(LOWER_TESTS, "typed_loop_parts_flt")),
     dict(id="m4-for-scalar-flt",
          what="Typed.stmt with floats: the condition of a for statement need not be scalar or floating",
          file=TYPED,
-         hunks=[('      | some c => expr X c true vl vo && (isScalar X.P.enums c vo || isFlt c)\n',
-                 '      | some c => expr X c true vl vo\n')],
+         hunks=[('      | some c => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c)\n',
+                 '      | some c => expr X c true vl vo atom\n')],
          test=(LOWER_TESTS, "typed_loop_conds_flt")),
     dict(id="m4-for-step-flt",
          what="Typed.stmt with floats: the step of a for statement is not typed",
          file=TYPED,
-         hunks=[('      | some e => expr X e true vl vo\n',
+         hunks=[('      | some e => expr X e true vl vo atom\n',
                  '      | some e => true\n')],
          test=(LOWER_TESTS, "typed_loop_parts_flt")),
     dict(id="m4-for-body-flt",
          what="Typed.stmt with floats: the body of a for statement is not typed",
          file=TYPED,
-         hunks=[('      | none => true) && stmt X ret b true vl vo\n',
+         hunks=[('      | none => true) && stmt X ret b true vl vo atom\n',
                  '      | none => true)\n')],
          test=(LOWER_TESTS, "typed_loop_parts_flt")),
     dict(id="m4-for-scoped",
@@ -5986,25 +6000,25 @@ MUTATIONS += [
     dict(id="agg-b-typed-node",
          what="Typed.node': a structure assignment is not typed (aggAssignOk dropped)",
          file=TYPED,
-         hunks=[('Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo ||\n      aggAssignOk X l r ty fl false vo)', 'Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo ||\n      false)')],
+         hunks=[('Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo ||\n      aggAssignOk X l r ty fl false vo atom)', 'Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo ||\n      false)')],
          test=(STRUCTS_TESTS, "agg_assign_source")),
     dict(id="agg-b-typed-lvalue",
          what="Typed.aggAssignOk: the right operand's designator is not typed",
          file=TYPED,
-         hunks=[('    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
+         hunks=[('    | .composite c => lvalue X e fl vla vol atom && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
                  '    | .composite c => Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c')],
          test=(STRUCTS_TESTS, "typed_agg_assign")),
     dict(id="agg-b-typed-shape",
          what="Typed.aggAssignOk: the assignment's shape (aggAssignShape) is not checked",
          file=TYPED,
-         hunks=[('    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
-                 '    | .composite c => lvalue X e fl vla vol && Slice.copyOk X.P.composites X.P.enums c')],
+         hunks=[('    | .composite c => lvalue X e fl vla vol atom && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
+                 '    | .composite c => lvalue X e fl vla vol atom && Slice.copyOk X.P.composites X.P.enums c')],
          test=(STRUCTS_TESTS, "typed_agg_assign")),
     dict(id="agg-b-typed-copyok",
          what="Typed.aggAssignOk: whether the slice assigns the structure (copyOk) is not checked",
          file=TYPED,
-         hunks=[('    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
-                 '    | .composite c => lvalue X e fl vla vol && Slice.aggAssignShape ty l e rty')],
+         hunks=[('    | .composite c => lvalue X e fl vla vol atom && Slice.aggAssignShape ty l e rty && Slice.copyOk X.P.composites X.P.enums c',
+                 '    | .composite c => lvalue X e fl vla vol atom && Slice.aggAssignShape ty l e rty')],
          test=(STRUCTS_TESTS, "typed_agg_assign")),
     dict(id="agg-b-typed-conv",
          what="Typed.aggAssignOk: a right operand that is any conversion of a designator, not only its lvalue conversion, is typed",
@@ -6051,8 +6065,8 @@ MUTATIONS += [
     dict(id="m4b-typed-tobool",
          what="Typed: a toBool conversion of any type is typed",
          file=TYPED,
-         hunks=[('  | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar X.P.enums e vo && qIsBool X.P.enums ty vo',
-                 '  | .conv .toBool e _ _ _, fl, vl, vo => expr X e fl vl vo && isScalar X.P.enums e vo')],
+         hunks=[('  | .conv .toBool e _ _ _, fl, vl, vo, atom => expr X e fl vl vo atom && isScalar X.P.enums e vo && qIsBool X.P.enums ty vo',
+                 '  | .conv .toBool e _ _ _, fl, vl, vo, atom => expr X e fl vl vo atom && isScalar X.P.enums e vo')],
          test=(BOOL_TESTS, "bool_typed")),
     dict(id="m4b-arith-bool",
          what="Typed.arithOk: arithmetic is typed in _Bool",
@@ -6125,8 +6139,8 @@ MUTATIONS += [
     dict(id="m4-typed1-switch-int",
          what="Typed.stmt: the controlling expression of a switch need not have an integer type",
          file=TYPED,
-         hunks=[('  | .switch e b, fl, vl, vo => expr X e fl vl vo && isIntTy X.P.enums e vo && stmt X ret b fl vl vo &&',
-                 '  | .switch e b, fl, vl, vo => expr X e fl vl vo && stmt X ret b fl vl vo &&')],
+         hunks=[('  | .switch e b, fl, vl, vo, atom => expr X e fl vl vo atom && isIntTy X.P.enums e vo && stmt X ret b fl vl vo atom &&',
+                 '  | .switch e b, fl, vl, vo, atom => expr X e fl vl vo atom && stmt X ret b fl vl vo atom &&')],
          test=(LOWER_TESTS, "typed_switch")),
     dict(id="m4-typed1-case-fits",
          what="Typed.stmt: a case value need not be a value of the controlling expression's type",
@@ -6137,8 +6151,8 @@ MUTATIONS += [
     dict(id="m4-typed1-switch-body",
          what="Typed.stmt: the statement of a default label is not typed",
          file=TYPED,
-         hunks=[('  | .case _ _ s, fl, vl, vo | .default s, fl, vl, vo | .label _ s, fl, vl, vo => stmt X ret s fl vl vo\n  | .goto _, _, _, _ => true',
-                 '  | .case _ _ s, fl, vl, vo | .label _ s, fl, vl, vo => stmt X ret s fl vl vo\n  | .default _, _, _, _ => true\n  | .goto _, _, _, _ => true')],
+         hunks=[('  | .case _ _ s, fl, vl, vo, atom | .default s, fl, vl, vo, atom | .label _ s, fl, vl, vo, atom => stmt X ret s fl vl vo atom\n  | .goto _, _, _, _, _ => true',
+                 '  | .case _ _ s, fl, vl, vo, atom | .label _ s, fl, vl, vo, atom => stmt X ret s fl vl vo atom\n  | .default _, _, _, _, _ => true\n  | .goto _, _, _, _, _ => true')],
          test=(LOWER_TESTS, "typed_switch")),
     dict(id="m4-typed1-jumps-switch-cont",
          what="Typed.jumps: a continue inside a switch needs no loop",
@@ -6273,8 +6287,8 @@ MUTATIONS += [
     dict(id="m4-typed1-label-body",
          what="Typed.stmt: the statement of a label is not typed",
          file=TYPED,
-         hunks=[('  | .case _ _ s, fl, vl, vo | .default s, fl, vl, vo | .label _ s, fl, vl, vo => stmt X ret s fl vl vo\n  | .goto _, _, _, _ => true',
-                 '  | .case _ _ s, fl, vl, vo | .default s, fl, vl, vo => stmt X ret s fl vl vo\n  | .label _ _, _, _, _ | .goto _, _, _, _ => true')],
+         hunks=[('  | .case _ _ s, fl, vl, vo, atom | .default s, fl, vl, vo, atom | .label _ s, fl, vl, vo, atom => stmt X ret s fl vl vo atom\n  | .goto _, _, _, _, _ => true',
+                 '  | .case _ _ s, fl, vl, vo, atom | .default s, fl, vl, vo, atom => stmt X ret s fl vl vo atom\n  | .label _ _, _, _, _, _ | .goto _, _, _, _, _ => true')],
          test=(LOWER_TESTS, "typed_labels")),
     dict(id="m4-scoped1-label-body",
          what="Scoped (scS): the statement of a label is not scoped",
@@ -7104,8 +7118,8 @@ MUTATIONS += [
     dict(id="m4-ovf-typed-mul-untyped",
          what="Typed: an overflow-checking multiplication is not typed",
          file=TYPED,
-         hunks=[('  | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _, fl, vl, vo => expr X a',
-                 '  | .builtin (.overflow o) ⟨[a, b, p]⟩ _ _, fl, vl, vo => o != .mul && expr X a')],
+         hunks=[('  | .builtin (.overflow _) ⟨[a, b, p]⟩ _ _, fl, vl, vo, atom => expr X a',
+                 '  | .builtin (.overflow o) ⟨[a, b, p]⟩ _ _, fl, vl, vo, atom => o != .mul && expr X a')],
          test=(LOWER_TESTS, "typed_overflow_builtins")),
     dict(id="m4-ovf-typed-target",
          what="Typed: the object of an overflow-checking builtin need not be of a slice type",
@@ -8702,31 +8716,34 @@ def env_recheck(scratch, m, reps):
 # such a command evaluates code while the file is built, which could read
 # a mutated definition and add declarations that the static reach of
 # env_errors does not see. EVAL_EXEMPT lists the ones that only check and
-# throw: (file, line, the line's start) and why. `run_tac` is outside this
+# throw: (file, the line's exact text) and why. An entry names no line
+# number, so lines added above it do not move it; it must match exactly
+# one line of its file holding an EVAL_WORDS substring (none, or two or
+# more, is an error). `run_tac` is outside this
 # invariant (used throughout the tests; the guard on a test module's own
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 1175, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 102, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", 101, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/SliceCorpusTests.lean", "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 349, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 52, "#eval checkAccept"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkAccept"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 76, "#eval checkGap"):
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
-    ("tests/lean/FrozenKernelTests.lean", 226, "#eval show CoreM Unit from do"):
+    ("tests/lean/FrozenKernelTests.lean", "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1373, "run_elab do"):
+    ("tests/lean/LogicTests.lean", "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
-    ("tests/lean/VolsTests.lean", 121, "run_cmd do"):
+    ("tests/lean/VolsTests.lean", "run_cmd do"):
         "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
         "should use or a removed refusal lemma is still there; adds no declaration",
 }
@@ -8734,8 +8751,9 @@ EVAL_EXEMPT = {
 
 def eval_errors(base, files):
     """The lines of the root package's `.lean` FILES (in the tree BASE)
-    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, and
-    the exemptions that match no such line."""
+    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, the
+    exemptions that match no such line, and those that match more than one
+    (none of whose lines is exempt)."""
     bad, used = [], set()
     for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
         try:
@@ -8744,15 +8762,21 @@ def eval_errors(base, files):
         except (OSError, UnicodeDecodeError) as e:
             bad.append(f"{file} cannot be read as UTF-8 text: {e}")
             continue
+        hits = {}
         for n, line in enumerate(lines, 1):
             if any(w in line for w in EVAL_WORDS):
-                key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)
-                if key:
-                    used.add(key)
+                if (file, line) in EVAL_EXEMPT:
+                    hits.setdefault((file, line), []).append(n)
                 else:
                     bad.append(f"{file}:{n} evaluates code while it is built ({line.strip()[:60]!r}): move it, or "
                                f"add it to EVAL_EXEMPT with the reason it adds no declaration")
-    bad += [f"EVAL_EXEMPT lists {k[0]}:{k[1]} ({k[2]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
+        for key, ns in hits.items():
+            used.add(key)
+            if len(ns) > 1:
+                bad.append(f"EVAL_EXEMPT lists {file} ({key[1]!r}), which matches {len(ns)} lines "
+                           f"({', '.join(f'{file}:{n}' for n in ns)}): an entry must match exactly one line, so "
+                           f"none of them is exempt")
+    bad += [f"EVAL_EXEMPT lists {k[0]} ({k[1]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
             if k not in used]
     return bad
 
@@ -14107,6 +14131,23 @@ MUTATIONS += [
 # (docs/C-SEMANTICS.md, *Atomics*; docs/design/MUTATIONS.md, *Milestone 9, atomics*).
 C_ATOMIC = "VerifiedCCSpec/C/Atomic.lean"
 C_TESTS_ATOM = "VerifiedCC/C/SemTestsAtomics.lean"
+C_TESTS_ATOM_PICK = "VerifiedCC/C/SemTestsAtomicPick.lean"
+
+MUTATIONS += [
+    dict(id="a51b-pick-nopicks",
+         what="AtomicPick: the chunk need not pick (Chunk.picks), so an _Atomic _Bool's read is judged over picks",
+         file=C_ATOMIC,
+         hunks=[("    (if cas then casChunk c else c).picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧",
+                 "    True ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧")],
+         test=(C_TESTS_ATOM_PICK, "bool_no_atomic_pick")),
+    dict(id="a51b-pick-caschunk",
+         what="AtomicPick: a compare-exchange is judged at the object's chunk, not casChunk's",
+         file=C_ATOMIC,
+         hunks=[("    (if cas then casChunk c else c).picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧",
+                 "    c.picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧")],
+         test=(C_TESTS_ATOM_PICK, "bool_cas_atomic_pick")),
+]
+
 MUTATIONS += [
     dict(id="atom-lockfree",
          what="atomicAccessOf: an object that is not lock-free has an atomic access",
@@ -14129,8 +14170,8 @@ MUTATIONS += [
     dict(id="atom-armw-old",
          what="Mem.ARmw: the write stores the old value",
          file=C_ATOMIC,
-         hunks=[("  m.Load c al p b off m₁ x ∧ m₂.Store c al p z b off m₃",
-                 "  m.Load c al p b off m₁ x ∧ m₂.Store c al p x b off m₃")],
+         hunks=[("  m.LoadV c al p b off m₁ x ∧ m₂.Store c al p z b off m₃",
+                 "  m.LoadV c al p b off m₁ x ∧ m₂.Store c al p x b off m₃")],
          test=(C_TESTS_ATOM, "exchange_swaps")),
     dict(id="atom-cas-rank",
          what="casOrdersOk: a failure order stronger than the success order is allowed",
@@ -25476,6 +25517,36 @@ MUTATIONS += [
          hunks=[("        if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&\n            tainted.contains v.name then",
                  "        if false then")],
          test=(LOWER_TESTS, "va_arg_list_uses")),
+    dict(id="va-list-init-unchecked",
+         what="checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72)",
+         file=SLICE,
+         hunks=[("        if vaListTy p.composites v.type && inits.contains v.name then\n",
+                 "        if false then\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-length",
+         what="Slice.vaListTy: an array of the va_list structure of any length is a va_list (a two-element one refused too)",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el _) _ _ => C.isVaListParam cs (.pointer el)\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-unqual",
+         what="Slice.vaListTy: a const va_list is not a va_list (as vaListObjTy), so its initialiser is not refused",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el (.fixed 1)) q _ => !q.const && !el.quals.const && C.isVaListParam cs (.pointer el)\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-any-ty",
+         what="Slice.vaListTy: no array of one va_list structure is a va_list, so no initialiser is refused",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array el (.fixed 1)) _ _ => false\n")],
+         test=(LOWER_TESTS, "va_list_init")),
+    dict(id="va-list-init-every-ty",
+         what="Slice.vaListTy: every array type is a va_list (an initialised int[2], or two va_list structures, refused too); other types stay not one",
+         file=SLICE,
+         hunks=[("  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)\n",
+                 "  | .mk (.array _ _) _ _ => true\n")],
+         test=(LOWER_TESTS, "va_list_init")),
     dict(id="va-arg-operand-any",
          what="vaArgOperandOk: any pointer is a va_list operand",
          file=SLICE,
@@ -25746,8 +25817,8 @@ MUTATIONS += [
     dict(id="ei-typed-arg",
          what="Typed.argList: an argument of enumerated type is typed (first arm)",
          file=TYPED,
-         hunks=[("  | e :: es, q :: qs, false, false, vo => !(e.ty.ty matches .enum _) && expr X e false false vo",
-                 "  | e :: es, q :: qs, false, false, vo => expr X e false false vo")],
+         hunks=[("  | e :: es, q :: qs, false, false, vo, atom => !(e.ty.ty matches .enum _) && expr X e false false vo atom",
+                 "  | e :: es, q :: qs, false, false, vo, atom => expr X e false false vo atom")],
          test=(EI_T, "ei_typed_enum_arg_refused")),
     dict(id="ei-typed-compound",
          what="Typed: a compound assignment computed in an enumerated type is typed",
@@ -25812,8 +25883,8 @@ MUTATIONS += [
     dict(id="ei-ptrdiff-typed",
          what="Typed: a pointer subtraction of an enumerated type is typed",
          file=TYPED,
-         hunks=[("  | .ptrDiff a b sz, fl, vl, vo => (ty.ty matches .int _) && expr X a fl vl vo",
-                 "  | .ptrDiff a b sz, fl, vl, vo => expr X a fl vl vo")],
+         hunks=[("  | .ptrDiff a b sz, fl, vl, vo, atom => (ty.ty matches .int _) && expr X a fl vl vo atom",
+                 "  | .ptrDiff a b sz, fl, vl, vo, atom => expr X a fl vl vo atom")],
          test=(EI_T, "ei_ptr_diff_enum_refused")),
     dict(id="ei-link-enumok",
          what="CLinkCheck.enumWalk (enumUnitsOK, enumOK's one-walk form): no declaration of a linked symbol "
@@ -25838,15 +25909,15 @@ MUTATIONS += [
          what="Typed.node' (its ordinary pointerToPointer arm): an implicit conversion between pointers to types "
               "compatible only through an enumerated type is typed",
          file=TYPED,
-         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, false, vo => expr X e fl false vo && (cst || !Slice.enumPtrCompat e.ty ty) &&\n",
-                 "  | .conv .pointerToPointer e cst _ _, fl, false, vo => expr X e fl false vo &&\n")],
+         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, false, vo, atom => expr X e fl false vo atom && (cst || !Slice.enumPtrCompat e.ty ty) &&\n",
+                 "  | .conv .pointerToPointer e cst _ _, fl, false, vo, atom => expr X e fl false vo atom &&\n")],
          test=(EI_T, "ei_typed_enum_ptr_compat_refused")),
     dict(id="ei-ptrcompat-typed-vla",
          what="Typed.node' (its variably modified pointerToPointer arm): an implicit conversion between pointers to "
               "types compatible only through an enumerated type is typed at vla := true",
          file=TYPED,
-         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, true, vo => expr X e fl true vo && (cst || !Slice.enumPtrCompat e.ty ty) && ",
-                 "  | .conv .pointerToPointer e cst _ _, fl, true, vo => expr X e fl true vo && ")],
+         hunks=[("  | .conv .pointerToPointer e cst _ _, fl, true, vo, atom => expr X e fl true vo atom && (cst || !Slice.enumPtrCompat e.ty ty) && ",
+                 "  | .conv .pointerToPointer e cst _ _, fl, true, vo, atom => expr X e fl true vo atom && ")],
          test=(EI_T, "ei_typed_enum_ptr_compat_refused")),
     dict(id="ei-cHasInt-enum",
          what="BoolInit.cHasInt: an enumerated object is not scanned for an erased initialiser reference",
@@ -25923,6 +25994,115 @@ MUTATIONS += [
                  "      InArgs L m₁ u d body args m₂ vs dest →\n"
                  "      hasVolParam body = false →")],
          test=(C_TESTS_EP, "callIn_collide_binds")),
+]
+
+# --- ATOMICS.md A5-2: Typed's atom flag ---
+ATOM_TYPED_TESTS = "tests/lean/AtomTypedTests.lean"
+MUTATIONS += [
+    dict(id='a52-load-order',
+         what='Typed: an atomic load with a store order (release, acq_rel) is typed',
+         file=TYPED,
+         hunks=[('      o.isLoadOrder && (match vo',
+                 '      (match vo')],
+         test=(ATOM_TYPED_TESTS, 'atom_orders')),
+    dict(id='a52-load-result',
+         what="Typed: an atomic load's type need not be its object's non-atomic type",
+         file=TYPED,
+         hunks=[('      o.isLoadOrder && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == atomTyOf X obj\n',
+                 '      o.isLoadOrder\n')],
+         test=(ATOM_TYPED_TESTS, 'atom_results')),
+    dict(id='a52-load-buffer',
+         what='Typed: the buffer form of an atomic load is typed',
+         file=TYPED,
+         hunks=[('  | .atomicLoad obj o false, fl, vl, vo, true =>',
+                 '  | .atomicLoad obj o _, fl, vl, vo, true =>')],
+         test=(ATOM_TYPED_TESTS, 'atom_buffer_refused')),
+    dict(id='a52-load-flag',
+         what='Typed: an atomic load is typed at atom := false',
+         file=TYPED,
+         hunks=[('  | .atomicLoad obj o false, fl, vl, vo, true =>',
+                 '  | .atomicLoad obj o false, fl, vl, vo, _ =>')],
+         test=(ATOM_TYPED_TESTS, 'atom_false_refused')),
+    dict(id='a52-store-order',
+         what='Typed: an atomic store with a load order (consume, acquire, acq_rel) is typed',
+         file=TYPED,
+         hunks=[('      o.isStoreOrder && expr X val',
+                 '      expr X val')],
+         test=(ATOM_TYPED_TESTS, 'atom_orders')),
+    dict(id='a52-store-val',
+         what="Typed: an atomic store's value need not be of the object's non-atomic type",
+         file=TYPED,
+         hunks=[('o.isStoreOrder && expr X val fl vl vo true && tyOf X.P.enums val vo == atomTyOf X obj &&\n',
+                 'o.isStoreOrder && expr X val fl vl vo true &&\n')],
+         test=(ATOM_TYPED_TESTS, 'atom_results')),
+    dict(id='a52-xchg-result',
+         what="Typed: an atomic exchange's type need not be its object's non-atomic type",
+         file=TYPED,
+         hunks=[('      expr X val fl vl vo true && tyOf X.P.enums val vo == atomTyOf X obj &&\n      (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == atomTyOf X obj\n',
+                 '      expr X val fl vl vo true && tyOf X.P.enums val vo == atomTyOf X obj\n')],
+         test=(ATOM_TYPED_TESTS, 'atom_results')),
+    dict(id='a52-rmw-bool',
+         what='Typed: an atomic read-modify-write of a _Bool object is typed',
+         file=TYPED,
+         hunks=[('qIsIntTy X.P.enums (atomBase obj.ty) && !qIsBool X.P.enums (atomBase obj.ty) &&',
+                 'qIsIntTy X.P.enums (atomBase obj.ty) &&')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-rmw-op',
+         what='Typed: atomArithOp: a multiplication has a locked read-modify-write',
+         file=TYPED,
+         hunks=[('  | .add | .sub | .bitAnd | .bitOr | .bitXor => true',
+                 '  | .add | .sub | .mul | .bitAnd | .bitOr | .bitXor => true')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-width-flip',
+         what="Typed: atomWidthOk: the computation type may be narrower than the object's type, not wider",
+         file=TYPED,
+         hunks=[('  | some a, some b => decide (a ≤ b)',
+                 '  | some a, some b => decide (b ≤ a)')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-width-drop',
+         what="Typed: an atomic read-modify-write's computation type may be narrower than the object's type",
+         file=TYPED,
+         hunks=[('      atomConv c₁ c₂ && atomWidthOk X obj.ty ct &&\n',
+                 '      atomConv c₁ c₂ &&\n')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-conv-drop',
+         what="Typed: an atomic read-modify-write's conversions are unchecked",
+         file=TYPED,
+         hunks=[('      atomConv c₁ c₂ && atomWidthOk X obj.ty ct &&\n',
+                 '      atomWidthOk X obj.ty ct &&\n')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-conv-from',
+         what='Typed: atomConv: the conversion back from the computation type may be any',
+         file=TYPED,
+         hunks=[('(toCompute == .usualArith || toCompute == .intPromotion || toCompute == .assign) && fromCompute == .assign',
+                 '(toCompute == .usualArith || toCompute == .intPromotion || toCompute == .assign)')],
+         test=(ATOM_TYPED_TESTS, 'atom_rmw_shape')),
+    dict(id='a52-fence-type',
+         what='Typed: a fence of any type is typed',
+         file=TYPED,
+         hunks=[('  | .atomicFence _, _, _, _, true | .atomicSignalFence _, _, _, _, true => isVoidTy ty',
+                 '  | .atomicFence _, _, _, _, true | .atomicSignalFence _, _, _, _, true => true')],
+         test=(ATOM_TYPED_TESTS, 'atom_results')),
+    dict(id='a52-init-view',
+         what='Typed: atomView: an _Atomic subobject is initialised at its atomic type, which has no slice type',
+         file=TYPED,
+         hunks=[('def atomView (atom : Bool) (q : QualType) : QualType := if atom then atomBase q else q',
+                 'def atomView (atom : Bool) (q : QualType) : QualType := q')],
+         test=(ATOM_TYPED_TESTS, 'atom_init_typed')),
+    dict(id='a52-init-vol-drop',
+         what='Typed: atomVolInit: no subobject is a volatile atomic one, so its store is typed at its base type',
+         file=TYPED,
+         hunks=[('def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : QualType) : Bool :=\n'
+                 '  sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.P.composites ty path.toList)',
+                 'def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : QualType) : Bool :=\n'
+                 '  false')],
+         test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
+    dict(id='a52-init-vol-above',
+         what='Typed: atomVolInit: an enclosing volatile object is not looked at (C.volAbove)',
+         file=TYPED,
+         hunks=[('  sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.P.composites ty path.toList)',
+                 '  sty.ty.isAtomic && sty.quals.volatile')],
+         test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
 ]
 
 if __name__ == "__main__":

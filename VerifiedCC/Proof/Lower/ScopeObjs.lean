@@ -420,19 +420,19 @@ theorem funBack_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) : Fu
 theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') :
     FunBack m m' := by
   cases h with
-  | load _ _ hl => exact funBack_load hl
+  | load _ _ hl => exact funBack_loadV hl
   | store _ _ _ hs => exact funBack_store hs
-  | exchange _ _ h => exact (funBack_load h.1).trans (funBack_store h.2)
-  | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
+  | exchange _ _ h => exact (funBack_loadV h.1).trans (funBack_store h.2)
+  | rmw _ _ hn h => exact (funBack_loadV h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
   | casOk _ _ _ _ _ hl' he h =>
-    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+    exact (funBack_loadV h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
   | casOkWB _ _ _ _ _ hl' he hw h =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hw
-    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+    exact (funBack_loadV h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
       ((funBack_update_of hb (by rfl)).trans (funBack_store h.2))))
   | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hs
-    exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+    exact (funBack_loadV hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
       (funBack_update_of hb (by rfl))))
   | fence => exact .refl _
   | signalFence => exact .refl _

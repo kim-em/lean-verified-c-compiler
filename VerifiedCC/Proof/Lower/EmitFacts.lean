@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.SELow
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.CodeFunc
@@ -401,6 +402,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case vlaSizeof | vlaBoundExpr | vmPtrAdd | vmPtrDiff | vmPtrCompound | vmPtrIncDec =>
+    -- At `vla := false` only until VLA PRs 6a/7b: `CallGood`'s `funTypeOk` refuses variably modified parameters.
     intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo = true› (by simp [VlaNode])).elim
   case vload =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
@@ -443,6 +445,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     refine ⟨h1.1.append ?_, RGood.of trivial⟩
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
+  -- atom: generalised by A5-4
+  case aload => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case astore => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case axchg => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case armwOld => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case armwNew => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case afence => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
+  case asfence => intros; exact ⟨CodeGood.nil, RGood.none⟩
   case load =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ ih ht hr
     have := ih (by typed_op ht) hr
@@ -1055,6 +1065,7 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
   case goto =>
     intros; trivial
   case vlaBound | vmDecl | vmStatic =>
+    -- At `vla := false` only until VLA PRs 6a/7b, with `lowR_good` (`CallGood`'s `funTypeOk`).
     intros; exact (typed_not_vlaStmt ‹Typed.stmt Y _ _ _ false vo = true› (by simp [VlaStmt])).elim
   case some =>
     intro X e n code r n₁ hR hE ht hr
