@@ -362,7 +362,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} 
     | default s => exact ⟨_, _, .defaultS⟩
     | label l s => exact ⟨_, _, .labelS⟩
     | goto l =>
-      obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (seek_label _ hg.goto_label)
+      obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (seek_label (entryS a.body) (by rw [labelNames_entryS]; exact hg.goto_label))
       cases hkp : keptPart a k.scopes fs k.base with
       | mk k₁ rest =>
       by_cases hleave : ∃ b ∈ k.scopes, b ∉ k₁.scopes

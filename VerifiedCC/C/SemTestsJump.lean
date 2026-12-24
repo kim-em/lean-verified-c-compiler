@@ -224,7 +224,7 @@ theorem goto_in_enters (E : EnvSpec) (stk : List Frame) (m : Mem) (s' : State)
     s' = .wrong ∨ ∃ a' m' k', Enter LU actF m [.block ["y"], .seq [.goto "B"]]
       (.seq [.goto "L"] (.endBlock [0] (.endBlock [] .stop))) a' m' k' ∧
       s' = .stmt (.label "L" sx) k' a' stk m' := by
-  have hs : seek (.label "L") actF.body.body =
+  have hs : seek (.label "L") (if hasVolParam actF.body then volEntry actF.body else actF.body.body) =
       some ([.block ["x"], .seq [.goto "L"], .block ["y"], .seq [.goto "B"]], .label "L" sx) := rfl
   cases h with
   | gotoLeave h₁ h₂ h₃ =>
