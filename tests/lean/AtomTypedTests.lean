@@ -152,7 +152,8 @@ theorem atom_flags_typed : True := by
 
 /-- The explicit initialiser of a volatile `_Atomic` subobject, directly,
 as an array element, or through an enclosing volatile object, is refused
-in both store branches (`atomVolInit`, as `Lower.initStep` refuses it);
+in both store branches and at both values of `vol` (`atomVolInit`, as
+`Lower.initStep` refuses it);
 the non-volatile controls are typed. -/
 theorem atom_init_volatile_refused : True := by
   run_tac do
@@ -165,7 +166,8 @@ theorem atom_init_volatile_refused : True := by
       match parse s with
       | .ok p =>
         for fl in [false, true] do
-          expectEq (s, fl, Typed.checkAt fl p false true true) (s, fl, want)
+          for vo in [false, true] do
+            expectEq (s, fl, vo, Typed.checkAt fl p false vo true) (s, fl, vo, want)
       | .error e => throwError e
   trivial
 
