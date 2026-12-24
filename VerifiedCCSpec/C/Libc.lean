@@ -491,9 +491,20 @@ initial value (C17 5.1.2p1: all objects with static storage duration are
 initialized before program startup).
 
 *Premise on the environment.* The startup performs no store to any
-object of the program before `main` is called: no byte of memory the
-operations model is written in the call in, by the environment's code or
-by the dynamic loader. This is an assumption about the hosted startup,
+object of the program before `main` is called that changes a byte from
+the value the model gives it at startup (the open semantics' startup
+memory, `C.InitBlock`, `C.initBytes`): no byte of memory the operations
+model is written in the call in, by the environment's code or by the
+dynamic loader. The loader's relocations are not such stores: in a
+position-independent executable `ld.so` writes, before `e_entry`, each
+`R_X86_64_RELATIVE` field (a function's address in an initialiser, as in
+nauty's `dispatch_graph`) with the bias plus its addend
+(docs/TRUST.md, *Position-independent executables*), so that the bytes
+hold the addresses the startup memory's pointer fragments stand for
+(the initialisers' modelled values, at the link addresses plus the
+bias); they are how the model's initial memory comes about, not a write
+of the call in. What is excluded is a store after that which changes a
+byte of an object of the units from that value. This is an assumption about the hosted startup,
 not a fact proved of glibc or of the toolchain's startup code; foreign
 code run before `main` (a constructor, `.init_array`, a preloaded
 library) that writes an object of the units is outside this contract, so
