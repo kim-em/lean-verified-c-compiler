@@ -13,15 +13,16 @@ import VerifiedCC.Proof.Lower.MemExt
 `IR.NoVolMem m`: no bit of any block of `m` is volatile
 (`Block.VolatileAt`, of the block's declared type).
 `Lc`'s ordinary accesses are undefined on a volatile bit (`IR.NoVolHit`,
-volatile part (c), c-1c-ii), so the lowering's proof keeps `NoVolMem` of
-C's memories (`InvAt.novol`) and gives `NoVolHit` at each access it
-builds (`NoVolMem.hit`). The intake refuses volatile qualifiers on the
-objects and accesses it checks (the used declarations, the definitions'
-parameters and locals and their structures and unions), so the
-objects the units allocate have declared types with no volatile bit
-(`ObjsNoVol`, `VolFree.lean`); every other operation keeps each block's
-declared type and size, or allocates a block with no declared type (the
-environment's). The
+volatile part (c), c-1c-ii), except an `entry` load (`IR.LoadOk`), which
+must read one of the activation's slots instead. The lowering's
+invariant no longer carries `NoVolMem` of C's memories (the former
+`InvAt.novol`): since c-2c a program's memory may have volatile bits,
+and the simulation discharges `NoVolHit` as an obligation of each
+access it builds. The lemmas here remain for the memories that do have
+no volatile bit (`NoVolMem.hit` gives `NoVolHit` there): each operation
+keeps each block's declared type and size, or allocates a block with no
+declared type (the environment's), or one of a declared type with no
+volatile bit (`NoVolTy`). The
 register-save and overflow areas a variadic call allocates
 (`CallStep.internalVa`) are such blocks, and installing the layout in
 them keeps every block's list (`noVolMem_vaInstall`, InvStep.lean).

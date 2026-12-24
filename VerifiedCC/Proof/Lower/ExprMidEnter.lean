@@ -163,7 +163,7 @@ theorem enter_compound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.u
     | compound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
     | fcompound _ _ _ _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -197,7 +197,7 @@ theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.uni
     | incDec _ hacc' _ _ _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
     | fincDec _ _ hf =>
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
@@ -321,7 +321,7 @@ theorem enter_fcompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.
     | fcompound _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice2 rfl rfl hns)) hu))⟩
 
 theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.unit = es) {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
@@ -352,7 +352,7 @@ theorem enter_fincDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.un
     | fincDec _ hacc' _ hl' =>
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq (readKind_loadAt hacc hl')
-        (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu)⟩
+        (readKind_loadOk (hva.here (.scalar rfl hv hacc₀ (resolve_of_loadV hl') (inSlice1 rfl hns)) hu))⟩
 
 /-! ### At the head -/
 

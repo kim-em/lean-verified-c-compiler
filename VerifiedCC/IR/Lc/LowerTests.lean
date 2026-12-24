@@ -70,7 +70,7 @@ def Instr.tag : Instr → String
   | .set _ (.itof _) => "set itof"
   | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
-  | .load (t := t) _ _ _ c => s!"load {reprStr t}{match c with | .char => " char" | .fnPtr => " fnptr" | .plain => ""}"
+  | .load (t := t) _ _ _ c => s!"load {reprStr t}{match c with | .char => " char" | .fnPtr => " fnptr" | .plain => "" | .entry => " entry"}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"

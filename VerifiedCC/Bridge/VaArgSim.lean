@@ -892,6 +892,8 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
+    (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → V (x + i) = false)
     (hva : VaTgts ta m X a) {i : Instr} (hat : i.isAtomic = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     VaArgOk ta X ρ FL a R V W m f i ∨
@@ -903,6 +905,6 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
     · exact .inl h
     · exact .inr ⟨rfl, h⟩
   | false =>
-    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hva hat hva' hs)
+    exact .inl (instr_sim hI hsym hslot hρ hR hV hW hWs hVs hva hat hva' hs)
 
 end VerifiedCC.Bridge

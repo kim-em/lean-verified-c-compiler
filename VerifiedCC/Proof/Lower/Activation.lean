@@ -330,14 +330,14 @@ arguments after it, as C binds the parameters (`actR_entry_mem`,
 /-- What `actR_entry_mem` needs of a definition whose result is returned
 in memory and its lowering (`Lower.funcMem`): the parameters bound as
 the lowering binds them, the objects described by the slot declarations,
-and `resTemp` as the temp entry parameter, with a body lowered from
-temporary 1 (`funcMem_body`). -/
+and `resTemp` as the temp entry parameter, with the entry statement
+lowered from temporary 1 (`funcMem_body`). -/
 structure EntryMemOK (fl : Bool) (P : Program) (body : FunctionBody) (fn : Lc.Func) : Prop where
   params : Pw (ParamOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots)
     body.params.toList fn.params
   slots : ∀ a : C.Act, a.body = body →
     SlotsOK Target.x86_64_linux P.composites P.enums (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a
-  res : fn.resParam = some ⟨.ptr, Lower.resTemp⟩ ∧ ∃ n, LowSAt fl (funcCtx Target.x86_64_linux P body) body.body 1 fn.body n
+  res : fn.resParam = some ⟨.ptr, Lower.resTemp⟩ ∧ ∃ n, LowEntryAt fl (funcCtx Target.x86_64_linux P body) body 1 fn.body n
 
 /-- **Entering a definition whose result is returned in memory**
 (`retInMem … = true`; `funcMem`), from the lowered binding: the lowered

@@ -39,8 +39,25 @@ theorem ActRel.slot_writable {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi :
   simp only [writableB_stack (gs := gs) (H := H) (by omega : FL.stackLo ≤ x + i) (by omega : x + i < FL.top),
     Bool.not_true]
 
+/-- No byte of an activation's slot is volatile in the layout
+(`FlatLayout.WF.volB_stack`: a slot is in the stack). -/
+theorem ActRel.slot_notVol {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat} (hwf : FL.WF gs)
+    (ha : ActRel FL ta m a fa) (hf : Fits FL fa hi) (hhi : hi ≤ FL.top) :
+    ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
+      ∀ i, i < blk.size → FL.volB (x + i) = false := by
+  intro s b blk x hs hb hal hta i hi
+  obtain ⟨blk₀, hb₀, hl⟩ := ha.slotLive s b hs
+  rw [hb] at hb₀; cases hb₀
+  obtain ⟨-, d, o, blk', -, -, -, -, -, hy, h1, h2, hb', -, -, hsz⟩ := ha.slotAt (hl hal) (ha.slot_notVa hs)
+  have hx : x = fa.base - o := by rw [hta] at hy; exact Option.some.inj hy
+  rw [hb] at hb'; cases hb'
+  have := hf.sp_lo; have := hf.caller; have := hf.hi; have := hf.sp_eq; have := hf.lo
+  have : fa.base ≤ fa.callerSp := hf.caller
+  have hxs : x + blk.size ≤ fa.base := by rw [hsz, hx]; omega
+  exact hwf.volB_stack (by omega) (by omega)
+
 /-- **Instructions other than calls.** -/
-theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
+theorem opSim (hwf : FL.WF gs) (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
@@ -68,7 +85,8 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_va hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hs₁ with
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hat hs₁ with
           ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
         rotate_left
         · exact .inl (placed hva hrm hno)
@@ -91,7 +109,8 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_va hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hs₁ with
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hat hs₁ with
           ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
         · rw [hf] at heq; cases heq
         · exact .inl (placed hva hrm hno)
