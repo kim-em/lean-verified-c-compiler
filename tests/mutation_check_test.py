@@ -956,19 +956,19 @@ try:
         fh.write("def a := 1\n#eval a\nrun_cmd pure ()\n-- run_meta in a comment counts too\n")
     saved_ex = mc.EVAL_EXEMPT
     try:
-        mc.EVAL_EXEMPT = {("E.lean", 2, "#eval a"): "prints", ("E.lean", 9, "#eval b"): "gone"}
+        mc.EVAL_EXEMPT = {("E.lean", "#eval a"): "prints", ("E.lean", "#eval b"): "gone"}
         e = mc.eval_errors(evt, ["E.lean", ".lake/packages/P/Q.lean", "notes.md"])
         check("eval_errors: an unlisted `run_cmd`, and `run_meta` even in a comment (raw substrings), are refused, "
               "a listed `#eval` is not, and a listing matching no line is reported",
               len(e) == 3 and e[0].startswith("E.lean:3 evaluates code") and e[1].startswith("E.lean:4 evaluates code")
-              and "EVAL_EXEMPT lists E.lean:9" in e[2])
+              and e[2].startswith("EVAL_EXEMPT lists E.lean ('#eval b'), which holds no such line"))
     finally:
         mc.EVAL_EXEMPT = saved_ex
     # Each word on its own, unlisted (r25's P2-4), and an unlisted `#eval`
     #     beside a listed one.
     with open(os.path.join(evt, "W.lean"), "w", encoding="utf-8") as fh:
-        fh.write("def a := 1\nrun_cmd pure ()\nrun_elab pure ()\nrun_meta pure ()\n#eval a\n#eval a\n")
-    mc.EVAL_EXEMPT = {("W.lean", 5, "#eval a"): "prints"}
+        fh.write("def a := 1\nrun_cmd pure ()\nrun_elab pure ()\nrun_meta pure ()\n#eval a\n#eval a + 1\n")
+    mc.EVAL_EXEMPT = {("W.lean", "#eval a"): "prints"}
     try:
         e = mc.eval_errors(evt, ["W.lean"])
     finally:
@@ -976,6 +976,40 @@ try:
     check("eval_errors: each of run_cmd, run_elab, run_meta and an unlisted #eval is refused on its own line, the "
           "listed #eval is not (r25's P2-4)",
           [x.split(" ")[0] for x in e] == ["W.lean:2", "W.lean:3", "W.lean:4", "W.lean:6"])
+    # An entry is keyed by the line's exact text, not its number: the line
+    #     still matches after lines are added above it; a deleted line, or
+    #     one whose text changed (a suffix, an indent), matches nothing; a
+    #     second copy of it makes the entry match twice, and neither copy
+    #     is exempt.
+    mc.EVAL_EXEMPT = {("M.lean", "#eval a"): "prints"}
+    try:
+        with open(os.path.join(evt, "M.lean"), "w", encoding="utf-8") as fh:
+            fh.write("def a := 1\n#eval a\n")
+        e_at = mc.eval_errors(evt, ["M.lean"])
+        with open(os.path.join(evt, "M.lean"), "w", encoding="utf-8") as fh:
+            fh.write("def a := 1\n\n-- added\ndef b := 2\n\n#eval a\n")
+        e_moved = mc.eval_errors(evt, ["M.lean"])
+        with open(os.path.join(evt, "M.lean"), "w", encoding="utf-8") as fh:
+            fh.write("def a := 1\n")
+        e_gone = mc.eval_errors(evt, ["M.lean"])
+        with open(os.path.join(evt, "M.lean"), "w", encoding="utf-8") as fh:
+            fh.write("def a := 1\n#eval a -- now\n  #eval a\n")
+        e_changed = mc.eval_errors(evt, ["M.lean"])
+        with open(os.path.join(evt, "M.lean"), "w", encoding="utf-8") as fh:
+            fh.write("def a := 1\n#eval a\ndef b := 2\n#eval a\n")
+        e_dup = mc.eval_errors(evt, ["M.lean"])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    check("eval_errors: a listed line still matches after lines are added above it (no line number to bump)",
+          e_at == [] and e_moved == [])
+    check("eval_errors: a listed line that is deleted is reported (the entry matches nothing)",
+          e_gone == ["EVAL_EXEMPT lists M.lean ('#eval a'), which holds no such line"])
+    check("eval_errors: a listed line whose text changed (a suffix, an indent) is refused, and the entry reported",
+          [x.split(" ")[0] for x in e_changed] == ["M.lean:2", "M.lean:3", "EVAL_EXEMPT"]
+          and e_changed[2].endswith("which holds no such line"))
+    check("eval_errors: a listed line that appears twice in its file is reported, naming both lines",
+          len(e_dup) == 1 and e_dup[0].startswith("EVAL_EXEMPT lists M.lean ('#eval a'), which matches 2 lines")
+          and "M.lean:2, M.lean:4" in e_dup[0])
     with open(os.path.join(evt, "Bad.lean"), "wb") as fh:
         fh.write(b"def x := 1 -- \xff\n")
     mc.EVAL_EXEMPT = {}

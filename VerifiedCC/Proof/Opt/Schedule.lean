@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Proof.Opt.CmpBranch
 
 /-!
 # The schedule's guarantee
@@ -11,7 +12,8 @@ import VerifiedCC.Proof.Opt.Fold
 docs/design/OPT.md, section 2.1. Every pass of the schedule
 (`Compile.Opt.schedule`) meets the contract (`schedule_correct`, from
 each pass's proof: constant folding's, `fold_correct`,
-`Proof/Opt/Fold.lean`), so the schedule keeps `Pre` (`run_pre`), adds
+`Proof/Opt/Fold.lean`; compare-and-branch's, `cmpbr_correct`,
+`Proof/Opt/CmpBranch.lean`), so the schedule keeps `Pre` (`run_pre`), adds
 no reference (`run_refs`), and refines its input, each unit at its own
 level (`run_refines`), by `runOn_refines` (`Proof/Opt/Pass.lean`).
 -/
@@ -23,9 +25,10 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 /-- **Every pass of the schedule meets the contract.** -/
 theorem schedule_correct : ∀ P ∈ schedule, P.Correct := by
   intro P h
-  simp only [schedule, List.mem_singleton] at h
-  subst h
-  exact fold_correct
+  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl
+  · exact fold_correct
+  · exact cmpbr_correct
 
 /-- **`Opt.run_pre`**: the schedule, at the level of options `o`, keeps
 `Pre` (`run_refines`' first conjunct, for one unit). -/

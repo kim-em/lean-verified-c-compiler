@@ -197,7 +197,7 @@ def memOf : C.State → Option C.Mem
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt fl vo (srcL ps) s
+  sinv : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl vo s
@@ -295,7 +295,7 @@ theorem ObjsVolOK.params {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) {u
   fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
 /-- The objects of a typed unit's definitions have distinct names. -/
-theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt fl vo L) {u sym d body}
+theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ L) {u sym d body}
     (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
