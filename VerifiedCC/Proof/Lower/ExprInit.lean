@@ -9,9 +9,10 @@ import VerifiedCC.Proof.Lower.VolSim
 # Full-expression steps: an initialiser
 
 Toward `StepPartsAt.done`, for an initialiser (`FullRAt.init`) whose value's
-code has run: C catches up on the value or goes wrong; then it
-initialises the subobject (`C.Step.initV`), or the initialisation is
-undefined (`initUB`). The
+code has run: C catches up on the value or goes wrong. For a subobject
+that is not volatile (the plain branch, the lowered store an `init`),
+C then initialises the subobject (`C.Step.initV`), or the
+initialisation is undefined (`initUB`). The
 target has not stepped yet: the state is handed off to the statements
 (`HandoffAt`), matched by `StRAt.zero` with the initialising store and any address
 computation still to run (`ZeroRun`). Those reach C's memory: the
@@ -26,17 +27,20 @@ alignment; a `volatile double` member is not one, `accessOf_initTy`): the same c
 `.bool` initialises as the lowered unsigned byte does
 (`ChunkR.init_iff`); a floating type's is its format's chunk.
 
-A volatile subobject's store is a `vstore` (`initInstr`), matched by C's
-`C.Step.initVol` with the same event (`initVol_step`, iii-2d-2c), through
-the store half the assignment shares (`vstore_half`), at
-`ty.ty.nonAtomic`, which for the types `initTy` admits is `ty.ty`
-(`initTy_vol`). Its value without an event value is undefined in C
-(`initVolUB`); a lowered store with no step has none in C either, its
-bytes being writable. At a nonzero offset the target first computes the
-address, a silent step, and C waits for the `vstore`
-(`InitVolMAt`, `initVolM_step`).
-
-Owner: lane A (`Lower.correct`).
+For a volatile subobject (the volatile branch, the lowered store a
+`vstore`, `initInstr`), C's initialisation is undefined if `Initialise`
+fails (`initUB`, before any address step). Otherwise the target's
+`vstore` is matched by C's `C.Step.initVol` with the same event
+(`initVol_step`, iii-2d-2c), through the store half the assignment shares
+(`vstore_half`), at `ty.ty.nonAtomic`, which for the types `initTy`
+admits is `ty.ty` (`initTy_vol`); a value with no event value is undefined
+in C (`initVolUB`). Where the target's `vstore` has no step, C's
+initialisation is undefined too: the subobject's bytes are writable
+(`InvAt.initWritable`), so where C initialises, reveals and has an event
+value, the `vstore`'s `Store` succeeds as well. At offset `0` the
+`vstore` is the target's first step; at a nonzero offset the target
+first computes the address, a silent `ptrAdd`, and C waits for the
+`vstore` (`InitVolMAt`, `initVolM_step`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -312,13 +316,16 @@ theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m'
   exact initVol_step hx hnc hns (.refl _) hvol hb hacc hcr (hA.T ▸ hst') hsl hp hv his hk hT rfl
     (fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk ch.size) hst
 
-/-- **An initialiser whose value's code has run**: C initialises the
-subobject, and the target's store and any address calculation, still
-to run, follow (`StRAt.zero`); or the initialisation is undefined. A
-volatile subobject's store is a `vstore` (`initInstr`), whose event C's
-`C.Step.initVol` records: at offset `0` it is the target's step
-(`initVol_step`); otherwise the target's step is the address's `ptrAdd`,
-after which C waits for the `vstore` (`InitVolMAt`). -/
+/-- **An initialiser whose value's code has run**, after C's catch-up
+(or C goes wrong on the way). For a subobject that is not volatile, C
+initialises it and hands off to the statements, the target's `init` and
+any address calculation still to run (`StRAt.zero`), or the
+initialisation is undefined (`initUB`). For a volatile one, whose store
+is a `vstore` (`initInstr`): if `Initialise` fails, C's initialisation
+is undefined (`initUB`); otherwise, at offset `0` the target's step is
+the `vstore` (`initVol_step`), and at a nonzero offset it is the
+address's silent `ptrAdd`, after which C waits for the `vstore`
+(`InitVolMAt`). -/
 theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}

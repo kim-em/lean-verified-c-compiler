@@ -1254,49 +1254,6 @@ parameter's `entry` read of its slot (no event) and its `vstore` back
 * `ldX_silent`, `ldC_silent`: each entry read has no event-labelled step
   at all, from any state at it. -/
 
-/-! ### The initialisation of a volatile `int` (iii-2d-2c, `initVol_step`)
-
-`volatile int x = 7;` lowers to a `vstore` into `x`'s slot (`initInstr`).
-Here the lowered `vstore i32 @t0 7:i32 al4` of `E2E` stands for it, at
-offset 4 of block 0 placed at 16. Every step of it is C's initialisation
-of the volatile subobject (`C.Step.initVol`), with the same event: the
-store half that the assignment uses (`vstore_half`) gives C's
-initialisation at `vintTy.ty.nonAtomic`, and the event is the write of 7
-at 20 that the lowered store makes (`E2E.e2e_store`). The type equality
-`initVol` needs is `initTy_vol`'s. -/
-
-namespace E2EInit
-
-open VerifiedCC.C (Mem Event)
-open VerifiedCC.C.SemTestsVolatile (mem zeros vI2 vintTy)
-open E2E (G ρ vs seven32 a L)
-
-/-- The non-atomic type equality for a `volatile int` initialiser. -/
-theorem vint_nonAtomic : vintTy.ty.nonAtomic = vintTy.ty ∧ Lower.volOk (.int .b32 true) .plain = true :=
-  Proof.Lower.initTy_vol (fl := false) (by decide) rfl rfl
-
-/-- **Every step of the lowered initialising store is C's initialisation
-of the `volatile int`**, with the same event, the write of 7 at 20. -/
-theorem e2e_init {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
-    (h : VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) ev ρ' m') :
-    ρ' = ρ ∧ ev = .vol true 20 (.mk 32 (BitVec.ofInt 32 7)) ∧
-      ∀ (E : C.EnvSpec) log k stk, C.Step L E log (.expr (.val (.int 7) []) (.init 0 4 vintTy) k a stk (mem 8 zeros vI2))
-        (some ev) (.stmt .null k a (C.recordEv stk ev) m') := by
-  obtain ⟨-, hev, -⟩ := E2E.e2e_store h
-  obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, rfl, habi, -⟩ :=
-    Proof.Lower.vstore_half (T := L.target) (es := L.enums a.unit) (τ := vintTy.ty.nonAtomic) (fl := false) (kd := .plain)
-      (q := .blk 0 4 .whole) (v := .int 7) (.inl rfl) rfl rfl rfl rfl h
-  obtain ⟨rfl, rfl⟩ := Proof.Lower.store_blk hst
-  exact ⟨rfl, hev, fun _ _ _ _ => .initVol rfl rfl (Proof.Lower.store_initialise hst) hr (habi trivial)⟩
-
-/-- Mutant: no step of it records the write of 8. -/
-theorem e2e_init_not8 {ρ' : Cfg.Temps} {m' : Mem} :
-    ¬ VolInstrStep G ρ (vs seven32) (mem 8 zeros vI2) (.vol true 20 (.mk 32 (BitVec.ofInt 32 8))) ρ' m' := fun h => by
-  have := (e2e_init h).2.1
-  simp at this
-
-end E2EInit
-
 namespace Prologue
 
 open VerifiedCC.C (Mem Block Event)
@@ -1404,5 +1361,197 @@ theorem ldC_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   | call hc => cases hc
 
 end Prologue
+
+/-! ### Initialising a volatile automatic object (iii-2d-2c)
+
+Instruction-level correspondence tests for `C.Step.initVol` (the
+simulation's `initVol_step`), on `volatile int a[2] = {7, 7};` in slot 0:
+block 0 of 8 bytes, placed at 16. The lowered initialising stores
+(`initInstr`) take the two address paths of `done_init`:
+* `a[0]`, at offset 0: `vstore i32 @&slot0 7:i32 al4`, whose step is the
+  event, the write of 7 at 16;
+* `a[1]`, at offset 4: first `t0 := ptrAdd @&slot0 4` (`OffR.pos`), a silent
+  instruction step (`InstrStep`, no event), whose every step sets `t0` to
+  the element's address and keeps the memory; then `vstore i32 @t0 7:i32
+  al4`, the write of 7 at 20.
+
+Every step of each `vstore` is C's initialisation of the element with the
+same event (`cInit_of_vstore`, through the store half the assignment
+shares, `vstore_half`, at `vintTy.ty.nonAtomic`). C's initialisation of
+`a[1]` records no write of 8 (`c_init_not8`). The undefined cases are
+separated: past the object's end the store fails, the lowered `vstore` has
+no step and C's initialisation is undefined by `initUB`; an indeterminate
+value is stored by the lowered `vstore` with any bits, and C's
+initialisation, which does store it, has no event value and is undefined by
+`initVolUB`. The type equality `initVol` needs is `initTy_vol`'s, at both
+flags; `initTy` refuses a volatile floating and a volatile atomic type at
+both flags. -/
+
+namespace E2EInit
+
+open VerifiedCC.C (Mem Event)
+open VerifiedCC.C.SemTestsVolatile (mem zeros vI2 vintTy aligned0 resolve4)
+open E2E (seven32 a L t3)
+
+/-- Slot 0 is block 0. -/
+def Gs : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
+
+def ρ₀ : Cfg.Temps := Cfg.Temps.init
+
+/-- `t0` holds `&a[1]`, after the address step. -/
+def ρ₁ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 4 .whole))
+
+/-- `t0` holds a pointer past the end of `a`. -/
+def ρ₈ : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨0⟩⟩ (.ptr (.blk 0 8 .whole))
+
+/-- The lowered initialisations: `a[0]` stores to the slot; `a[1]`
+computes its address into `t0`, then stores through it. -/
+def vsSlot (v : Expr (.int .b32 true)) : Instr := .vstore (.slot 0) v 4
+def pa1 : Instr := .ptrAdd ⟨0⟩ (.slot 0) (Lower.constOf .b64 true ((4 : Nat) : Int)) 1 none
+def vsTemp (v : Expr (.int .b32 true)) : Instr := .vstore (.temp ⟨0⟩) v 4
+
+/-- C's initialiser of the `volatile int` at offset `off` of block 0 with
+value `v`. -/
+abbrev cInit (v : C.Val) (off : Nat) (k : C.Cont) (stk : List C.Frame) : C.State :=
+  .expr (.val v []) (.init 0 off vintTy) k a stk (mem 8 zeros vI2)
+
+theorem resolve0 : (mem 8 zeros vI2).Resolve (.blk 0 0 .whole) 4 4 0 0 :=
+  .blk rfl rfl rfl (by simp [C.SemTestsVolatile.blk]) (aligned0 rfl rfl (by decide))
+
+/-- **A step of a lowered initialising `vstore` of 7 is C's initialisation**,
+with the same event and memory. -/
+theorem cInit_of_vstore {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {pa : Expr .ptr} {off : Nat} {ev : Event} {m' : Mem}
+    (hp : pa.eval G ρ = some (.ptr (.blk 0 off .whole)))
+    (h : VolInstrStep G ρ (.vstore pa seven32 4) (mem 8 zeros vI2) ev ρ' m') :
+    ρ' = ρ ∧ ∀ (E : C.EnvSpec) log k stk, C.Step L E log (cInit (.int 7) off k stk) (some ev)
+      (.stmt .null k a (C.recordEv stk ev) m') := by
+  obtain ⟨rfl, b, off', m₁, base, m₂, bits, hst, hr, rfl, habi, -⟩ :=
+    Proof.Lower.vstore_half (T := L.target) (es := L.enums a.unit) (τ := vintTy.ty.nonAtomic) (fl := false)
+      (kd := .plain) (.inl rfl) rfl rfl hp rfl h
+  obtain ⟨rfl, rfl⟩ := Proof.Lower.store_blk hst
+  exact ⟨rfl, fun _ _ _ _ => .initVol rfl rfl (Proof.Lower.store_initialise hst) hr (habi trivial)⟩
+
+/-- **`a[0]`: the store is the event.** The lowered `vstore` into the slot
+steps with the write of 7 at 16, and that step is C's initialisation of
+`a[0]`. -/
+theorem init_a0 : ∃ m', VolInstrStep Gs ρ₀ (vsSlot seven32) (mem 8 zeros vI2)
+      (.vol true 16 (.mk 32 (BitVec.ofInt 32 7))) ρ₀ m' ∧
+    ∀ (E : C.EnvSpec) log k stk, C.Step L E log (cInit (.int 7) 0 k stk)
+      (some (.vol true 16 (.mk 32 (BitVec.ofInt 32 7)))) (.stmt .null k a (C.recordEv stk (.vol true 16 (.mk 32 (BitVec.ofInt 32 7)))) m') := by
+  have h : VolInstrStep Gs ρ₀ (vsSlot seven32) (mem 8 zeros vI2) (.vol true 16 (.mk 32 (BitVec.ofInt 32 7))) ρ₀ _ :=
+    .store (q := .blk 0 0 .whole) (v := .int 7) (b := 0) (off := 0) (base := 16) rfl rfl
+      (.mk resolve0 rfl (by writable_bytes) rfl) (.known rfl rfl rfl) .int
+  exact ⟨_, h, (cInit_of_vstore rfl h).2⟩
+
+theorem init4 : (mem 8 zeros vI2).Initialise (.int 4 true) 4 (.blk 0 4 .whole) (.int 7) 0 4
+    (((mem 8 zeros vI2).commit (.blk 0 4 .whole) true).update 0
+      (Mem.setBytes (C.SemTestsVolatile.blk 8 zeros vI2) 4 (([7, 0, 0, 0] : List (BitVec 8)).map .int))) :=
+  .mk (resolve4 (Nat.le_refl _)) rfl rfl
+
+/-- **`a[1]`: the address step is silent.** The lowered `ptrAdd` has an
+instruction step (no event), and every step of it sets `t0` to `&a[1]`
+and keeps the memory. -/
+theorem init_a1_addr : InstrStep Gs ρ₀ pa1 (mem 8 zeros vI2) ρ₁ (mem 8 zeros vI2) ∧
+    ∀ ρ' m', InstrStep Gs ρ₀ pa1 (mem 8 zeros vI2) ρ' m' → ρ' = ρ₁ ∧ m' = mem 8 zeros vI2 := by
+  have hpa : (mem 8 zeros vI2).PtrAdd ((mem 8 zeros vI2).norm (.blk 0 0 .whole)) ((4 : Nat) * (1 : Nat) : Int)
+      (.blk 0 4 .whole) := by
+    simpa [Mem.norm] using Proof.Lower.ptrAdd_of_initialise init4
+  have hk : (Lower.constOf .b64 true (4 : Nat)).eval Gs ρ₀ = some (.int (4 : Nat)) :=
+    Proof.Lower.eval_constOf_off (by decide)
+  have hs : InstrStep Gs ρ₀ pa1 (mem 8 zeros vI2) ρ₁ ((mem 8 zeros vI2).commitAdd (.blk 0 0 .whole) ((4 : Nat) * (1 : Nat))) :=
+    .ptrAdd rfl hk (fun _ h => by cases h) hpa
+  rw [Proof.Lower.commitAdd_blk] at hs
+  refine ⟨hs, fun ρ' m' h => ?_⟩
+  cases h with
+  | ptrAdd hs' hk' _ hpa' =>
+    cases hs'
+    rw [hk] at hk'; cases hk'
+    cases Proof.Lower.ptrAdd_det hpa hpa'
+    exact ⟨rfl, Proof.Lower.commitAdd_blk _ _ _ _⟩
+
+/-- **`a[1]`: then the store is the event.** The lowered `vstore` through
+`t0` steps with the write of 7 at 20, and that step is C's initialisation
+of `a[1]`. -/
+theorem init_a1 : ∃ m', VolInstrStep Gs ρ₁ (vsTemp seven32) (mem 8 zeros vI2)
+      (.vol true 20 (.mk 32 (BitVec.ofInt 32 7))) ρ₁ m' ∧
+    ∀ (E : C.EnvSpec) log k stk, C.Step L E log (cInit (.int 7) 4 k stk)
+      (some (.vol true 20 (.mk 32 (BitVec.ofInt 32 7)))) (.stmt .null k a (C.recordEv stk (.vol true 20 (.mk 32 (BitVec.ofInt 32 7)))) m') := by
+  have h : VolInstrStep Gs ρ₁ (vsTemp seven32) (mem 8 zeros vI2) (.vol true 20 (.mk 32 (BitVec.ofInt 32 7))) ρ₁ _ :=
+    .store (q := .blk 0 4 .whole) (v := .int 7) (b := 0) (off := 4) (base := 16) rfl rfl
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (.known rfl rfl rfl) .int
+  exact ⟨_, h, (cInit_of_vstore rfl h).2⟩
+
+/-- Mutant: **C's initialisation of `a[1]` records no write of 8.** -/
+theorem c_init_not8 {E : C.EnvSpec} {log k stk} {s' : C.State} :
+    ¬ C.Step L E log (cInit (.int 7) 4 k stk) (some (.vol true 20 (.mk 32 (BitVec.ofInt 32 8)))) s' := by
+  intro h
+  cases h with
+  | initVol _ _ _ _ ha =>
+    obtain ⟨hd, x, hx, hvv⟩ := Proof.Lower.volVal_of_volAbi (T := L.target) (fl := false) (t := .int .b32 true)
+      (k := .plain) rfl rfl ha
+    cases hvv with
+    | int =>
+      simp only [C.AbiVal.mk.injEq] at hx
+      have h87 : BitVec.ofInt 32 8 = BitVec.ofInt 32 7 := eq_of_heq hx.2
+      exact absurd h87 (by decide)
+    | indet h => exact h hd
+  | vol _ hp hv => cases hp <;> cases hv
+  | atomicVol _ hp hv _ => cases hp <;> cases hv
+  | call _ hc _ => cases hc <;> simp_all
+
+/-- **Past the end of `a`, the store fails**: the lowered `vstore` has no
+step, and C's initialisation is undefined by `initUB` (no `Initialise`). -/
+theorem init_past_end :
+    (¬ ∃ ev ρ' m', VolInstrStep Gs ρ₈ (vsTemp seven32) (mem 8 zeros vI2) ev ρ' m') ∧
+      ∀ (E : C.EnvSpec) log k stk, C.Step L E log (cInit (.int 7) 8 k stk) none .wrong := by
+  have hno : ¬ ∃ m₁, (mem 8 zeros vI2).Initialise (.int 4 true) 4 (.blk 0 8 .whole) (.int 7) 0 8 m₁ := by
+    rintro ⟨_, h⟩
+    cases h with
+    | mk hr _ _ =>
+      cases hr with
+      | blk hb _ _ hs _ =>
+        simp only [mem, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        exact absurd hs (by decide)
+  refine ⟨fun ⟨_, _, _, h⟩ => ?_, fun _ _ _ _ => .initUB rfl hno⟩
+  obtain ⟨-, b, off, m₁, -, -, -, hst, -⟩ :=
+    Proof.Lower.vstore_half (T := L.target) (es := L.enums a.unit) (τ := vintTy.ty) (fl := false)
+      (kd := .plain) (q := .blk 0 8 .whole) (.inl rfl) rfl rfl rfl rfl h
+  obtain ⟨rfl, rfl⟩ := Proof.Lower.store_blk hst
+  exact hno ⟨_, Proof.Lower.store_initialise hst⟩
+
+/-- **An indeterminate value**: the lowered `vstore` of `a[1]` stores it
+with any bits, and C's initialisation, whose store succeeds, has no event
+value for it: undefined by `initVolUB`, not `initUB`. -/
+theorem init_indet (x : BitVec 32) :
+    (∃ m', VolInstrStep Gs ρ₁ (vsTemp t3) (mem 8 zeros vI2) (.vol true 20 (.mk 32 x)) ρ₁ m') ∧
+      (∃ m₁, (mem 8 zeros vI2).Initialise (.int 4 true) 4 (.blk 0 4 .whole) .undef 0 4 m₁) ∧
+      ∀ (E : C.EnvSpec) log k stk, C.Step L E log (cInit .undef 4 k stk) none .wrong := by
+  refine ⟨⟨_, .store (q := .blk 0 4 .whole) (v := .undef) (b := 0) (off := 4) (base := 16) rfl rfl
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (.known rfl rfl rfl) (.indet id)⟩,
+    ⟨_, .mk (resolve4 (Nat.le_refl _)) rfl rfl⟩, fun _ _ _ _ => .initVolUB rfl rfl id ?_⟩
+  rintro ⟨_, _, _, _, _, _, _, ha⟩
+  cases ha
+
+/-- The non-atomic type equality for a `volatile int` initialiser, at
+both flags. -/
+theorem vint_nonAtomic : vintTy.ty.nonAtomic = vintTy.ty ∧ Lower.volOk (.int .b32 true) .plain = true :=
+  Proof.Lower.initTy_vol (fl := false) (by decide) rfl rfl
+
+theorem vint_nonAtomic_fl : vintTy.ty.nonAtomic = vintTy.ty ∧ Lower.volOk (.int .b32 true) .plain = true :=
+  Proof.Lower.initTy_vol (fl := true) (by decide) rfl rfl
+
+/-- `volatile double`, `volatile float` and `volatile _Atomic int`. -/
+def vdblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
+def vfltTy : Ast.QualType := .mk (.float .float) { volatile := true } none
+def vatomTy : Ast.QualType := .mk (.atomic (.int .int) 4 4) { volatile := true } none
+
+/-- `initTy` refuses them at both flags, so no volatile initialiser the
+simulation matches is floating or atomic. -/
+example : Proof.Lower.initTy false vdblTy = false ∧ Proof.Lower.initTy true vdblTy = false := by decide
+example : Proof.Lower.initTy false vfltTy = false ∧ Proof.Lower.initTy true vfltTy = false := by decide
+example : Proof.Lower.initTy false vatomTy = false ∧ Proof.Lower.initTy true vatomTy = false := by decide
+
+end E2EInit
 
 end VerifiedCC.IR.Lc.LowerTestsVolatile

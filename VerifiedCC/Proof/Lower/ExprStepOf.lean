@@ -26,6 +26,9 @@ instruction, `callUB` included, which the calls' proof covers):
 
 * a stuttering target step keeps the match (`exprStep_stutter`);
 * the mid-stage of a combined redex (`MidMAt`) is `hMid` (lane A21);
+* a volatile initialiser whose `vstore` is next (`InitVolMAt`) is
+  `initVolM_step` (C's `C.Step.initVol` with the same event, or C's
+  undefined initialisation);
 * `FullMAt`'s decided loop condition and ready condition are `h.dec`
   and `h.ready`; with the operand's code all run, `h.done`;
 * otherwise the operand's code has a first statement. `MRAt.decomp` finds

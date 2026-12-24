@@ -140,8 +140,12 @@ qualifiers `flt?` admits. The lowering itself
 subobject's volatility (a `vstore` into a volatile one), and a raw
 volatile initialisation can meet both this guard and `LowIAt.store`
 with a `vstore`. The simulation (`done_init`) cases on the subobject's
-volatility: an `init` is matched by `C.Step.initV`, a `vstore` by
-`C.Step.initVol` (`initVol_step`). -/
+volatility. Under its invariants, a successful `init` is matched by
+`C.Step.initV`, and a successful `vstore` by `C.Step.initVol`
+(`initVol_step`): the `vstore` asks writable bytes (`Mem.Store`), which
+an automatic object the invariant admits has (`InvAt.initWritable`). A
+failed one, or a value with no event value, is matched by C's undefined
+initialisation (`initUB`, `initVolUB`). -/
 def initTy : Bool → QualType → Bool
   | false, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome
   | true, q => (VerifiedCC.Frontend.Slice.QualType.sliceV? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome

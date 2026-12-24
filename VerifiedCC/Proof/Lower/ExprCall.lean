@@ -11,7 +11,8 @@ import VerifiedCC.Proof.Lower.Assemble
 `ExprFactsAt.call` for `exprMatchAt fl` (`exprMatch_call_of`): at a call
 instruction, the expression match is `FullMAt`'s first case with the call
 at the head of the code (a combined redex in between its load and its
-store has an instruction other than a call next, `MidMAt.head`; a decided
+store has an instruction other than a call next, `MidMAt.head`; so does a
+volatile initialiser whose `vstore` is next, `InitVolMAt.head`; a decided
 or ready condition branches next, `DecRAt`, `FullRAt`):
 
 * the call is the head of the operand match's code: C catches up on
