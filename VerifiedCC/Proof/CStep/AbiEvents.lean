@@ -317,7 +317,7 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
   case emitNil => exact ⟨hs.2, by rintro _ ⟨⟩⟩
   case volRMW =>
     exact ⟨⟨VolRMW.unitOK ‹_›, trivial⟩, by rintro _ ⟨⟩⟩
-  case volRMWReadConflictUB | asmVolRMWConflictUB =>
+  case volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB =>
     exact ⟨⟨List.take_unitOK (VolRMW.unitOK ‹_›) 1, trivial⟩, by rintro _ ⟨⟩⟩
   case volRMWUB =>
     exact ⟨⟨VolRMWReadEvs.unitOK ‹_›, trivial⟩, by rintro _ ⟨⟩⟩

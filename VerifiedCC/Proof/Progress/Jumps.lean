@@ -375,7 +375,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
@@ -455,7 +455,7 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
   | asmNext | asmEnter => simp [SInvGR, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmConflictTmpsUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

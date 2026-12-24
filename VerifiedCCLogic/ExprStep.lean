@@ -28,8 +28,23 @@ namespace VerifiedCC.Logic
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
-/-- A continuation that is not an inline assembly operand's. -/
-def NotAsm (c : ExprCont) : Prop := ∀ info outs ins res i, c ≠ .asmOp info outs ins res i
+/-- The continuation under the temporaries of calls returned in memory
+(`ExprCont.tmps`). -/
+def stripTmps : ExprCont → ExprCont
+  | .tmps _ c => stripTmps c
+  | c => c
+
+/-- A continuation that is not an inline assembly operand's, also under
+the temporaries of calls returned in memory. -/
+def NotAsm (c : ExprCont) : Prop := ∀ info outs ins res i, stripTmps c ≠ .asmOp info outs ins res i
+
+/-- Not an operand's: no conflict with an earlier operand
+(`Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). -/
+theorem NotAsm.noConflict {c : ExprCont} (hc : NotAsm c) (fp : Footprint) : ¬ c.asmConflict fp := by
+  induction c with
+  | asmOp info outs ins res i => exact absurd rfl (hc info outs ins res i)
+  | tmps bs c ih => exact ih hc
+  | _ => exact id
 
 theorem plugRet_PE {X : Ctx} {m : Mem} {r r₀ x r' : RExpr} (hp : PlugRet r r₀ x r') :
     ∀ {e}, PE X m e r → ∃ e₀, PE X m e₀ r₀ := by
@@ -234,6 +249,8 @@ theorem step_PE {L : Linked} {E : EnvSpec} {log : List Event} {e : Ast.Expr} {r 
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
   case tmpsEnd hdone => simp [hd] at hdone
+  case asmConflictTmpsUB hx => exact absurd hx (hc.noConflict _)
+  case asmVolRMWConflictTmpsUB => exact absurd ‹ExprCont.asmConflict _ _› (hc.noConflict _)
   case exprStep =>
     rename_i r₀ x r' m' hnc hpr hr
     have hp : Plug r r₀ x r' := by
@@ -409,6 +426,8 @@ theorem step_inertA {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
   case tmpsEnd hdone => simp [hd] at hdone
+  case asmConflictTmpsUB hx => exact absurd hx (hc.noConflict _)
+  case asmVolRMWConflictTmpsUB => exact absurd ‹ExprCont.asmConflict _ _› (hc.noConflict _)
   case exprStep =>
     rename_i r₀ x r' m' _ hplr hr
     have hp' : Plug r r₀ x r' := by

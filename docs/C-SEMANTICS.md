@@ -3203,11 +3203,15 @@ destination's padding through a character type is defined. Indeterminate member 
   removes it again (`Cont.dropBase`). A jump out of a statement
   expression that abandons the full expression (`goto`, `break`,
   `continue`, `return`) therefore leaves the object allocated until the
-  caller's activation returns, unreachable: address space only
-  (restriction 1). Placing the object can fail as placing any automatic
-  object can; where the parameters then cannot be bound, the call is
-  undefined (`Step.callUB`), the existing restriction for parameters
-  (*Restrictions*). The lifetime only adds a block no source access can
+  caller's activation returns, unreachable by the source: address
+  space only (restriction 1), though an `asm` block's contract sees it
+  as it sees every object of the units (`Mem.envView`). C17 6.2.4p8
+  also ends such a lifetime with a full declarator; the model ends it
+  with each variable length array bound's evaluation (`.vlaBound`), a
+  shorter lifetime no rule can observe (no `f().a`). Placing the object
+  can fail as placing any automatic object can; where the parameters
+  then cannot be bound, the call is undefined (`Step.callUB`, within
+  its guards), the existing restriction for parameters (*Restrictions*). The lifetime only adds a block no source access can
   reach, so no C17 behaviour becomes undefined.
 * <a id="c17-C2-2"></a>**The value of an internal call returned in
   memory (C17 6.2.6.1p6; Quake Q5 PR C2).** A return into a caller of
@@ -3225,8 +3229,9 @@ destination's padding through a character type is defined. Indeterminate member 
   value is the returned one. A definition that reaches its closing brace
   without a value stores nothing, and the caller receives the missing
   value, whose use is undefined (6.9.1p12; `Step.retInternalMemMissing`).
-  The store cannot fail: the object is the caller's fresh, live,
-  untyped block of the result's size and alignment.
+  The object cannot fail the store: it is the caller's fresh, live,
+  untyped block of the result's size and alignment (the value must
+  still be of the result's size, with a layout `PadStore` knows).
 * <a id="c17-C2-3"></a>**The exposure at an internal return in memory
   (Quake Q5 PR C2).** When a function of the units returns a structure
   in memory to a caller of the units, the return exposes every object

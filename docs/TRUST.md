@@ -2023,7 +2023,8 @@ assumes of the other code in the process:
   definition records the result object it allocates for the callee in
   the same way (`C.CallStep.internalMem`; docs/C-SEMANTICS.md,
   [c17-C2-1](C-SEMANTICS.md#c17-C2-1)), an object of the caller that
-  lives until the end of the containing full expression. The return
+  lives until the end of the containing full expression (or, if a jump
+  abandons that full expression, until the caller returns). The return
   into the caller is chosen by the returning function's result type,
   as the call is: `C.Step.retInternalMem` stores a result returned in
   memory into that object, and `C.Step.retInternal` returns any other

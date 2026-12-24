@@ -93,6 +93,8 @@ def table : List (Name × Class) := [
   (``Step.gotoInUB, alloc),
   (``Step.asmConflictUB, neither),  -- an asm operand conflict
   (``Step.asmVolRMWConflictUB, neither),  -- an operand conflict after a made read
+  (``Step.asmConflictTmpsUB, neither),  -- as asmConflictUB, under a call's temporaries
+  (``Step.asmVolRMWConflictTmpsUB, neither),  -- as asmVolRMWConflictUB, under a call's temporaries
   (``Step.asmUB, neither),  -- after `AllPlaced` only `Reveal.known` applies
   (``Step.asmS0UB, neither),  -- after `AllPlaced` only `Reveal.known` applies
   (``Step.asmPlaceUB, reveal),

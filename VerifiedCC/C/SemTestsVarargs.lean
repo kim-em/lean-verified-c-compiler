@@ -2125,7 +2125,7 @@ Not as an operand of an `asm` block. As `fltCallOut_no_ub`
 (SemTestsFloat) for `FltCallOut`; `call_va_long_double_no_ub` is an
 instance. -/
 theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
-    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
+    (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (hac : ∀ fp, ¬ c.asmConflict fp)
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target (L.enums a.unit) r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target (L.enums a.unit) r)
     (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids)
@@ -2156,6 +2156,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictTmpsUB hx => cases hs; exact hac _ hx
   | allocaUB hi hp _ _ _ => cases hs; exact hal _ _ _ _ _ _ _ _ hp hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
@@ -2179,7 +2180,7 @@ theorem call_va_long_double_no_ub (E : EnvSpec) (log : List Event) (k : Cont) (s
       none .wrong := by
   have hk : ∀ k ∈ [RExpr.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []],
       ∃ v fp, k = .val v fp := by simp
-  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  refine vaCallOut_no_ub _ _ _ (fun _ _ => nofun) (fun _ _ _ _ _ => nofun) (fun _ h => h) ?_ ?_ ?_ ?_ ?_ ?_ ?_
   · intro r r' e' hp
     rcases plug_vals hk hp with rfl | ⟨v, fp, rfl⟩
     · refine ⟨fun h => h.2, fun h => ?_, fun h => h⟩

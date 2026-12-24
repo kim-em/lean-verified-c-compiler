@@ -180,6 +180,8 @@ theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {
     | (exact absurd rfl (hc _ _ _ _ _))
     | skip
   case tmpsEnd h => simp [hd] at h
+  case asmConflictTmpsUB hx => exact absurd hx (hc.noConflict _)
+  case asmVolRMWConflictTmpsUB => exact absurd ‹ExprCont.asmConflict _ _› (hc.noConflict _)
   case exprStep =>
     rename_i r₀ x r' m' _ hplr hr
     have hp' : Plug r r₀ x r' := by

@@ -6548,6 +6548,31 @@ withdrawn.
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
 | `q5-gone-wrong` | C/Step | Step.retOutMemGone: undefined, not the environment's violation | C/SemTestsRetMem `gone_envWrong` | not measured |
 
+## Quake Q5 C2-int: an internal call whose result is returned in memory
+
+The rules mutated here are `C.CallStep.internalMem`, `C.Step.tmpsEnd`,
+`C.Step.retInternal`, `C.Step.retInternalMem`, `C.Step.asmConflictTmpsUB`
+and `C.ExprCont.asmConflict`; see their definitions. The seven mutations
+below, of a premise, a case or a result, are not yet run (the weekly
+hosted run takes them). Each changes a rule that one assertion of
+`VerifiedCC/C/SemTestsInternalMem.lean` or `VerifiedCC/C/SemTestsAsm.lean`
+rejects. The same PR re-laid out `Step.retInternal`'s premises and
+`CallStep.internalMem`'s, so that the hunks of `c-r1-call-settle`,
+`c-r1-call-identical`, `c-r1-dangling-arg`, `va-internal-variadic`,
+`va-internalvol-variadic`, `cc-retinternal-bycall`,
+`cc-retinternal-plugret` and `atom-param-nonatomic` again match once,
+with unchanged tests.
+
+| Mutation | Module | Change | Test | Kill |
+|---|---|---|---|---|
+| `q5-c2-tmpsend-free` | C/Step | Step.tmpsEnd: the temporaries are not freed | C/SemTestsInternalMem `call_ret_end` | not measured |
+| `q5-c2-tmpsend-base` | C/Step | Step.tmpsEnd: the temporaries stay in the activation's base | C/SemTestsInternalMem `call_ret_end` | not measured |
+| `q5-c2-internalmem-tmp` | C/Step | CallStep.internalMem: the result object is no temporary of the full expression | C/SemTestsInternalMem `call_mem` | not measured |
+| `q5-c2-retmem-nostore` | C/Step | Step.retInternalMem: the caller resumes from the memory before the store | C/SemTestsInternalMem `ret_mem_stores` | not measured |
+| `q5-c2-retinternal-any` | C/Step | Step.retInternal: a result returned in memory may be returned directly | C/SemTestsInternalMem `ret_mem_only` | not measured |
+| `q5-c2-asmconflict-tmps` | C/Step | Step.asmConflictTmpsUB: no conflict under a call's temporaries is undefined | C/SemTestsAsm `asm_conflict_tmps_ub` | not measured |
+| `q5-c2-asmconflict-def` | C/Step | ExprCont.asmConflict: no conflict seen under a call's temporaries | C/SemTestsAsm `asm_vol_rmw_read_conflict_tmps_ub` | not measured |
+
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 
 The rules mutated here are `C.CallStep.external`,

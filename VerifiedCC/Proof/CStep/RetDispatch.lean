@@ -24,11 +24,12 @@ false), the `Step.retInternalMem` family (`retInternalMem`,
   in every state reachable in the open semantics (`openInit`, `Star`),
   every activation, the current one and every suspended frame's, whose
   function returns its result in memory has a result object
-  (`Act.DestOK`). The case the semantics gives no step to, a return
-  into a caller of the units with `retInMem` true and no result object,
-  is so never reached: an internal call of such a function is
-  `CallStep.internalMem`, which provides the object, and a call in from
-  the environment provides one (`InArgs.mem`).
+  (`DestOK`). A return into a caller of the units with `retInMem` true
+  and no result object, which the memory path cannot take, is so never
+  reached: an internal call of such a function is
+  `CallStep.internalMem` or `CallStep.internalMemVol`, which provide the
+  object, and a call in from the environment provides one
+  (`InArgs.mem`).
 
 Untrusted: this file proves facts of the step relation, used by no
 statement.

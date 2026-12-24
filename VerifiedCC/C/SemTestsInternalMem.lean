@@ -29,16 +29,20 @@ in the caller's base (`Cont.addBase`); docs/C-SEMANTICS.md, c17-C2-1.
   block 2 and drops it from the caller's base, restoring the
   continuation the call started from (`base_roundtrip`).
 * **The whole call** (`call_ret_end`): call, `return;`, return, end of
-  the full expression, in four steps, with block 2 dead at the end.
-* **A jump abandoning the full expression** leaves the temporary to the
-  caller's return (`addBase_scopes`): it is among the scopes the return
-  frees (`Cont.scopes`), however deep the jump's continuation.
+  the full expression, in four steps, with block 2 dead at the end and
+  the missing value ready to be discarded.
+* **The temporary is in the caller's scopes** (`addBase_scopes`): under
+  a continuation of a loop, a block and a sequence, `Cont.addBase` puts
+  it among the scopes a normal return frees (`Cont.scopes`), which is
+  what leaves it to the caller's return when a jump abandons the full
+  expression. (No jump is taken here.)
 * **A return whose pointer fragment cannot be exposed is undefined**
   (`retPast_internal_wrong`, `Step.retInternalMemShareUB`), as the
   return to the environment (`SemTestsRetMemRefused.retPast_wrong`).
 * **The dispatch is by the result type** (`ret_mem_only`): every step of
-  that return gives the caller the bytes through the result object, or is
-  undefined or refused; never `Step.retInternal`.
+  that return that resumes the caller resumes it with the bytes, from a
+  memory whose result object holds them; every other is undefined or
+  refused; never `Step.retInternal`.
 -/
 
 namespace VerifiedCC.C.SemTestsInternalMem
@@ -151,22 +155,34 @@ theorem padStore_eq {bs bs' : List AByte}
       · exact absurd hp (SemTestsRetMemRefused.t_nopad i)
 
 /-- **The dispatch is by the result type**: every step of `s`'s return
-of the 24 bytes into a caller of the units gives the caller those bytes
-through the result object (`Step.retInternalMem`), or is undefined or
-refused; never `Step.retInternal`, which would hand the value over
-without storing it. -/
+of the 24 bytes into a caller of the units that resumes the caller
+resumes it with those bytes, from a memory whose block 2, the result
+object, holds them (`Step.retInternalMem`: the store); every other step
+is undefined or refused. Never `Step.retInternal`, which would hand the
+value over without storing it. -/
 theorem ret_mem_only {c : ExprCont} {k : Cont} {stk : List Frame} {l : Option Event} {s : State}
     (hs : Step LS E log (.ret (.agg bs24) (.endBlock [] .stop) aT (.internal (.hole []) (.tmps [2] c) k aC :: stk) m₀) l s) :
-    l = none ∧ (s = .wrong ∨ s = .refused ∨ ∃ m₂, s = .expr (.val (.agg bs24) []) (.tmps [2] c) k aC stk m₂) := by
+    l = none ∧ (s = .wrong ∨ s = .refused ∨ ∃ m₂, s = .expr (.val (.agg bs24) []) (.tmps [2] c) k aC stk m₂ ∧
+      (m₂.blocks 2).map (fun blk => Mem.getBytes blk 0 24) = some bs24) := by
   cases hs with
   | retInternal h => exact absurd h (by decide)
   | retIndetUB | retNoreturnUB | retInternalMemShareUB => exact ⟨rfl, .inl rfl⟩
   | retInternalMemRefused => exact ⟨rfl, .inr (.inl rfl)⟩
-  | retInternalMem _ _ hv _ _ hpad _ _ hp =>
+  | retInternalMem _ hd hv hn _ hpad hst hx hp =>
     cases hv
     obtain rfl := padStore_eq hpad
     cases hp
-    exact ⟨rfl, .inr (.inr ⟨_, rfl⟩)⟩
+    cases hd
+    cases hn
+    obtain rfl := SemTestsRetMemRefused.exposeFrags_bs24_eq hx
+    cases hst with
+    | mk hr hb _ _ =>
+      change Mem.Resolve m₀ (.blk 2 0 .whole) _ _ _ _ at hr
+      cases hr with
+      | blk hb' =>
+        rw [m₀_blocks2] at hb'; cases hb'
+        rw [m₀_blocks2] at hb; cases hb
+        exact ⟨rfl, .inr (.inr ⟨_, rfl, by decide⟩)⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemShareUB hne
     | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
@@ -188,7 +204,7 @@ theorem freed_dead : ((m₀.freeAll [2]).blocks 2).map (·.alive) = some false :
 
 /-- **The whole call**: `s();` as an expression statement, through the
 call, `s`'s `return;`, the return and the end of the full expression, to
-the missing value discarded, with block 2 dead and the caller's
+the missing value ready to be discarded, with block 2 dead and the caller's
 continuation as before the call. -/
 theorem call_ret_end (stk : List Frame) :
     let k := Cont.endBlock [] .stop
@@ -204,10 +220,12 @@ theorem call_ret_end (stk : List Frame) :
 
 /-! ### A jump abandoning the full expression -/
 
-/-- **The temporary is the caller's to free at its return**: recorded
-in the base, it is among the scopes `Step.retInternal` (and every other
-return) frees (`Cont.scopes`), below any continuation of nested
-blocks and loops that a jump may abandon. -/
+/-- **The temporary is among the caller's scopes**: recorded in the
+base (`Cont.addBase`), it is among the scopes a normal return frees
+(`Cont.scopes`), here below a loop, a block and a sequence. A jump that
+abandons the full expression keeps the base (`Cont.breakOut`,
+`Cont.continueAt`, `keptPart`), so the return frees the object then.
+No jump is taken here. -/
 theorem addBase_scopes (rest : List Stmt) (c : Ast.Expr) (body : Stmt) :
     2 ∈ ((Cont.loopWhile c body (.endBlock [5] (.seq rest (.endBlock [] .stop)))).addBase 2).scopes := by
   simp [Cont.addBase, Cont.scopes]

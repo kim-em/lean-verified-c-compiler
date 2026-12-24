@@ -377,8 +377,10 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
     | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
-/-- **A unit-internal call starts an activation with no result object**
-(`CallStep.internal` binds the parameters of `Act.start`), so its return is
+/-- **An ordinary unit-internal call starts an activation with no result
+object**: `BindParams` from `Act.start` (as `CallStep.internal` binds the
+parameters; `CallStep.internalMem` starts from `Act.startIn` instead) keeps
+`resDest = none`, so the return is
 never the memory path: a normal one is `retInternal`, as before (the
 other outcomes: `internal_ret_steps`). -/
 theorem internal_call_no_dest {L : Linked} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {m : Mem}
