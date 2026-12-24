@@ -6780,6 +6780,13 @@ with `ToAbi`), with the same named targets, and added the four below,
 each killed by its named test in VerifiedCC/C/SemTestsCallOutMem.lean
 when run locally.
 
+Known ELSEWHERE: `q5-placemem-refused` (the refusal of an unplaceable
+buffer made undefined) is rejected first by an unchanged proof,
+`VerifiedCC/C/SemTestsVarargs.lean:2324` (`| call _ hcs => subst hw;
+cases hcs`), whose claim no longer holds once `placeMemRefused` goes to
+`.wrong`, so its named test `call_mem_refused` is not reached. This
+predates PR C2-ext and is passed to the test infrastructure.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
