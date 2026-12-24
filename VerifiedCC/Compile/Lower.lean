@@ -271,6 +271,14 @@ def readKind (T : Target) (es : Array EnumInfo) (q : QualType) : LoadKind :=
   | some (c, _) => if c.picks then .char else .plain
   | none => .plain
 
+/-- `readKind` never gives `entry`, which the lowering gives only to the
+entry reads of volatile parameters (`markEntry`). -/
+theorem readKind_ne_entry (T : Target) (es : Array EnumInfo) (q : QualType) : readKind T es q ≠ .entry := by
+  unfold readKind; split
+  · nofun
+  · split <;> nofun
+  · nofun
+
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
 def alignOfQ (T : Target) (es : Array EnumInfo) (q : QualType) : LM Nat :=
@@ -285,10 +293,14 @@ def alignOfQ (T : Target) (es : Array EnumInfo) (q : QualType) : LM Nat :=
 /-- Whether a volatile access of IR type `t`, read as `k`, is one the
 lowering makes: an integer or a pointer to an object. A floating one is
 refused (#1004 is undecided), and so is one of a pointer to a function
-(its chunk, `C.Chunk.fnPtr`, is not the IR type's). -/
+(its chunk, `C.Chunk.fnPtr`, is not the IR type's). The kind `entry` is
+refused too: it marks an ordinary `load` only (`IR.LoadOk`), and a
+`vload` of kind `entry` has no step (`IR.VolInstrStep.load`), so
+`loadI` never emits one. -/
 def volOk : Sty → LoadKind → Bool
   | .flt _, _ => false
   | _, .fnPtr => false
+  | _, .entry => false
   | _, _ => true
 
 /-- A `va_arg` type the lowering reads with one `vaArg`: a promoted
@@ -1505,6 +1517,71 @@ def stmtList (X : SCtx) : List Ast.Stmt → (floats : Bool := false) → LM (Lis
   termination_by ss => sizeOf ss
 end
 
+/-! ### The entry of a function with volatile parameters -/
+
+/-- The volatile parameters' initialisations that a function with
+volatile parameters makes on entry (`C.volEntry`), in parameter order:
+each one's object initialised with the value its binding stored
+(`C.paramRead`), a volatile write (`C.Step.initVol`). -/
+def entryInits (body : FunctionBody) : List Ast.Stmt :=
+  body.params.toList.filterMap fun p =>
+    if p.var.type.quals.volatile then some (.init p.var.name #[.store #[] (C.paramRead p)]) else none
+
+theorem volEntry_eq (body : FunctionBody) :
+    C.volEntry body = .block #[] ((entryInits body).toArray.push body.body) := rfl
+
+/-- The statement a definition runs on entry, as the C semantics' call
+chooses it (`C.CallStep.internal`, `C.CallStep.internalVol`): `C.volEntry`
+for a function with a volatile parameter, else its body. -/
+def entrySrc (body : FunctionBody) : Ast.Stmt :=
+  if C.hasVolParam body then C.volEntry body else body.body
+
+/-- A lowered statement's reads made `entry` reads (`LoadKind.entry`):
+the lowering of a volatile parameter's initialisation (`initStep`'s
+`.store` of `C.paramRead`) is the read of the parameter's slot, through
+the parameter's type with `volatile` removed (a `load`), then its
+`vstore`. That read is `C.EntryRead`, which C exempts from the volatile
+rule; `IR.LoadOk` asks of an `entry` read that it is of a slot, instead
+of `NoVolHit`. Only instructions and sequences are visited: such a
+lowered initialisation has no other statement. -/
+def markEntry : Lc.Stmt → Lc.Stmt
+  | .instr (.load x a al _) => .instr (.load x a al .entry)
+  | .seq a b => .seq (markEntry a) (markEntry b)
+  | s => s
+
+/-- The first `k` left children along the right spine of `.seq`s
+marked (`markEntry`), the rest kept. If the spine ends before `k`
+children are visited, `markEntry` is applied to the terminal node it
+reaches, whole: so on `seqList`'s right-nested `.seq`s of `n`
+statements, `markSeq k` marks the first `k` of them when `n > k`, and
+all `n` when `n ≤ k` (with `n = k`, the last statement is that terminal
+node). The entry caller (`entryStmt`) leaves the body untouched for a
+separate reason: its lowered block is the `k` initialisations followed
+by the body statement, `k + 1` statements, so the body is the
+remainder after `k` spine steps, never marked. -/
+def markSeq : Nat → Lc.Stmt → Lc.Stmt
+  | 0, s => s
+  | k + 1, .seq a b => .seq (markEntry a) (markSeq k b)
+  | _ + 1, s => markEntry s
+
+/-- `markSeq k` applied to the body of a lowered block (`.scope`); any
+other statement is kept. Its intended use is the entry block's shape
+(`entryStmt`): `C.volEntry`'s block, whose lowered body is the `k`
+initialisations followed by the body statement. -/
+def markInits (k : Nat) : Lc.Stmt → Lc.Stmt
+  | .scope ss s => .scope ss (markSeq k s)
+  | s => s
+
+/-- **The statement a definition runs on entry, lowered** (`entrySrc`).
+For a function with a volatile parameter, `C.volEntry`'s block lowered
+by `stmt`, its first statements, the volatile parameters'
+initialisations (`entryInits`), with their reads marked `entry` reads
+(`markInits`). Otherwise the body. -/
+def entryStmt (X : SCtx) (body : FunctionBody) (floats : Bool := false) : LM Lc.Stmt :=
+  if C.hasVolParam body then do
+    pure (markInits (entryInits body).length (← stmt X (C.volEntry body) floats))
+  else stmt X body.body floats
+
 /-! ### Functions and units -/
 
 /-- Run a lowering from the empty state. -/
@@ -1539,7 +1616,8 @@ in registers included). Its parameters and locals are slots
 declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
-tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
+tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). Its body
+is the lowering of the statement it is entered at (`entryStmt`). -/
 def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
@@ -1558,7 +1636,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
-  let b ← run (stmt X body.body floats)
+  let b ← run (entryStmt X body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
   -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
@@ -1566,7 +1644,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
          tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
-         pos := LowerPos.sitePos d body b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
 
 /-- **The refusal of a `const` common definition** (issue #1077): a
 common definition (`GlobalVar.isCommonDef`) whose type is `const`
@@ -1594,7 +1672,10 @@ lowers the others, with `resTemp` as the temp entry parameter
 (`Lc.Func.resParam`): the compiled code receives the caller's address
 there, before the parameters, with no slot or block for it (`C.InArgs.mem`
 keeps it as call metadata, `C.Act.resDest`), and returns it
-(`entryType`). The body is lowered with temporaries from 1, so that it
+(`entryType`). The statement the definition is entered at (`entryStmt`:
+the body, or for a volatile parameter `C.volEntry`'s block, whose
+parameter initialisations run first, after the result pointer is
+received and before the body) is lowered with temporaries from 1, so that it
 never sets `resTemp`; `return x;` copies into the object it addresses (`retMem`).
 A definition reaching its closing `}` returns `.void`, any INTEGER
 bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
@@ -1616,13 +1697,13 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
-  let b ← runFrom 1 (stmt X body.body floats)
+  let b ← runFrom 1 (entryStmt X body floats)
   let b := setPaths b b
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
          tables := { target := T, comps := P.composites, enums := P.enums }, params,
          resParam := some ⟨.ptr, resTemp⟩, va := none, body := b,
-         pos := LowerPos.sitePos d body b, declPos := some d }
+         pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
 memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such

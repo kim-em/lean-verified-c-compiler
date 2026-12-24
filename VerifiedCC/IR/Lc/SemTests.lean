@@ -1431,7 +1431,7 @@ theorem lc_vol_arr_vload :
     simp only [Mem.setBytes, varr7, varr, arr] at this
     simp only [Ptr.loc, Mem.locOf]
     omega
-  refine .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (by decide)
+  refine .load (q := .blk 0 4 .whole) (b := 0) (off := 4) nofun (by decide)
     (Mem.Load.mk (.blk memVDs_block rfl rfl (by decide) hal) memVDs_block (.int (ints := [7, 0, 0, 0]) ?_ ?_))
     (Mem.Reveal.known memVDs_block rfl rfl) .int
   · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
@@ -1482,7 +1482,7 @@ theorem lc_vstore_ro_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vsRO mem
 theorem lc_vload_none : ¬ ∃ ev ρ' m', VolInstrStep ctxArr ρ₁ vlE memE ev ρ' m' := by
   rintro ⟨ev, ρ', m', h⟩
   cases h with
-  | load _ hL _ _ => cases hL with | mk _ hb _ => simp [memE] at hb
+  | load _ _ hL _ _ => cases hL with | mk _ hb _ => simp [memE] at hb
 
 /-- ... so each goes wrong, by `volUB` ... -/
 theorem lc_vol_fail_wrong {a : Act} {k : Cont} {stk : List Frame} {E : EnvSpec} {log : List Event}
@@ -1519,7 +1519,24 @@ undefined, `C.VolAbi` giving it none). -/
 theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef memArr x :=
   .indet (by simp [VolDef])
 
-/-! ### An ordinary access is undefined on a volatile byte (`NoVolHit`)
+/-- The volatile load of `lc_vol_arr_vload` marked `entry` has no step,
+in any context: with no slot, and also in `ctxArr`, whose slot 0 is the
+block read, where the same `vload` marked `plain` steps
+(`lc_vol_arr_vload`). The `entry` marker is for an ordinary `load`
+(`InstrStep.load`, `IR.LoadOk`), and `VolInstrStep.load` rejects it, so
+it neither reads by the slot rule nor makes an event. The rule is
+shared by Lc and block Cfg. -/
+theorem lc_vload_entry_none (X : Cfg.Ctx) :
+    ¬ ∃ ev ρ' m', VolInstrStep X ρ₁
+      (.vload (t := .cint) ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) 4 .entry) memVDs ev ρ' m' := by
+  rintro ⟨_, _, _, h⟩
+  cases h with
+  | load hk => exact hk rfl
+
+/-! ### An ordinary access other than an entry read is undefined on a volatile byte (`NoVolHit`)
+
+An entry read (`LoadKind.entry`) asks `LoadOk`'s slot condition instead;
+its tests have their own subsection below.
 
 A 16-byte block declared as a structure of sixteen `char` members
 (`bytesComp`) whose members 4 to 7 are `volatile`: the volatile bits of
@@ -1819,7 +1836,7 @@ theorem loadAt_blk {ch : LoadKind} {m : Mem} {c : Chunk} {al b₀ o₀ b off : N
     rcases h.fnPtr_cases with h | h
     · exact hv h
     · exact hl h
-  | char => exact hv h
+  | char | entry => exact hv h
 
 /-- The 8-byte load of a pointer to a function (`LoadKind.fnPtr`) from
 offset 0, which reaches into the volatile word, has no step, though its
@@ -1873,6 +1890,86 @@ theorem lc_load_char_volatile_stuck :
     intro blk h
     rw [hb] at h; cases h
     exact bytes_noVolBits _ rfl rfl (by decide) (by decide)
+
+/-! ### An entry read asks only that it be of a slot (`LoadOk`) -/
+
+/-- **An entry read** (`LoadKind.entry`) of byte 5 of `memV5c`, a block-IR
+test of the resolved-slot condition (`IR.LoadOk`), which is broader
+than C's `EntryRead`: the read is of an interior byte, through a
+temporary, not the generated read of a named parameter. Byte 5 is
+volatile; the read steps, reading `0`, in an activation whose slot 0 is block 0
+(`IR.LoadOk`): the character load there has none
+(`lc_load_char_volatile_stuck`). In a context where no slot is block 0
+it has none: an entry read is valid only at a slot. -/
+theorem lc_load_entry_slot :
+    InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 0)) memV5c ∧
+    ¬ ∃ ρ' m', InstrStep { ctxArr with slot := fun _ => none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 5 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ρ' m' := by
+  have hb : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
+  have hal : ∀ o, Mem.Aligned memV5c (.blk 0 o .whole) 1 := by
+    intro o pl ⟨hc, _⟩
+    simp only [Mem.locOf]
+    omega
+  refine ⟨.load (q := .blk 0 5 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 5)) hb (.int (ints := [0]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ⟨0, rfl⟩, ?_⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load _ _ hok =>
+    obtain ⟨_, hs⟩ := hok
+    cases hs
+
+/-- `memV5c` with a second live block, `arr`, at block 1. -/
+def memV5c2 : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5c else if b = 1 then some arr else none }
+
+/-- The other corners of the slot condition, in `memV5c2`: an entry read
+of byte 4, beside the volatile byte 5 and not volatile itself, steps in
+an activation whose slot 3 is block 0, reading `7` (slot membership
+suffices, whatever the volatile bits, and the slot's number need not be
+its block's); in an activation whose only slot is the other live block
+(slot 0 is block 1), the entry read of block 0 has no step (a populated
+slot map, even of a live block, does not suffice). -/
+theorem lc_load_entry_slot_corners :
+    InstrStep { ctxArr with slot := fun s => if s = 3 then some 0 else none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c2 ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))).set ⟨.int .b8 true, ⟨2⟩⟩ (.int 7)) memV5c2 ∧
+    ¬ ∃ ρ' m', InstrStep { ctxArr with slot := fun s => if s = 0 then some 1 else none } (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c2 ρ' m' := by
+  have hb : memV5c2.blocks 0 = some arrV5c := by simp [memV5c2]
+  have hal : ∀ o, Mem.Aligned memV5c2 (.blk 0 o .whole) 1 := by
+    intro o pl ⟨hc, _⟩
+    simp only [Mem.locOf]
+    omega
+  refine ⟨.load (q := .blk 0 4 .whole) (by decide) (.char (.load (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal 4)) hb (.int (ints := [7]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by decide))) ⟨3, rfl⟩, ?_⟩
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load he hl hok =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval { ctxArr with slot := fun s => if s = 0 then some 1 else none }
+        (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 4 .whole))) = some (.ptr (.blk 0 4 .whole)) := by decide
+    rw [hq] at he; cases he
+    obtain ⟨rfl, rfl⟩ := loadAt_blk hl
+    obtain ⟨s, hs⟩ := hok
+    by_cases h0 : s = 0
+    · subst h0; cases hs
+    · simp [h0] at hs
+
+/-- Slot membership is not all an entry read asks: its read must still
+be valid (`Mem.LoadV`). In `ctxArr`, whose slot 0 is block 0, the entry
+read one byte past the end of the 16-byte block has no step. -/
+theorem lc_load_entry_past_end :
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))) (.load (t := .int .b8 true) ⟨2⟩ (.temp ⟨1⟩) 1 .entry) memV5c ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load he hl _ =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 16 .whole))) = some (.ptr (.blk 0 16 .whole)) := by decide
+    rw [hq] at he; cases he
+    obtain ⟨_, _, hL⟩ := Mem.LoadV.toLoad hl
+    cases hL with
+    | mk hr hb _ =>
+      have : memV5c.norm (.blk 0 16 .whole) = .blk 0 16 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' _ _ hsz _ =>
+        have h0 : memV5c.blocks 0 = some arrV5c := by simp [memV5c]
+        rw [h0] at hb'; cases hb'
+        simp [arrV5c, Mem.setBytes, arr, Cfg.chunkOf] at hsz
+        exact absurd hsz (by decide)
+
+/-! ### An ordinary access other than an entry read on a volatile byte, continued -/
 
 /-- The ordinary store and initialisation of `9` into the first word of
 `memV` (which holds `7`), disjoint from its volatile word, step: the check is of the access's

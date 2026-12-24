@@ -279,7 +279,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
   | asmPlaceUB _ hrs hok =>
     obtain rfl := rs_single hrs
     have hl : asmItems info #[] #[asmVoidIn] [.val (.int 0) []] =
-        [⟨false, false, false, asmVoidIn.ty, .val (.int 0) [], lvRepr asmVoidIn⟩] := by simp [asmItems]
+        [⟨false, false, false, asmVoidIn.ty, .val (.int 0) [], lvRepr asmVoidIn, rootedLv asmVoidIn⟩] := by simp [asmItems]
     rw [hl] at hok
     have := (hok _ (List.mem_singleton_self _)).2.1 ⟨rfl, _, _, rfl⟩
     exact Bool.false_ne_true this

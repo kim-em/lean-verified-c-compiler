@@ -6,7 +6,8 @@
    flag where the block's declared layout holds the path (C.MemberRepr),
    so the intake admits it (Slice.memberPun). The cast back to an
    enclosing union from a member's address, ((union u *)(void *)&g.i)->c,
-   stays out by slice.union-addr (reject/voidptr-backcast.c). */
+   beside an unsequenced store stays out by slice.union-unseq
+   (reject/voidptr-backcast.c). */
 int putchar(int c);
 
 struct enc { int kind; };

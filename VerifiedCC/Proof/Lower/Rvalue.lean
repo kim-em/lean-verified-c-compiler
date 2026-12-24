@@ -78,10 +78,12 @@ theorem succ_initI {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo
   · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
     exact succ_emitI _
 
-theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠ .fnPtr) : volOk t k = true := by
+theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠ .fnPtr) (he : k ≠ .entry) :
+    volOk t k = true := by
   unfold volOk; split
   · exact absurd rfl (ht _)
   · exact absurd rfl hk
+  · exact absurd rfl he
   · rfl
 
 /-- A read through an lvalue whose chunk is not a function pointer's
@@ -118,10 +120,10 @@ theorem volOk_sliceAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT :
       simp only [Slice.sliceQualsAt, hv, Bool.not_true, Bool.or_false, Bool.and_eq_true] at hq
       exact hq.1.1
     obtain ⟨t', qs', w', he, ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape h <;> cases he
-    · refine volOk_of (fun f h => ?_) (readKind_ne_fnPtr ?_)
+    · refine volOk_of (fun f h => ?_) (readKind_ne_fnPtr ?_) (readKind_ne_entry _ _ _)
       · cases k <;> simp [sty] at h
       · cases k <;> simp [C.chunkOf, QualType.ty]
-    · refine volOk_of (fun f h => by simp [sty] at h) (readKind_ne_fnPtr ?_)
+    · refine volOk_of (fun f h => by simp [sty] at h) (readKind_ne_fnPtr ?_) (readKind_ne_entry _ _ _)
       obtain ⟨u, uq, uw⟩ := q'
       cases u <;> simp_all [Slice.volOkTy, C.chunkOf, QualType.ty]
 

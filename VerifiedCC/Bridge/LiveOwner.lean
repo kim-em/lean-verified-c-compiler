@@ -200,7 +200,7 @@ theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : B
     rcases h.fnPtr_cases with h | h
     · exact loadV h
     · exact load h
-  exact loadV h
+  all_goals exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
@@ -245,7 +245,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
 theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by
   cases h with
-  | load _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
