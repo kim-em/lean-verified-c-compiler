@@ -4103,6 +4103,10 @@ rm -f "$r5/fifo"; mkfifo "$r5/fifo"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$r5/fifo" 2>"$r5/err" && fail "delivery: a FIFO destination must be refused" \
   || { grep -q "not a regular file" "$r5/err" && [ -p "$r5/fifo" ] && pass "delivery: a non-regular destination (a FIFO) is refused" \
        || fail "delivery: FIFO: $(head -3 "$r5/err")"; }
+# The FIFO is removed at once: a FIFO left in tests/out/ makes the next
+# gate in this worktree refuse to run (gate.sh exits 2 on a FIFO, socket or
+# device in the worktree).
+rm -f "$r5/fifo"
 #     The freestanding startup calls main with no arguments.
 printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
