@@ -1418,9 +1418,11 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     -- An `_Atomic` subobject is initialised at its non-atomic type's IR
     -- type (C17 7.17.2.1p2: initialisation is not an atomic operation;
     -- `C.Step.initV` writes at `C.accessOf`, its base's chunk). A
-    -- volatile `_Atomic` subobject is refused (docs/design/ATOMICS.md
-    -- 1.4: the lowering has no volatile atomic).
-    if sty.ty.isAtomic && sty.quals.volatile then fail "an initialiser of a volatile atomic object" else
+    -- volatile `_Atomic` subobject, by its own qualifier or an enclosing
+    -- object's (`C.volAbove`, C17 6.5.2.3p3), is refused
+    -- (docs/design/CONCURRENCY.md 1.4: no volatile atomic).
+    if sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.E.P.composites ty path.toList) then
+      fail "an initialiser of a volatile atomic object" else
     let t ← styOf X.E.T ⟨sty.ty.nonAtomic, sty.quals, sty.written⟩ fl
     let al ← alignOfQ X.E.T X.E.P.enums sty
     let (st, _) ← sub do
