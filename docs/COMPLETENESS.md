@@ -53,6 +53,7 @@ and totality owes it.
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a structural problem (`emit`'s first check; the code-model check, `X86Asm.Program.checkCodeModel`, is not run: docs/design/COMPILER-ARCH.md, section 3.5) | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (its hypothesis hn) |
 | 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5, 4 and 5b pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
 | 5b | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a section has a label of a common symbol (`commLabelFree`), checked after rows 5 and 4 pass | proved unreachable | emission's totality (`Emit.total'`): under `NamesOk` a label of a name that is not a local label's is a symbol defined at it, and a common global's symbol is defined as a common one, named once (`emitUnit_commLabelFree`, `Proof/Emit/TotalText.lean`) |
+| 5c | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a function has a dynAlloc, an alloca or a release (the interim `Emit.noDynForms`, deciding `Emit.NoDynForms`, docs/design/VLA.md section 10, rows 4a and 5), checked last, after rows 5, 4, 5b and 5a pass | proved unreachable | `Emit.total'` takes `Emit.NoDynForms`; `Main.total_intake` discharges it: selection makes no dynamic-stack instruction (`noDynForms_of_lower`, `Proof/Emit/TotalUnit.lean`) and preparation adds none (`Destruct.noDynForms_prepare`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the prune of the unit of `Opt.run o (middle lc)`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
@@ -417,10 +418,11 @@ reported:
   would be stuck where C17 defines the behaviour (decision 72).
   `slice.type` at the result (`Slice.checkFunType`, as
   `retMemDefOk` fails);
-* one with an enumerated, complex, atomic, `long double`, bit-field or
-  flexible array member, or a nested union (`Slice.copyTyOk`; Enums E4
-  will lift the enumerated members), a union result, and one of more
-  than `maxCopySize` bytes: `slice.type` at the result, as above;
+* one with a complex, atomic, `long double`, bit-field or flexible array
+  member, or a nested union (`Slice.copyTyOk`; enumerated members of a
+  kind of the slice are admitted since Enums E4), a union result, and
+  one of more than `maxCopySize` bytes: `slice.type` at the result, as
+  above;
 * a result with a recorded qualifier, and a definition with an ellipsis
   or without a prototype: `slice.type` at the result, as above. The
   frontend strips an ordinary top-level qualifier (C17 6.7.6.3p5), so the

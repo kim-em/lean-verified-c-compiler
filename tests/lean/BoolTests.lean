@@ -113,12 +113,12 @@ promoted like the other narrow types. Compound assignment and `++`/`--`
 of a `_Bool`, and definitions with a `_Bool` parameter, are outside the
 slice (docs/C-SEMANTICS.md, *Known restrictions*). -/
 theorem bool_intake : True := by
-  run_tac expectEq (Slice.checkConv pos0 .toBool (qt .int) boolTy).rejections.isEmpty true
-  run_tac expectEq (Slice.checkConv pos0 .toBool (.mk (.pointer (qt .int)) {} none) boolTy).rejections.isEmpty true
-  run_tac expectEq (Slice.checkConv pos0 .toBool (qt .int) (qt .int)).rejections.isEmpty false
-  run_tac expectEq (Slice.checkConv pos0 .assign (qt .int) boolTy).rejections.isEmpty false
-  run_tac expectEq (Slice.checkConv pos0 .cast boolTy boolTy).rejections.isEmpty false
-  run_tac expectEq (Slice.checkConv pos0 .intPromotion boolTy (qt .int)).rejections.isEmpty true
+  run_tac expectEq (Slice.checkConv #[] pos0 .toBool (qt .int) boolTy).rejections.isEmpty true
+  run_tac expectEq (Slice.checkConv #[] pos0 .toBool (.mk (.pointer (qt .int)) {} none) boolTy).rejections.isEmpty true
+  run_tac expectEq (Slice.checkConv #[] pos0 .toBool (qt .int) (qt .int)).rejections.isEmpty false
+  run_tac expectEq (Slice.checkConv #[] pos0 .assign (qt .int) boolTy).rejections.isEmpty false
+  run_tac expectEq (Slice.checkConv #[] pos0 .cast boolTy boolTy).rejections.isEmpty false
+  run_tac expectEq (Slice.checkConv #[] pos0 .intPromotion boolTy (qt .int)).rejections.isEmpty true
   run_tac expectEq (rejections "_Bool b; int f(void) { b = 3; return b + (_Bool)&b; }") []
   run_tac expectEq (rejections "_Bool b; void f(void) { b += 1; }") ["slice.expr"]
   run_tac expectEq (rejections "_Bool b; void f(void) { b--; }") ["slice.expr"]

@@ -285,6 +285,7 @@ import VerifiedCC.Bridge.Access
 import VerifiedCC.Bridge.WSel
 import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
+import VerifiedCC.Bridge.AtomicMem
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.RefLabelTests
@@ -520,10 +521,12 @@ import VerifiedCC.Proof.CStep.RetAligned
 import VerifiedCC.C.RevealSharedFacts
 import VerifiedCC.C.SemTestsRevealShared
 import VerifiedCC.C.SemTestsRetMemRefused
+import VerifiedCC.C.SemTestsInternalMem
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.ResDestSteps
+import VerifiedCC.Proof.CStep.RetDispatch
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem
@@ -536,12 +539,14 @@ import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.CallSpec.Nest
 import VerifiedCC.Proof.CallSpec.TopSafe
 import VerifiedCC.Proof.CallSpec.InvReach
+import VerifiedCC.Proof.Progress.Flags
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
+import VerifiedCC.Proof.Progress.VolEntry
 import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.VaEntry

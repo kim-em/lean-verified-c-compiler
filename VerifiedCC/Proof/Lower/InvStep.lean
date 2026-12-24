@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.ExprFacts
 # The invariants of the overall relation, along every C step
 
 `InvAt fl ps s` (`Rel.lean`) is the C semantics' progress invariant
-(`Progress.SInvAt fl`, preserved by every step: `SInvAt.step`) and the positive
+(`Progress.SInvAt ⟨fl, vo, false⟩`, preserved by every step: `SInvAt.step`) and the positive
 sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
 step of the C semantics, given that the objects a step allocates have
 positive sizes: the automatic objects of every definition of the units
@@ -190,7 +190,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | litZeroBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_commit hp _ _)
-  | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
+  | vaCopy => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_commit hp _ _) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn => exact objPos_setAt (objPos_vaOvfNext hn (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _))) _ _ _
   | vaArgSse _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGetFp hg hp) _ _)) _ _ _
@@ -298,8 +298,10 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; exact objPos_bindParams hb (hO.params hdef) (hp _ rfl)
+    | internalMem hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hpl _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hpl hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
@@ -367,6 +369,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
       (fun hal ⟨ha, hpm⟩ => ⟨ha.allocLocals hal, objPos_allocLocals hal (hO.locals ha) hpm⟩) hen
       ⟨hinv.acts.1, hp _ rfl⟩).2
+  | tmpsEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hrd | retInternalMemMissing _ hrd => cases hinv.intRes.1.symm.trans hrd
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmEnter | asmS0 | asmRet | asmStep =>
     have hs := hinv.sinv
@@ -377,12 +382,12 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO hV h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl vo (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
+theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
   induction h with

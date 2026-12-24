@@ -303,7 +303,7 @@ theorem termFrame_of {E : ECtx} (hRO : ∀ x, E.I.base.stackLo ≤ x → x < E.I
   intro s ctl h a code term stk m hm hms hsp
   obtain ⟨-, hfr, -, h1, h2, h3, h4⟩ := match_frameOK hm
   have hsz : (fctx E a).fr.size = a.frame.size := by rw [hfr]; rfl
-  have hspd : a.sp = a.base - a.frame.size := rfl
+  have hspd : a.sp = a.base - a.frame.size := (match_frameOK hm).sp
   refine ⟨⟨by omega, fun x hx1 hx2 => ⟨hms.2.1 x (by omega) (by omega), hRO x (by omega) (by omega)⟩⟩, h2⟩
 
 /-- A function of `Mx.Ok` has a class for each parameter. -/

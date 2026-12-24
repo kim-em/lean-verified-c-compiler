@@ -113,6 +113,18 @@ inductive ExprCont where
   and `post`, until its store's turn (`Step.initHoldV`). -/
   | initHold (b : BlockId) (ty : QualType) (pre : List InitSlot) (path : Array SubobjectStep) (e : Ast.Expr)
       (post : List InitSlot)
+  -- Temporaries (C17 6.2.4p8; docs/C-SEMANTICS.md, c17-1544-1).
+  /-- The full expression whose value `c` takes has allocated the
+  objects `bs` for the results of calls returned in memory
+  (`CallStep.internalMem`). Their lifetimes end when its evaluation ends,
+  before `c` takes the value (`Step.tmpsEnd`). -/
+  | tmps (bs : List BlockId) (c : ExprCont)
+
+/-- Add the object `b` to the temporaries of the full expression whose
+value `c` takes (`ExprCont.tmps`), after the earlier ones. -/
+def ExprCont.addTmp (b : BlockId) : ExprCont → ExprCont
+  | .tmps bs c => .tmps (bs ++ [b]) c
+  | c => .tmps [b] c
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -305,6 +317,25 @@ def Cont.addBase (b : BlockId) : Cont → Cont
   | .initSlots b' ty slots k => .initSlots b' ty slots (k.addBase b)
   | .endSwitch k => .endSwitch (k.addBase b)
   | .stmtExpr bs v body e c k => .stmtExpr bs v body e c (k.addBase b)
+
+/-- Remove the blocks `bs` from the outermost frame of an activation's
+continuation (`Cont.base`), the inverse of `Cont.addBase` for blocks
+not already there (a fresh block is not): the temporaries of a full expression whose lifetimes end with it
+(`Step.tmpsEnd`), which `CallStep.internalMem` also adds there so that
+a jump that abandons the full expression leaves them to the activation's
+return. -/
+def Cont.dropBase (bs : List BlockId) : Cont → Cont
+  | .stop => .stop
+  | .endBlock bs' .stop => .endBlock (bs'.filter (· ∉ bs)) .stop
+  | .seq rest k => .seq rest (k.dropBase bs)
+  | .endBlock bs' k => .endBlock bs' (k.dropBase bs)
+  | .loopWhile c body k => .loopWhile c body (k.dropBase bs)
+  | .loopDo body c k => .loopDo body c (k.dropBase bs)
+  | .loopFor c st body i k => .loopFor c st body i (k.dropBase bs)
+  | .initRest b' ty steps k => .initRest b' ty steps (k.dropBase bs)
+  | .initSlots b' ty slots k => .initSlots b' ty slots (k.dropBase bs)
+  | .endSwitch k => .endSwitch (k.dropBase bs)
+  | .stmtExpr bs' v body e c k => .stmtExpr bs' v body e c (k.dropBase bs)
 
 /-- The blocks of the objects `xs` of a block, if they are among the
 blocks `keep` of the scopes the jump starts in: the block encloses the
@@ -1277,6 +1308,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = false →
+      retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
   /-- A call as `internal` to a function with volatile parameters: binding
@@ -1292,8 +1324,58 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = true →
+      retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
+  /-- **A call as `internal` to a definition whose result is returned in
+  memory** (`retInMem`, psABI §3.2.3; C17 6.2.4p8): after the arguments
+  are evaluated, the call allocates the result object, a fresh block of
+  the result's size and alignment, storage with no declared type
+  (`.untyped`, as `CallStep.externalMem`'s temporary, so that the
+  callee's return may store every byte of the result, a `const`
+  member's too: `Step.retInternalMem`). Its address is the callee's
+  result object (`Act.resDest`, `Act.startIn`); no construct of the
+  source names it. The object belongs to the caller: the full expression
+  keeps it until its evaluation ends (`ExprCont.addTmp`,
+  `Step.tmpsEnd`), and it is recorded in the caller's activation
+  (`Cont.addBase`, as `__builtin_alloca`'s object), so that a jump
+  abandoning the full expression leaves it to the caller's return
+  (until then it stays in the memory every `asm` contract sees,
+  `Mem.envView`, as every other object of the units). Where the
+  parameters cannot be bound, the call is undefined, as for `internal`
+  (`Step.callUB`, within its guards). -/
+  | internalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk u sym d body n al m₀ bt a' m' bs} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
+      (∀ v ∈ vs, Passable m v) →
+      hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →
+      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) →
+      BindParams L (Act.startIn u d body (some (.blk bt 0 .whole))) m₀ body.params.toList vs a' m' bs →
+      CallStep log e c k a stk m none
+        (.stmt body.body (.endBlock bs .stop) a' (.internal e' (c.addTmp bt) (k.addBase bt) a :: stk) m')
+  /-- As `internalMem`, for a definition with volatile parameters, which
+  it first writes (`volEntry`, as `internalVol`). -/
+  | internalMemVol {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk u sym d body n al m₀ bt a' m' bs} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = false →
+      L.CompatTy u a.unit (.function d.type) (.function fty) →
+      ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
+      (∀ v ∈ vs, Passable m v) →
+      hasVolParam body = true → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →
+      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) →
+      BindParams L (Act.startIn u d body (some (.blk bt 0 .whole))) m₀ body.params.toList vs a' m' bs →
+      CallStep log e c k a stk m none
+        (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' (c.addTmp bt) (k.addBase bt) a :: stk) m')
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- A call as `internal` to a variadic definition (C11 6.5.2.2p7, p8):
   the named parameters are bound to the first arguments; the variadic
@@ -1706,6 +1788,7 @@ it), when the expression is one of its operands (docs/C-SEMANTICS.md,
 *Inline assembly*). -/
 def ExprCont.asmConflict : ExprCont → Footprint → Prop
   | .asmOp _ _ _ res _, fp => ∃ (j : Nat) (r' : RExpr), res[j]? = some (some r') ∧ Conflict fp r'.touched
+  | .tmps _ c, fp => c.asmConflict fp
   | _, _ => False
 
 /-- The step relation, after the trace `log` of the execution so far
@@ -2307,6 +2390,17 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
+  /-- The end of a full expression that allocated temporaries for the
+  results of calls returned in memory (`ExprCont.tmps`): their lifetimes
+  end (C17 6.2.4p8: "when the evaluation of the containing full
+  expression ... ends"), and they leave the activation's base
+  (`Cont.dropBase`, undoing `CallStep.internalMem`'s `Cont.addBase`),
+  before the value goes on to the full expression's own continuation. A
+  value or a location (`RExpr.done`): an operand of an `asm` statement
+  (GCC, *Extended Asm*), which the model gives its own lifetime boundary
+  for temporaries, may be an lvalue. -/
+  | tmpsEnd {r bs c k a stk m} : r.done.isSome →
+      Step (.expr r (.tmps bs c) k a stk m) none (.expr r c (k.dropBase bs) a stk (m.freeAll bs))
   | discardL {p fp k a stk m} : Step (.expr (.loc p fp) .discard k a stk m) none (.stmt .null k a stk m)
   | iteV {v fp t e k a stk m b} : truth m v = some b →
       Step (.expr (.val v fp) (.ite t e) k a stk m) none (.stmt (if b then t else e) k a stk m)
@@ -2424,7 +2518,9 @@ inductive Step : State → Option Event → State → Prop
       AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids → Mem.RevealMore m m₁ →
       (¬ ∃ r'' m', Red ⟨L, a⟩ (.op n ty kids) m₁ r'' m') → Step (.expr e c k a stk m) none .wrong
   -- Returns.
-  /-- Returning into a caller of the units: the value is checked while
+  /-- Returning into a caller of the units, from a function whose result
+  is not returned in memory (`retInMem`; the others return by
+  `retInternalMem`): the value is checked while
   the activation's objects are alive (`Passable`), then they die (a
   pointer to one of them is now dangling, C11 6.2.4p2), and the value
   fills the caller's hole. The call's operands were evaluated before the
@@ -2433,8 +2529,64 @@ inductive Step : State → Option Event → State → Prop
   using the value comes after the call, `CompoundNoConflict`), and so are
   the first operands of the sequenced operators the call is evaluated
   after (`PlugRet`: `x += (x = 3, f())` is defined). -/
-  | retInternal {v k a e c k' a' stk m fp e'} : Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
+  | retInternal {v k a e c k' a' stk m fp e'} :
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false →
+      Passable m v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
+  /-- **Returning into a caller of the units a result returned in
+  memory** (`retInMem` of the function's result type, as
+  `CallStep.internalMem` decides; psABI §3.2.3): the value is stored
+  into the result object the caller allocated (`Act.resDest`), its
+  padding first taking unspecified values as a store gives them
+  (`PadStore`, C17 6.2.6.1p6), and the stored bytes' pointer fragments
+  are exposed (`Mem.ExposeFrags`, as `Step.retOutMem`: the target's
+  return exposes them; docs/C-SEMANTICS.md, c17-1544-3). Then the
+  activation's objects die and the caller receives the stored bytes as
+  the call's value (`.agg bs'`: the value of a structure does not depend
+  on its padding, 6.2.6.1p6), settled as for `retInternal`. The object
+  cannot fail the store: it is the caller's fresh block of the result's
+  size and alignment, with no declared type, alive until its full
+  expression ends (the value must still be of the result's size, and
+  `PadStore` must know the type's layout). -/
+  | retInternalMem {v k a e c k' a' stk m fp e' p bs bs' n al b off m₁ m₂} :
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      m₁.ExposeFrags bs' m₂ → PlugRet e (.hole fp) (.val (.agg bs') fp.settleCall) e' →
+      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₂.freeAll k.scopes))
+  /-- As `retInternalMem`, for a definition that reached its closing `}`
+  without returning a value (`.void`, `Step.nullStop`): nothing is
+  stored, and the caller receives the missing value, as `retInternal`
+  gives it (a use of it is undefined, C17 6.9.1p12). -/
+  | retInternalMemMissing {k a e c k' a' stk m fp e' p} :
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p →
+      PlugRet e (.hole fp) (.val .void fp.settleCall) e' →
+      Step (.ret .void k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
+  /-- The placement refusal of `Step.retInternalMem` (issue #309;
+  docs/C-SEMANTICS.md, *Restrictions*, 1): after the store, the exposure
+  of the stored bytes' pointer fragments holds with some addresses
+  chosen (`Mem.withAddrs`; #1132) but not at the memory itself. A
+  resource limit, not undefined behaviour of C17: a silent step to
+  `State.refused`, a fault, as `Step.retOutMemRefused`. -/
+  | retInternalMemRefused {v k a e c k' a' stk m p bs bs' n al b off m₁ f m₂} :
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      (m₁.withAddrs f).ExposeFrags bs' m₂ → (¬ ∃ m₂, m₁.ExposeFrags bs' m₂) →
+      Step (.ret v k a (.internal e c k' a' :: stk) m) none .refused
+  /-- `retInternalMem`'s exposure of the stored pointer fragments fails at
+  every choice of addresses (`Mem.withAddrs`; #1132): a fault of the
+  value, not of the placement (a fragment of a live pointer past its
+  block's end, `PtrInBlock`), so undefined, as `Step.retOutMemShareUB`. -/
+  | retInternalMemShareUB {v k a e c k' a' stk m p bs bs' n al b off m₁} :
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
+      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
+      (¬ ∃ f m₂, (m₁.withAddrs f).ExposeFrags bs' m₂) →
+      Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning an indeterminate value, or a pointer to an object whose
   lifetime had already ended, into the units is undefined (explicit
   restriction, as for arguments). -/
@@ -2793,6 +2945,11 @@ inductive Step : State → Option Event → State → Prop
   being evaluated and one evaluated before. -/
   | asmConflictUB {e info outs ins res i k a stk m} {j : Nat} {r' : RExpr} : res[j]? = some (some r') →
       Conflict e.touched r'.touched → Step (.expr e (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- As `asmConflictUB`, in an operand holding a call returned in memory,
+  under its temporaries (`ExprCont.tmps`, `ExprCont.asmConflict`): the
+  conflict is the same before the operand's evaluation ends. -/
+  | asmConflictTmpsUB {e bs c k a stk m} : (ExprCont.tmps bs c).asmConflict e.touched →
+      Step (.expr e (.tmps bs c) k a stk m) none .wrong
   /-- A volatile read-modify-write in an operand whose read conflicts
   with the accesses of an operand evaluated before (C11 6.5p2, applied to
   the operands as by `asmConflictUB`: `asm ("" :: "r"(v = 4), "r"(v++))`
@@ -2804,6 +2961,12 @@ inductive Step : State → Option Event → State → Prop
       ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r' m' →
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
+  /-- As `asmVolRMWConflictUB`, in an operand holding a call returned in
+  memory, under its temporaries (`ExprCont.tmps`). -/
+  | asmVolRMWConflictTmpsUB {e r r' e' bs c k a stk m m' evs eR} :
+      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r' m' →
+      (ExprCont.tmps bs c).asmConflict eR.touched →
+      Step (.expr e (.tmps bs c) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- See the premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB` (C11
   6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →

@@ -2799,6 +2799,30 @@ done
 "$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
   && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
   && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
+#     Compare-and-branch (OPT.md B3): a branch whose condition is a
+#     comparison (a switch with no case label tests its value against
+#     itself) is selected as the comparison and a branch on its own
+#     condition at -O1: in f, a cmpl straight before the cmovne that
+#     picks the target (before B2 a branch is emitted through a cmov), and
+#     no setcc. At -O0 it is the baseline: the comparison's sete, then a
+#     compare of that 0/1 value with 0 and a cmove. The program runs alike
+#     at both levels.
+printf 'int f(int a) {\n  switch (a) { default: return a + 3; }\n}\nint main(void) { return f(4) == 7 ? 0 : 1; }\n' > "$lv/cb.c"
+fn_f() {  # FILE.s OUT: f's lines (from its label to main's) into OUT, which must not be empty
+  awk '/^f:/{p=1;next} /^main:/{p=0} p' "$1" > "$2" && [ -s "$2" ]
+}
+#     cmp_then FILE CMOV: some cmpl is followed, as the next instruction, by CMOV
+cmp_then() {
+  awk -v c="$2" '$1 == "cmpl" {k=1; next} k && $1 == c {f=1} {k=0} END {exit !f}' "$1"
+}
+if "$cc" -O0 -S "$lv/cb.c" -o "$lv/cb0.s" && "$cc" -O1 -S "$lv/cb.c" -o "$lv/cb1.s" \
+   && fn_f "$lv/cb0.s" "$lv/cb0.f" && fn_f "$lv/cb1.s" "$lv/cb1.f" \
+   && grep -qE '^[[:space:]]+sete ' "$lv/cb0.f" && cmp_then "$lv/cb0.f" cmove \
+   && ! grep -qE '^[[:space:]]+set[a-z]+ ' "$lv/cb1.f" && cmp_then "$lv/cb1.f" cmovne \
+   && "$cc" -O0 "$lv/cb.c" -o "$lv/cb0" && timeout --kill-after=10 60 "$lv/cb0" \
+   && "$cc" -O1 "$lv/cb.c" -o "$lv/cb1" && timeout --kill-after=10 60 "$lv/cb1"; then
+  pass "level: a branch on a comparison is a sete, a compare with 0 and a cmove at -O0, and at -O1 the compare and a cmovne on its condition with no setcc; both run"
+else fail "level: compare-and-branch at -O1 (or the -O0 baseline) of a branch on a comparison"; fi
 #     GCC's level macros (OPT.md F2): the frontend's predefined macros do
 #     not depend on the level, so a unit branching on them elaborates alike.
 printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
@@ -2830,6 +2854,19 @@ check_lv() {
   elif [ "$want" = mismatch ] && grep -q "the linked image does not match the model" "$out/stage.err"; then pass "level: $name"
   else fail "level: $name: $(head -3 "$out/stage.err")"; fi
 }
+#     Compare-and-branch per unit: each unit's zero-fill loop (the rest of
+#     `int z[40] = {k}`, C17 6.7.9p21) branches on a comparison, so it is
+#     selected by each unit's own level; links in both orders are checked
+#     from the records, each replayed at its unit's level.
+printf 'int za(int k, int i) {\n  int z[40] = {k};\n  return z[i];\n}\n' > "$lv/cba.c"
+printf 'int za(int k, int i);\nint zb(int k, int i) {\n  int z[40] = {k};\n  return z[i];\n}\nint main(void) {\n  return za(3, 0) + zb(4, 0) + za(5, 39) + zb(6, 20) == 7 ? 0 : 1;\n}\n' > "$lv/cbb.c"
+if "$cc" -O0 -c "$lv/cba.c" -o "$lv/cba0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/cbb.c" -o "$lv/cbb1.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -c "$lv/cba.c" -o "$lv/cba1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/cbb.c" -o "$lv/cbb0.o" 2>>"$out/stage.err"; then
+  lv_link "compare-and-branch: an -O0 and an -O1 unit with zero-fill loops" "$lv/cb01" "$lv/cba0.o" "$lv/cbb1.o"
+  lv_link "compare-and-branch: an -O1 and an -O0 unit with zero-fill loops" "$lv/cb10" "$lv/cba1.o" "$lv/cbb0.o"
+  check_lv "compare-and-branch: --check-image replays each zero-fill unit at its level" ok "$lv/cb01"
+  check_lv "compare-and-branch: --check-image of the other order" ok "$lv/cb10"
+else fail "level: compare-and-branch: the zero-fill units do not compile: $(head -3 "$out/stage.err")"; fi
 if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b1.o" 2>>"$out/stage.err" \
    && "$cc" -O1 -c "$lv/a.c" -o "$lv/a1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/b.c" -o "$lv/b0.o" 2>>"$out/stage.err"; then
   lv_link "an -O0 object and an -O1 object, replayed from their records at each unit's level" "$lv/app01" "$lv/a0.o" "$lv/b1.o"
@@ -4446,10 +4483,11 @@ for f in "$root"/tests/intake/accept/*.c; do
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
   # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
-  # whose indirect calls are variadic (fn-ptr F3d), and va-arg-sum.c,
+  # whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,
   # whose va_arg reads INTEGER, SSE and function-pointer arguments
-  # (varargs-defs PR 2).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum)
+  # (varargs-defs PR 2), and va-copy.c, whose copies of a list read it
+  # again (varargs-defs PR 3).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum|va-copy)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5758,18 +5796,19 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
-# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
-# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
-# refusal (its va_end on line 15 is admitted).
-vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|14:$vc_re|1"; do
-  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+# va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
+# pinned at its own site, not only by the file's slice.expr:
+# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is
+# its only other refusal (its va_end on line 17 is admitted).
+vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
+vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
+for c in "va-copy-env.c|16:$vc_re|2|operand (slice.expr)" "va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
   e="$out/reject-$n.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
      && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
-    pass "intake: $n is refused at its pinned site, and for nothing else"
-  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its $what at its pinned site, with $cnt refusals in all"
+  else fail "intake: $n: expected its pinned refusal for its $what, and $cnt in all; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
 # va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
@@ -5992,9 +6031,10 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
          "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
-         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
+         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
+         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
+         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)" \
+         "va-arg-list-copy:11:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -6042,7 +6082,7 @@ done
 # call or the parameter, so that a refusal of the body cannot stand in
 # for it. From the loop's run.
 rr="the result of 'f' has type"
-for t in "retmem-complex:5:10:slice.type:$rr" "retmem-enum-member:6:10:slice.type:$rr" \
+for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-flex:5:10:slice.type:$rr" "retmem-knr:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
@@ -8166,22 +8206,27 @@ def blank(t):
         out.append(t[i]); i += 1
     return "".join(out)
 code = blank(body[0] if body else "")
-# The branches: each `if H : COND then`, its `.error` in its else. Each
+# The branches: each `if H : COND then` (or plain `if COND then`), its `.error` in its else. Each
 # guard's function is the declaration its row must cite (in the Branch
 # column), by full name; a guard not listed here fails, to be added with
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
-          "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+          "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB",
+          "noDynForms": "VerifiedCC.Backend.X64.Emit.noDynForms"}
 # Each guard's callee as emit spells it: `check` as the projection
 # `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
 # emit's namespace); another `X.check` is not the first guard.
 SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
-         "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
+         "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])",
+         "noDynForms": r"(?<![\w'.])Emit\.noDynForms(?![\w'])"}
 # And each guard's whole condition, as emit has it: a conjunct added to a
 # known guard is a branch the census does not describe.
 CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
-         "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
-conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
+         "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true",
+         "noDynForms": "Emit.noDynForms u = true"}
+# (A guard may be a plain `if COND then`, unannotated, as the dynamic
+# stack's interim `Emit.noDynForms` is.)
+conds = re.findall(r"^\s*if (?:\w+ : )?(.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
 bad = []
@@ -8299,14 +8344,14 @@ if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "5 error branches, 5 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "6 error branches, 6 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fifth branch, and ignores .error in prose (a nested comment's too)"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a sixth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,
@@ -8756,6 +8801,27 @@ if area theorems; then
 # The negative tables below are checked whatever the stages' verdicts.
 gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+# The record of the theorem rows built on a fetched record (the first such
+# rows: nauty-canon16 and nauty-canonio), provisioned into the bench
+# cache this area's theorem-ast.py and theorem-proofs.py read, so that their
+# replay stays byte for byte under the gate: $BENCH_CACHE if set (the gate's
+# environment has none), and otherwise tests/out/theorem-bench, never the
+# checkout's .cache/bench, which is one of the run's local inputs (the
+# --check-env state, sampled before and after the run) and so must not
+# change during it. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
+# and fetches the rest; one it cannot provision verified (a mismatch it
+# cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
+# theorem-ast.py then judging the rows (a SKIP with no record, a FAIL for
+# one that does not verify). tests/tracker_test.py's check (4) allows this
+# one fetch, of this one record, in this area only.
+thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
+if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
+  pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
+elif [ "${#gate[@]}" -gt 0 ]; then
+  fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
+else
+  echo "SKIP theorems: bench/fetch.sh could not provide the record nauty, so theorem-ast.py judges its rows: $(tail -n 1 "$out/theorem-fetch.log")"
+fi
 proofs_ran=0
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}")
@@ -8809,7 +8875,7 @@ PY
     while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
     proofs_ran=1
   fi
-  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
+  BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))

@@ -226,7 +226,7 @@ theorem inv_convBody {cf fe : Bool} {rp} {k e ty c l} (ih : RInvAt X false e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
     {s r s'} {f : AExpr → LM (Option AExpr)}
     (hf : ∀ v, f v = (do
-      let t ← styOf X.T ty
+      let t ← styOf X.P.enums X.T ty
       match v.1, t with
       | .ptr, .ptr => pure (some v)
       | _, _ => some <$> convFresh t v))
@@ -277,7 +277,7 @@ theorem inv_convBodyT {cf fe : Bool} {rp} {k e ty c l} (ih : RInvAt X true e)
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast)
     {s r s'} {f : AExpr → LM (Option AExpr)}
     (hf : ∀ v, f v = (do
-      let t ← styOf X.T ty true
+      let t ← styOf X.P.enums X.T ty true
       match v.1, t with
       | .ptr, .ptr => pure (some v)
       | .flt _, _ | _, .flt _ =>
@@ -383,6 +383,21 @@ theorem inv_vaEnd {nm : String} {fe : Bool} {e ty c l} (ih : RInvAt X fl e) :
   refine ⟨_, hem.trans (Em.push ho₂), ?_⟩
   rw [hn₂]
   exact .vaEnd hl
+
+theorem inv_vaCopy {nm : String} {fe : Bool} {d s ty c l} (ihd : RInvAt X fl d) (ihs : RInvAt X fl s) :
+    RInvAt X fl (.mk (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty c l) := by
+  intro st r st' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨cd, pd, s₁, hemd, hld, k₁⟩ := bindRP ihd h
+  obtain ⟨cs, ps, s₂, hems, hls, k₂⟩ := bindRP ihs k₁
+  obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+  obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+  obtain ⟨rfl, rfl⟩ := run_pure k₃
+  refine ⟨_, (hemd.trans hems).trans (Em.push ho₃), ?_⟩
+  rw [hn₃]
+  have := LowRAt.vaCopy (X := X) (ty := ty) (c := c) (l := l) (nm := nm) (fe := fe)
+    (.cons hld (.cons hls .nil))
+  simpa using this
 
 theorem inv_vaArg {e ty c l} (ih : RInvAt X fl e) : RInvAt X fl (.mk (.vaArg e) ty c l) := by
   intro st r st' h
@@ -1417,6 +1432,10 @@ theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (ihx : RInvAt X f
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
     | _ :: _ :: _ => exact inv_fail (fun _ _ h => by
         rw [rvalueNode] at h <;> simp [C.ovfTarget] at h ⊢ <;> exact run_fail h)
+  case vaCopy =>
+    match tail with
+    | [] => exact inv_vaCopy ihx ihy
+    | _ :: _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   case memcpy =>
     match tail with
     | [p] => exact inv_memcpy ihx ihy

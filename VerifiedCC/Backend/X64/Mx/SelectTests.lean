@@ -73,7 +73,7 @@ function.
   scratch registers and the next index); `optU` (`#guard`s): the pipeline's selection at `-O1`
   (`selectFor`, which is `select` at every nonzero level) picks the `lea`,
   the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
-  baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
+  baseline's (`selectWith [] false`) and has no indexed `lea`, and `rulesFor`
   is empty (`rfl`) there and `Rules.opt` at every other level (proved);
 * the `#guard (select allU).check`: a function using every instruction but `init`, `copy`, the volatile and the floating
   ones, every integer and pointer expression former and every terminator but `trap` (`sel_trap`) selects to a unit `Mx.Unit.check` accepts;
@@ -147,15 +147,15 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-#guard (selFunc [] incF).erasePos = incMx
+#guard (selFunc [] false incF).erasePos = incMx
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
-/-- The baseline's selection of `incU` (`selectWith []`, `-O0`), as
+/-- The baseline's selection of `incU` (`selectWith [] false`, `-O0`), as
 `inc_select` checks. -/
-def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
+def incMxU : Mx.Unit := { selectWith [] false incU with funcs := [incMx] }
 
-#guard (selectWith [] incU).funcs.map Mx.Func.erasePos = incMxU.funcs
+#guard (selectWith [] false incU).funcs.map Mx.Func.erasePos = incMxU.funcs
 -- With the optional rules (`select`, every level but `-O0`): the same
 -- code but for the last copy, at 64 bits (`set64`, OPT.md B1).
 #guard (select incU).funcs.map Mx.Func.erasePos = [{ incMx with
@@ -224,7 +224,7 @@ def idF : Cfg.Func :=
 #guard Cfg.liveIn idF idF.entry = [⟨.ptr, tp⟩]
 #guard zeroTemps idF = []
 #guard (entryBlock idF).body = [.mov .b64 (tempReg tp) (.reg (paramReg 0))]
-#guard (selFunc [] idF).params = [(.b64, paramReg 0)]
+#guard (selFunc [] false idF).params = [(.b64, paramReg 0)]
 
 def idMx : Mx.Func :=
   { name := { name := "id" }, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [(.b64, paramReg 0)],
@@ -233,12 +233,12 @@ def idMx : Mx.Func :=
       (1, { params := [], body := [.mov .b64 (tempReg tp) (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b64, tempReg tp)) })] }
 
-#guard (selFunc [] idF).erasePos = idMx
+#guard (selFunc [] false idF).erasePos = idMx
 
 def idU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [idF] }
-def idMxU : Mx.Unit := { selectWith [] idU with funcs := [idMx] }
+def idMxU : Mx.Unit := { selectWith [] false idU with funcs := [idMx] }
 
-#guard (selectWith [] idU).funcs.map Mx.Func.erasePos = idMxU.funcs
+#guard (selectWith [] false idU).funcs.map Mx.Func.erasePos = idMxU.funcs
 
 /-- `id`'s frame: 16 bytes, no slot. -/
 def frI : FrameLayout := { size := 16, outArea := 0, slotOff := fun _ => none }
@@ -290,7 +290,7 @@ def mixF : Cfg.Func :=
 #guard zeroTemps mixF = [.mov .b32 (tempReg (ti 1)) (.imm 0)]
 #guard (entryBlock mixF).body = [.mov .b32 (tempReg (ti 1)) (.imm 0), .mov .b64 (tempReg tp) (.reg (paramReg 0)),
   .store .b32 { base := .slot 0 } (.reg (paramReg 1))]
-#guard (selFunc [] mixF).params = [(.b64, paramReg 0), (.b32, paramReg 1)]
+#guard (selFunc [] false mixF).params = [(.b64, paramReg 0), (.b32, paramReg 1)]
 
 /-! ### Entry zeroing: only the temporaries live at the entry -/
 
@@ -345,7 +345,7 @@ def undefMx : Mx.Func :=
       (1, { params := [], body := [.mov .b32 (tempReg (ti 0)) (.imm 0)], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
-#guard (selFunc [] undefF).erasePos = undefMx
+#guard (selFunc [] false undefF).erasePos = undefMx
 
 /-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
 entry through the edge, `t1` is the successor's parameter, which the
@@ -486,6 +486,18 @@ theorem vaStart_temp : selInstr Rules.opt (some (8, 48, 0)) (.vaStart (.temp pt)
       .store .b64 { base := .reg (tempReg pt), disp := 8 } (.reg (tmpReg 3)),
       .lea (tmpReg 4) { base := .regSave },
       .store .b64 { base := .reg (tempReg pt), disp := 16 } (.reg (tmpReg 4))], 5) := by decide +kernel
+
+/-- `va_copy` (varargs-defs PR 3) from a slot into a pointer
+temporary, from scratch index 3: the three eight-byte words of the source
+are loaded into scratch registers 3, 4 and 5 before any is stored, so the
+copy is right however the two lists overlap, and the next free index is 6. -/
+theorem vaCopy_slot_temp : selInstr Rules.opt none (.vaCopy (.temp pt) (.slot 0)) 3 =
+    ([.mov .b64 (tmpReg 3) (.mem { base := .slot 0 }),
+      .mov .b64 (tmpReg 4) (.mem { base := .slot 0, disp := 8 }),
+      .mov .b64 (tmpReg 5) (.mem { base := .slot 0, disp := 16 }),
+      .store .b64 { base := .reg (tempReg pt) } (.reg (tmpReg 3)),
+      .store .b64 { base := .reg (tempReg pt), disp := 8 } (.reg (tmpReg 4)),
+      .store .b64 { base := .reg (tempReg pt), disp := 16 } (.reg (tmpReg 5))], 6) := by decide +kernel
 
 /-- No code for `va_start` outside a variadic function, nor for `va_end`. -/
 theorem va_empty : selInstr Rules.opt none (.vaStart (.slot 0)) 2 = ([], 2) ∧
@@ -670,9 +682,9 @@ theorem vol_no_fusion :
 /-- The same at block level (`ret none` adds no code), with and without
 the optional rules. -/
 theorem vol_no_fusion_block :
-    ((selBlock Rules.opt none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+    ((selBlock Rules.opt true none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
-    ((selBlock [] none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+    ((selBlock [] false none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
   decide +kernel
 
@@ -694,8 +706,8 @@ theorem vol_not_merged : (selBody Rules.opt none vol2Body 0).1 = vol2Code ∧ (s
 after the body's, and `ret none` has none, so the block's body is
 exactly the four accesses. -/
 theorem vol_not_merged_block :
-    (selBlock Rules.opt none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code ∧
-    (selBlock [] none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code := by
+    (selBlock Rules.opt true none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code ∧
+    (selBlock [] false none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code := by
   decide +kernel
 
 /-- An ordinary store between two volatile stores to one address: all
@@ -710,8 +722,8 @@ def volMixCode : List Mx.Instr :=
 
 theorem vol_ordered :
     (selBody Rules.opt none volMixBody 0).1 = volMixCode ∧ (selBody [] none volMixBody 0).1 = volMixCode ∧
-    (selBlock Rules.opt none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode ∧
-    (selBlock [] none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode := by
+    (selBlock Rules.opt true none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode ∧
+    (selBlock [] false none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
@@ -814,7 +826,7 @@ def cmpSwapOk (w : Bits) (s : Bool) (op : Cmp) : Bool :=
 theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwapOk p.1 p.2)) = true := by
   decide +kernel
 
-/-- Through the pipeline's selection (`selectFor`, not `selectWith Rules.opt`): a
+/-- Through the pipeline's selection (`selectFor`, not `selectWith Rules.opt true`): a
 function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
 def optB : Cfg.Block :=
   { params := [],
@@ -851,11 +863,11 @@ example : rulesFor (optsAt .O0) = [] := rfl
 example (l : Compile.OptLevel) (h : l ≠ .O0) : rulesFor (optsAt l) = Rules.opt := by
   simp [rulesFor, optsAt, h]
 -- At every nonzero level the pipeline's selection is `select`, with
--- `Rules.opt`; at `-O0`, the baseline (`selectWith []`).
+-- `Rules.opt`; at `-O0`, the baseline (`selectWith [] false`).
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
   toString (repr ((selectFor (optsAt l) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body))) ==
     toString (repr ((select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
-#guard toString (repr optCode0) == toString (repr ((selectWith [] optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
+#guard toString (repr optCode0) == toString (repr ((selectWith [] false optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
 -- `-O0` has no indexed `lea` (the baseline multiplies and adds).
 #guard !optCode0.any fun
   | .lea _ { base := .reg _, index := some _, disp := _ } => true
@@ -1055,16 +1067,16 @@ def scratchDefs (f : Mx.Func) : List Nat :=
 is written by one instruction of the function, across all its tiles and
 blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 `allF`'s tiles.) -/
-#guard (scratchDefs (selFunc [] allF)).Nodup
-#guard (scratchDefs (selFunc [] incF)).Nodup
+#guard (scratchDefs (selFunc [] false allF)).Nodup
+#guard (scratchDefs (selFunc [] false incF)).Nodup
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
-#guard (selectWith [] allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
+#guard (selectWith [] false allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
 -- With the optional rules too: `allU`'s second function is selected as
 -- `incU` is, from `tmpReg 0`.
 #guard (select allU).funcs.getLast? = (select incU).funcs.head?
 -- `allF`'s tiles use several scratch registers between them.
-#guard (scratchDefs (selFunc [] allF)).length ≥ 2
+#guard (scratchDefs (selFunc [] false allF)).length ≥ 2
 
 /-- Scratch across a block boundary: block 0's terminator (the branch
 condition's `setcc`) and block 1's instruction (the addition) both write
@@ -1081,8 +1093,8 @@ def twoF : Cfg.Func :=
 /- Both source blocks write scratch, and no scratch register twice: the
 index is not restarted per block, and block 1 starts after block 0's
 terminator. -/
-#guard ((selFunc [] twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
-#guard (scratchDefs (selFunc [] twoF)).Nodup
+#guard ((selFunc [] false twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
+#guard (scratchDefs (selFunc [] false twoF)).Nodup
 
 /-- Scratch through an indirect call (its callee's address and its
 argument) and a jump (its edge argument), each followed by another tile
@@ -1102,8 +1114,8 @@ def callJumpF : Cfg.Func :=
 /- Each of the call's callee and argument, the addition after it, the
 jump's argument and block 1's addition writes a scratch register, and
 none twice. -/
-#guard (scratchDefs (selFunc [] callJumpF)).length = 5
-#guard (scratchDefs (selFunc [] callJumpF)).Nodup
+#guard (scratchDefs (selFunc [] false callJumpF)).length = 5
+#guard (scratchDefs (selFunc [] false callJumpF)).Nodup
 
 /-- Scratch past a value return: block 1 returns a constant (moved into a
 scratch register), and block 2, after it in block order, writes scratch
@@ -1118,8 +1130,8 @@ def retF : Cfg.Func :=
       (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
-#guard (scratchDefs (selFunc [] retF)).length = 2
-#guard (scratchDefs (selFunc [] retF)).Nodup
+#guard (scratchDefs (selFunc [] false retF)).length = 2
+#guard (scratchDefs (selFunc [] false retF)).Nodup
 
 /-- Scratch through both edges of a branch: each edge's constant
 argument is moved into a scratch register, and block 2, the false
@@ -1134,8 +1146,8 @@ def branchF : Cfg.Func :=
       (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
 
-#guard (scratchDefs (selFunc [] branchF)).length = 3
-#guard (scratchDefs (selFunc [] branchF)).Nodup
+#guard (scratchDefs (selFunc [] false branchF)).length = 3
+#guard (scratchDefs (selFunc [] false branchF)).Nodup
 
 /-- Scratch into and past a copy: an addition, a 13-byte copy (an 8-byte
 chunk, then five 1-byte chunks, each through its own scratch register),
@@ -1151,8 +1163,8 @@ def copyF : Cfg.Func :=
               .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
-#guard (scratchDefs (selFunc [] copyF)).length = 8
-#guard (scratchDefs (selFunc [] copyF)).Nodup
+#guard (scratchDefs (selFunc [] false copyF)).length = 8
+#guard (scratchDefs (selFunc [] false copyF)).Nodup
 
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`
 (their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
@@ -1169,6 +1181,105 @@ open Lean in
     unless has code impl && !has code spec do
       throwError "the compiled {caller} does not call {impl}only:\n{code}"
 
+/-- Block 0 of `f`: its body and terminator. -/
+def block0 (f : Mx.Func) : Option Mx.Block := (f.blocks.lookup 0)
+
+/- Compare-and-branch (B3, OPT.md 3.3): with the mode on, block 0's
+`branch (cmp lt t 3)` is one `br .b32 .l` on the compared register and
+the immediate, with no `setcc` and no test of a 0/1 value; with it off
+(`-O0`), the baseline `setcc` then `br .ne` against 0. -/
+#guard (block0 (selFunc [] true twoF)).any fun b =>
+  !b.body.any (fun | .setcc .. => true | _ => false) &&
+  (match b.term with | .br .b32 .l _ (.imm 3) _ _ => true | _ => false)
+#guard (block0 (selFunc [] false twoF)).any fun b =>
+  b.body.any (fun | .setcc .b32 .l .. => true | _ => false) &&
+  (match b.term with | .br .b32 .ne _ (.imm 0) _ _ => true | _ => false)
+-- Unsigned comparison picks the unsigned condition.
+#guard (block0 (selFunc [] true { twoF with blocks := twoF.blocks.map fun (l, b) => (l, { b with
+    term := match b.term with
+      | .branch _ t f => .branch (.cmp (w := .b32) (s := false) .lt (.conv (.temp (ti 0))) (.const 3)) t f
+      | t => t }) })).any fun b =>
+  match b.term with | .br .b32 .b _ _ _ _ => true | _ => false
+-- A non-comparison condition keeps the baseline in either mode.
+#guard (selFunc [] true argF).erasePos = (selFunc [] false argF).erasePos
+-- The level's mode: off at `-O0` only.
+#guard !cmpBrFor (optsAt .O0)
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => cmpBrFor (optsAt l)
+
+/-- `b0: t0 := load slot 0; t5 := t0 + 1; if c then b1(t0) else b2(t5)`,
+`b1(t2): return t2`, `b2(t3): t4 := t3 + 2; return t4`: a branch on `c`
+whose two edges go to different blocks with different arguments, and a
+block after it that writes scratch. -/
+def cbF (c : Expr .cint) : Cfg.Func :=
+  { name := { name := "cb" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain),
+              .op (.set (ti 5) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .branch c ⟨1, [⟨.cint, .temp (ti 0)⟩]⟩ ⟨2, [⟨.cint, .temp (ti 5)⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
+      (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 2)))],
+            term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
+
+/-- Block 0's terminator of `f`. -/
+def term0 (f : Mx.Func) : Option Mx.Term := (block0 f).map (·.term)
+
+/-- The two edges of a `br`. -/
+def brEdges : Option Mx.Term → Option (Mx.Edge × Mx.Edge)
+  | some (.br _ _ _ _ t f) => some (t, f)
+  | _ => none
+
+def cmpOps : List Cmp := [.eq, .ne, .lt, .le, .gt, .ge]
+
+/- Every operator, signed: `t0 op 3` is one `br .b32 (cmpCond true op)`
+on `t0`'s register and the immediate 3, with the fixed rule's edges
+(`b1` with `t0`, `b2` with `t5`). -/
+#guard cmpOps.all fun op =>
+  let c : Expr .cint := .cmp op (.temp (ti 0)) (.const 3)
+  let e := brEdges (term0 (selFunc [] false (cbF c)))
+  e.isSome && e.map (·.1.target) != e.map (·.2.target) &&
+  e.map (fun p => (p.1.args, p.2.args)) = some ([tempReg (ti 0)], [tempReg (ti 5)]) &&
+  match term0 (selFunc [] true (cbF c)), e with
+  | some (.br .b32 cc a (.imm 3) t f), some (t', f') => cc == cmpCond true op && a == tempReg (ti 0) && t == t' && f == f'
+  | _, _ => false
+/- Every operator, unsigned (`(unsigned) t0 op 3u`): the unsigned
+condition (`b`, `be`, `a`, `ae` for the orders). -/
+#guard cmpOps.all fun op =>
+  let c : Expr .cint := .cmp (w := .b32) (s := false) op (.conv (.temp (ti 0))) (.const 3)
+  match term0 (selFunc [] true (cbF c)) with
+  | some (.br .b32 cc _ (.imm 3) _ _) => cc == cmpCond false op
+  | _ => false
+/- At 64 bits (`(long) t0 op 3L`), signed and unsigned: the width is the
+operands'. -/
+#guard [true, false].all fun s => cmpOps.all fun op =>
+  let c : Expr .cint := .cmp (w := .b64) (s := s) op (.conv (.temp (ti 0))) (.const 3)
+  match term0 (selFunc [] true (cbF c)) with
+  | some (.br .b64 cc _ (.imm 3) _ _) => cc == cmpCond s op
+  | _ => false
+/- A constant on the left (`3 < t0`): the operands keep their order (the
+constant into a register, `t0`'s register as the operand) and the
+condition is not mirrored. -/
+#guard match term0 (selFunc [] true (cbF (.cmp .lt (.const 3) (.temp (ti 0))))) with
+  | some (.br .b32 .l a (.reg b) _ _) => a != tempReg (ti 0) && b == tempReg (ti 0)
+  | _ => false
+/- Both operands computed (`t0 + 1 < t0 + 2`): each into its own scratch
+register (the right one tiled after the left, from the next index), no
+scratch register written twice in the function, block 2's included. -/
+#guard
+  let g := selFunc [] true (cbF (.cmp .lt (.bin .add (.temp (ti 0)) (.const 1)) (.bin .add (.temp (ti 0)) (.const 2))))
+  (scratchDefs g).Nodup && (scratchDefs g).length ≥ 3 &&
+  match term0 g with
+  | some (.br .b32 .l a (.reg b) _ _) => a.id % 3 == 1 && b.id % 3 == 1 && a != b
+  | _ => false
+/- Through the pipeline's selector at each level: the baseline (`br .ne`
+against 0) at `-O0` only, compare-and-branch at every other level. -/
+#guard
+  let u : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [cbF (.cmp .lt (.temp (ti 0)) (.const 3))] }
+  let t (l : Compile.OptLevel) := ((selectFor (optsAt l) u).funcs.head?).bind term0
+  (match t .O0 with | some (.br .b32 .ne _ (.imm 0) _ _) => true | _ => false) &&
+  [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+    match t l with | some (.br .b32 .l _ (.imm 3) _ _) => true | _ => false
+
 /-- A structure assignment's copy with padding offsets 1 and 12: after
 the pieces, byte stores of 0 at those offsets from the register that
 holds the destination (the last piece's base), and no further scratch;
@@ -1181,15 +1292,15 @@ def copyPadF : Cfg.Func :=
               .op (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]), .op (.load (ti 1) (.temp pt) 4 .plain)],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
-#guard (scratchDefs (selFunc [] copyPadF)).Nodup
-#guard (scratchDefs (selFunc [] copyPadF)).length = (scratchDefs (selFunc [] copyF)).length - 2
+#guard (scratchDefs (selFunc [] false copyPadF)).Nodup
+#guard (scratchDefs (selFunc [] false copyPadF)).length = (scratchDefs (selFunc [] false copyF)).length - 2
 #guard match (selInstr [] none (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]) 0).1.reverse with
   | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
     a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base && a2.index.isNone && a1.index.isNone
   | _ => false
 
 /-- The new entry block's label is above all of `allF`'s. -/
-theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
+theorem all_entry : (selFunc [] false allF).entry = 4 := by decide +kernel
 
 theorem call_args_signedness :
     (selInstr [] none (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
@@ -1221,7 +1332,7 @@ def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, 
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
-    heap := [] }
+    heap := [], sp := 0 }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/
 def runCode (ρ : Regs) : List Mx.Instr → Option Regs
@@ -1265,6 +1376,6 @@ theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slo
 theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
 
 /-- The terminator `trap` is selected as `trap`, with no instruction. -/
-theorem sel_trap : selTerm [] .trap 0 = ([], .trap) := rfl
+theorem sel_trap : selTerm [] false .trap 0 = ([], .trap) := rfl
 
 end VerifiedCC.Backend.X64.SelectTests

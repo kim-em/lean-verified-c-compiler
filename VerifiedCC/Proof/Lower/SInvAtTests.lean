@@ -16,17 +16,17 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
 (`dblUnit`), whose unit has `TypedAt true` (`Typed`, since #692's S3b)
 but not `TypedAt false`:
 
-- the unit has `Progress.UnitsAt true` and not `Progress.UnitsAt false`
+- the unit has `Progress.UnitsAt ⟨true, vo, false⟩` and not `Progress.UnitsAt ⟨false, vo, false⟩`
   (`Progress.Units`);
 - it does not get stuck (`C.progress` at `true`);
-- every C step from a waiting state with `SInvAt true` keeps it
+- every C step from a waiting state with `SInvAt ⟨true, vo, false⟩` keeps it
   (`SInvAt.step`), a call in to `f` among them;
 - the start of `f`'s body has the statement facts at `true`
-  (`GoodSAt true`) and has no `SInv` at `false`; entering a function of
+  (`GoodSAt ⟨true, vo, false⟩`) and has no `SInv` at `false`; entering a function of
   the unit, and the body of any activation of it, have the facts at
   `vol := true` too (`enter_fun`, `body_good`);
 - the floating constant `1.0` has the expression facts (`GE.floatConst`),
-  and `f`'s returning state has `SInvAt true`;
+  and `f`'s returning state has `SInvAt ⟨true, vo, false⟩`;
 - a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
   `RetTyRAt true`) and not at `false`, and a pending external call with
   a `double` result is a frame at `true` (`FrameRAt.pending`); a
@@ -61,7 +61,7 @@ theorem dblUnit_typedV : ∀ P ∈ [dblUnit], Typed.checkAt true P false true = 
 
 /-- `dblUnit` has the progress invariant's facts of the units at `true`,
 at either flag `vo`. -/
-theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) where
+theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt ⟨true, vo, false⟩ (srcL [dblUnit]) where
   target := rfl
   typed := dblUnit_checkAt
   scope := by
@@ -84,13 +84,6 @@ theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt true vo (srcL [dblUnit]) 
     subst hd'
     simp only [dblFn, Option.some.injEq] at hb; subst hb
     simp [jumpBody] at hp
-  noVolObj := by
-    intro P hP d hd b hb v hv
-    simp only [List.mem_singleton] at hP; subst hP
-    have hd' : d = dblFn := by simpa [dblUnit] using hd
-    subst hd'
-    simp only [dblFn, Option.some.injEq] at hb; subst hb
-    simp [jumpBody] at hv
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
@@ -105,37 +98,46 @@ example {vo : Bool} (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblU
     ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
   C.progress E _ (dblUnit_unitsAt (vo := vo)) (Progress.InitMemUpTo.of_initMem h₀) tr
 
-/-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
-call in to `f` among them, keeps `SInvAt true`, at either `vol`. -/
+/-- Every C step from a waiting state of `dblUnit` with `SInvAt ⟨true, vo, false⟩`, a
+call in to `f` among them, keeps `SInvAt ⟨true, vo, false⟩`, at either `vol`. -/
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hs : Progress.SInvAt true vo (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    Progress.SInvAt true vo (srcL [dblUnit]) s' :=
+    (hs : Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
-example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+example {vo : Bool} : Progress.GoodSAt ⟨true, vo, false⟩ dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
 
 /-- **Entering a function of `dblUnit` at `vol := true`**: the start of
-its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
-c-2a-iii-2b-1, through `UnitsAt true true`). -/
+its body has `SInvAt ⟨true, true, false⟩` (`enter_fun`, generic in `vo` since
+c-2a-iii-2b-1, through `UnitsAt ⟨true, true, false⟩`, at the entry statement
+`entryS`, which is the body itself: `f` has no volatile parameter). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
-    (hm : Progress.MemOKAt true true (srcL [dblUnit]) m [] stk)
+    (hm : Progress.MemOKAt ⟨true, true, false⟩ (srcL [dblUnit]) m [] stk)
     (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
-    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    Progress.SInvAt ⟨true, true, false⟩ (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := dblUnit_retInMem P (List.mem_of_getElem? hP) _ hd _ hbd
   rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
-  exact Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  have hnv : C.hasVolParam body = false := by
+    have hPm := List.mem_of_getElem? hP
+    simp only [List.mem_singleton] at hPm; subst hPm
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hbd; subst hbd
+    rfl
+  have := Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  rwa [Progress.entryS_of_noVol hnv] at this
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
 `vol := true` (`body_good`, which a `goto` needs). -/
 example {a : C.Act} {m : C.Mem} (hact : Progress.ActOK (srcL [dblUnit]) a m)
     (hP : (srcL [dblUnit]).units[a.unit]? = some dblUnit) :
-    Progress.GoodSAt true true dblUnit a (Progress.pnames a.body) a.body.body :=
+    Progress.GoodSAt ⟨true, true, false⟩ dblUnit a (Progress.pnames a.body) a.body.body :=
   (Progress.body_good dblUnit_unitsAt hact hP).1
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
@@ -159,30 +161,30 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 
 /-- A `double` crosses the ABI boundary at `true`, to its floating IR
 type, and not at `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    AbiTyRAt es true Target.x86_64_linux (.float .double) (.flt f) :=
   ⟨by simp [Compile.Lower.styOf?, hf], rfl⟩
 
-example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyR es Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
 
 /-- On a target where `long double` has the format of a `double`, the
 lowering gives it the floating IR type of its storage (`styOf?`), but it
 does not cross the ABI boundary (`C.abiFmt`, `C.noAbiTy`): no IR type
 relates to it. -/
-example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) true =
+example  {es : Array EnumInfo}: Compile.Lower.styOf? es Target.x86_64_linux_ldbl64 (.float .longDouble) true =
     (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
 
-example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyRAt es true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
   fun h => absurd h.2 (by decide)
 
 /-- A `double` result relates to its floating IR type at `true`, not at
 `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    RetTyRAt es true Target.x86_64_linux dblTy (some (.flt f)) :=
   .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩
 
-example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
+example  {es : Array EnumInfo}{rt' : Option IR.Sty} : ¬ RetTyR es Target.x86_64_linux dblTy rt' := by
   rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
   · cases h
   · simp [Compile.Lower.styOf?, dblTy, QualType.ty] at h
@@ -194,10 +196,10 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
     FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist ((some (.flt fm)).map (abiOf dblTy.ty)) dst K a') :=
   .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩)
 
-/-- **The returning state of `f`** has `SInvAt true` with its memory's
+/-- **The returning state of `f`** has `SInvAt ⟨true, vo, false⟩` with its memory's
 facts: its result type `double` passes the return clause. -/
-example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt true vo (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt ⟨true, vo, false⟩ (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, .inl ⟨rfl, (fun c h => by cases h), rfl⟩⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/

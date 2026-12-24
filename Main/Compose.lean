@@ -45,7 +45,7 @@ docs/design/OPT.md, section 2.1, *How a pass joins the chain*. With
 (`Opt.run` at each unit's level) and the units after them
 `gs₁ = rs.map prune = middles os lcs` (`middleAt`),
 `ms = Select.selUnits (rulesOf os) gs₁` (unit `u` selected with the
-optional rules of its options, `rulesOf`), the allocated, destructed
+optional rules and compare-and-branch mode of its options, `rulesOf`), the allocated, destructed
 units `as = ms.map prepare`, the objects `objs` and the layout `FL`
 emission gives the linked image (each `Mx.lts` with today's share of the
 stack for the environment, `Mx.EnvStack.windows FL`):
@@ -176,9 +176,11 @@ def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : L
     (∀ U ∈ lcs, Lc.Ok U ∧ U.DynScoped) ∧
     ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g ∧ progExtra g = true
 
-/-- The optional rules unit `u` of a link with options `os` is selected
-with: `X64.rulesFor` of its options (`X64.selectFor`). -/
-def rulesOf (os : List Opts) (u : Nat) : List X64.Rules.Rule := X64.rulesFor (Proof.Emit.optsOf os u)
+/-- The optional rules and the compare-and-branch mode unit `u` of a link
+with options `os` is selected with: `X64.rulesFor` and `X64.cmpBrFor` of
+its options (`X64.selectFor`). -/
+def rulesOf (os : List Opts) (u : Nat) : List X64.Rules.Rule × Bool :=
+  (X64.rulesFor (Proof.Emit.optsOf os u), X64.cmpBrFor (Proof.Emit.optsOf os u))
 
 /-- The selected units of a link, unit `u` selected with `rulesOf os u`:
 what `X64.selectFor` of each unit's options gives. -/
@@ -345,10 +347,7 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
-    | op i =>
-      simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact X64.Select.isAtomic_of_scaleOkB hx.1
-    | alloc | free => trivial
+    | op i | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
@@ -396,8 +395,11 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
-      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
-      exact Proof.Lower.vaClass_of_styOf? hst
+      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl.1 q hmem)]
+      refine Proof.Lower.vaClass_of_styOf? hst fun e he => ?_
+      have hn := hpsl.2 q hmem
+      rw [he] at hn
+      simp [Frontend.Slice.CType.enumHeld] at hn
     · cases h
   · cases h
 
@@ -469,7 +471,7 @@ theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.U
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
 options, zipped with the allocated selected units after the passes
 (`middles`),
-each selected with the rules of its options (`rulesOf`). -/
+each selected with the rules and mode of its options (`rulesOf`). -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
     ((units.map (·.1)).zip ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare)).mapM
@@ -1066,13 +1068,12 @@ def ProgressStatement : Prop :=
 /-- Lane A's progress (`C.progress`, `Proof/Progress/Main.lean`) at the
 source the link resolves (`srcAt`), for the open semantics with the
 trace: from a startup memory, with the empty trace, at `.wait [] m₀`, for
-units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK`,
-`Proof.Progress.MemResOK` and `Proof.Progress.AutoNoVol`. `Intake` gives
-`Typed` and `Scoped` (`InSlice` alone does not give `Scoped`:
-`ScopeTests.checkGap`), and its `InSlice` conjunct the other three
-(`Lower.SliceCheck.incomingOK_of_inSlice`,
-`Lower.SliceCheck.memRes_of_check` and `Lower.autoNoVol_of_inSlice`). `Main.progressUnits` (`Main/Theorems.lean`) proves it from
-`C.progress`: the commons' rewrites keep each of the five
+units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and
+`Proof.Progress.MemResOK`. `Intake` gives `Typed` and `Scoped` (`InSlice`
+alone does not give `Scoped`: `ScopeTests.checkGap`), and its `InSlice`
+conjunct the other two (`Lower.SliceCheck.incomingOK_of_inSlice` and
+`Lower.SliceCheck.memRes_of_check`). `Main.progressUnits` (`Main/Theorems.lean`) proves it from
+`C.progress`: the commons' rewrites keep each of the four
 (`Proof.Lower.unitsAt_srcAt`). The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
 statements' pinned initial memory is. -/
@@ -1081,7 +1082,6 @@ def ProgressUnits : Prop :=
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
     (∀ u ∈ units, Proof.Progress.IncomingOK u.2) →
     (∀ u ∈ units, Proof.Progress.MemResOK Target.x86_64_linux u.2) →
-    (∀ u ∈ units, Proof.Progress.AutoNoVol Target.x86_64_linux u.2) →
     Proof.Progress.InitMemUpTo (srcAt .x86_64_linux units foreign) m₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcAt .x86_64_linux units foreign) E) (.wait [] m₀, []) (.stuck tr)
 
@@ -1103,8 +1103,7 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
       | step hs _ => exact wrong_no_step hs.1
   · exact h E units foreign m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2)
       (fun u hu => Proof.Lower.SliceCheck.incomingOK_of_inSlice (hin u hu).1)
-      (fun u hu => Proof.Lower.SliceCheck.memRes_of_check (hin u hu).1)
-      (fun u hu => Proof.Lower.autoNoVol_of_inSlice (hin u hu).1) hm₀ tr hb
+      (fun u hu => Proof.Lower.SliceCheck.memRes_of_check (hin u hu).1) hm₀ tr hb
 
 /-- **Theorem 2' from the chain and source progress.** Like
 `Chain.refines`, proved for any schedule whose passes meet the contract

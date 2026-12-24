@@ -80,31 +80,32 @@ as one by `Sig.fnRet`; a fact of the slice). It holds at either
 flag of every list of units (`retsOKAt`). -/
 def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ (u : Nat) P d body fn, ps[u]? = some P → C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false →
-    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
+    Lower.func Target.x86_64_linux P.view d body fl = .ok fn → RetTyRAt (unitEnums ps u) fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
 
 /-- **A lowered function's result type**, at either flag, on x86-64. -/
-theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
-    RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
+theorem retTyR_ofAt {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es Target.x86_64_linux f fl = some sig) :
+    RetTyRAt es fl Target.x86_64_linux f.ret sig.ret := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
+  cases hm : f.params.mapM (fun q => sigStyOf? es Target.x86_64_linux q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
-    · cases hs : styOf? Target.x86_64_linux f.ret.ty fl with
+    · cases hs : sigStyOf? es Target.x86_64_linux f.ret.ty fl with
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noAbiTy_of_styOfAt hs⟩
+        have hs' := (sigStyOf?_some hs).1
+        exact .inr ⟨t, rfl, hs', noAbiTy_of_styOfAt hs'⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ d b _ _ hm hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
+  fun _ _ d b _ hP hm hf => unitEnums_of hP ▸ Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf hm).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -133,7 +134,7 @@ theorem ret_objPos {vo : Bool} {v k a stk} {m : C.Mem} (hinv : InvAt fl vo ps (.
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m cur (.internal e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -141,7 +142,7 @@ theorem internal_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
 /-- A suspended full expression returning its value has no result
 object (`GoodCAt .ret`). -/
 theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk}
-    (h : Progress.MemOKAt fl vo L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
+    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m cur (.internal e c k a :: stk)) : c = .ret → a.resDest = none := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
   rintro rfl; exact hc
@@ -149,7 +150,7 @@ theorem internal_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {cur e c k a stk
 /-! ### The steps -/
 
 /-- **Returning into a caller of the units.** -/
-theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
+theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesInt EM)
     {i v k a stk m K a' dst K' a'' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' (.internal dst K' a'' :: stk') m') (.ret v k a stk m))
     (hinv : InvAt fl vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' (.internal dst K' a'' :: stk') m')) :
@@ -162,7 +163,7 @@ theorem retInternal_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
       obtain ⟨e', hpl⟩ := hpl₀.plugRet
-      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) hp hpl
+      have hst := C.Step.retInternal (L := srcL ps) (E := E) (log := log) (k := k) (a := a) (c := c) (k' := k') (a' := a₀) (stk := stk₀) (Progress.SInvAt.ret_notMem hinv.1 hinv.intRes.1) hp hpl
       have hfm : MemEq (m.freeAll k.scopes) (m'.freeAll K.scopes) := by rw [hk]; exact (hm.freeAll K.scopes).2
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v (hA'.frameDst hlr.2.1)) hX hXv
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
@@ -198,7 +199,7 @@ is `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
 through the closing `}`): C returns any INTEGER
 bits (`retOutMemMissing`), as `Lc` returns at the pointer result type
 (`ToAbiRet.missing`). -/
-theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
+theorem retOut_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' m₁ r m₃ m₄ sn}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -247,7 +248,7 @@ theorem retOut_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
 
 /-- **A placement refusal at a return to the environment**: C refuses
 too, at the same memory. -/
-theorem retOutRefused_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
+theorem retOutRefused_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m' f m₁ r m₃}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
@@ -328,7 +329,7 @@ theorem retOutUB_step {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk'
 
 /-- **Returns.** Every step of a matching returning `Lc` state is
 matched. -/
-theorem ret_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
+theorem ret_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt fl ps) (hres : ResumesInt EM)
     {i v k a stk m K a' stk' m' l t'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hlr : LcRes (.ret v K a' stk' m'))

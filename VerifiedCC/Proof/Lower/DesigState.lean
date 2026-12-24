@@ -113,7 +113,7 @@ expression a statement expression's continuation holds is filled only
 with `void` (`Step.stmtExprVoid`), and `StateDesig` need not track it
 (c-2a-ii settled item 23). Admitting statement expressions with a value
 breaks this lemma, and with it `stateDesig_step`. -/
-theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt fl vo L (.expr e .stmtVal k a stk m) := by
+theorem stmtVal_excluded {fl vo : Bool} {e k a stk m} : ¬ Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e .stmtVal k a stk m) := by
   simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt]
 
 /-! ### `DesigOK` reads an activation's locals and unit only
@@ -173,7 +173,7 @@ theorem desig_call {E log e c k stk m l s} (h : CallStep L E log e c k a stk m l
 
 /-- **`StateDesig` along every C step.** -/
 theorem stateDesig_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hs : StateDesig L s)
-    (hinv : Progress.SInvAt fl vo L s) : StateDesig L s' := by
+    (hinv : Progress.SInvAt ⟨fl, vo, false⟩ L s) : StateDesig L s' := by
   cases h
   case exprStep =>
     rename_i hp hr; simp only [StateDesig] at hs ⊢
@@ -201,7 +201,7 @@ theorem stateDesig_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s'
     simp only [StateDesig] at hs ⊢
     exact ⟨(desig_plug (Plug2.plug ‹Plug2 _ _ _ _ _ _›) (desig_volRMW ‹VolRMW _ _ _ _ _ _ _ _›) hs.1).1,
       frameDesig_foldl hs.2 _⟩
-  case retInternal =>
+  case retInternal | retInternalMem | retInternalMemMissing =>
     simp only [StateDesig, FrameDesig, List.mem_cons, forall_eq_or_imp] at hs ⊢
     refine ⟨(desig_plugRet ‹PlugRet _ _ _ _› (desig_unrooted (fun _ _ => not_rootAt_hole) ?_) hs.1).1, hs.2⟩
     trivial

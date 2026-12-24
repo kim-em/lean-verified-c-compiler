@@ -148,7 +148,7 @@ of the value view (`Slice.QualType.sliceP?`) but not of the strict one
 (`slice?`). The library's `memcpy`, whose source parameter is a
 `const void *`, is called. -/
 theorem voidptr_qualified : True := by
-  run_tac expectEq (Slice.QualType.slice? volVoidPtrTy, Slice.QualType.sliceP? volVoidPtrTy) (none, some (.ptr .void))
+  run_tac expectEq (Slice.QualType.slice? #[] volVoidPtrTy, Slice.QualType.sliceP? #[] volVoidPtrTy) (none, some (.ptr .void))
   run_tac expectEq (rejections "void f(volatile void *p) { }") []
   run_tac expectEq (rejections "void f(const volatile void *p) { }") []
   run_tac expectEq (rejections "int f(const void *p) { return *(const unsigned char *)p; }") []
@@ -444,8 +444,10 @@ theorem voidptr_outside : True := by
   -- The back-cast keeps only `slice.union-addr` (for `&g.i`): its member
   -- access is no longer `slice.pun`.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g, *gp = &g; unsigned char f(void) { return ((union u *)(void *)&gp->i)->c; }") ["slice.union-addr"]
-  -- A write to a union member directly: both refusals.
-  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void *p = &g; int f(void) { return (g.i = 1u) + ((struct S *)p)->c; }") ["slice.union-unseq", "slice.pun-unseq"]
+  -- A write to a union member directly: `slice.pun-unseq` (since UA4′ not
+  -- `slice.union-unseq`, `g.i` being rooted; through a union pointer, both).
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g; void *p = &g; int f(void) { return (g.i = 1u) + ((struct S *)p)->c; }") ["slice.pun-unseq"]
+  run_tac expectEq (rejections "struct S { unsigned char c; }; union U { unsigned i; struct S s; }; union U g, *gp = &g; void *p = &g; int f(void) { return (gp->i = 1u) + ((struct S *)p)->c; }") ["slice.union-unseq", "slice.pun-unseq"]
   -- A write to another variable, with the byte's flag kept (the block is
   -- a union): in.
   run_tac expectEq (rejections "struct ne { unsigned char type[4]; int k; }; union V { int i; struct ne s; } h; void *p = &h; int x; int f(void) { return (x = 1) + ((struct ne *)p)->type[0]; }") []

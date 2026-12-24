@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Syms
-import VerifiedCC.Proof.Progress.Pres
+import VerifiedCC.Proof.Progress.ResInv
 import VerifiedCC.Proof.CStep.Jump
 
 /-!
@@ -98,8 +98,15 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       refine ⟨(actIn_start hdef).bindParams hb, fun f hf => ?_⟩
+      simp only [List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact hs.1
+      · exact hs.2 f hf
+    | internalMem _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hb
+    | internalMemVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hb =>
+      refine ⟨(show ActIn L (Act.startIn _ _ _ _) from ⟨_, hdef⟩).bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
       · exact hs.1
@@ -117,7 +124,8 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
-  | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
+  | retInternal | retInternalMem | retInternalMemMissing =>
+    exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
   | retOut => exact frames_recordEv hs.2 _
   | vol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | volRMW => exact ⟨hs.1, frames_recordEvs hs.2 _⟩
@@ -152,100 +160,5 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
     · exact hs f (List.mem_cons_of_mem _ hf)
   | retOutMem | retOutMemMissing => exact frames_recordEv hs.2 _
   | _ => first | trivial | exact hs | (split <;> exact hs)
-
-/-! ### The activations internal calls start
-
-An activation directly above an internal caller's frame was started by
-an internal call (`CallStep.internal`, `internalVol`, `internalVa`),
-which starts it with `Act.start` and so with no result object
-(`Act.resDest`), whatever its result type: the semantics gives an
-internal call no ABI result object, even to a definition whose result
-`retInMem` puts in memory (the slice's check, `Slice.checkFunction`, refuses such a
-definition separately). A waiting stack has no internal frame on top (a
-return to the environment, `Step.retOut`, `Step.retOutMem`, needs that;
-an external call and an `asm` block push a frame of their own, and a
-call in keeps the stack's shape, recording its event in the top frame
-when there is one; a top-level call in starts from the empty stack). `IntRes` is preserved by every
-step (`IntRes.step`), part of `Inv` (`Rel.lean`): a returning activation
-with a result object returns to the environment. -/
-
-/-- Each activation directly above an internal frame of `stk`, from `a`
-on, has no result object. -/
-def IntCallee : Act → List Frame → Prop
-  | a, .internal _ _ _ a' :: stk => a.resDest = none ∧ IntCallee a' stk
-  | _, .pending _ _ _ _ _ _ _ a' :: stk => IntCallee a' stk
-  | _, .asm _ _ _ _ _ _ a' :: stk => IntCallee a' stk
-  | _, [] => True
-
-/-- A waiting stack: no internal frame on top, and `IntCallee` below. -/
-def WaitInt : List Frame → Prop
-  | .internal .. :: _ => False
-  | .pending _ _ _ _ _ _ _ a :: stk => IntCallee a stk
-  | .asm _ _ _ _ _ _ a :: stk => IntCallee a stk
-  | [] => True
-
-/-- `IntCallee` of a state's activation and stack, `WaitInt` of a
-waiting stack. -/
-def IntRes : State → Prop
-  | .stmt _ _ a stk _ | .expr _ _ _ a stk _ | .ret _ _ a stk _ => IntCallee a stk
-  | .wait stk _ => WaitInt stk
-  | .wrong | .envWrong | .halted | .trapped | .refused => True
-  | .emit _ s => IntRes s
-
-theorem intCallee_congr {a a' : Act} (h : a'.resDest = a.resDest) :
-    ∀ {stk : List Frame}, IntCallee a stk → IntCallee a' stk
-  | .internal .. :: _, hs => ⟨h.trans hs.1, hs.2⟩
-  | .pending .. :: _, hs | .asm .. :: _, hs | [], hs => hs
-
-theorem intCallee_recordEv (ev : Event) : ∀ {a : Act} {stk : List Frame}, IntCallee a stk → IntCallee a (recordEv stk ev)
-  | _, .internal _ _ _ _ :: _, h => ⟨h.1, intCallee_recordEv ev h.2⟩
-  | _, .pending .. :: _, h | _, .asm .. :: _, h | _, [], h => h
-
-theorem intCallee_recordEvs : ∀ (evs : List Event) {a : Act} {stk : List Frame}, IntCallee a stk →
-    IntCallee a (evs.foldl recordEv stk)
-  | [], _, _, h => h
-  | ev :: evs, _, _, h => intCallee_recordEvs evs (intCallee_recordEv ev h)
-
-theorem waitInt_recordEv (ev : Event) : ∀ {stk : List Frame}, WaitInt stk → WaitInt (recordEv stk ev)
-  | .pending .. :: _, h | .asm .. :: _, h | [], h => h
-
-/-- A stack with no internal frame on top: `IntCallee` of any activation
-above it is `WaitInt`. -/
-theorem waitInt_of {a : Act} : ∀ {stk : List Frame}, (∀ e c k a' stk', stk ≠ .internal e c k a' :: stk') →
-    IntCallee a stk → WaitInt stk
-  | .internal .. :: _, hn, _ => (hn _ _ _ _ _ rfl).elim
-  | .pending .. :: _, _, h | .asm .. :: _, _, h | [], _, h => h
-
-theorem intCallee_of_wait {a : Act} : ∀ {stk : List Frame}, WaitInt stk → IntCallee a stk
-  | .internal .. :: _, h => h.elim
-  | .pending .. :: _, h | .asm .. :: _, h | [], h => h
-
-/-- **Every step keeps `IntRes`.** -/
-theorem IntRes.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option Event}
-    (h : Step L E log s l s') (hs : IntRes s) : IntRes s' := by
-  cases h with
-  | block hal => exact intCallee_congr (C.allocLocals_resDest hal) hs
-  | call _ hc =>
-    cases hc with
-    | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb
-    | internalVa _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
-      exact ⟨(C.bindParams_resDest hb).trans rfl, hs⟩
-    | external => exact hs
-    | externalMem => simp only [IntRes] at hs ⊢; exact intCallee_congr (by rfl) hs
-    | placeRefused | placeMemRefused => trivial
-  | retInternal => exact hs.2
-  | retOut hn | retOutMem hn | retOutMemMissing hn => exact waitInt_recordEv _ (waitInt_of hn hs)
-  | vol | atomicVol | initZeroVol | initVol => exact intCallee_recordEv _ hs
-  | volRMW => exact intCallee_recordEvs _ hs
-  | extRet => simp only [IntRes, WaitInt] at hs ⊢; exact intCallee_congr (by rfl) hs
-  | callIn _ _ _ _ _ _ hb | callInVol _ _ _ _ _ _ hb =>
-    exact intCallee_recordEv _ (intCallee_congr (C.bindParams_resDest hb) (intCallee_of_wait hs))
-  | envStep => exact hs
-  | gotoS _ _ _ hen | switchV _ hen | gotoInS _ _ _ hen => exact intCallee_congr (C.enter_resDest hen) hs
-  | stmtExprS _ _ hal => exact intCallee_congr (C.allocLocals_resDest hal) hs
-  | asmEnter | asmS0 => exact intCallee_recordEv _ hs
-  | asmRet => exact intCallee_recordEv _ hs
-  | asmStep => exact hs
-  | _ => first | trivial | exact hs | (refine intCallee_congr ?_ hs; rfl) | (split <;> exact hs)
 
 end VerifiedCC.Proof.Lower

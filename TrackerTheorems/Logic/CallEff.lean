@@ -45,7 +45,8 @@ structure CalleeSpecR (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I
     (R : Mem → Mem → Prop) (bg : BlockId) (es : Array Ast.Expr) (fty : FunType) (vs : List Val) (w : Val) : Prop where
   internal : ∀ {m : Mem} {blk : Block}, MemOK m → I m → m.blocks bg = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
-      d.type.variadic = false ∧ hasVolParam body = false
+      d.type.variadic = false ∧ hasVolParam body = false ∧
+      retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false
   step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
     {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
     Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) x e' → ArgVals kas vs →

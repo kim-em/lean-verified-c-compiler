@@ -29,9 +29,7 @@ middle end with the passes (`middleAt`, through the headers it keeps:
 * **the middle end, the passes, selection and register allocation** keep
   the globals, the declarations and the functions' names, signatures and
   parameters' widths (`select_middleAt`, `unit_select_middleAt`,
-  `selFunc_post`, `funcA_post`: through the headers the passes keep);
-* **the types of the slice**: `styOf?` and `C.abiWidth` agree
-  (`abiWidth_of_styOf`, `mapM_abiWidth`).
+  `selFunc_post`, `funcA_post`: through the headers the passes keep).
 
 Owner: lane A.
 -/
@@ -221,7 +219,7 @@ theorem funcsOf_mem_right {T : Target} {P : Ast.Program} {fl : Bool} :
 with `sigOf?` of its type. -/
 theorem decl_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {d : Lc.FuncDecl}
     (hd : d ∈ U.decls) : ∃ f ∈ P.functions.toList, f.body = none ∧ (C.usedSyms P).contains f.symbol = true ∧
-      sigOf? T f.type fl = some d.sig ∧ d.name = refOf f.symbol f.linkage := by
+      sigOf? P.enums T f.type fl = some d.sig ∧ d.name = refOf f.symbol f.linkage := by
   rw [unit_decls h] at hd
   simp only [List.mem_filterMap] at hd
   obtain ⟨f, hf, hfd⟩ := hd
@@ -236,130 +234,63 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h 
 /-! ### The middle end, the passes and selection -/
 
 /-- The selected middle-end output of a unit after the passes at options
-`o`, for any optional rules `opt`: its globals and declarations, and the
+`o`, for any optional rules `opt` and compare-and-branch mode `cb`: its globals and declarations, and the
 selection of each of its functions after the passes (`postFunc`). -/
-theorem select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
-    (selectWith opt (middleAt o U)).globals = U.globals ∧ (selectWith opt (middleAt o U)).decls = U.decls ∧
-      (selectWith opt (middleAt o U)).funcs = U.funcs.map fun f => Select.selFunc opt (postFunc o U f) := by
+theorem select_middleAt {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) :
+    (selectWith opt cb (middleAt o U)).globals = U.globals ∧ (selectWith opt cb (middleAt o U)).decls = U.decls ∧
+      (selectWith opt cb (middleAt o U)).funcs = U.funcs.map fun f => Select.selFunc opt cb (postFunc o U f) := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [selectWith, middleAt_unit, List.map_map, Function.comp_def]
 
-theorem selFunc_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
-    (Select.selFunc opt (postFunc o U f)).name = f.name ∧ (Select.selFunc opt (postFunc o U f)).sig = f.sig ∧
-      (Select.selFunc opt (postFunc o U f)).params = Select.pparams f.paramTys 0 := by
+theorem selFunc_post {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
+    (Select.selFunc opt cb (postFunc o U f)).name = f.name ∧ (Select.selFunc opt cb (postFunc o U f)).sig = f.sig ∧
+      (Select.selFunc opt cb (postFunc o U f)).params = Select.pparams f.paramTys 0 := by
   simp [Select.selFunc]
 
 /-- The allocated selection of a unit's middle-end output after the
-passes at options `o`, for any optional rules `opt`: its globals and
-declarations, and the allocation of the selection of each of its
+passes at options `o`, for any optional rules `opt` and mode `cb`: its
+globals and declarations, and the allocation of the selection of each of its
 functions after the passes (`prepare`: allocation renames registers and
 destruction turns block parameters into moves, neither touches names or
 signatures). -/
-theorem unit_select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
-    (prepare (selectWith opt (middleAt o U))).globals = U.globals ∧
-      (prepare (selectWith opt (middleAt o U))).decls = U.decls ∧
-      (prepare (selectWith opt (middleAt o U))).funcs =
-        U.funcs.map fun f => prepareFunc (Select.selFunc opt (postFunc o U f)) := by
+theorem unit_select_middleAt {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) :
+    (prepare (selectWith opt cb (middleAt o U))).globals = U.globals ∧
+      (prepare (selectWith opt cb (middleAt o U))).decls = U.decls ∧
+      (prepare (selectWith opt cb (middleAt o U))).funcs =
+        U.funcs.map fun f => prepareFunc (Select.selFunc opt cb (postFunc o U f)) := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [prepare, selectWith, middleAt_unit, List.map_map, Function.comp_def]
 
-theorem funcA_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
-    (prepareFunc (Select.selFunc opt (postFunc o U f))).name = f.name ∧
-      (prepareFunc (Select.selFunc opt (postFunc o U f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) = f.paramTys.map Mx.width := by
-  refine ⟨(selFunc_post (opt := opt) o U f).1, (selFunc_post (opt := opt) o U f).2.1, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, Select.pparams_fst]
+theorem funcA_post {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
+    (prepareFunc (Select.selFunc opt cb (postFunc o U f))).name = f.name ∧
+      (prepareFunc (Select.selFunc opt cb (postFunc o U f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc opt cb (postFunc o U f))).params.map (·.1) = f.paramTys.map Mx.width := by
+  refine ⟨(selFunc_post (opt := opt) (cb := cb) o U f).1, (selFunc_post (opt := opt) (cb := cb) o U f).2.1, ?_⟩
+  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) (cb := cb) o U f).2.2, Select.pparams_fst]
 
-theorem mem_decls_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
-    (h : d ∈ (prepare (selectWith opt (middleAt o U))).decls) : d ∈ U.decls := by
+theorem mem_decls_ms {opt : List Rules.Rule} {cb : Bool} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
+    (h : d ∈ (prepare (selectWith opt cb (middleAt o U))).decls) : d ∈ U.decls := by
   rwa [(unit_select_middleAt o U).2.1] at h
 
-theorem mem_globals_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
-    (h : y ∈ (prepare (selectWith opt (middleAt o U))).globals) : y ∈ U.globals := by
+theorem mem_globals_ms {opt : List Rules.Rule} {cb : Bool} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
+    (h : y ∈ (prepare (selectWith opt cb (middleAt o U))).globals) : y ∈ U.globals := by
   rwa [(unit_select_middleAt o U).1] at h
 
-theorem globals_ms_mem {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
-    (h : y ∈ U.globals) : y ∈ (prepare (selectWith opt (middleAt o U))).globals := by
+theorem globals_ms_mem {opt : List Rules.Rule} {cb : Bool} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
+    (h : y ∈ U.globals) : y ∈ (prepare (selectWith opt cb (middleAt o U))).globals := by
   rwa [(unit_select_middleAt o U).1]
 
 /-- Unit `u` of the allocated selected units after the passes, unit `u`
-selected with optional rules `O u`. -/
-theorem ms_get {O : Nat → List Rules.Rule} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
+selected with the optional rules and compare-and-branch mode `O u`. -/
+theorem ms_get {O : Nat → List Rules.Rule × Bool} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
     (h : ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u) (middleAt (optsAt os u) U)) := by
+    ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U)) := by
   simp only [Select.selUnits, List.getElem?_map, List.getElem?_mapIdx, Option.map_eq_some_iff] at h
   obtain ⟨m, ⟨g, hg, rfl⟩, rfl⟩ := h
   obtain ⟨U, hU, rfl⟩ := middles_get_inv hg
   exact ⟨U, hU, rfl⟩
 
-theorem ms_get_of {O : Nat → List Rules.Rule} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit}
+theorem ms_get_of {O : Nat → List Rules.Rule × Bool} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit}
     (h : lcs[u]? = some U) :
-    ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some (prepare (selectWith (O u) (middleAt (optsAt os u) U))) := by
+    ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some (prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U))) := by
   simp [Select.selUnits, List.getElem?_map, middles_get h]
-
-/-! ### Types of the slice -/
-
-theorem abiWidth_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux t = some s) :
-    C.abiWidth Target.x86_64_linux t = some (Mx.width s).n := by
-  cases t with
-  | int k =>
-    have key : styOf? Target.x86_64_linux (.int k) = none ∨
-        (styOf? Target.x86_64_linux (.int k)).map (fun s => (Mx.width s).n) = C.abiWidth Target.x86_64_linux (.int k) := by
-      cases k <;> first | decide | exact .inl rfl
-    rcases key with h' | h'
-    · rw [h'] at h; cases h
-    · rw [h] at h'; exact h'.symm
-  | pointer q => simp only [styOf?, Option.some.injEq] at h; subst h; rfl
-  | _ => simp [styOf?] at h
-
-/-- The widths of a list of types of the lowering. -/
-theorem mapM_abiWidth {l : List CType} {ss : List Sty} :
-    l.mapM (styOf? Target.x86_64_linux) = some ss →
-      l.mapM (C.abiWidth Target.x86_64_linux) = some (ss.map fun t => (Mx.width t).n) := by
-  induction l generalizing ss with
-  | nil => intro h; simp only [List.mapM_nil, pure, Option.some.injEq] at h; subst h; rfl
-  | cons t l ih =>
-    intro h
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨s, hs, ss', hss, rfl⟩ := h
-    simp [List.mapM_cons, abiWidth_of_styOf hs, ih hss]
-
-/-- `sigOf?`, unfolded. -/
-theorem sigOf?_inv {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux f = some s) :
-    (f.params.map (·.ty)).mapM (styOf? Target.x86_64_linux) = some s.params ∧
-      ((f.ret.ty = .void ∧ s.ret = none) ∨ (f.ret.ty ≠ .void ∧ ∃ t, styOf? Target.x86_64_linux f.ret.ty = some t ∧
-        s.ret = some t)) := by
-  unfold sigOf? at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨ps, hps, h⟩ := h
-  have hps' : (f.params.map (·.ty)).mapM (styOf? Target.x86_64_linux) = some ps := by
-    rw [List.mapM_map]; exact hps
-  split at h
-  · rename_i hv
-    simp only [pure, Option.some.injEq] at h; subst h
-    exact ⟨hps', .inl ⟨hv, rfl⟩⟩
-  · rename_i hv
-    simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨t, ht, rfl⟩ := h
-    exact ⟨hps', .inr ⟨hv, t, ht, rfl⟩⟩
-
-/-- The lowering's type of a slice type. -/
-def stySl : Frontend.Slice.Ty → Sty
-  | .int k => Proof.Lower.sty (.int k)
-  | .ptr _ => .ptr
-  | .comp _ => .ptr
-  | .void => .ptr
-  | .fn _ _ => .ptr
-  | .arr _ _ => .ptr
-  -- Only a pointer's target or an array's element (#869), never a value's.
-  | .flt _ => .ptr
-  -- Likewise a run-time length (`Slice.Ty.vla`, with `Typed`'s `vla` flag).
-  | .vla _ => .ptr
-
-theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
-    styOf? Target.x86_64_linux q.ty = some (stySl τ) := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := Proof.Progress.slice_ty h
-  rcases Proof.Progress.ctype_slice ht with ⟨_, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
-  · exact Proof.Lower.styOf?_int hk
-  · rfl
 
 end VerifiedCC.Proof.Iface

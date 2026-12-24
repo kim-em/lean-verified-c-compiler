@@ -66,13 +66,13 @@ and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
 retaining its retained list (`LowersAt fl vo (Profiles.retained ps)`),
 are of the first slice with its facts at the flags, and link: the
 progress invariant's facts of the units
-(`Progress.UnitsAt fl vo`, of `Typed.checkAt fl · false vo`), the definitions'
+(`Progress.UnitsAt ⟨fl, vo, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
   lower : LowersAt fl vo (Profiles.retained ps) ps us
-  units : Progress.UnitsAt fl vo (srcL ps)
+  units : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
@@ -121,9 +121,9 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.T sty.ty fl = some t →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty fl = some t →
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl sty = true →
+      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl sty = true →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
@@ -230,7 +230,7 @@ variadic prototype (`Sig.va`, `vaCallOf`); a direct callee is the one its source
 expression names (`CalleeOf`); and the expression
 suspended at the call matches the code after the instruction. At the
 flag `fl` of the lowering (`AbiTyRAt fl`, `sigOf?` at `fl`). -/
-def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
+def CallReadyAt (es : Array EnumInfo) (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
     (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
@@ -242,16 +242,16 @@ def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us 
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids) ∧
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
-    Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
+    Pw (AbiTyRAt es fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
     Pw ArgFits (args.map (·.1)) vs ∧
-    sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false } ∧
+    sigOf? es Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false } ∧
     sig.vaTys = vaTysOf fty cargs ∧ sig.va = vaCallOf fty ∧ DstTy dst sig.ret ∧ CalleeOf X.E fn f ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- `CallReadyAt` without the floats slice. -/
-abbrev CallReady := CallReadyAt false
+abbrev CallReady (es : Array EnumInfo) := CallReadyAt es false
 
 /-- A statement other than a call instruction. -/
 def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
@@ -283,7 +283,7 @@ structure ExprFactsAt (fl : Bool) where
   continuation's and C hands off to the statements. -/
   call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 /-- `ExprFactsAt` without the floats slice. -/
