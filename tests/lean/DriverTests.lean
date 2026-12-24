@@ -4022,7 +4022,9 @@ link defines, whose type holds an enumerated type, as a result or
 through a pointer parameter, is refused by the link check (the
 environment's definition may take another unit's `packed` enum); the
 same with a unit of the link defining it, unused, or with an integer
-signature links. -/
+signature links. So does a function of an integer merged type declared
+at block scope in a unit with an enumerated type (round 4), unless
+another unit defines it. -/
 theorem eii_enum_out : True := by
   run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"]) (some (true, false))
   run_tac expectEq (wfLinks? ["enum E { A }; int g(enum E *); int f(void) { return g(0); }"]) (some (true, false))
@@ -4032,6 +4034,14 @@ theorem eii_enum_out : True := by
     "int k2; enum E { A, B }; enum E get(void) { return B; }", "int k3;"]) (some (true, true))
   run_tac expectEq (wfLinks? ["enum E { A }; enum E get(void); int f(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? ["unsigned get(void); int f(void) { return get() == 0; }"]) (some (true, true))
+  -- Codex round 4 P2: block-scope declarations naming `enum E` that do
+  -- not see the hidden file-scope integer ones (the merged types are
+  -- `unsigned get(void)` and `int take(unsigned *)`); with a unit
+  -- defining both, and without enumerated types, they link.
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { extern enum E get(void); extern int take(enum E *); return get() == V && take(0); } }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { extern enum E get(void); extern int take(enum E *); return get() == V && take(0); } }",
+    "unsigned get(void) { return 256; } int take(unsigned *p) { return p == 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["unsigned get(void); int run(void) { int get; { extern unsigned get(void); return get() != 0; } }"]) (some (true, true))
   run_tac expectEq ((["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"].mapM elabUnit?).bind fun ps =>
     (linkProblem ps).map fun e => (e.endsWith "[slice.type]", decide ((e.splitOn "the function 'get'").length > 1))) (some (true, true))
   trivial

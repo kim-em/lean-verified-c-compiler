@@ -1293,11 +1293,14 @@ pointer to the other, is defined in C and undefined in the semantics.
 Refused, every pair of the units' tables whether or not they are used;
 the intake refuses twins within one unit (`Slice.checkEnumTwins`). -/
 def enumTwinHit (L : Linked) : Option (Nat × Nat × EnumInfo) :=
-  let n := L.units.length
-  (List.range n).findSome? fun u =>
-    ((List.range n).filter (u < ·)).findSome? fun v =>
-      (L.enums u).toList.findSome? fun e =>
-        if (L.enums v).toList.any (VerifiedCC.Frontend.Slice.enumTwin e) then some (u, v, e) else none
+  -- The units' nonempty tables once, in order, each with its index.
+  let ts := ((List.range L.units.length).map fun u => (u, (L.enums u).toList)).filter (!·.2.isEmpty)
+  let rec go : List (Nat × List EnumInfo) → Option (Nat × Nat × EnumInfo)
+    | [] => none
+    | (u, es) :: rest =>
+      (rest.findSome? fun (v, es') =>
+        es.findSome? fun e => if es'.any (VerifiedCC.Frontend.Slice.enumTwin e) then some (u, v, e) else none) <|> go rest
+  go ts
 
 /-- No two units of the link have enumerated twins (`enumTwinHit`). -/
 def enumTwinUnitsOK (L : Linked) : Bool := (enumTwinHit L).isNone
@@ -1312,7 +1315,8 @@ def enumTwinProblem (L : Linked) : String :=
 /-- **Calls out with an enumerated type in the signature** (decision 72,
 docs/design/ENUMS.md E3-ii): the first unit and declaration among its
 used declarations of a function it does not define whose type holds an
-enumerated type (`Slice.enumOutDecls`, with the unit's `used` as
+enumerated type, or, in a unit with an enumerated type, that has a
+declaration at block scope (`Slice.enumOutDecls`, with the unit's `used` as
 `crossTwinHit` recomputes it), when no unit of the link defines the
 function, so that the environment does (`C.Linked.funDefs` empty;
 `C.ExtDefOK`). The environment's definition is read in one home unit's
@@ -1346,7 +1350,7 @@ def enumOutOK (L : Linked) : Bool := (enumOutHit L).isNone
 def enumOutProblem (L : Linked) : String :=
   match enumOutHit L with
   | some (u, f) =>
-    s!"{f.loc}: the function '{f.name}', of type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) (.mk (.function f.type) {} none)}', which holds an enumerated type, is declared and used but defined by no C unit of the link: the environment's definition is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so its calls may be defined in C17 where the semantics leaves them undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition) [slice.type]"
+    s!"{f.loc}: the function '{f.name}', of type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) (.mk (.function f.type) {} none)}', which holds an enumerated type or, in a unit with one, is declared at block scope (where its visible type may hold one), is declared and used but defined by no C unit of the link: the environment's definition is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so its calls may be defined in C17 where the semantics leaves them undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition) [slice.type]"
   | none => "the link check fails"
 
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it

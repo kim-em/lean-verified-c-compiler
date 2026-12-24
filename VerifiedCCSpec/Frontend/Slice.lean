@@ -7252,6 +7252,12 @@ def enumTwin (e e' : EnumInfo) : Bool :=
     (e.compatible != e'.compatible || e.fixedUnderlying != e'.fixedUnderlying) &&
     e.enumerators.size == e'.enumerators.size && e.enumerators.all (e'.enumerators.contains ·)
 
+/-- The first entry of a list with a twin (`enumTwin`) after it, each
+tail walked once. -/
+def firstEnumTwin? : List EnumInfo → Option EnumInfo
+  | [] => none
+  | e :: es => if es.any (enumTwin e) then some e else firstEnumTwin? es
+
 /-- **No enumerated twins in one unit** (`enumTwin`): a block-scope
 `enum __attribute__((packed)) E { V = 256 };` beside a file-scope
 `enum E { V = 256 };`. A call through a pointer type naming one, to a
@@ -7262,9 +7268,8 @@ semantics' `va_arg` likewise (`C.VaArgOK`). Refused, every pair of the
 table whether or not the unit uses them; `Driver.CLinkCheck` refuses
 twins across units. -/
 def checkEnumTwins (p : Program) : Result :=
-  let es := p.enums.toList
-  match es.zipIdx.find? (fun (e, i) => (es.drop (i + 1)).any (enumTwin e)) with
-  | some (e, _) =>
+  match firstEnumTwin? p.enums.toList with
+  | some e =>
     { rejections := #[{ id := "slice.type", message :=
       s!"the unit has two complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} of the same tag and constants with different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 across units (6.2.7p1), but the semantics compares enumerated types by their compatible integer types too, so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii)" }] }
   | none => ok
@@ -7308,11 +7313,19 @@ another type, `(int (*)(unsigned short *))f`, or through a pointer
 the environment gives, `int (*gp)(unsigned short *)`, may be defined
 in C (another translation unit's `packed` `enum E` is compatible with
 both, C17 6.2.7p1) where no type of the home of its definition is
-(`C.ExtDefOK` compares each declaration). Per unit; the link decides
-which are the environment's. -/
+(`C.ExtDefOK` compares each declaration). Also, in a unit with an
+enumerated type, each such function with a declaration at block scope,
+whatever its merged type: a block-scope `extern enum E get(void);` that
+does not see a hidden file-scope `unsigned get(void);` gives its calls
+its own type, holding `enum E`, while the merged type the frontend keeps
+is `unsigned get(void)` (C17 6.2.2p4, 6.2.7p4; a direct call's callee is
+not a site of `checkEnumFnSites`), as `checkRedeclShape`'s result rule
+refuses for a definition. Per unit; the link decides which are the
+environment's. -/
 def enumOutDecls (p : Program) (used : String → Bool) : List FunctionDecl :=
   p.functions.toList.filter fun f =>
-    f.body.isNone && f.definition == .none && used f.symbol && CType.enumHeld (.function f.type)
+    f.body.isNone && f.definition == .none && used f.symbol &&
+      (CType.enumHeld (.function f.type) || (!p.enums.isEmpty && f.declLocs.any (·.scope == .block)))
 
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address

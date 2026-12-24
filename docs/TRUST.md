@@ -5279,8 +5279,8 @@ units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
 or not, have enumerated twins: complete, of one tag and the same
 constants, of different compatible integer types
 (`Driver.CLinkCheck.enumTwinUnitsOK`, `Slice.enumTwin`); and a used
-declaration, whose type holds an enumerated type, of a function no unit
-of the link defines (`Driver.CLinkCheck.enumOutOK`,
+declaration, whose type holds an enumerated type (or, in a unit with
+one, declared at block scope), of a function no unit of the link defines (`Driver.CLinkCheck.enumOutOK`,
 `Slice.enumOutDecls`), whose definition the environment's tables may
 give a type no unit's relate (docs/C-SEMANTICS.md, the home of an
 external definition). Of an object's alignment, `C.Linked.WF`

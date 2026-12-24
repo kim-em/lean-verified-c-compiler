@@ -414,8 +414,9 @@ These pin both checks after the lowering has erased the distinction.
   the home of an external definition), there are two more refusals:
   every site whose type holds a function type naming an enumerated type,
   except a direct call's callee (`checkEnumFnSites`), and, at the link,
-  a used declaration holding an enumerated type of a function no unit
-  of the link defines (`CLinkCheck.enumOutOK`;
+  a used declaration holding an enumerated type (or, in a unit with
+  one, declared at block scope) of a function no unit of the link
+  defines (`CLinkCheck.enumOutOK`;
   tests/link-units/enum-return.c). Another translation unit's `packed`
   or forward-declared enumerated type may be compatible with types no
   unit's tables relate. Calls between the link's own units stay in.

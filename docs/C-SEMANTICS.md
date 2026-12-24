@@ -12493,7 +12493,9 @@ units). These are kept out where they would meet the units' signatures
 refuses every site whose type holds a function type naming an
 enumerated type but a direct call's callee (`Slice.checkEnumFnSites`,
 `slice.type`), and the link check a used declaration, holding an
-enumerated type, of a function no unit of the link defines
+enumerated type (or, in a unit with an enumerated type, declared at
+block scope, whose visible type may hold one its merged type does not),
+of a function no unit of the link defines
 (`Driver.CLinkCheck.enumOutOK`). A multi-byte enumerated object has its compatible
 integer type's access (`C.chunkOf`); a one-byte, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
@@ -15010,7 +15012,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin`, in a unit (`Slice.checkTwins`) and across the units of a link (`CLinkCheck.twinUnitsOK`) (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c; tests/link-units/twin-get.c, twin-flex-get.c; tests/lean/IntakeTests.lean, twins; DriverTests `link_twins`) |
-| [The decision-72 refusals](#the-decision-72-refusals) (a call of the environment's function through a type naming an enumerated type, or through a declaration whose type holds one: another translation unit's `packed` or forward-declared enumerated type may be compatible with types no unit's tables relate; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.7.2.2p4, 6.3.2.3p8, 6.5.2.2p9 | `slice.type`, every site whose type holds a function type naming an enumerated type but a direct call's callee (`Slice.checkEnumFnSites`; IntakeTests `eii_enum_fn_sites`), and the link check's refusal of a used declaration holding an enumerated type of a function no unit of the link defines (`CLinkCheck.enumOutOK`; DriverTests `eii_enum_out`, tests/link-units/enum-return.c); not an unused such declaration |
+| [The decision-72 refusals](#the-decision-72-refusals) (a call of the environment's function through a type naming an enumerated type, or through a declaration whose type holds one: another translation unit's `packed` or forward-declared enumerated type may be compatible with types no unit's tables relate; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.7.2.2p4, 6.3.2.3p8, 6.5.2.2p9 | `slice.type`, every site whose type holds a function type naming an enumerated type but a direct call's callee (`Slice.checkEnumFnSites`; IntakeTests `eii_enum_fn_sites`), and the link check's refusal of a used declaration holding an enumerated type (or, in a unit with one, declared at block scope) of a function no unit of the link defines (`CLinkCheck.enumOutOK`; DriverTests `eii_enum_out`, tests/link-units/enum-return.c); not an unused such declaration |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | `slice.expr` (`Slice.derefCallCheck`; tests/intake/reject/addr-deref-call-obj.c and addr-deref-call-arm.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908) |
 | [Environment objects of enumerated type](#c17-168) | 6.2.7p2, 6.7.2.2p4 | (withdrawn: `objSize` sizes a complete enumerated type as its compatible integer type, so `InitBlock.objEnv` fixes the block, [#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987)) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
@@ -18823,7 +18825,10 @@ refusal.
   whose type holds a function type naming an enumerated type but a
   direct call's callee (`Slice.checkEnumFnSites`; IntakeTests
   `eii_enum_fn_sites`), and by the link check for a used declaration,
-  holding an enumerated type, of a function no unit of the link defines
+  holding an enumerated type (or, in a unit with an enumerated type,
+  declared at block scope: a hidden file-scope `unsigned get(void);`
+  leaves the merged type without the `enum E` a block's `extern enum E
+  get(void);` gives its calls) of a function no unit of the link defines
   (`Driver.CLinkCheck.enumOutOK`, `[slice.type]`; DriverTests
   `eii_enum_out`, tests/link-units/enum-return.c), *except* for a
   declaration the unit does not use: `int f(enum E *);` left unused, with
