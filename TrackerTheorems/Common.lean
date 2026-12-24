@@ -224,8 +224,8 @@ a symbol with external linkage that no unit declares as an object (so a
 function, the units' or the environment's), a block the environment
 reaches at startup anyway (no address of an object or a string literal,
 and none of a function with internal linkage, so the environment reaches
-no other block through one at startup); every static object, string literals included, is at most
-`startStride` bytes with an alignment dividing it; and there are fewer
+no other block through one at startup); every static object, string
+literals included, is at most `startStride` bytes with an alignment dividing it; and there are fewer
 than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/
 def StartupClass (S : C.Linked) : Prop :=
