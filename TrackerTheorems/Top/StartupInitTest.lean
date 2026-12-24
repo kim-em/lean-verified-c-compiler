@@ -1,0 +1,117 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Common
+import VerifiedCC.C.SemTestsLinkAttrs
+
+/-!
+# The startup class: the addresses an exported initialiser may hold
+
+`Common.StartupClass` admits, in the initialiser of an object with
+external linkage, only the addresses, at offset 0, of symbols with
+external linkage that no unit declares as an object: functions, the
+units' or the environment's (the admitted cases, and the decision
+procedure's refusals of these, are `StartupClassTest`'s). Each other
+address is refused here, from the class's definition alone (this module
+imports no proof about the startup memory): an object's with internal
+linkage (`exported_pointer_refused`) or external
+(`exported_ext_pointer_refused`), a string literal's
+(`exported_string_refused`), a function's with internal linkage
+(`exported_static_fn_refused`), and a function's plus one
+(`exported_fn_offset_refused`).
+-/
+
+namespace TrackerTheorems.Top.StartupInitTest
+
+open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTests
+  VerifiedCC.C.SemTestsLinkAttrs VerifiedCC.C.SemTestsR1 TrackerTheorems.Common
+
+/-- The eight fragments of the pointer to block `b` at offset `o`. -/
+def frags (b o : Nat) : List AByte := (List.range 8).map fun i => .frag (.blk b o .whole) i
+
+/-- `static int w; int *p = &w;` -/
+def wDef : GlobalVar := gv "w" .internal .definition
+def pTy : QualType := .mk (.pointer intTy) default none
+def pInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0] }
+def pDef : GlobalVar := { gv "p" .external .definition with type := pTy, align := 8, init := some pInit }
+def LPtr : Linked := LOf [unitOf #[wDef, pDef] #[]]
+
+theorem exported_pointer_refused : ¬ StartupClass LPtr := by
+  intro h
+  obtain ⟨b, s', hp, hs, hu, -⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
+    (by decide) (by decide : initBytes LPtr 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
+  cases hp
+  rw [show LPtr.syms[0]? = some ⟨some 0, "w"⟩ by decide] at hs
+  cases hs
+  cases hu
+
+/-- `int w; int *p = &w;`: the address of an object with external linkage, a block the
+environment reaches anyway, is refused too (only functions' addresses are admitted). -/
+def wExt : GlobalVar := gv "w" .external .definition
+def LPtrExt : Linked := LOf [unitOf #[wExt, pDef] #[]]
+
+theorem exported_ext_pointer_refused : ¬ StartupClass LPtrExt := by
+  intro h
+  obtain ⟨b, s', hp, hs, -, ho⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
+    (by decide) (by decide : initBytes LPtrExt 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
+  cases hp
+  rw [show LPtrExt.syms[0]? = some ⟨none, "w"⟩ by decide] at hs
+  cases hs
+  exact absurd ho (by decide)
+
+/-- `char *p = "";`: the address of the unit's string literal `s`, whose block follows the
+symbols'. -/
+def cpTy : QualType := .mk (.pointer (.mk (.int .char) default none)) default none
+def spDef : GlobalVar :=
+  { gv "p" .external .definition with type := cpTy, align := 8, init := some { typed := .zero, flat := #[.addr "s" 0] } }
+def LStrPtr : Linked :=
+  LOf [{ unitOf #[spDef] #[] with strings := #[{ symbol := "s", elem := .char, units := #[0] }] }]
+
+theorem exported_string_refused : ¬ StartupClass LStrPtr := by
+  intro h
+  obtain ⟨b, s', hp, hs, -⟩ := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, spDef) (List.mem_singleton_self _) 8 _
+    (by decide) (by decide : initBytes LStrPtr 0 spDef 8 = some (frags 1 0)) _ (by decide) (.blk 1 0 .whole) 0 rfl
+  cases hp
+  rw [show LStrPtr.syms[1]? = none by decide] at hs
+  cases hs
+
+/-- `int f(void) { return 0; }`, with the linkage `l`, of symbol `n`. -/
+def fnDef (n : String) (l : Linkage) : FunctionDecl := { fd n l .external (some mainRet0) with type := mainTy }
+
+/-- `int (*)(void)`. -/
+def fpTy : QualType := .mk (.pointer (.mk (.function mainTy) {} none)) default none
+
+/-- `int (*tab[k])(void) = { … }`, with external linkage and the flattened initialiser `items`. -/
+def tabTy (k : Nat) : QualType := .mk (.array fpTy (.fixed k)) default none
+def tabInit (items : Array DataItem) : GlobalInit := { typed := .zero, flat := items }
+def tabDef (k : Nat) (items : Array DataItem) : GlobalVar :=
+  { gv "tab" .external .definition with type := tabTy k, align := 8, init := some (tabInit items) }
+
+/-- `static int h(void) { return 0; } int (*tab[1])(void) = { h };`: a function with internal
+linkage, whose block the environment would not otherwise reach at startup. -/
+def LStaticFn : Linked := LOf [unitOf #[tabDef 1 #[.addr "h" 0]] #[fnDef "h" .internal]]
+
+theorem exported_static_fn_refused : ¬ StartupClass LStaticFn := by
+  intro h
+  obtain ⟨b, s', hp, hs, hu, -⟩ := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "h" 0])
+    (List.mem_singleton_self _) 8 _ (by decide)
+    (by decide : initBytes LStaticFn 0 (tabDef 1 #[.addr "h" 0]) 8 = some (frags 1 0)) _ (by decide)
+    (.blk 1 0 .whole) 0 rfl
+  cases hp
+  rw [show LStaticFn.syms[1]? = some ⟨some 0, "h"⟩ by decide] at hs
+  cases hs
+  cases hu
+
+/-- A function with external linkage, at offset 1 (`(char *) f + 1`, as a flattened item). -/
+def LFnOff : Linked := LOf [unitOf #[tabDef 1 #[.addr "f" 1]] #[fnDef "f" .external]]
+
+theorem exported_fn_offset_refused : ¬ StartupClass LFnOff := by
+  intro h
+  obtain ⟨b, s', hp, -⟩ := h.2.1 ⟨none, "tab"⟩ (by decide) rfl (0, tabDef 1 #[.addr "f" 1])
+    (List.mem_singleton_self _) 8 _ (by decide)
+    (by decide : initBytes LFnOff 0 (tabDef 1 #[.addr "f" 1]) 8 = some (frags 1 1)) _ (by decide)
+    (.blk 1 1 .whole) 0 rfl
+  cases hp
+
+end TrackerTheorems.Top.StartupInitTest

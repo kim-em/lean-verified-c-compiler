@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Top.StartMem
-import VerifiedCC.C.SemTestsLinkAttrs
+import TrackerTheorems.Top.StartupInitTest
 
 /-!
 # The startup class at its edges
@@ -20,9 +20,13 @@ decision procedure, `env_over_stride_check`). With two
 declarations of it, a second whose alignment divides the first's is
 admitted (`env_two_decls_admitted`, `env_two_decls_same_admitted`) and
 one that asks for more is refused
-(`env_two_decls_more_aligned_refused`, `env_two_decls_more_aligned_check`). It refuses, each for its own clause: an
-exported object whose initialiser holds a pointer to a block
-(`exported_pointer_refused`); an object one byte over `startStride`
+(`env_two_decls_more_aligned_refused`, `env_two_decls_more_aligned_check`). An exported
+object whose initialiser holds function designators of functions with external linkage is
+admitted: a nauty-shaped table of two defined functions and a null (`exported_fn_table_admitted`,
+as nauty's `dispatch_graph`), and the address of the environment's `printf`
+(`exported_env_fn_admitted`); the other addresses are refused
+(`TrackerTheorems/Top/StartupInitTest.lean`), by the decision procedure too
+(`exported_pointer_check` and the four after it). It refuses, each for its own clause: an object one byte over `startStride`
 (`over_stride_refused`), an alignment above it (`over_align_refused`)
 and a string literal one byte over it (`over_stride_string_refused`).
 An object of exactly `startStride` bytes and an alignment of exactly
@@ -32,7 +36,7 @@ An object of exactly `startStride` bytes and an alignment of exactly
 namespace TrackerTheorems.Top.StartupClassTest
 
 open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTests
-  VerifiedCC.C.SemTestsLinkAttrs TrackerTheorems.Common
+  VerifiedCC.C.SemTestsLinkAttrs VerifiedCC.C.SemTestsR1 TrackerTheorems.Common TrackerTheorems.Top.StartupInitTest
 
 /-- A declaration of `int counter` with external linkage and no
 initialiser, used by `main`, defined by no unit. -/
@@ -62,27 +66,31 @@ theorem env_object_block :
       (symBlock LEnv 0 ⟨none, "counter"⟩).contents 0 = .int 0 := by
   decide
 
-/-- `static int w; int *p = &w;` -/
-def wDef : GlobalVar := gv "w" .internal .definition
-def pTy : QualType := .mk (.pointer intTy) default none
-def pInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0] }
-def pDef : GlobalVar := { gv "p" .external .definition with type := pTy, align := 8, init := some pInit }
-def LPtr : Linked := LOf [unitOf #[wDef, pDef] #[]]
+/-! ### Function designators
 
-theorem exported_pointer_refused : ¬ StartupClass LPtr := by
-  intro h
-  have h2 := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef)
-    (by rw [show LPtr.objDefs ⟨none, "p"⟩ = [(0, pDef)] from rfl]; exact List.mem_singleton_self _) 8
-  have hall : (initBytes LPtr 0 pDef 8).map (·.all notFrag) = some false := by decide
-  cases hb : initBytes LPtr 0 pDef 8 with
-  | none => rw [hb] at hall; cases hall
-  | some bs =>
-    rw [hb] at hall
-    simp only [Option.map_some, Option.some.injEq, List.all_eq_false] at hall
-    obtain ⟨x, hx, hn⟩ := hall
-    cases x with
-    | frag p i => exact h2 bs (by decide) hb _ hx p i rfl
-    | _ => simp [notFrag] at hn
+The refusals of the other addresses an exported initialiser can hold are
+`TrackerTheorems/Top/StartupInitTest.lean`'s. -/
+
+/-- nauty's `dispatch_graph`, in small: `int (*tab[3])(void) = { f, g, NULL };`, with `f` and
+`g` defined in the unit with external linkage. -/
+def LTab : Linked :=
+  LOf [unitOf #[tabDef 3 #[.addr "f" 0, .addr "g" 0, .zeros 8]] #[fnDef "f" .external, fnDef "g" .external]]
+
+theorem exported_fn_table_admitted : StartupClass LTab := startupClass_of_check (by decide)
+
+/-- `int (*tab[1])(void) = { (int (*)(void)) printf };`, with `printf` declared and defined by
+no unit: the environment's function (the flattened initialiser does not show the conversion). -/
+def printfDecl : FunctionDecl := { fd "printf" .external .none none with type := mainTy }
+def LEnvFn : Linked := LOf [unitOf #[tabDef 1 #[.addr "printf" 0]] #[printfDecl]]
+
+theorem exported_env_fn_admitted : StartupClass LEnvFn := startupClass_of_check (by decide)
+
+/-- The decision procedure refuses each of `StartupInitTest`'s exported addresses. -/
+theorem exported_pointer_check : startupCheck LPtr = false := by decide
+theorem exported_ext_pointer_check : startupCheck LPtrExt = false := by decide
+theorem exported_string_check : startupCheck LStrPtr = false := by decide
+theorem exported_static_fn_check : startupCheck LStaticFn = false := by decide
+theorem exported_fn_offset_check : startupCheck LFnOff = false := by decide
 
 /-- `static char a[n];` -/
 def charTy : QualType := .mk (.int .char) default none

@@ -16,9 +16,10 @@ string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
 exposed and revealed there (`startMem_ext`), every other block is
 private and unrevealed. An object no unit defines (glibc's `stdout`) is
-the environment's block, zero-filled (`envBlock`). In the class no
-exported initialiser holds a pointer and the environment's objects hold
-none, so the blocks the environment reaches at startup
+the environment's block, zero-filled (`envBlock`). In the class an
+exported initialiser holds only pointers to functions with external
+linkage (`fnFrag_ext`) and the environment's objects hold none, so the
+blocks the environment reaches at startup
 (`C.ExportReach`) are exactly those of the symbols with external
 linkage (`exportReach_iff`, given separately that the link lists no
 loader data object, `C.Linked.loaderObjs = []`).
@@ -339,15 +340,16 @@ section
 variable {L : Linked} (hwf : L.WF) (hc : StartupClass L)
 include hwf hc
 
-/-- No byte of a block of `startMem` that the environment can reach
-starts a pointer (a fragment). -/
-theorem noFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit = none) (i : Nat) (p : Ptr) (k : Nat) :
-    (symBlock L b s).contents i ≠ .frag p k := by
-  unfold symBlock
-  split
+/-- Every pointer fragment in a block of `startMem` that the environment
+can reach is of a pointer, at offset 0, to the block of a symbol with
+external linkage that no unit declares as an object (a function). -/
+theorem fnFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit = none) {i : Nat} {p : Ptr} {k : Nat}
+    (he : (symBlock L b s).contents i = .frag p k) : ∃ b' s', p = .blk b' 0 .whole ∧ L.syms[b']? = some s' ∧
+      s'.unit = none ∧ L.objDecls s' = [] := by
+  unfold symBlock at he
+  split at he
   · rename_i u g hd
-    simp only [objBlock]
-    intro he
+    simp only [objBlock] at he
     have hmem : (u, g) ∈ L.objDefs s := by rw [hd]; simp
     have hsm : s ∈ L.syms := List.mem_of_getElem? hs
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hwf.defTypes s hsm _ hmem)
@@ -359,9 +361,9 @@ theorem noFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit 
     | some x =>
       rw [hi] at hx; simp only [Option.getD_some] at hx; subst hx
       exact hc.2.1 s hsm hsu _ hmem n bs hn hbs _ (List.mem_of_getElem? hi) p k rfl
-  · split
-    · simp [envBlock]
-    · simp [fnBlock]
+  · split at he
+    · simp [envBlock] at he
+    · simp [fnBlock] at he
 
 /-- **The blocks the environment reaches at startup** are those of the
 symbols with external linkage. -/
@@ -386,7 +388,7 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
     · cases ho
   | @word b b' blk' i _ hb' hsz hw ih =>
     obtain ⟨s', hs', hsu'⟩ := ih
-    obtain ⟨p, hp, -⟩ := hw
+    obtain ⟨p, hp, hpb⟩ := hw
     rw [startMem_sym hs'] at hb'
     cases hb'
     have h0 : (symBlock L b' s').contents (i + 0) = .frag p 0 := by
@@ -402,7 +404,10 @@ theorem exportReach_ext {b : Nat} (h : ExportReach L (startMem L) b) : ∃ s, L.
         · cases hp; exact hq.1
         · cases hp
       · cases hp
-    exact absurd h0 (noFrag_ext hwf hc hs' hsu' _ _ _)
+    obtain ⟨b'', s'', rfl, hs'', hu'', -⟩ := fnFrag_ext hwf hc hs' hsu' h0
+    rcases hpb with ⟨o, sb, he⟩ | ⟨_, _, _, _, he, -⟩
+    · cases he; exact ⟨s'', hs'', hu''⟩
+    · cases he
 
 /-- The blocks the environment reaches at startup, in a link that lists
 no loader data object (`hlo`), are exactly those of the symbols with
@@ -512,10 +517,31 @@ theorem startMem_constraints (L : Linked) : (startMem L).constraints = [] := rfl
 
 /-! ### A decision procedure for the class -/
 
-/-- A byte that is no pointer fragment. -/
-def notFrag : AByte → Bool
+/-- A byte that is no pointer fragment, or a fragment of a pointer, at
+offset 0, to the block of a symbol with external linkage that no unit
+declares as an object (`StartupClass`'s second clause, `fnFrag_sound`). -/
+def fnFrag (S : Linked) : AByte → Bool
+  | .frag (.blk b off sub) _ => decide (off = 0) && decide (sub = .whole) && match S.syms[b]? with
+    | some s => s.unit.isNone && (S.objDecls s).isEmpty
+    | none => false
   | .frag _ _ => false
   | _ => true
+
+theorem fnFrag_sound {S : Linked} {x : AByte} (h : fnFrag S x = true) {p : Ptr} {i : Nat} (hx : x = .frag p i) :
+    ∃ b s', p = .blk b 0 .whole ∧ S.syms[b]? = some s' ∧ s'.unit = none ∧ S.objDecls s' = [] := by
+  subst hx
+  cases p with
+  | blk b off sub =>
+    simp only [fnFrag, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, h⟩ := h
+    cases hs : S.syms[b]? with
+    | none => rw [hs] at h; cases h
+    | some s =>
+      rw [hs] at h
+      simp only [Bool.and_eq_true, List.isEmpty_iff, Option.isNone_iff_eq_none] at h
+      exact ⟨b, s, rfl, hs, h.1, h.2⟩
+  | addr _ => simp [fnFrag] at h
+  | amb _ _ _ _ => simp [fnFrag] at h
 
 /-- **An object no unit defines fits the startup**, computed
 (`envCheck_sound`): `StartupClass`'s first clause for the symbol `s`. -/
@@ -566,7 +592,7 @@ def startupCheck (S : Linked) : Bool :=
   S.syms.all (fun s => s.unit.isSome || (S.objDefs s).all fun d =>
     match objSize S.target (S.comps d.1) (S.enums d.1) d.2.type.ty with
     | some n => match initBytes S d.1 d.2 n with
-      | some bs => bs.all notFrag
+      | some bs => bs.all (fnFrag S)
       | none => true
     | none => true) &&
   S.strs.all (fun x => decide (x.2.units.size * unitSize S.target x.2.elem ≤ startStride) &&
@@ -586,8 +612,7 @@ theorem startupClass_of_check {S : Linked} (h : startupCheck S = true) : Startup
     · simp [hu] at h
     · have := h d hd
       simp only [hn, hbs] at this
-      have := List.all_eq_true.1 this x hx
-      rw [hxe] at this; cases this
+      exact fnFrag_sound (List.all_eq_true.1 this x hx) hxe
   · have := h3 s hs d hd
     rw [hn] at this
     simpa using this
