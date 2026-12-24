@@ -27,6 +27,10 @@ plain `_Atomic int` lvalue, as through a cast pointer:
 * `straddle_hit`, `straddle_load`: an 8-byte access of `struct { int a;
   volatile int v; }` that reaches `v`'s bytes is one event of its whole
   width, while its first four bytes alone hit nothing;
+* `hit_cas_ok`, `hit_cas_fail`: a compare-exchange that succeeds is one
+  `volRMW` with the value read and `desired`; one that fails is one
+  `volRMW` with the value read as both (C17 6.7.3p8: implementation-defined;
+  a locked `cmpxchg` writes back), and `*expected`'s accesses make no event;
 * `union_no_hit`, `union_store_silent`: in `union { volatile int v;
   _Atomic int a; }` no bit is volatile (`a` covers each), so an atomic
   store to it is silent.
@@ -37,7 +41,7 @@ namespace VerifiedCC.C.SemTestsAtomicHit
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (actA intTy)
 open VerifiedCC.C.SemTestsAtomics (aIntTy lv vE vaI2 addOp fetchAddOp conv_int intMax noHit_of_volFree loadV_det)
-open VerifiedCC.C.SemTestsOverflow (noConflict_nil_right)
+open VerifiedCC.C.SemTestsOverflow (noConflict_nil_right noConflict_first)
 
 abbrev LV : Linked := SemTestsVolatile.L
 abbrev T : Target := Target.x86_64_linux
@@ -197,6 +201,59 @@ theorem hit_compound_max_ub (E : EnvSpec) (log : List Event) (k : Cont) :
   .atomicUB (r' := .hole []) (e' := .hole []) .here
     ⟨by simp [RExpr.done], ⟨rfl, by simp [AtomicRMWOpIn, addOp, arithIntOf]⟩⟩ (fun h => by cases h) .refl
     hit_compound_max_no_step rfl
+
+/-! ### Compare-exchanges -/
+
+/-- Block 0 the volatile object (7 at offset 4), block 1 the plain `int`
+`e` holding `e`, for `*expected`. -/
+def CM (e : Int) : Mem :=
+  { VM SemTestsVolatile.seven vaI2 with
+    blocks := fun b => if b = 0 then some (SemTestsVolatile.blk 8 SemTestsVolatile.seven vaI2)
+      else if b = 1 then some (SemTestsAtomics.cell e) else none,
+    next := 2 }
+
+def casH (d : Int) : RExpr :=
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .relaxed false false) intTy
+    [.loc (.blk 0 4 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int d) []]
+
+theorem seven_bytes' {ty : DeclTy} :
+    Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven ty) 4 (Chunk.int 4 true).size =
+      ([7, 0, 0, 0] : List (BitVec 8)).map .int := rfl
+
+theorem resolveCM (e : Int) : (CM e).Resolve (.blk 0 4 .whole) 4 4 0 4 :=
+  .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
+
+theorem loadCM (e : Int) : (CM e).Load (.int 4 true) 4 (.blk 0 4 .whole) 0 4 (CM e) (.int 7) :=
+  .mk (resolveCM e) rfl (by rw [seven_bytes']; exact .int (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl)
+
+theorem hitCM (e : Int) : (CM e).VolHitAt 0 4 4 :=
+  ⟨_, rfl, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩
+
+/-- **A successful compare-exchange of a volatile object through an
+`_Atomic int` lvalue is one read-modify-write event** (`hitCasOk`): 7
+read, `desired` 9 written; `*expected`'s read makes none. -/
+theorem hit_cas_ok :
+    ∃ m', AtomicVolStep LV actA (casH 9) (CM 7) (.volRMW 20 (.mk 32 7) (.mk 32 9)) (.val (.int 1) []) m' := by
+  have hs := AtomicStep.casOk (X := ⟨LV, actA⟩) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+    (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .int 9) (m := CM 7)
+    rfl rfl rfl rfl (noConflict_first []) (SemTestsAtomics.loadE 0 7 0 (CM 7) rfl)
+    (by rw [SemTestsAtomics.int7]; exact SemTestsAtomics.same_int _ 7)
+    ⟨.ofLoad (loadCM 7) (by simp), .mk (resolveCM 7) rfl (by writable_bytes) rfl⟩
+  exact ⟨_, .hitCasOk hs (hitCM 7) (.known rfl rfl rfl) (.int rfl) (.int rfl)⟩
+
+/-- **A failed one is one read-modify-write event that writes back the
+value read** (`hitCasFail`, D2): 7 read, and 7 as the value written,
+though `desired` is 9; the copy into `*expected` (3 there) makes none. -/
+theorem hit_cas_fail :
+    ∃ m', AtomicVolStep LV actA (casH 9) (CM 3) (.volRMW 20 (.mk 32 7) (.mk 32 7)) (.val (.int 0) []) m' := by
+  have hs := AtomicStep.casFail (X := ⟨LV, actA⟩) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+    (wb := false) (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .int 9)
+    (m := CM 3) rfl rfl rfl rfl (noConflict_first []) (.ofLoad (loadCM 3) (by simp)) ⟨_, rfl, by writable_bytes⟩
+    (SemTestsAtomics.loadE 0 3 0 (CM 3) rfl)
+    (by rw [show intOfBytes true (bytesOfInt 4 3) = 3 by decide]; exact SemTestsAtomics.same_int_ne _ (by decide))
+    (.inl rfl) (fun h => by cases h)
+    ⟨_, _, rfl, rfl, Block.writableBytes_of_constFree rfl (by decide +kernel) _ _, rfl⟩
+  exact ⟨_, .hitCasFail hs (hitCM 3) (.known rfl rfl rfl) (.int rfl)⟩
 
 /-! ### An access that straddles volatile bytes -/
 
