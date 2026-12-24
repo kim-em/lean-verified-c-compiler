@@ -103,8 +103,8 @@ theorem wrapS_fits {n : Nat} (hn : 1 ≤ n) {z : Int} (h : C.FitsSigned n z) : C
   apply Int.bmod_eq_of_le <;> push_cast <;> omega
 
 /-- An `int` argument that fits is its own value at entry. -/
-theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
-    C.entryVal Target.x86_64_linux (.int .int) (.int .int) (.int z) = .int z := by
+theorem entryVal_int {es : Array LeanCFrontend.Ast.EnumInfo} {z : Int} (h : C.FitsSigned 32 z) :
+    C.entryVal Target.x86_64_linux es (.int .int) (.int .int) (.int z) = .int z := by
   show C.Val.int (C.convInt _ .int z) = _
   unfold C.convInt
   rw [ite_eq_right (by decide : ¬ (IntKind.int = IntKind.bool)), ite_eq_left (show Target.x86_64_linux.isSigned .int = true from rfl), show Target.x86_64_linux.intWidth .int = 32 from rfl, wrapS_fits (by decide) h]
@@ -139,9 +139,9 @@ theorem inRange_of_argFits {k : IntKind} (hk : Slice.intKindOk k = true) (hnb : 
 
 /-- An argument of an integer type of the slice, in range, is its own
 value at entry. -/
-theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
+theorem entryVal_intK {es : Array LeanCFrontend.Ast.EnumInfo} {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
     (h : C.InRange Target.x86_64_linux k z) :
-    C.entryVal Target.x86_64_linux (.int k') (.int k) (.int z) = .int z := by
+    C.entryVal Target.x86_64_linux es (.int k') (.int k) (.int z) = .int z := by
   show C.Val.int (C.convInt _ k z) = _
   rw [convInt_id hk h]
 
@@ -162,7 +162,7 @@ theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.e
 
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
@@ -171,7 +171,7 @@ theorem entryIds_call {es : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {sl
       (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
       (∀ p ∈ params, p.incoming.ty.erase = p.var.type.ty.erase) →
       (∀ p ∈ params, Typed.qIsBool p.var.type vo = false) →
-      Pw (EntryId Target.x86_64_linux) params vs
+      Pw (EntryId Target.x86_64_linux es') params vs
   | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
     cases hargs with
     | nil => exact .nil

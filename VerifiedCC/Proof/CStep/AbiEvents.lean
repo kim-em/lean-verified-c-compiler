@@ -59,11 +59,12 @@ theorem DefCovered.of_param {T cs es ft body q} (hq : q ∈ body.params.toList)
   simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
   exact .inr ⟨q, hq, by simp [h]⟩
 
-/-- A definition with a parameter of enumerated type is not covered. -/
-theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams body) : DefCovered T cs es ft body = false := by
-  obtain ⟨q, hq, e, he⟩ := h
+/-- A definition with a parameter of enumerated type that no rule binds
+(no chunk in the unit's table) is not covered. -/
+theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams T es body) : DefCovered T cs es ft body = false := by
+  obtain ⟨q, hq, e, he, hc⟩ := h
   simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
-  exact .inr ⟨q, hq, by simp [isEnum, he]⟩
+  exact .inr ⟨q, hq, by simp [isEnum, he, hc]⟩
 
 /-- No step enters, or is undefined at, a call in to a definition that is
 not covered: the step's covered target is in `m` or in a memory after
