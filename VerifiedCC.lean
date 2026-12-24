@@ -222,6 +222,7 @@ import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
 import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
 import VerifiedCC.Frontend.TypedFacts
@@ -284,6 +285,7 @@ import VerifiedCC.Bridge.Access
 import VerifiedCC.Bridge.WSel
 import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
+import VerifiedCC.Bridge.AtomicMem
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.RefLabelTests
@@ -470,6 +472,7 @@ import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.LowRTy
 import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.RetTy

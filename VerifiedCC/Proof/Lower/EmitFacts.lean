@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Common.CompatSig
 
+import VerifiedCC.Proof.Lower.VlaTyped
 /-!
 # The symbols and calls of the lowered code
 
@@ -398,6 +399,8 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
+  case vlaSizeof | vlaBoundExpr | vmPtrAdd | vmPtrDiff | vmPtrCompound | vmPtrIncDec =>
+    intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo = true› (by simp [VlaNode])).elim
   case vload =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
     have := ih (by typed_op ht) hr
@@ -1044,6 +1047,8 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
     exact ih hE hv ht hr
   case goto =>
     intros; trivial
+  case vlaBound | vmDecl | vmStatic =>
+    intros; exact (typed_not_vlaStmt ‹Typed.stmt Y _ _ _ false vo = true› (by simp [VlaStmt])).elim
   case some =>
     intro X e n code r n₁ hR hE ht hr
     subst hE

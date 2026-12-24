@@ -209,6 +209,20 @@ inductive Instr where
   one machine access (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
   | vload (w : Bits) (dst : VReg) (a : Addr)
   | vstore (w : Bits) (a : Addr) (src : Opnd)
+  /-- **Milestone 9's dynamic stack** (docs/design/VLA.md section 4.5). A
+  VLA instance of `size`'s 64-bit value in bytes (`C.vlaBytes`): `size`
+  is read first, then `mark` receives the stack pointer and the block is
+  reserved below it (`Mx.Step.dynAlloc`), then `dst` its address, so a
+  register shared by `size` and a destination is correct. -/
+  | dynAlloc (dst mark size : VReg)
+  /-- `dst := __builtin_alloca(size)`: as `dynAlloc` with no mark; the
+  block lives until the function returns. -/
+  | alloca (dst size : VReg)
+  /-- Restore the stack pointer to `mark`'s value, ending the live VLA
+  entry with that mark and every entry above it; undefined unless the
+  value is the mark of a live VLA entry with only VLA entries above it
+  (`Mx.Step.release`, `Mx.Step.releaseWrong`). -/
+  | release (mark : VReg)
   deriving DecidableEq, Repr
 
 /-- The register a call's result goes to, with its width, if it is used. -/
@@ -221,6 +235,18 @@ def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any 
 /-- Is the instruction a volatile access (`vload`, `vstore`)? -/
 def Instr.isVol : Instr → Bool
   | .vload .. | .vstore .. => true
+  | _ => false
+
+/-- Is the instruction one of the dynamic stack's (`dynAlloc`, `alloca`,
+`release`; docs/design/VLA.md section 4.5)? -/
+def Instr.isDyn : Instr → Bool
+  | .dynAlloc .. | .alloca .. | .release .. => true
+  | _ => false
+
+/-- Is the instruction an allocation of the dynamic stack (`dynAlloc`,
+`alloca`)? -/
+def Instr.isDynAlloc : Instr → Bool
+  | .dynAlloc .. | .alloca .. => true
   | _ => false
 
 structure Edge where
@@ -274,6 +300,20 @@ structure Func where
   callsVa : Bool := false
   deriving DecidableEq, Repr
 
+/-- **`f` makes a dynamic allocation** (`dynAlloc` or `alloca`;
+docs/design/VLA.md section 4.5): the classifier the dynamic frame's
+emission will use to select the frame pointer (V4); `releaseOk` uses it
+now. -/
+def Func.dynamic (f : Func) : Bool := f.blocks.any fun lb => lb.2.body.any Instr.isDynAlloc
+
+/-- Is the instruction a `release`? -/
+def Instr.isRelease : Instr → Bool
+  | .release _ => true
+  | _ => false
+
+/-- `f` contains a `release`. -/
+def Func.releases (f : Func) : Bool := f.blocks.any fun lb => lb.2.body.any Instr.isRelease
+
 /-- The label of the first entry of `pos`, in table order, that is not
 the shape of the blocks: not a block's, a repeat of an earlier entry's
 label, or with a body of a different length (`PosTable.misaligned`). -/
@@ -300,6 +340,7 @@ structure Unit where
   Nothing else reads it. -/
   visAttrs : List (String × Bool) := []
   deriving Repr
+
 
 /-! ### Well-formedness
 

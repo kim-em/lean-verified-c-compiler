@@ -3136,9 +3136,9 @@ destination's padding through a character type is defined. Indeterminate member 
   memory*).
 
   Which such definitions the intake admits, and which of their returns,
-  is [c17-PR4-1](#c17-PR4-1). The trusted rules for internal calls and
+  is [c17-1526-1](#c17-1526-1). The trusted rules for internal calls and
   returns handle aggregate values without this binding.
-* <a id="c17-PR4-1"></a>**The definitions returning a structure in
+* <a id="c17-1526-1"></a>**The definitions returning a structure in
   memory that the intake admits (Quake Q5 PR 4).** The slice admits a
   definition whose result `retInMem` puts in memory (`Slice.retMemDefOk`)
   when its type has a prototype (possibly from a compatible earlier

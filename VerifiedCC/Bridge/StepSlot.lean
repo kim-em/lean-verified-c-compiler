@@ -57,14 +57,12 @@ theorem ActRel.slot_notVol {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : N
   exact hwf.volB_stack (by omega) (by omega)
 
 /-- **Instructions other than calls.** -/
-theorem opSim (hwf : FL.WF gs) (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
+theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No atomic operation (`OpsStatic`).
-    have hat : i.isAtomic = false := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
@@ -86,7 +84,7 @@ theorem opSim (hwf : FL.WF gs) (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_va hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
-            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hat hs₁ with
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hs₁ with
           ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
         rotate_left
         · exact .inl (placed hva hrm hno)
@@ -110,7 +108,7 @@ theorem opSim (hwf : FL.WF gs) (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         rcases instr_sim_va hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
             (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _)
-            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hat hs₁ with
+            (ha.slot_notVol hwf hgeo.1 (stkSp_le_top hgeo.2)) ha.vaTgts hs₁ with
           ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
         · rw [hf] at heq; cases heq
         · exact .inl (placed hva hrm hno)

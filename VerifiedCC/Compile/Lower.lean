@@ -63,6 +63,19 @@ parentheses, `docs/C-SEMANTICS.md`):
   the element size; the integer operand is converted to `ptrdiff_t`
   first (and negated for a subtraction). A difference of two pointers
   is `ptrDiff`, scaled by the element size, of type `ptrdiff_t`.
+* **Variably modified types** (milestone 9, docs/design/VLA.md section
+  4.1, PR 2a): a VLA `sizeof` is the value of its canonical size
+  (`Red.vlaSizeof`); a bound, of a declarator (`vlaBound`,
+  `Step.vlaBoundV`) or of a type name (`vlaBoundExpr`, `Red.vlaBoundL`),
+  is an `init` of its hidden `size_t` object with the bound's value
+  converted (`boundInit`), followed for a type name by the expression
+  that uses it; pointer arithmetic on a pointer to a variable length
+  array is `ptrAddDyn` and `ptrDiffDyn` with the element size computed
+  after the operands (`Red.vmStride`, `Red.vmCompoundStride`,
+  `Red.vmIncDecStride`), the index at its own type; a variably modified
+  declaration that allocates nothing (`vmDecl`, `vmStatic`) is `skip`.
+  The objects themselves (`vlaAlloc`, `vlaFree`, `vlaExit`) are PR 3's.
+  The intake refuses all of these until 7b.
 * **Loops.** `while`, `do` and `for` are `loop`s whose condition leaves
   the loop with `exit 0`; the body is a `block`, so that `continue` is
   `exit 0` from the body and `break` is `exit 1` (counted from the body's
@@ -521,6 +534,21 @@ def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Exp
   let x ← fresh .ptr
   emitI (.ptrAdd x p (.temp o') scale none)
   pure (.temp x)
+
+/-- The initialisation of the hidden `size_t` bound object `x` with the
+bound's value `e`, converted (`C.Step.vlaBoundV`, `C.Red.vlaBoundL`:
+`Mem.Initialise` of `convInt` at the object's type, which `Typed`'s `vla`
+facts ask to be `size_t`, `Typed.qIsSizeT`). The hidden object is the
+model's record of the size C17 6.7.6.2p5 evaluates, and those two rules
+initialise it: an `init`, not a `store`. -/
+def boundInit (slotOf : String → Option SlotId) (T : Target) (es : Array EnumInfo) (x : String)
+    {w : Bits} {s : Bool} (e : Expr (.int w s)) : LM Unit :=
+  match slotOf x with
+  | none => fail s!"the bound object '{x}' is not an object of the function"
+  | some sl =>
+    match C.alignOf T es (.int T.sizeT) with
+    | some al => emitI (.init (.slot sl) (.conv e : Expr .size) al)
+    | none => fail "a size_t with no alignment"
 
 /-- The address `off` bytes into the object at `base`: `base` itself, or
 a fresh temporary. -/
@@ -1035,10 +1063,66 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
       emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
+  -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
+  -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):
+  -- both operands, then the element size (`Red.vmStride`), whose reads
+  -- of the saved bounds come after them; the index at its own type.
+  | .vmPtrAdd p i sz sub, fl => do
+    let vp ← asTy .ptr (← needVal (← rvalue X p fl))
+    let ⟨_, _, ei⟩ ← asInt (← needVal (← rvalue X i fl))
+    let es ← asTy .size (← needVal (← rvalue X sz fl))
+    let x ← fresh .ptr
+    emitI (.ptrAddDyn x vp ei sub es)
+    pure (some ⟨.ptr, .temp x⟩)
+  | .vmPtrDiff a b sz, fl => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a fl))
+    let pb ← asTy .ptr (← needVal (← rvalue X b fl))
+    let es ← asTy .size (← needVal (← rvalue X sz fl))
+    let x ← fresh .offset
+    emitI (.ptrDiffDyn x pa pb es)
+    let t ← styOf X.T ty fl
+    pure (some ⟨t, ← asTy t ⟨.offset, .temp x⟩⟩)
+  -- `sizeof` of a variable length array type (`Red.vlaSizeof`): the value
+  -- of its canonical size expression.
+  | .vlaSizeof _ sz, fl => rvalue X sz fl
+  -- A type name's bound (`Red.vlaBoundL`, `Red.vlaBoundR`): the bound's
+  -- value initialises its hidden object, then the expression using the
+  -- type is evaluated, as a comma's second operand.
+  | .vlaBoundExpr x sz rest, fl => do
+    let ⟨_, _, e⟩ ← asInt (← needVal (← rvalue X sz fl))
+    boundInit X.slotOf X.T X.P.enums x e
+    rvalue X rest fl
+  -- `+=`, `-=`, `++` and `--` on a pointer to a variable length array
+  -- (`Red.vmPtrCompound`, `Red.vmPtrIncDec`): the designator and the
+  -- index, then the element size (`Red.vmCompoundStride`,
+  -- `Red.vmIncDecStride`), then the read, the `ptrAddDyn` and the write.
+  -- Not of a volatile object (the C rules ask a non-volatile one).
+  | .vmPtrCompoundAssign l i sz sub, fl =>
+    if l.ty.quals.volatile then fail "a variably modified pointer update of a volatile object" else do
+      let a ← lvalue X l fl
+      let ⟨_, _, ei⟩ ← asInt (← needVal (← rvalue X i fl))
+      let es ← asTy .size (← needVal (← rvalue X sz fl))
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let q ← fresh .ptr
+      emitI (.load q a al .char)
+      let q' ← fresh .ptr
+      emitI (.ptrAddDyn q' (.temp q) ei sub es)
+      emitI (.store a (.temp q') al)
+      pure (some ⟨.ptr, .temp q'⟩)
+  | .vmPtrIncDec pre inc l sz, fl =>
+    if l.ty.quals.volatile then fail "a variably modified pointer update of a volatile object" else do
+      let a ← lvalue X l fl
+      let es ← asTy .size (← needVal (← rvalue X sz fl))
+      let al ← alignOfQ X.T X.P.enums l.ty
+      let q ← fresh .ptr
+      emitI (.load q a al .char)
+      let q' ← fresh .ptr
+      emitI (.ptrAddDyn q' (.temp q) (constOf .b32 true 1) (!inc) es)
+      emitI (.store a (.temp q') al)
+      pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
-  | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
-  | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
@@ -1507,7 +1591,17 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | .goto l, _ => match X.lab l with
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
-  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
+  -- Milestone 9 (docs/design/VLA.md section 4.1): a declarator's bound
+  -- (`C.Step.vlaBoundV`): its value initialises the hidden bound object;
+  -- a variably modified declaration that allocates nothing does nothing
+  -- (`C.Step.vmDeclS`, `C.Step.vmStaticS`).
+  | .vlaBound x sz, fl => do
+    let (s, _) ← sub do
+      let ⟨_, _, e⟩ ← asInt (← needVal (← rvalue X.E sz fl))
+      boundInit X.E.slotOf X.E.T X.E.P.enums x e
+    pure s
+  | .vmDecl _, _ | .vmStatic .., _ => pure .skip
+  | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _
   | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic

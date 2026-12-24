@@ -124,6 +124,12 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
     ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
   | .vincDec hl _ _ _ _ _ => (lowL_jf hl).append rfl
   | .vptrIncDec hl _ _ _ => (lowL_jf hl).append rfl
+  | .vlaSizeof h => lowR_jf h
+  | .vlaBoundExpr hs _ _ hr => ((lowR_jf hs).append (.instr _)).append (lowR_jf hr)
+  | .vmPtrAdd hp hi hs => (((lowR_jf hp).append (lowR_jf hi)).append (lowR_jf hs)).append (.instr _)
+  | .vmPtrDiff ha hb hs _ => (((lowR_jf ha).append (lowR_jf hb)).append (lowR_jf hs)).append (.instr _)
+  | .vmPtrCompound _ hl hi hs _ => (((lowL_jf hl).append (lowR_jf hi)).append (lowR_jf hs)).append rfl
+  | .vmPtrIncDec _ hl hs _ => ((lowL_jf hl).append (lowR_jf hs)).append rfl
   | .callVoid hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .fconst32 _ | .fconst64 _ => .nil
@@ -277,6 +283,11 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
   case dflt => intro X t n b n₁ l _ ih; exact .dflt ih
   case label => intro X lb t n b n₁ l hl _ ih; exact .label hl ih
   case goto => intro X lb n l path hl; exact .goto hl
+  case vlaBound =>
+    intro X x sz n cs w sg e n₁ sl al hl hsl hal
+    rw [setPaths_seqList_jf B ((lowR_jf hl).append (.instr _))]; exact .vlaBound hl hsl hal
+  case vmDecl => intro X x n; exact .vmDecl
+  case vmStatic => intro X g t n; exact .vmStatic
   case some => intros; trivial
   case none => intros; trivial
   case nil => intro X n; exact .nil
@@ -539,6 +550,11 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     · exact ⟨X, _, _, .nil, .label hl ht⟩
     · exact ih hX
   case goto => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case vlaBound =>
+    intro X x sz n cs w sg e n₁ sl al hl _ _ _
+    rw [seek_jf J' ((lowR_jf hl).append (.instr _)).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
+  case vmDecl => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
+  case vmStatic => intros; cases hJ <;> simp [C.seek, Lc.seek, SeekRAt]
   case some => intros; trivial
   case none => intros; trivial
   case nil => intros; cases hJ <;> simp [C.seekList, seqList, Lc.seek, SeekRAt]

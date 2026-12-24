@@ -221,6 +221,16 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   to `Lc.Ok` (`gotosOk`) and to linearisation, not to `Lc`'s jump, which
   finds its target by `seek`. -/
   | goto {X lb n l path} : X.lab lb = some l → LowSAt fl X (.goto lb) n (.goto l path) n
+  /-- Milestone 9 (docs/design/VLA.md section 4.1, PR 2a): a declarator's
+  bound (`C.Step.vlaBoundV`): the bound, then the `init` of its hidden
+  `size_t` object (`Lower.boundInit`). -/
+  | vlaBound {X x sz n cs w s e n₁ sl al} : LowRAt X.E fl sz n cs (some ⟨.int w s, e⟩) n₁ →
+      X.E.slotOf x = some sl → C.alignOf X.E.T X.E.P.enums (.int X.E.T.sizeT) = some al →
+      LowSAt fl X (.vlaBound x sz) n (seqList (cs ++ [.instr (.init (.slot sl) (.conv e : Expr .size) al)])) n₁
+  /-- A variably modified declaration that allocates nothing
+  (`C.Step.vmDeclS`, `C.Step.vmStaticS`). -/
+  | vmDecl {X x n} : LowSAt fl X (.vmDecl x) n .skip n
+  | vmStatic {X g t n} : LowSAt fl X (.vmStatic g t) n .skip n
 
 /-- The step of a `for`. -/
 inductive LowStepAt (fl : Bool) : SCtx → Option Ast.Expr → Nat → St → Nat → Prop
@@ -865,6 +875,30 @@ theorem sinv_null {X : SCtx} : SInvAt fl X .null := by
   rw [stmt] at h
   obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨.null, rfl⟩
 
+theorem sinv_vlaBound {X : SCtx} {x sz} : SInvAt fl X (.vlaBound x sz) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨⟨st₁, u⟩, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨s₂, h₂, rfl, hn, ho⟩ := run_sub h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  obtain ⟨cs, v, s₃, hem, hl, k₃⟩ := bindRV (rvalue_inv sz) h₂
+  obtain ⟨a, s₄, h₄, k₄⟩ := run_bind k₃
+  obtain ⟨rfl, rfl⟩ := run_asInt h₄
+  obtain ⟨sl, al, hsl, hal, hn₅, ho₅⟩ := run_boundInit k₄
+  refine ⟨?_, ho⟩
+  rw [em_nil (hem.trans (Em.push ho₅)), hn, hn₅]
+  exact .vlaBound hl hsl hal
+
+theorem sinv_vmDecl {X : SCtx} {x} : SInvAt fl X (.vmDecl x) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨.vmDecl, rfl⟩
+
+theorem sinv_vmStatic {X : SCtx} {g t} : SInvAt fl X (.vmStatic g t) := by
+  intro s st s' h
+  rw [stmt] at h
+  obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨.vmStatic, rfl⟩
+
 mutual
 /-- **Statements**: every successful lowering of a statement is
 described by `LowS`, and leaves the emitted code unchanged. -/
@@ -887,12 +921,12 @@ theorem stmt_inv : ∀ (X : SCtx) (st : Ast.Stmt), SInvAt fl X st
   | X, .label _ t => sinv_label (stmt_inv (X.shift 1) t)
   | _, .goto _ => sinv_goto
   | _, .computedGoto _ => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
-  | _, .vlaBound .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vlaBound .. => sinv_vlaBound
   | _, .vlaAlloc .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .vlaFree .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .vlaExit .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
-  | _, .vmDecl .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
-  | _, .vmStatic .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
+  | _, .vmDecl .. => sinv_vmDecl
+  | _, .vmStatic .. => sinv_vmStatic
   | _, .asm .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   | _, .pragma .. => sinv_fail fun _ _ h => by rw [stmt] at h; exact run_fail h
   termination_by _ st => sizeOf st
