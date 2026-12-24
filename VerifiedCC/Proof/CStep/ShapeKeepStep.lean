@@ -7,8 +7,9 @@ import VerifiedCC.Proof.CStep.ShapeKeep
 /-!
 # Every step keeps the blocks' alignment and kind
 
-`shapeKeep_step`: the memory of a step's target keeps the shape
-(`ShapeKeep`) of its source's.
+`shapeKeep_step`: when both a step's source and its target have a memory
+(`memOf`; a final state such as `.halted` has none), the target's keeps
+the shape (`ShapeKeep`) of the source's.
 -/
 
 namespace VerifiedCC.Proof.CStep
@@ -32,7 +33,8 @@ theorem shk_callStep {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
   all_goals shk_sat
   all_goals shk_close
 
-/-- **Every step keeps the blocks' alignment and kind.** -/
+/-- **Every step keeps the blocks' alignment and kind**, when both states
+have a memory. -/
 theorem shapeKeep_step {L : Linked} {E : EnvSpec} {log s l s'} (h : Step L E log s l s') :
     ∀ m m', memOf s = some m → memOf s' = some m' → ShapeKeep m m' := by
   intro m m' hm hm'

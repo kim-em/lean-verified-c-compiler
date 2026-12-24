@@ -15,7 +15,7 @@ one positional `Bool` each, so that a further flag is one more field:
 * `va`: variably modified types (`Typed`'s `vla`; milestone 9,
   docs/design/VLA.md section 10, the PR 2 row). `GoodSAt`,
   `GoodStepAt` and `UnitsAt.typed` type at it and, at `true`, refuse
-  the forms left to VLA PR 3 (`Stmt.hasVlaStore`); `GoodCAt .vlaBound`
+  the forms excluded at `va` (`Stmt.hasVlaStore`); `GoodCAt .vlaBound`
   (a bound's store) arises only at `true`; `SInvAt.progress` at `true`
   takes `StateShape`.
 

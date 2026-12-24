@@ -140,8 +140,9 @@ theorem stmtList_mem {X : Typed.Ctx} {ret : QualType} :
     · exact stmtList_mem h.2 x hx
 
 /-- A statement with the typing facts allocates no variable length array
-(`Typed` refuses `vlaAlloc` without its `vla` flag), so `scSL` adds no
-name after it. -/
+(`Typed` refuses `vlaAlloc` without its `vla` flag, and at `va` the
+guard excludes it, `Stmt.hasVlaStore`), so `scSL` adds no name after
+it. -/
 theorem vlaAllocs_of_stmt {X : Typed.Ctx} {ret : QualType} :
     ∀ {s : Stmt}, Typed.stmt X ret s fl va vo = true → (va = true → Stmt.hasVlaStore s = false) → Typed.vlaAllocs s = []
   | .vlaAlloc .., h, hv => by cases va <;> cases fl <;> simp [Typed.stmt, Stmt.hasVlaStore] at h hv

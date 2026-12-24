@@ -14,12 +14,15 @@ import VerifiedCC.Proof.CStep.Mem
 
 **`ShapeKeep m m'`**: every block of `m` below `m.next` is a block of
 `m'`, with the same alignment (`Block.align`) and kind (`Block.kind`),
-and `m'.next` is not below `m.next`. The semantics' uses of its memory
-operations change no existing block's alignment or kind: they write
-contents, flags and addresses, free, or allocate at `next` (`shk_*`,
-one per memory function and relation; `shk_update` takes the equalities
-a direct `Mem.update` must keep, which the uses supply), so every step
-keeps them (`shapeKeep_step`).
+and `m'.next` is not below `m.next`. The runtime memory transitions of
+`Step` change no existing block's alignment or kind: they write
+contents, flags and addresses, free, or allocate at `next` (`shk_*`, for
+the memory functions and relations the steps use; `shk_update` takes the
+equalities a direct `Mem.update` must keep, which the uses supply). Not
+every memory function is one: the contract projection `Mem.envView`
+may change a `const` object's kind, and has no lemma here.
+`shapeKeep_step` (ShapeKeepStep.lean) splits over every constructor of
+`Step`, so it is the exhaustive statement.
 
 This is the fact the bound store of a VLA declarator
 (`Step.vlaBoundV`, `Mem.Initialise`) needs of the bound's object: it is
@@ -152,8 +155,11 @@ theorem shk_withAddrs (m : Mem) (f) : ShapeKeep m (m.withAddrs f) := by
   simp [Mem.withAddrs, hb]
 
 open Lean Elab Tactic Meta in
-/-- For every hypothesis of the goal that some `shk_*` lemma applies to, add
-the `ShapeKeep` fact it gives (not one of a memory with itself). -/
+/-- For every hypothesis of the goal that one of a fixed list of `shk_*`
+relation lemmas (`names`, each from its declaration on) applies to, add
+the `ShapeKeep` fact it gives (not one of a memory with itself, up to
+reducible unfolding). A lemma outside the list, `shk_update` say, gives
+no fact here. -/
 elab "shk_sat" : tactic => withMainContext do
   let names : Array Name := #[
     `VerifiedCC.Proof.CStep.shk_reveal, `VerifiedCC.Proof.CStep.shk_expose, `VerifiedCC.Proof.CStep.shk_share,
@@ -180,13 +186,14 @@ elab "shk_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.shk_atomicRMWNew, `VerifiedCC.Proof.CStep.shk_atomicSame,
     `VerifiedCC.Proof.CStep.shk_atomicStep, `VerifiedCC.Proof.CStep.shk_red, `VerifiedCC.Proof.CStep.shk_revealPick,
     `VerifiedCC.Proof.CStep.shk_redStar, `VerifiedCC.Proof.CStep.shk_volRMW, `VerifiedCC.Proof.CStep.shk_volStep,
-    `VerifiedCC.Proof.CStep.shk_atomicVolStep,
-    `VerifiedCC.Proof.CStep.shk_argStrs, `VerifiedCC.Proof.CStep.shk_argsMem]
+    `VerifiedCC.Proof.CStep.shk_atomicVolStep]
   let mut facts : Array (Expr × Expr) := #[]
   for d in (← getLCtx) do
     if d.isImplementationDetail then continue
     unless (← isProp d.type) do continue
     for n in names do
+      -- A lemma of the list is used from its declaration on (the later
+      -- relations' proofs use the earlier lemmas).
       unless (← getEnv).contains n do continue
       try
         let e ← mkAppM n #[d.toExpr]

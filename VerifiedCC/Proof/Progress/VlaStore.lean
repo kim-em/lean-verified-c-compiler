@@ -5,43 +5,50 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Ast.Program
 
 /-!
-# The statements of a variable length array's storage
+# The forms excluded from the progress invariant at `va`
 
 The progress invariant at the flag `va` (`Flags.va`, milestone 9,
-docs/design/VLA.md section 10, the PR 2 row) covers the statement form
-of a bound (`vlaBound`, with its value context `GoodCAt .vlaBound`),
-`sizeof` of a variably modified type, pointer arithmetic through a
-pointer to a variable length array and the markers `vmDecl` and
-`vmStatic`. Left to VLA PR 3 are the statements of a variable length
-array object's storage, its allocation (`vlaAlloc`) and its release
-(`vlaFree`, `vlaExit`), and the expression nodes that store or
-allocate: a type name's bound (`vlaBoundExpr`, `Red.vlaBoundL`) and
-`__builtin_alloca` in any of its forms (`storeNode`). `hasVlaStore`
-finds one at any depth of a statement, in its expressions' statement
-expressions and compound literals too, in the shape of
-`C.Stmt.hasDynAlloc`.
+docs/design/VLA.md section 10, the PR 2 row, 2b-p) covers, of the
+variably modified forms, the statement form of a bound (`vlaBound`,
+with its value context `GoodCAt .vlaBound`) and the markers `vmDecl`
+and `vmStatic`. Its guard excludes the rest at `va`, at any depth of a
+statement, in its expressions' statement expressions and compound
+literals too, in the shape of `C.Stmt.hasDynAlloc` (`hasVlaStore`):
+
+* the statements of a variable length array object's storage, its
+  allocation (`vlaAlloc`) and its release (`vlaFree`, `vlaExit`), VLA
+  PR 3's;
+* the expression nodes of `excludedNode`: those that store or allocate,
+  a type name's bound (`vlaBoundExpr`, `Red.vlaBoundL`) and
+  `__builtin_alloca` in any of its forms, and the storage-free ones
+  whose operands are `vmKids` (`vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`,
+  `vmPtrCompoundAssign`, `vmPtrIncDec`), whose states the expression
+  invariant `GE` does not describe yet (2b-p-3).
 -/
 
 namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast
 
-/-- The node itself is left to VLA PR 3: a type name's bound
-(`vlaBoundExpr`, which stores into its bound object) or a call of
+/-- The node itself is excluded at `va`: a type name's bound
+(`vlaBoundExpr`, which stores into its bound object), a call of
 `__builtin_alloca`, with or without its alignment and maximum (a wider
-criterion than `C.allocaNode`'s). -/
-def storeNode : ExprNode → Bool
+criterion than `C.allocaNode`'s), or a node whose operands are
+`vmKids` (`sizeof` of a variably modified type, pointer arithmetic
+through a pointer to a variable length array; 2b-p-3). -/
+def excludedNode : ExprNode → Bool
   | .vlaBoundExpr .. | .builtin (.alloca ..) _ _ _ => true
+  | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. => true
   | _ => false
 
 mutual
-/-- A node left to VLA PR 3 (`storeNode`) or a storage statement of a
+/-- A node excluded at `va` (`excludedNode`) or a storage statement of a
 variable length array in a statement expression, at any depth of the
 expression. -/
 def Expr.hasVlaStore : Expr → Bool
-  | .mk n _ _ _ => storeNode n || ExprNode.kidsVlaStore n
+  | .mk n _ _ _ => excludedNode n || ExprNode.kidsVlaStore n
 
-/-- A node left to VLA PR 3 or a storage statement of a variable length
+/-- A node excluded at `va` or a storage statement of a variable length
 array in the operands of the node, its arguments, a compound literal's
 initialiser or a statement expression. -/
 def ExprNode.kidsVlaStore : ExprNode → Bool
@@ -84,7 +91,8 @@ def Expr.stepListVlaStore : List InitStep → Bool
 
 /-- A storage statement of a variable length array in the statement, at
 any depth: a `vlaAlloc`, `vlaFree` or `vlaExit`, or one in its
-statements, or a node left to VLA PR 3 in its expressions. -/
+statements, or a node excluded at `va` (`excludedNode`) in its
+expressions. -/
 def Stmt.hasVlaStore : Stmt → Bool
   | .vlaAlloc _ _ _ | .vlaFree _ | .vlaExit _ _ => true
   | .expr e => Expr.hasVlaStore e

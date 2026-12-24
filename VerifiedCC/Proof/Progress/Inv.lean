@@ -57,9 +57,11 @@ either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
 units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-(`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, false⟩`, a state with it and the
-jump invariant (`JInv`) is final, undefined behaviour, an environment
-violation or a trap, or has a step (`SInvAt.progress`).
+(`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
+locals' shape (`StateShape`) is final, undefined behaviour, an
+environment violation, a fault or a trap, or has a step
+(`SInvAt.progress`).
 
 Owner: lane A.
 -/
@@ -333,7 +335,7 @@ def stepRefs : InitStep → List String
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
-`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form left to VLA PR 3
+`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
   ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
@@ -350,7 +352,7 @@ def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : 
   c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt F P a B (.expr E)
 
 /-- An initialisation step of an object of type `ty`, typed at the flags
-`F`, and at `F.va` with no form left to VLA PR 3
+`F`, and at `F.va` with no form excluded at `va`
 (`InitStep.hasVlaStore`). -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
   ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
@@ -359,13 +361,13 @@ def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualT
 abbrev GoodStep := GoodStepAt {}
 
 /-- The typing part of `GoodSAt` and `GoodStepAt`: the typing at the
-flags (`vlaFree_store` gives the guard's half: at `va`, no form left to
-VLA PR 3). -/
+flags (`vlaFree_store` gives the guard's half: at `va`, no excluded
+form). -/
 theorem vlaFree_typed {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : t = true := by
   cases va <;> cases x <;> cases t <;> simp_all
 
-/-- The guard's half of `GoodSAt` and `GoodStepAt`: at `va`, no form
-left to VLA PR 3 (`Stmt.hasVlaStore`). -/
+/-- The guard's half of `GoodSAt` and `GoodStepAt`: at `va`, no excluded
+form (`Stmt.hasVlaStore`: a VLA storage statement or an `excludedNode`). -/
 theorem vlaFree_store {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : va = true → x = false := by
   cases va <;> cases x <;> cases t <;> simp_all
 
@@ -387,7 +389,7 @@ def vaBlocks (a : Act) : List BlockId :=
   | none => []
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
-its top, typed at the flag `fl`. -/
+its top, typed at the flags `F`. -/
 def GoodKAt (F : Flags) (P : Program) (a : Act) : List String → Cont → Prop
   | _, .stop => False
   | B, .seq rest k => (∀ s ∈ rest, GoodSAt F P a B s) ∧ GoodKAt F P a B k
@@ -410,7 +412,7 @@ def GoodKAt (F : Flags) (P : Program) (a : Act) : List String → Cont → Prop
 /-- `GoodKAt` without the floats slice, at `vol := false`. -/
 abbrev GoodK := GoodKAt {}
 
-/-- An expression context of the activation `a`, typed at the flag `fl`. -/
+/-- An expression context of the activation `a`, typed at the flags `F`. -/
 def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard => True
   -- A return's value of a function whose result is returned in memory
@@ -485,8 +487,8 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   vaLive : ∀ b ∈ vaBlocks a, ∃ blk, m.blocks b = some blk
   vaLocal : ∀ x b, a.locals x = some b → b ∉ vaBlocks a
 
-/-- A suspended full expression, with one call hole, typed at the flag
-`fl`. -/
+/-- A suspended full expression, with one call hole, typed at the flags
+`F`. -/
 def SuspOKAt (F : Flags) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
     GoodCAt F L P a B c ∧ GoodKAt F P a B k
@@ -514,7 +516,7 @@ units'. -/
 def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
 
-/-- The memory, scopes and suspended frames of a state, at the flag `fl`. -/
+/-- The memory, scopes and suspended frames of a state, at the flags `F`. -/
 def MemOKAt (F : Flags) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
   MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt F L m f
 
@@ -621,9 +623,11 @@ def MemResOK (t : Target) (P : Program) : Prop :=
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
 variably modified types and volatile lvalues, which
-`Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii),
-at `F.va` with no function body holding a form left to VLA PR 3
-(`Stmt.hasVlaStore`), and the scoping of `Scoped`, for the target of
+`Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii;
+at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
+`F.vo`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
+`P.functions` holding a form excluded at `va` (`Stmt.hasVlaStore`: a VLA
+storage statement or an `excludedNode`), and the scoping of `Scoped`, for the target of
 the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
@@ -659,8 +663,9 @@ theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program
   simp only [Bool.and_eq_true] at h
   exact h.2
 
-/-- At `F.va`, the bodies of a unit of `UnitsAt` have no VLA storage
-statement (`Stmt.hasVlaStore`). -/
+/-- At `F.va`, the bodies of the definitions of `P.functions` of a unit
+of `UnitsAt` hold no form excluded at `va` (`Stmt.hasVlaStore`: a VLA
+storage statement or an `excludedNode`). -/
 theorem UnitsAt.noStore {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units)
     (hva : F.va = true) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {b : FunctionBody} (hb : d.body = some b) :
     Stmt.hasVlaStore b.body = false := by

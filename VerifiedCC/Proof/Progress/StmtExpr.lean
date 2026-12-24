@@ -328,9 +328,9 @@ end
 
 variable {P : Program} {a : Act} {B : List String}
 
-/-- The statements of a statement expression at statement position have
-no storage statement of a variable length array if the expression has
-none. -/
+/-- The statements of a statement expression at statement position hold
+no form excluded at `va` (`Stmt.hasVlaStore`: a VLA storage statement or
+an `excludedNode`) if the expression holds none. -/
 theorem view_vlaStore {E₀ : Ast.Expr} {body : Array Stmt} (hv : Stmt.voidStmtExpr? (.expr E₀) = some body)
     (h : Stmt.hasVlaStore (.expr E₀) = false) : Stmt.arrVlaStore body = false := by
   rcases view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |

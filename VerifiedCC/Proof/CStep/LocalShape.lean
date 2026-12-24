@@ -9,9 +9,11 @@ import VerifiedCC.Proof.CStep.ShapeKeepStep
 
 **`StateShape s`**: every local an activation of `s` binds (the running
 one's and the suspended frames') is bound to a block below `next`, of an
-object kind (`Block.isObject`), and, for a local of an integer type, at
-the alignment of one of the function's declarations of that name
-(`LocalVar.align`; `AllocLocals` and `BindParams` allocate at it,
+object kind (`Block.isObject`), with a declaration of that name among the
+function's (the witness), and, when the witness has an integer type, at
+the witness's alignment (`LocalVar.align`; where the names are distinct,
+`Typed.func`, the witness is `Act.localVar`'s declaration, as
+`vlaBound_init` uses; `AllocLocals` and `BindParams` allocate at it,
 `localAlign`). Every step from a state where a VLA allocation binds no
 integer local (`VlaAllocOk`) keeps it (`stateShape_step`): one that
 keeps the activations keeps their blocks' shape (`shapeKeep_step`), and
@@ -31,8 +33,9 @@ locals (`Act.localVar`'s list). -/
 def Act.decls (a : Act) : List LeanCFrontend.Ast.LocalVar :=
   a.body.params.toList.map (·.var) ++ a.body.locals.toList
 
-/-- The blocks an activation binds are objects below `next`, an integer
-local's at the alignment of one of its declarations. -/
+/-- The blocks an activation binds are objects below `next`, each with a
+declaration of its name (the witness) and, when the witness has an
+integer type, at the witness's alignment. -/
 def ActShape (a : Act) (m : Mem) : Prop :=
   ∀ x b, a.locals x = some b → b < m.next ∧ ∃ blk, m.blocks b = some blk ∧ blk.isObject = true ∧
     ∃ lv ∈ Act.decls a, lv.name = x ∧ ((lv.type.ty matches .int _) = true → blk.align = lv.align)
@@ -192,7 +195,7 @@ theorem callStep_shape {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
 
 /-- A VLA allocation does not bind a local of an integer type (`Typed`
 gives a VLA's declaration an array type): its block is at the VLA
-alignment (`vlaAlign`), not the declaration's. -/
+alignment (`vlaAlign`), which can be above the declaration's. -/
 def VlaAllocOk : State → Prop
   | .expr _ (.vlaAlloc x _) _ a _ _ => ∀ lv, a.localVar x = some lv → (lv.type.ty matches .int _) = false
   | _ => True
