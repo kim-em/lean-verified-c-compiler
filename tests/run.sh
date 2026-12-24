@@ -8758,15 +8758,19 @@ gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
 # The record of the theorem rows built on a fetched record (the first such
 # rows: nauty-canon16 and nauty-canonio), provisioned into the bench
-# cache theorem-ast.py reads ($BENCH_CACHE, or .cache/bench; the gate's
-# environment has none), so that their replay stays byte for byte under the
-# gate. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
+# cache this area's theorem-ast.py and theorem-proofs.py read, so that their
+# replay stays byte for byte under the gate: $BENCH_CACHE if set (the gate's
+# environment has none), and otherwise tests/out/theorem-bench, never the
+# checkout's .cache/bench, which is one of the run's local inputs (the
+# --check-env state, sampled before and after the run) and so must not
+# change during it. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
 # and fetches the rest; one it cannot provision verified (a mismatch it
 # cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
 # theorem-ast.py then judging the rows (a SKIP with no record, a FAIL for
 # one that does not verify). tests/tracker_test.py's check (4) allows this
 # one fetch, of this one record, in this area only.
-if TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
+thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
+if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
 elif [ "${#gate[@]}" -gt 0 ]; then
   fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
@@ -8826,7 +8830,7 @@ PY
     while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
     proofs_ran=1
   fi
-  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
+  BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
