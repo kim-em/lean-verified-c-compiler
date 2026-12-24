@@ -1,7 +1,7 @@
 # Status of lean-verified-c-compiler
 
-As of 24 Dec about 10:45 AEDT, main at `6a3dc32ba` (#1508, merged 10:34
-on 24 Dec), after merge train 9 (four PRs, 10:28–10:34). All times are
+As of 24 Dec about 13:05 AEDT, main at `93747f1bc` (#1519, merged 12:57
+on 24 Dec), after merge train 10 (five PRs, 12:50–12:57). All times are
 AEDT.
 
 ## Landed since the last snapshot
@@ -16,20 +16,25 @@ AEDT.
   (#1505, closing #1482); general tracker rows, nauty N1.5 (#1509);
   #1404 PR 2, each call re-choosing the external definition (#1510);
   volatile iii-2d-1, volatile automatic objects' initialisation (#1508).
+- **Train 10** (five PRs, 24 Dec 12:50–12:57): the lean-c-frontend pin
+  to `3e8cb26e` (#1521, fixing lean-c-frontend#594 and #595); Quake Q5
+  R1, the result pointer as call metadata (#1504); Enums E2a, accesses
+  of the enumerated types (#1515); the `slice.pun` read lift (#1517);
+  UA1′, opaque accesses for `slice.union-addr` (#1519).
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
-lean-c-frontend `9cd0dd83` (Lake package `LeanCFrontend`, #1497),
+lean-c-frontend `3e8cb26e` (Lake package `LeanCFrontend`, #1521),
 lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat `c992de6c`.
-The re-pin to lean-c-frontend `3e8cb26e` is #1521. lean-c-frontend's main
-has since moved to `b1b0870a`.
+lean-c-frontend's main has since moved to `f6fd06b9`; no re-pin PR is
+open.
 
 ## Milestones
 
 Milestones as in PLAN.md, *Milestones*. Every date is an estimate: each
 assumes the current pace on main (about one merge train every few hours,
 with Kim's reviews of trusted PRs keeping up) and rests on the work in
-flight below. Train 9 kept that pace, so no date moved since the 08:40
-snapshot.
+flight below. Trains 9 and 10 kept that pace, so no date moved since the
+08:40 snapshot.
 
 | # | Milestone | State | Estimated completion (AEDT) |
 |---|---|---|---|
@@ -52,15 +57,16 @@ Basis for each estimate:
 
 - **4.** On main: the first volatile flip (c-2c), pointers to volatile
   and volatile iii-2d-1 (#1508); fn-ptr F3c–F3e; varargs 1b-ii; arrays
-  of structures PRs 1 and 2 (#1465, #1466); Enums E1a, E1b and E2b
-  (#1280, #1332, #1351); #1404 PRs 1 and 2 (#1496, #1510); Quake R0
-  (#1500). Open: Enums E2a (#1515); Quake R1 (#1504); `va_arg` (#1490)
-  and `va_copy` (#1502), both still to be ported onto main's Enums
-  changes. Enums E2c (stacked on E2a) has no PR yet; Enums E3-i (enum
-  types in the frontend intake) is in progress, with a design estimate
-  of 4–5 days; volatile iii-2d-1b is in progress. E4 has no PR. #1370
-  tracks the volatile flip's completeness limits. The 6–12 Jan window
-  assumes E3-i lands by about 30 Dec and E4 starts soon after.
+  of structures PRs 1 and 2 (#1465, #1466); Enums E1a, E1b, E2a and E2b
+  (#1280, #1332, #1515, #1351); #1404 PRs 1 and 2 (#1496, #1510); Quake
+  R0 and R1 (#1500, #1504). Open: Enums E2c (#1522), train 11; `va_arg`
+  (#1490) and `va_copy` (#1502), being brought up to date with main for
+  train 12. Being prepared, with no PR yet: Quake PR 4a and volatile
+  iii-2d-1b (both for train 12); Enums E3-i (enum types in the frontend
+  intake, design estimate 4–5 days) and E4 (structure copies with enum
+  members); the varargs any-reading rule (#1491). #1370 tracks
+  the volatile flip's completeness limits. The 6–12 Jan window assumes
+  E3-i lands by about 30 Dec and E4 soon after.
 - **5.** Trails milestone 4 by a few days. `-fcommon`, `-fno-common`
   and `__DATE__`/`__TIME__` replay are on main.
 - **6.** No milestone-6 PR is open.
@@ -87,7 +93,7 @@ snapshot.
 | Target | Milestone work it rests on | Estimated |
 |---|---|---|
 | nauty: an externally proved theorem, at n > 64 | 14 | N1 (#1481) on ledger 216; N2 (the statements) on ledger 217, 30 Dec – 6 Jan; proof early Feb; all low confidence |
-| Quake Q5 (structure results in memory) | 4 | 28–30 Dec, low confidence; assumes R1 (#1504) lands by about 26 Dec |
+| Quake Q5 (structure results in memory) | 4 | 28–30 Dec, low confidence; assumes PR 4a is open by about 26 Dec |
 | Quake: the `quake` row compiles | 4, 5, and the provenance and d72-unions kinds | not estimated |
 | Subobject pointers S2a P4 (design #1037) | none named | not estimated; no PR open |
 | #243: lean-cc as Lake's C compiler | 9 (atomics, for `lean.h`) | 20–31 Jan, low confidence |
@@ -96,11 +102,12 @@ snapshot.
 ## Tracker
 
 The live page (https://kim-em.github.io/lean-verified-c-compiler/) was
-last deployed at 06:08 on 24 Dec. It is stamped "Generated from results
-of 2026-12-23T15:56:53Z · revision 71fbc565b", that is 02:56 on 24 Dec,
-on main as of #1476, before train 8, so it is 13 PRs behind main and
-shows none of trains 8 and 9. The tracker runs for `0f5a22691` are still
-in progress or pending; those for train 9's merges were skipped.
+last deployed at 11:02 on 24 Dec. It is stamped "Generated from results
+of 2026-12-23T21:33:29Z · revision fc1fa8a04", that is 08:33 on 24 Dec,
+on main as of #1497, the first PR of train 8. It is 17 PRs behind main:
+it shows none of train 8 after the pin, and none of trains 9 and 10. A
+tracker run for `6a3dc32ba` is pending; those for train 10's merges were
+skipped.
 
 On that page, 70 of 128 programs compile, 57 are refused and one is
 "link failed" (letter tally, `-fcommon`). The four nauty rows compile,
@@ -125,8 +132,8 @@ dense, and dense with `WORDSIZE` 64) compile on the page.
   - N1, the graph definitions (#1481), waits on ledger 216; it
     conflicts with main.
   - N1.5, the general theorem row kind, is on main (#1509).
-  - N2, the canonical-form statements: drafted; waits on ledger 217 and
-    on the lean-c-frontend re-pin (#1521).
+  - N2, the canonical-form statements: drafted; waits on ledger 217.
+    The lean-c-frontend re-pin it needed (#1521) is on main.
   - `malloc`/`free` (#1489), `getchar` (#1494), multi-unit tracker rows
     (#1495) and `__has_include` lookups (#1505) are on main.
 - **The 64-bit row** has follow-ups in #1471.
@@ -136,16 +143,18 @@ dense, and dense with `WORDSIZE` 64) compile on the page.
 - **Q7, `-fcommon`:** on main; #1446 holds #1077's remaining test
   obligations. The page now shows `quake` past the driver.
 - **Q5, structure results in memory.** R0, a temporary entry
-  parameter in Lc and Cfg, is on main (#1500). Next: R1 (#1504), which
-  conflicts with main; then the PR that admits structure results.
-  Estimate 28–30 Dec, low confidence.
+  parameter in Lc and Cfg, is on main (#1500), and so is R1, which
+  removes the hidden result slot (#1504). Next: PR 4a, which admits
+  structure results in memory, being prepared. Estimate 28–30 Dec, low
+  confidence.
 - **The `quake` row** is refused on the page by six kinds: abi-domain,
   fn-ptr, aggregates, enums-abi, provenance (`slice.pun`) and d72-unions
   (`slice.union-addr`). Q5, Enums and structure assignment address the
-  first four. For the last two: the `slice.pun` read lift is #1517
-  (follow-up #1518), and UA1′ for `slice.union-addr` is #1519 (follow-up
-  #1520), which conflicts with main. UA1′ changes the semantics only; the
-  refusal stays until UA2′. #435 and #455 remain open.
+  first four. For the last two: the `slice.pun` read lift (#1517,
+  follow-up #1518) and UA1′ for `slice.union-addr` (#1519, follow-up
+  #1520) are on main. UA1′ changes the semantics only; the refusal stays
+  until UA2′, which is being prepared, followed by #1086. #435 and #455
+  remain open. The page predates both PRs.
 
 `net_main.c:953` has known undefined behaviour. It passes one argument
 through `void (*)()` to functions declared `(void)` (C17 6.5.2.2p6). This
@@ -153,26 +162,29 @@ goes in a tracker note; it is not a guarantee item.
 
 ## Work in flight
 
-- **Train 10 candidates:**
-  - #1521 (lean-c-frontend pin to `3e8cb26e`);
-  - #1504 (Quake R1), conflicting with main;
-  - #1515 (Enums E2a, enum object accesses; follow-up #1516);
-  - #1517 (`slice.pun` read lift);
-  - #1519 (UA1′, `slice.union-addr`), conflicting with main.
-- **Varargs:** #1490 (`va_arg`) → #1502 (`va_copy`, closes #975). #1490
-  conflicts with main; both are being ported onto the Enums changes.
-- **Enums:** E2c (enum parameters, stacked on E2a) has no PR yet; E3-i
-  (enum types in the frontend intake) is in progress.
-- **Volatile:** iii-2d-1b (parameters) is in progress.
+- **Train 11:** #1522 alone (Enums E2c, enum parameters; follow-up
+  #1523). Its base is still E2a's merged branch, and GitHub reports it
+  as conflicting with main.
+- **Train 12 candidates:**
+  - #1490 (`va_arg`) → #1502 (`va_copy`, closes #975), which conflict
+    with trains 9 and 10; their owner is bringing them up to date with
+    main;
+  - volatile iii-2d-1b (parameters), no PR yet;
+  - Quake PR 4a (structure results in memory), no PR yet.
+- **Being prepared, no PR yet:**
+  - Enums E3-i (enum types in the frontend intake) and E4 (structure
+    copies with enum members);
+  - varargs #1491 (the any-reading rule for `va_arg`);
+  - union UA2′, then #1086.
 - **nauty:** N1 (#1481) waits on ledger 216; N2 (the statements) waits
   on ledger 217.
-- **Also open:** #1238 → #1315 (#1207); #1142 (DOC); #1086 (until union
-  PR B); #1196, #1316 and #1325 (drafts); #1055 (draft); #709 and #712
+- **Also open:** #1238 → #1315 (#1207); #1142 (DOC); #1086 (after
+  UA2′); #1196, #1316 and #1325 (drafts); #1055 (draft); #709 and #712
   (plan drafts).
 
-**Hosted CI.** Main runs only the essentials (#1265). CI on `0f5a22691`
-passed; on train 9, CI on `033f49569` is running and on `6a3dc32ba` is
-pending; the runs on the two between were cancelled. The full suite
+**Hosted CI.** Main runs only the essentials (#1265). CI on `6a3dc32ba`
+passed; on train 10, CI on `ddfda73e3` is running and on `93747f1bc` is
+pending; the runs on the three between were cancelled. The full suite
 runs in the local gate before each merge.
 
 **Not staffed.** Milestone 13 (AArch64); #818 (a foreign startup pointer
@@ -185,9 +197,9 @@ environment hands over).
 - **#290** (from verified_extern): closed. `CImplements.toImage` (#240,
   closed) is proved on main.
 - **The frontend pin** (for lean-c-ffi-proofs and verified-extern-29):
-  main pins lean-c-frontend `9cd0dd83` (#1497; lean-c-frontend#572,
-  `__LINE__` after a skipped `#include`). The re-pin to `3e8cb26e`, with
-  lean-c-frontend#594 and #595 fixed, is #1521.
+  main pins lean-c-frontend `3e8cb26e` (#1521, with lean-c-frontend#594
+  and #595 fixed). lean-c-frontend's main is at `f6fd06b9`; no re-pin
+  PR is open.
 - **#1181** (from lean-c-ffi-proofs): open, no PR. It asks for
   `CImplementsFrom.topLevel_entry`.
 - **#243** (lean-cc as Lake's C compiler): open; comes after milestone
@@ -244,7 +256,8 @@ environment hands over).
   - #1514: eight `Slice.lean` mutants not killed on main;
   - #1516: Enums E2a (#1515) follow-ups, test depth;
   - #1518: `slice.pun` read lift (#1517) follow-ups, completeness;
-  - #1520: UA1′ (#1519) follow-ups, opacity test gaps.
+  - #1520: UA1′ (#1519) follow-ups, opacity test gaps;
+  - #1523: Enums E2c (#1522) follow-ups, parameter test depth.
 
 ## Open decisions for Kim
 
