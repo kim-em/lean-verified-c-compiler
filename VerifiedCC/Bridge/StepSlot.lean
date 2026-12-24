@@ -40,14 +40,12 @@ theorem ActRel.slot_writable {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi :
     Bool.not_true]
 
 /-- **Instructions other than calls.** -/
-theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
+theorem opSim : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
   | .run body' term' a stk m, ⟨hb, ht, hMI, hsr, ha, hs, hfi⟩, hown, hfn, hcode, hreach, hheap =>
     subst hb; subst ht
-    -- No atomic operation (`OpsStatic`).
-    have hat : i.isAtomic = false := hops _ _ _ _ _ hcode.1
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
@@ -63,7 +61,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
           instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hs₁
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hs₁
         rw [hf] at heq; cases heq
         have h0 := ha.keeps hext hk
         have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) none
@@ -83,7 +81,7 @@ theorem opSim (hops : OpsStatic gs) : OpSim gs E FL m₀ := by
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
         obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hMI hsym hslot hρ hfi.reserved hfi.vol (show HeapInv gs FL ta m fa.heap from hheap).writable
-            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hat hs₁
+            (ha.slot_writable hgeo.1 (stkSp_le_top hgeo.2) _) ha.vaTgts hs₁
         rw [hf] at heq; cases heq
       · exact .inl (bad hv hex)
     | call => simp [isCall] at hi

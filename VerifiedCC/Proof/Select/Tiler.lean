@@ -437,6 +437,14 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
       | some ⟨_, x⟩ => fa.temps.set x (temps.get x)
       | none => fa.temps := by
   cases i
+  case afence =>
+    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨rfl, -⟩ := hi; rfl
+  case armw =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨_, -, _, -, _, -, _, -, rfl, -⟩ := hi
+    simp only [instrDst, FTemps.get_set_same]
   case vaEnd =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, -⟩ := hi; rfl

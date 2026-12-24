@@ -282,6 +282,7 @@ import VerifiedCC.Bridge.Access
 import VerifiedCC.Bridge.WSel
 import VerifiedCC.Bridge.Init
 import VerifiedCC.Bridge.Expr
+import VerifiedCC.Bridge.AtomicMem
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
 import VerifiedCC.Backend.X64.RefLabelTests

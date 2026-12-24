@@ -85,5 +85,16 @@ instruction only for a dead result and refuses the rest.
 | A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`) |
 | A8 | GCC's buffer forms: their source rules, lowering and admission | `Atomic.lean`, `Expr.lean` (`kidsOf`: a buffer node's operands), `Slice.lean` | the new rules' tests, then the lowering |
 
+Status: A1 landed in #1010. A2 gives the flat machine the four forms
+(`Cfg.FAct.instr`: an atomic load and store as a load and a store, a
+read-modify-write as both in one step, its new word by `ARmwOp.bits`, a
+fence as nothing) and proves `Bridge.instr_sim`'s four cases;
+`StaticInst` no longer excludes them, and `OpsStatic` is gone.
+Selection still refuses them (`scaleOkB`, and `Rules.Legal` until A4).
+Where the block rule has no step, an integer read-modify-write on an
+old value that is not an integer or on a pointer, the flat machine
+still computes its word from the bytes it holds: more defined only
+where the source is undefined.
+
 Atomic structures and unions are not in this slice
 (docs/design/C17-PROFILE.md section 7, PRs 5 and 5b).
