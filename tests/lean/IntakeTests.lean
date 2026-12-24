@@ -4010,7 +4010,7 @@ theorem fnptr_call_bounds :
 -- access beside a union member's write (`Expr.facts`); `*p == 0` and a
 -- `*q` character load beside a store through a union pointer are the
 -- controls (an `int` load beside a variable's member is admitted since
--- d72-unions U1 and UA4′).
+-- d72-unions U1, which needs a character access).
 #guard ids? "typedef int (*F)(int); static int id(int x) { return x; } int h(void) { union { int n; unsigned u; } a = {0}; F p = id; return (a.n = 1) + (&*p == 0); }" == some []
 #guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + (&*q == 0) + (&q[0] == 0); }" == some []
 #guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some []

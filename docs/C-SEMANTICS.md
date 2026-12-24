@@ -15551,7 +15551,7 @@ over-approximation, and refuses more than the programs it is for:
   whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
   is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
   a rooted lvalue names part of a variable, whose block has a declared
-  layout (`Linked.declTy`; compound literals are outside the slice), so
+  layout (`Linked.declTy`; a compound-literal lvalue is outside the slice), so
   an access through a pointer that meets it is `opaque` on the bytes two
   members share and conflicts with nothing (c17-1519-1), and a rooted
   dereference (`*&g.c`, `g.b[0]`) names its member as a member access
@@ -16562,8 +16562,9 @@ profile refusal):
   `opaque` and conflicts with nothing: that covers a union of the units
   whose address crosses the boundary and an `extern` union of another
   component that the units name. What remains is storage with no declared
-  layout in the semantics (a foreign component's private union, whose
-  block is `unknown`, and allocated storage, `untyped`;
+  layout in the semantics (the model's `unknown` and `untyped` blocks: a
+  foreign component's private union, the environment's allocations,
+  `EnvOps.alloc`, and the units' allocated storage;
   [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)), of which the examples below are the first:
   `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
   spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
@@ -16644,12 +16645,15 @@ profile refusal):
   *q = (long *)&p->u; ... *q + (p->u.ll = 1)`, and `x.pu = &p->u; long
   *q = x.pl; ... *q + (p->u.ll = 1)` for `union P { union U *pu; long
   *pl; } x`, with `p` pointing into allocated storage; with a variable
-  `g` for `p->u` they are defined since UA1′, tests/lean/IntakeTests).
+  `g` for `p->u` they are defined since UA1′, `SemTestsOpaque`; the
+  IntakeTests pins check their admission only).
   In such an expression, one with a member access to a union whose
-  lvalue is not rooted, a dereference and a write not at its root, a
+  lvalue is not rooted, a dereference and a write not at its root
+  through a union member or a dereference, a
   character or `_Bool` access through a union member or a dereference (a
   representation access, *A byte member reached through a pointer*)
-  stays refused, as do two distinct members named by the expression;
+  stays refused, as do two distinct members named by the expression
+  beside a write not at its root through a union member;
   with no member access, character writes through converted pointers
   were already admitted (the #455 entries of tests/lean/IntakeTests).
   The same holds for two instances of one union type the units name,
@@ -17739,7 +17743,7 @@ refusal.
   on such bytes in a block with a declared layout, and conflicts with
   nothing ([c17-1519-1](#c17-1519-1)); the entry remains for rooted accesses (`u.a`,
   `u.b`), for inline-asm operands and direct bit-field accesses even
-  through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference and such a write through either, one is beside a character or `_Bool` access through a pointer or a union member; the full predicates are in *The decision-72 refusals*), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference, such a write through either and a member access to a union whose lvalue is not rooted (since UA4′), one is beside a character or `_Bool` access through a pointer or a union member; the full predicates are in *The decision-72 refusals*), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields

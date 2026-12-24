@@ -1455,6 +1455,15 @@ theorem d72_union_unseq :
       rejIds (Slice.fullChecks cs #[] [] (asg upM (asgConv (rv starQ)))) = [] := by
   decide +kernel
 
+/-- `&*q` reads no object through `q` (C17 6.5.3.2p3), so it sets no
+`FullFacts.deref`; `*q` read does. Pins the cancellation directly, which
+the intake guards beside `slice.union-unseq` (IntakeTests, near the
+`&*p` controls) no longer isolate. -/
+theorem d72_deref_addr_cancel :
+    (Slice.Expr.facts cs #[] [] false (.mk (.addrOf starQ) cpTy .rvalue pos0)).deref = false ∧
+      (Slice.Expr.facts cs #[] [] false (rv starQ)).deref = true := by
+  decide +kernel
+
 /-- What `slice.union-unseq` looks at (`Slice.fullChecks`): the distinct
 members its union member accesses select (`FullFacts.unionSel`, counted
 across all unions), and, beside a dereference and a union member access
@@ -1484,7 +1493,8 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union I { unsigned x; int y; }; int f(union I *p, union I *q) { return (int)((p->x = 1u) + (q->x = 2u)); }") (some [])
   -- admitted: one member written and read, unsequenced: one object, undefined in C17 too (6.5p2)
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.i; }") (some [])
-  -- admitted: a non-character access through a pointer beside a member's write, the documented gaps
+  -- admitted: a non-character access through a pointer beside a member's write: with `g` a variable the
+  -- access through `q` is `opaque` on the shared bytes (c17-1519-1); in storage with no declared layout, the gaps
   run_tac expectEq (ids? "union U { long l; long long ll; } g; long f(long long *q) { return ((g.l = 2) != 0) + (long)*q; }") (some [])
   -- admitted: a character access to a named object cannot share the union's bytes
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { unsigned char c; return ((g.i = (c = 2)) != 0) + (int)*q; }") (some [])

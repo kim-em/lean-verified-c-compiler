@@ -5823,8 +5823,9 @@ initialiser's value).
   not rooted (`C.rootedLv`), so in a block with a declared layout they
   are `opaque` on the bytes two members share and conflict with nothing
   (docs/C-SEMANTICS.md, c17-1519-1); the pair stays undefined here only
-  in storage with no declared layout (allocated storage, `untyped`, or
-  the environment's own static storage, `unknown`; #1507), reached
+  in storage with no declared layout (the model's `untyped` and
+  `unknown` blocks: allocated storage, the environment's allocations,
+  `EnvOps.alloc`, and its own static storage; #1507), reached
   through pointers the environment hands over (*Pointers the environment
   hands over*, #1097) or that the program converts (#455), which is not
   kept out here.
@@ -5838,9 +5839,9 @@ initialiser's value).
   character access through `q` to the byte of a distinct member, the
   environment's or a converted pointer's, for a representation access
   (`C.lvRepr`; *A byte member reached through a pointer*). Where every
-  union member access is rooted, the expression is not refused: a
-  rooted lvalue names part of a variable (a compound literal is outside
-  the slice), a block with a declared layout, so an access that
+  union member access is rooted, the expression is exempt from this
+  second clause (the first may still refuse it): a rooted lvalue names
+  part of a variable (a compound-literal lvalue is outside the slice), a block with a declared layout, so an access that
   overlaps it is to that block, and one that is not rooted is `opaque`
   on the bytes two members share and conflicts with nothing
   (c17-1519-1); a rooted dereference (`*&g.c`, `g.b[0]`) names its
@@ -5933,7 +5934,7 @@ def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
       "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else if f.unionUnrooted && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a member access to a union that is not rooted (a variable, a compound literal, or a member or element of one), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a member access to a union reached through a pointer, a call or a conversion rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
