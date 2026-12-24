@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "17c7a29d3f15f203678def1c7b3827b05f78eeb4be45cbb882ae1344fdf06fce",
+  "digest": "1003f8bd35ecccbab4d84fc6fc8157503dabe7fe5c1666a4966abe2e0def9006",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "f48008a2ab64a765a106821e4ce9d62e2f24be036ff2fee8a99a596404bc4ccc",
+  "digest": "c454934fae1b0ca2963547c785f3c433f52e3af75f9794f4d7ee56753ec7abf5",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
