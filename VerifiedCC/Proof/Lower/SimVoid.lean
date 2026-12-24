@@ -112,6 +112,7 @@ theorem sigOf?_voidTy {es : Array EnumInfo} {fl : Bool} {T : Target} {f : FunTyp
     · cases h; rfl
     · rename_i hne; exact absurd hv hne
 
+set_option maxHeartbeats 400000 in
 set_option linter.unusedSimpArgs false in
 /-- **A `void` expression with the typing facts of `Typed` has no
 lowered result.** -/

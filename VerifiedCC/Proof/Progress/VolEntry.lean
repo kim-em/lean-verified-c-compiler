@@ -276,7 +276,7 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
     obtain ⟨N, hN⟩ := Option.isSome_iff_exists.1 (hsz _ hmem)
     have hty' : Slice.QualType.sliceV? P.enums (C.paramRead p).ty = some τ := hty
     cases fl <;>
-      simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, C.subobject, hτ, hte, hty', Typed.fits, hN,
+      simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, Typed.atomView, C.subobject, hτ, hte, hty', Typed.fits, hN,
         Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf]
   · cases hps
 
