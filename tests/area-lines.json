@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "e5a4a2737ef858f88f7f44e22bd8752e9773d05c6483ca9f3ec377c6143c8581",
+  "digest": "76c5f47a8ffd5bfd8b20b36d1e115d799c997d4409aa3aa0b7eaf4c813cf63e8",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2689,8 +2689,8 @@
    "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
-   "if [ -f \"$e\" ] && [ \"$(grep -c -- ': error: ' \"$e\")\" = 1 ] \\\n&& grep -F -- ': error: ' \"$e\" | grep -F -- \"$root/tests/intake/reject/memcpy-volatile-dst.c:12:\" \\\n| grep -F -- \"a __builtin_memcpy operand\" | has -E -- '\\[slice\\.volatile\\]$'; then",
-   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\""
+   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

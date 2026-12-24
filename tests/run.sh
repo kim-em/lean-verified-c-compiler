@@ -5818,14 +5818,17 @@ else fail "intake: alloca-redeclaration.c: expected the error at the call and no
 # va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
 # pinned at its own site, not only by the file's slice.expr:
 # va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is
-# its only other refusal (its va_end on line 17 is admitted).
+# its only other refusal (its va_end on line 17 is admitted). Each count
+# is the located errors of the fixture's own path (`after`, a literal
+# prefix) and the intake summary's, which counts unlocated rejections too.
 vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
 vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
 for c in "va-copy-env.c|16:$vc_re|2|operand (slice.expr)" "va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)"; do
   n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
-  e="$out/reject-$n.err"
-  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
-     && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
+  e="$out/reject-$n.err"; vcp="$root/tests/intake/reject/$n"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && after "$vcp:" < "$e" | has -E -- "^${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null \
+     && [ "$(after "$vcp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = "$cnt" ] \
+     && has -Fx -- "lean-cc: $vcp: outside the slice ($cnt reasons above)" < "$e"; then
     pass "intake: $n is refused for its $what at its pinned site, with $cnt refusals in all"
   else fail "intake: $n: expected its pinned refusal for its $what, and $cnt in all; $(head -3 "$e" 2>/dev/null)"; fi
 done
@@ -6174,15 +6177,18 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
 # The twin refusals of #1404's fixtures at their sites, each fixture's one
 # refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,
-# the home of an external definition).
+# the home of an external definition): one located error of the fixture's
+# own path, and the intake summary's one reason (unlocated ones included).
 rt="$out/twin-sites"; mkdir -p "$rt"
 for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
   IFS=: read -r f ln <<< "$c"
   e="$rt/$f.err"
   if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
     fail "intake: $f.c must be refused (slice.fnptr-twin)"
-  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
-       | grep -F -- "whose function type names" | has -F -- "[slice.fnptr-twin]"; then
+  elif [ "$(after "$root/tests/intake/reject/$f.c:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+       && has -Fx -- "lean-cc: $root/tests/intake/reject/$f.c: outside the slice (1 reason above)" < "$e" \
+       && after "$root/tests/intake/reject/$f.c:" < "$e" | grep -E -- "^$ln:[0-9]+: error: " \
+       | grep -F -- "whose function type names" | has -E -- '\[slice\.fnptr-twin\]$'; then
     pass "intake: $f.c is refused once, at line $ln, [slice.fnptr-twin]"
   else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln; $(head -3 "$e")"; fi
 done
@@ -6560,10 +6566,13 @@ if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$
   pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
-# at the call (line 12): the volatile array itself is in the slice.
-e="$out/reject-memcpy-volatile-dst.c.err"
-if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
-   && grep -F -- ': error: ' "$e" | grep -F -- "$root/tests/intake/reject/memcpy-volatile-dst.c:12:" \
+# at the call (line 12): the volatile array itself is in the slice. Its
+# one located error, by the fixture's own path (`after`, a literal
+# prefix), and the intake summary's one reason, unlocated ones included.
+e="$out/reject-memcpy-volatile-dst.c.err"; mvp="$root/tests/intake/reject/memcpy-volatile-dst.c"
+if [ -f "$e" ] && [ "$(after "$mvp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+   && has -Fx -- "lean-cc: $mvp: outside the slice (1 reason above)" < "$e" \
+   && after "$mvp:" < "$e" | grep -E -- '^12:[0-9]+: error: ' \
       | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
 else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
