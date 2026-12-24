@@ -516,8 +516,9 @@ def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Exp
 /-- The initialisation of the hidden `size_t` bound object `x` with the
 bound's value `e`, converted (`C.Step.vlaBoundV`, `C.Red.vlaBoundL`:
 `Mem.Initialise` of `convInt` at the object's type, which `Typed`'s `vla`
-facts ask to be `size_t`, `Typed.qIsSizeT`). An `init`, not a `store`:
-the bound object is initialised, as C does, not assigned (C17 6.7.9). -/
+facts ask to be `size_t`, `Typed.qIsSizeT`). The hidden object is the
+model's record of the size C17 6.7.6.2p5 evaluates, and those two rules
+initialise it: an `init`, not a `store`. -/
 def boundInit (slotOf : String → Option SlotId) (T : Target) (es : Array EnumInfo) (x : String)
     {w : Bits} {s : Bool} (e : Expr (.int w s)) : LM Unit :=
   match slotOf x with

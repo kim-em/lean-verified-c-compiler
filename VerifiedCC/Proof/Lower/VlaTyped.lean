@@ -14,7 +14,9 @@ and statements (`LowSAt.vlaBound`, `vmDecl`, `vmStatic`). `Typed` types
 them only with its flag `vla` (`Typed.node'`, `Typed.stmt`), and the
 lowering's proofs are at `vla := false`, so the proofs that take `Typed`
 dismiss those constructors with `typed_not_vlaNode` and
-`typed_not_vlaStmt` until PRs 2b and 2c thread the flag through them.
+`typed_not_vlaStmt`. PR 2b threads the flag through the lowering's
+typing invariants; PR 2c proves the simulation of each form at
+`vla := true`, and totality.
 -/
 
 namespace VerifiedCC.Proof.Lower
