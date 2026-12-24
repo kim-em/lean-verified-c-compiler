@@ -62,8 +62,8 @@ theorem Slice.unprotoPtrArg_ptr {q : QualType} (h : Slice.unprotoPtrArg q = true
   cases c with
   | pointer p =>
     obtain ⟨t, q', w'⟩ := p
-    cases t <;> simp_all [Slice.unprotoPtrArg, QualType.ty]
-  | _ => simp [Slice.unprotoPtrArg, QualType.ty] at h
+    cases t <;> simp_all [Slice.unprotoPtrArg, QualType.ty, Slice.CType.enumHeld]
+  | _ => simp [Slice.unprotoPtrArg, QualType.ty, Slice.CType.enumHeld] at h
 
 /-- What `Slice.unprotoIndirectOk` gives: not variadic, no listed
 parameters, at most `Slice.maxCallArgs` arguments, each a pointer to an
@@ -76,6 +76,16 @@ theorem Slice.unprotoIndirectOk_facts {fty : FunType} {args : Array Expr}
     decide_eq_true_eq, Array.all_eq_true_iff_forall_mem] at h
   obtain ⟨⟨⟨hv, hn⟩, hs⟩, ha⟩ := h
   exact ⟨hv, hn, hs, fun a hma => Slice.unprotoPtrArg_ptr (ha a (Array.mem_toList_iff.1 hma))⟩
+
+/-- The arguments `Slice.unprotoIndirectOk` takes hold no enumerated type
+(`Slice.CType.enumHeld`, `Slice.unprotoPtrArg`). -/
+theorem Slice.unprotoIndirectOk_noEnum {fty : FunType} {args : Array Expr}
+    (h : Slice.unprotoIndirectOk fty args = true) : ∀ a ∈ args.toList, Slice.CType.enumHeld a.ty.ty = false := by
+  simp only [Slice.unprotoIndirectOk, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at h
+  intro a ha
+  have := h.2 a (Array.mem_toList_iff.1 ha)
+  simp only [Slice.unprotoPtrArg, Bool.and_eq_true, Bool.not_eq_true'] at this
+  exact this.1
 
 /-! ### The type a definition is entered at (`Slice.defType`) -/
 

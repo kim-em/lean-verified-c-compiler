@@ -338,7 +338,7 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_copy`, and `va_arg` beyond the operands and types PR 2 admits, in the intake
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), and `va_arg` beyond the operands and types PR 2 admits, in the intake
 (the semantics has their rules: *Variadic functions*; variadic
 definitions are in the slice since varargs-defs PR 1a, `va_arg` since PR 2
 through a pointer to a `va_list` structure neither const nor volatile, at
@@ -2561,12 +2561,19 @@ expression or on a path from its root through successive comma
 operands and casts to `void`, as in `(0, (void)(x = y));`, where
 a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; its
 operands holding no store, call (whatever its body does), builtin (even
-a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.aggPlaced`), of a
-structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
-padding byte whose members, at any depth, are only of integer, pointer,
-`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, `long double`, enumerated, atomic or complex member,
-and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.Expr.aggPlaced`, `Slice.checkAggPlaced`), of a
+structure of the slice (`Slice.compOk`) of 1 to 4096 bytes, padding
+bytes allowed (since the nauty padding lift: the lowered copy writes 0
+at each, `Compile.aggPad`, one of the stores `PadStore` allows), whose members, at any depth, are only of integer, pointer,
+`float` and `double` (since #949), enumerated with a kind of the slice
+(complete, its compatible type wider than a byte, `Slice.enumSliceKind?`;
+docs/design/ENUMS.md E4: its bytes are its compatible type's, none of
+them padding, `C.PadAt`, so the copy keeps them), array (of a nonzero
+length) or such structure types, none a bit-field or `volatile` (so no
+union, `long double`, atomic or complex member, no enumerated one of no
+kind of the slice, one byte wide, bit-precise, 128-bit, incomplete or a
+GNU enumeration with a constant outside `int`, and no flexible array
+member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
 still apply: with `union U { struct S s; int a; } g;`, `(g.s = src, g.a
@@ -2595,7 +2602,13 @@ check reads only `Member.align`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
 outside the slice whatever its objects' initialisers store), members of
-a type naming an enumerated type, `_Bool` members (and arrays of `_Bool`
+a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
+since docs/design/ENUMS.md E3-i a member may be of a multi-byte
+enumerated type of the slice, an array of one or a pointer to one; a
+one-byte, bit-precise, 128-bit or incomplete enumerated type, a GNU one
+with a constant outside `int` and no fixed underlying type
+(`Slice.gnuWideEnum`, which has an access but no slice kind until E3b),
+an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
 the zeroing and padding rules, and those paths have not been checked
@@ -2609,7 +2622,7 @@ and structures without one that hold a union by value or are
 `register`-like (`Slice.checkCompInit`; since the aggregates unblocker's
 PR A, the others are admitted, `c17-13`); it does not apply to member
 accesses or pointer arithmetic. The
-enumerated members, and members holding a complex or atomic type
+enumerated members outside the slice, and members holding a complex or atomic type
 (`Slice.linkFree`), are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
@@ -2622,15 +2635,17 @@ types is `candidate` and `memberPairs`), and that relation
 *Type compatibility*, so the comparison is not what the restriction
 keeps out. The
 reasons differ by type. An enumerated value is carried through its
-compatible integer type, but no rule loads through a non-bit-field
-lvalue of enumerated type (a character lvalue can read its
-representation, C17 6.5p7; *Small constructs*; `Slice.memberOk`). Complex values have their rules
+compatible integer type, and a multi-byte enumerated object has its
+compatible type's access (`C.chunkOf`), but a one-byte, bit-precise or
+incomplete one has none, nor has an enumerated bit-field (a character
+lvalue can read its representation, C17 6.5p7; *Small constructs*;
+`Slice.memberOk`). Complex values have their rules
 (*Complex types*) and atomic objects their atomic operations
 (*Atomics*), but the intake admits neither type: their compiler
 support is pending. An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
-refuses it if its type reaches an enumerated, complex or atomic member
-(`Driver.CLinkCheck.enumOK`), so that an unused header declaration
+refuses it if its type reaches an enumerated member outside the slice,
+or a complex or atomic member (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
 integer object's is (`StaticInit.staticScalar`), so the driver's source path checks
@@ -2816,7 +2831,7 @@ objects first requires tying that block's size to the image's symbol
 size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
 loader assumption's matching fit (`Open.LinkLoaded`). Arrays of variable
 length are the VLA slice's.
-<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, so the bytes 12 to 15 of `a[3]` are in the block and offset 16 is its end ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. An enumerated type is still no type of the slice (`slice.type`, `CType.slice?`).
+<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, so the bytes 12 to 15 of `a[3]` are in the block and offset 16 is its end ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. A complete multi-byte enumerated type is a type of the slice since docs/design/ENUMS.md E3-i (`enumSliceKind?`); the others stay out (`slice.type`, `CType.slice?`).
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests); the
@@ -2965,8 +2980,9 @@ destination's padding through a character type is defined. Indeterminate member 
   assigning such a structure from the missing value of a call is
   undefined, with no bytes to lay out (`Step.initAggUB`, `AggNodeIn`;
   `init_enum_missing_wrong`, `assign_enum_missing_node`). The intake
-  refuses enumerated members. The missing value is undefined in the
-  same way for a structure or union with a volatile part, before any
+  admits multi-byte enumerated members since docs/design/ENUMS.md E3-i,
+  and copies a structure with one of a kind of the slice since E4
+  (`Slice.copyTyOk`). The missing value is undefined in the same way for a structure or union with a volatile part, before any
   volatile store would be made (`init_vol_missing_wrong`,
   `assign_vol_missing_node`); a value assigned to one has no step
   (`assign_vol_value_out`).
@@ -3043,7 +3059,12 @@ destination's padding through a character type is defined. Indeterminate member 
   one without (one-byte or of a bit-precise kind) has no step, as above. A
   `.member` selection from the missing value of a call is undefined
   whatever the member (`AggNodeIn`); a `.bitField` one is outside the
-  domain too. The intake refuses bit-field and enumerated members.
+  domain too. The intake refuses the selection of a bit-field from an
+  aggregate value (an ordinary bit-field member is laid out and in, C17
+  6.7.2.1p5), enumerated bit-fields (their layout), and enumerated
+  members outside the slice (one-byte, bit-precise, 128-bit, incomplete
+  or GNU-wide ones, `Slice.memberEnumOk`); a multi-byte enumerated member
+  is in since docs/design/ENUMS.md E3-i.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
 * A store to a member of a union, of structure type as of scalar type,
@@ -3138,9 +3159,10 @@ destination's padding through a character type is defined. Indeterminate member 
   memory*).
 
   Which such definitions the intake admits, and which of their returns,
-  is [c17-PR4-1](#c17-PR4-1). The trusted rules for internal calls and
-  returns handle aggregate values without this binding.
-* <a id="c17-PR4-1"></a>**The definitions returning a structure in
+  is [c17-1526-1](#c17-1526-1). An internal call of such a definition
+  allocates the result object itself, and the callee's activation
+  records its address the same way ([c17-1544-1](#c17-1544-1)).
+* <a id="c17-1526-1"></a>**The definitions returning a structure in
   memory that the intake admits (Quake Q5 PR 4).** The slice admits a
   definition whose result `retInMem` puts in memory (`Slice.retMemDefOk`)
   when its type has a prototype (possibly from a compatible earlier
@@ -3182,6 +3204,90 @@ destination's padding through a character type is defined. Indeterminate member 
   volatile part (docs/COMPLETENESS.md, *Refused: results returned in
   memory*). No rule of C changes: the admission only lets the compiler
   accept these units.
+* <a id="c17-1544-1"></a>**The result object of an internal call returned
+  in memory, and its lifetime (C17 6.2.4p8; Quake Q5 PR C2).** A call of
+  a non-variadic definition of the units whose result `retInMem` puts in
+  memory (`CallStep.internalMem`, `internalMemVol`; a variadic one is
+  outside the domain, `VaCallOut`) allocates the result object
+  at the call, after the arguments are evaluated and before the
+  parameters are bound: a fresh block of the result's size and
+  alignment, storage with no declared type (`.untyped`, as the temporary
+  of a call out, `CallStep.externalMem`), so that the callee's return
+  can store every byte of the result, a `const` member's too. No access
+  of the source reaches the object, so it is not observable that it has
+  no declared type. A future rule for an array member of a call's value
+  (`f().a`; scalar and structure members already have `Red.memberVal`
+  and `Red.memberValAgg`, on the value) must revisit the choice. Its
+  address is the callee's result destination (`Act.resDest`), call
+  metadata as for a call in ([c17-1504-1](#c17-1504-1)); no construct
+  of the source names the object; the callee's return stores into it
+  because the callee's result type is returned in memory, the same test
+  that chose the call (c17-1544-2). The object belongs to the caller. It
+  lives until the evaluation of the containing full expression ends
+  (`ExprCont.tmps`, `ExprCont.addTmp`), and is freed there by
+  `Step.tmpsEnd`, before the full expression's value goes on to its
+  statement, branch, initialiser, `return` or enclosing statement
+  expression. C17 gives a non-lvalue of structure type with an array
+  member that lifetime (6.2.4p8); the model gives it to every result
+  returned in memory. No C rule reaches the object between the return
+  and that point: the caller gets the result as a value (`.agg`, c17-1544-2),
+  and an array member of a value that is no lvalue (`f().a`) has no rule
+  (a later row). The object is also recorded in the caller's activation
+  (`Cont.addBase`, as `__builtin_alloca`'s object), and `Step.tmpsEnd`
+  removes it again (`Cont.dropBase`). A jump out of a statement
+  expression that abandons the full expression (`goto`, `break`,
+  `continue`, `return`) therefore leaves the object allocated until the
+  caller's activation returns, unreachable by the source: address
+  space only (restriction 1), though an `asm` block's contract sees it
+  as it sees every object of the units (`Mem.envView`). C17 6.2.4p8
+  also ends such a lifetime with a full declarator; the model ends it
+  with each variable length array bound's evaluation (`.vlaBound`), a
+  shorter lifetime no rule can observe (no `f().a`). Placing the object
+  can fail as placing any automatic object can; where the parameters
+  then cannot be bound, the call is undefined (`Step.callUB`, within
+  its guards), the existing restriction for parameters (*Restrictions*). The lifetime only adds a block no source access can
+  reach, so no C17 behaviour becomes undefined.
+* <a id="c17-1544-2"></a>**The value of an internal call returned in
+  memory (C17 6.2.6.1p6; Quake Q5 PR C2).** A return into a caller of
+  the units is chosen by the returning function's result type, as the
+  call is: a result that `retInMem` puts in memory goes through the
+  result object, any other fills the caller's hole directly
+  (`Step.retInternal`). Every activation of a function whose result is
+  returned in memory has a result object: an internal call allocates it
+  (c17-1544-1) and a call in from the environment provides it
+  ([c17-1504-1](#c17-1504-1)). The callee's `return` stores
+  the value into the result object (`Step.retInternalMem`), its padding
+  first taking unspecified values as a store gives them (`PadStore`),
+  and the caller receives the stored bytes (`.agg bs'`). The value of a
+  structure does not depend on its padding (6.2.6.1p6), so the caller's
+  value is the returned one. A definition that reaches its closing brace
+  without a value stores nothing, and the caller receives the missing
+  value, whose use is undefined (6.9.1p12; `Step.retInternalMemMissing`).
+  The object cannot fail the store: it is the caller's fresh, live,
+  untyped block of the result's size and alignment (the value must
+  still be of the result's size, with a layout `PadStore` knows).
+* <a id="c17-1544-3"></a>**The exposure at an internal return in memory
+  (Quake Q5 PR C2).** When a function of the units returns a structure
+  in memory to a caller of the units, the return exposes every object
+  that a pointer stored in the returned bytes points to
+  (`Step.retInternalMem`, `Mem.ExposeFrags`), as a return to the
+  environment does (`Step.retOutMem`). Exposure gives such an object a
+  placed address. *More defined than C17 (6.3.2.3p5, p6): forbids*
+  assuming that the return of an internal call leaves unexposed the
+  object a pointer member of the result points to. After the return, an
+  integer equal to that address converted to a pointer can reach the
+  object. C17 makes that conversion's result implementation-defined and
+  need not let it reach an object whose address was never converted to
+  an integer. The model exposes here because the compiled return
+  exposes the same objects, so the source must allow every use the
+  target allows.
+  Where the exposure holds only with other addresses chosen (no
+  placement of the memory itself gives the objects addresses), the
+  return is refused (`Step.retInternalMemRefused`, restriction 1 (b),
+  #309). Where it fails at every choice of addresses (a pointer past its
+  object's end), the return is undefined (`Step.retInternalMemShareUB`,
+  as `Step.retOutMemShareUB`). While the memory after the store has a
+  bounded consistent placement, the exposure succeeds.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -7646,8 +7752,8 @@ activation has none.
   rule to those bytes (`va_arg_after_end`, `va_copy_after_end`, defined
   here though undefined in C17: 7.16.1.1p2 for `va_arg`, 7.16.1.2p2 and
   7.16.1.3p2 for `va_copy`, 7.16.1.3p2 for `va_end`; a refinement): reading them
-  as a list is a premise of `va_arg` and `va_copy`, not their only one,
-  and one of `va_end`'s two alternatives. `va_arg` also needs a next
+  as a list is a premise of `va_arg`, not its only one, and one of
+  `va_end`'s two alternatives; `va_copy` copies them as they are. `va_arg` also needs a next
   argument in a unit's area (an exhausted list still reads as one and
   has no step, 7.16.1.1p2; a slot of an environment's area may still be
   read, `VaEnvArea`, c17-55) and the type, target, access and
@@ -7664,7 +7770,7 @@ activation has none.
   lifetime bounds reading them, and following its saved pointers needs
   the argument areas still live (6.2.4p2, 6.2.6.1p4–5). And
   `va_arg` and `va_copy` of an ended list read its kept bytes, as GCC's
-  do, each under its own premises (`va_arg_after_end`,
+  do, each under its own premises (`va_copy`'s ask nothing of the bytes) (`va_arg_after_end`,
   `va_copy_after_end`; 7.16.1.3p2): C17 lets
   `va_end` modify `ap` so that it is no longer usable as a `va_list`,
   leaves `va_arg` and `va_copy` of it undefined, and does not say what
@@ -7682,17 +7788,21 @@ activation has none.
   which an alias that foreign code returns or stores defeats; this row
   replaces both, the restriction is gone, and
   tests/intake/reject/va-end-bytes.c moved to tests/intake/accept).
-* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
-  that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
-  indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
+* `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) copies the 24 bytes of
+  `src`, a live object, into `dest`, decoding no member, as GCC's
+  `va_copy` loads none: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
   source as it was (`va_copy_independent`). An environment's list (one
   an external variadic function started, reached through a `void *`)
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
-  (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
-  only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (`va_copy` is refused, `Slice.checkExpr`'s "va_copy is outside the slice"; tests/intake/reject/va-copy-env.c, whose `va_copy` site tests/run.sh pins by line), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  (`VaListGetFp`), and is copied all the same (`va_copy_env_gp_indet`),
+  as C17 asks only an initialised `src` (7.16.1.2p2). Since varargs-defs
+  PR 3 the intake admits `va_copy` as an expression statement of its
+  own whose two operands are automatic `va_list` objects of the
+  function, named directly (`Slice.vaOperandMsg`; a completeness limit,
+  tests/intake/reject/va-copy-env.c, whose operand `*(va_list *)p`
+  tests/run.sh pins by line).
 
 *(Sketch; the docstring/definition is normative.)* Each macro accesses
 the whole `va_list` object, all 24 bytes, whichever fields its rule
@@ -7722,7 +7832,13 @@ checks of the rule they select: no next argument of `T` there
 (7.16.1.1p2). The reads, and so the checks, are the same at every
 placement for a list of `OrdList`'s shape whose argument slot meets
 `SlotOK` (`vaArgBad_harmless`, C/VaArgBadHarmless.lean; then `vaArgBad`
-holds only where the redex has no `Red` step). `OrdList` asks for
+holds only where the redex has no `Red` step). For a list the
+environment wrote as integer bytes (`EnvList`) with such a slot, a
+`Red` step of the redex implies that every reading at every placement
+passes its check, given that the memory has a consistent placement, no
+live block records a death and every exposed block has an address
+(`EnvPlaced`), and that the type's chunks have nonzero size
+(`vaArgBad_harmless_env`). `OrdList` asks for
 integer bytes in `gp_offset` and `fp_offset`, a whole pointer into a
 block in `overflow_arg_area` and a whole pointer in `reg_save_area`.
 `SlotOK` asks that a slot whose record has an integer type hold no piece
@@ -7741,14 +7857,41 @@ placement chooses, and is undefined if one placement makes the value
 unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
 the list is an object of an unspecified type that only the macros
 manage; 7.16.1.1p2 reads "the actual next argument"), so for these lists
-this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
-list the environment wrote whose overflow or register-save address
-decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
-block): `vaArgBad` may judge a reading C steps by; kept out by*
-`slice.va-arg-list` (see [Known imprecisions](#ki-va-env-list); `Slice.vaArgListMsg`: `va_arg` reads only an
+this is no departure from C17. A list the environment wrote as integer
+bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
+`.two`, e.g. next to a zero-size block). The checks of the register
+rules accept any decoding of it that the same reading of the structure
+admits (`VaArgRead`'s `ovf'`), and in the overflow rules every decoding
+with a load reads the same slot: of an ambiguous cursor (`VaCursor`)
+only the upper block can be loaded from, since a load of nonzero size at
+or beyond the lower block's end (`vaOvfOff`, `Mem.Resolve`) is out of
+bounds, a zero-size upper block gives no load, and in a memory with a
+consistent placement (`Mem.Consistent`) in which no live block records a
+death, no two live objects of nonzero size share an address. So the
+judgement depends on the placement only, as `placed`'s does.
+*Caveat:* in a memory with no consistent placement, or with a live block
+that records a death, either pointer member (`overflow_arg_area` or
+`reg_save_area`) can decode to two upper blocks of nonzero size at one
+address, which can read different slots, and `vaArgBad` may judge one
+that `Red` does not take (`vaArgBad_harmless_env` assumes neither).
+For example,
+integer bytes `0x1010` as `overflow_arg_area`, with a 16-byte block at
+`0x1000`, a 16-byte one at `0x1010` and a zero-size one at `0x1010`,
+decode for `Red` as the first two (the cursor at the end of the first,
+as the slot record expects), and for `VaArgRead` also as the last two, a
+cursor no record matches; that reading's checks still hold through the
+first decoding (`ovf'`), so the redex steps
+(`SemTestsVarargs.vaArg_amb_steps`) and `vaArgBad` does not hold at
+that placement (`vaArg_amb_any_decoding`, and `vaArg_sse_amb_any_decoding`
+for a `double`). No compiled `va_arg` reads
+such a list, a completeness limit:
+`slice.va-arg-list` (`Slice.vaArgListMsg`: `va_arg` reads only an
 automatic `va_list` object of its function, named directly, used
-nowhere but as the operand of `va_start`, `va_end` and `va_arg`, so
-neither its address nor its decay reaches another function;
+nowhere but as an operand of `va_start`, `va_end`, `va_copy` and
+`va_arg`, so neither its address nor its decay reaches another
+function, and into which `va_copy` copies only such objects,
+transitively, `Slice.vaTainted`, so that it holds no bytes another
+function wrote;
 tests/intake/reject/va-arg-list-*.c), `slice.abi` (`va_list` parameters
 refused, tests/intake/reject/valist-param.c) and `CallInTarget` (no call
 in to a variadic definition,
@@ -7756,20 +7899,15 @@ in to a variadic definition,
 `va_start` or `va_copy` is matched by a `va_end` in that function
 (7.16.1.2p2, 7.16.1.3p2), so the initialisation it gave a list ends in
 that call (the object's storage may outlive it, 6.2.4). The compiled
-function's own list is written only by that function: its declaration's
-initialiser, if any, its `va_start` and its `va_arg`. No admitted use
+function's own list is written only by that function, with bytes only
+it wrote: its declaration's initialiser, if any, its `va_start`, its
+`va_copy` from another such list and its `va_arg`. No admitted use
 lets the list's storage reach another function, so no compiled unit's
 `va_arg` reads an environment list. Without the first, a foreign `forward(va_list)` could
 `va_copy` its argument into a shared `va_list` and call a compiled
 function that reads that with `va_arg` before its `va_end`, or a
 function given `&ap` could `va_arg` through it (7.16p3 and its footnote
-let the caller go on using `ap`). For example, integer bytes `0x1010`
-as `overflow_arg_area`, with a 16-byte block at `0x1000`, a 16-byte one
-at `0x1010` and a zero-size one at `0x1010`, decode for `Red` as the
-first two (the cursor at the end of the first, as the slot record
-expects), and for `VaArgRead` also as the last two, a cursor no record
-matches. Admitting `va_list` parameters (or calls in to variadic
-definitions) must close this first.
+let the caller go on using `ap`).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -7843,10 +7981,11 @@ the case as unreachable, and some forbid more, as said:
   these is specified there. The byte reads of a live `va_list` that C17
   does define (6.2.6.1p4) stay defined, so for direct byte reads the
   concrete layout is nowhere less defined than C17's opaque one (the
-  requirement of #489; `va_copy` of an environment's list whose
-  `gp_offset` is indeterminate is the admitted exception, c17-167,
-  re-homed here from docs/design/ABI-MATCH.md §8, PR F's abstract
-  cursor, which the layout semantics supersedes). <a id="c17-166"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids*, for a list the units' `va_start` initialised and the areas the units' calls laid out (an environment's list and areas promise only the bytes it wrote, `VaEnvArea`), giving the members, or the variadic arguments' bytes in the areas, wherever the program or the environment can observe them, values or places other than §3.5.7's layout gives, until a write the memory rules allow changes them (a read then sees the write, 6.5.16.1p2) (the bytes of the areas no variadic argument holds, such as a named stack argument's before the initial `overflow_arg_area` and a register's unused upper half, are indeterminate in the model, `vaInstall`, and promise nothing), and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold and which has no other undefined behaviour (such as `RedUB.volVa`'s); a list nothing observes may be kept anywhere (5.1.2.3p6);
+  requirement of #489, re-homed here from docs/design/ABI-MATCH.md §8,
+  PR F's abstract cursor, which the layout semantics supersedes; the
+  exception it admitted, `va_copy` of an environment's list whose
+  `gp_offset` is indeterminate, closed with varargs-defs PR 3, #975, as
+  `Red.vaCopy` decodes no member). <a id="c17-166"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids*, for a list the units' `va_start` initialised and the areas the units' calls laid out (an environment's list and areas promise only the bytes it wrote, `VaEnvArea`), giving the members, or the variadic arguments' bytes in the areas, wherever the program or the environment can observe them, values or places other than §3.5.7's layout gives, until a write the memory rules allow changes them (a read then sees the write, 6.5.16.1p2) (the bytes of the areas no variadic argument holds, such as a named stack argument's before the initial `overflow_arg_area` and a register's unused upper half, are indeterminate in the model, `vaInstall`, and promise nothing), and treating as unreachable such an access that the memory rules allow, or a `va_arg` after one whose rule's premises hold and which has no other undefined behaviour (such as `RedUB.volVa`'s); a list nothing observes may be kept anywhere (5.1.2.3p6);
 
 * returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-49"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
 * a `va_end` in another function than the `va_start` or `va_copy` it
@@ -7875,15 +8014,15 @@ the case as unreachable, and some forbid more, as said:
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
   included; the compiler's intake admits this structure assignment,
-  `Slice.copyOk`, and the byte copy, and refuses `va_copy`) is
+  `Slice.copyOk`, the byte copy and, since varargs-defs PR 3, `va_copy`) is
   a `va_list`, with the state copied, as `va_copy`'s
   is and as on x86-64 with GCC (7.16.1.1p2 asks `ap` initialised by
   `va_start` or `va_copy`): the semantics checks what the structure
   holds (`VaListGet`, or `VaListGetFp` for an SSE `va_arg`), not how it got there. A copy does not carry the
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
-  (neither pointer with provenance) is one for `va_copy`, which asks no
-  provenance, but not for `va_end` once copied so. <a id="c17-53"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
+  (neither pointer with provenance) is one for `va_copy`, which reads
+  no member, but not for `va_end` once copied so. <a id="c17-53"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -7913,26 +8052,28 @@ the case as unreachable, and some forbid more, as said:
   undefined (no `va_start` or `va_copy` made the list fit for `va_arg`,
   7.16.1.1p2). The disjunct is sound for compiled programs only because the
   intake keeps every such list out: in a compiled program a list that
-  `va_arg` reads gets a usable area pointer only from `va_start` (its
-  declaration otherwise zeroes it or leaves it indeterminate, and `va_arg`
-  only advances its cursors; `va_copy` is outside the slice):
+  `va_arg` reads gets a usable area pointer only from `va_start`, or from
+  `va_copy` of such a list (its declaration otherwise zeroes it or leaves
+  it indeterminate, and `va_arg` only advances its cursors):
   `slice.va-list-init` refuses every initialiser of an automatic `va_list`
   (tests/intake/reject/va-list-init-{env,null,unread,copy}.c), and
   `slice.va-arg-list` refuses a `va_arg` whose operand is not an automatic
-  list of the function named directly or one whose list escapes. Tying
+  list of the function named directly, or whose list escapes or is a
+  copy of one that does (`vaTainted`). Tying
   `VaEnvArea` to a list the environment passed in is a later varargs item
   (#1552). <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
-* `va_copy` asks no provenance of `src`'s pointers: an external variadic
-  function with no variadic argument may leave both unwritten
+* `va_copy` asks nothing of `src`'s bytes, its pointers' provenance
+  included: an external variadic function with no variadic argument may
+  leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
   of a `static va_list` it started (`va_copy_env_zero_twice`), in its
   storage or the units' (`va_copy_unit_empty`: C11 7.16.1.2 does not
   ask who owns `src`), and the semantics has no record of the
   environment's `va_start` (`Mem.vaLive` is the units'). Its bytes do
   not tell such a list from a zero `va_list` never started, so that one
-  is copied too (`va_copy_null_copies`), though C makes it undefined
-  (`src` not initialised): a refinement, as GCC's `va_copy` copies the
-  bytes. A `va_arg` from the copy still has no step (no area to read
+  is copied too (`va_copy_null_copies`), as is one never written at all
+  (`va_copy_uninit`), though C makes both undefined (`src` not
+  initialised): a refinement, as GCC's `va_copy` copies the bytes. A `va_arg` from the copy still has no step (no area to read
   through). <a id="c17-56"></a>*More defined than C17 (7.16.1.2p2): forbids* treating a `va_copy` of a list that was not started as unreachable.
 
 **Refused or limited** for now:
@@ -8038,8 +8179,9 @@ it, say, is refused), when its operand is a pointer to the `va_list`
 structure (`C.isVaListParam`) neither `const` nor `volatile`
 (`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
 object of the function, named directly, used only as the operand of
-`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a keep-out of
-[Known imprecisions](#ki-va-env-list)), and its type is `int`, `unsigned int`, `long`,
+`va_start`, `va_end`, `va_copy` and `va_arg`, into which `va_copy`
+copies only such objects, transitively (`Slice.vaTainted`;
+`slice.va-arg-list`, a completeness limit), and its type is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
 slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
 no structure or union through pointers, arrays or function types
@@ -8057,8 +8199,8 @@ bytes) and compares a `double`'s `fp_offset` with 160, where GCC
 compares it with 175. The two agree on every offset a list's layout
 produces (160 and 176 among them). The compiled code does not make the
 semantics' order and type checks, which are undefined where they
-fail. `va_copy` stays refused
-(`Slice.checkExpr`, `slice.expr`). A call in by the environment
+fail. `va_copy` (varargs-defs PR 3) is a 24-byte copy, three 8-byte
+loads and stores, at every optimisation level. A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
@@ -11804,14 +11946,18 @@ startup memory holds them like any other static initialiser.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say): for an automatic one (an `InitStep.string`) see
-  `C.Step.initString`; for a standalone static one see
-  `C.Linked.WF.defTypes` and `C.objSize`. <a id="c17-139"></a>*Less defined than C17
-  (6.7.9p15, 6.7.2.2p4), for these two: kept out by* `slice.type` (the
-  array of enumerations, at file scope or automatic) and, for an
-  automatic one, `slice.init` (tests/lean/IntakeTests.lean, `enum E a[]
-  = U"ab"`). A member of a static structure has startup bytes in the
-  semantics (see `C.initBytes`); the intake refuses its type, an intake
-  restriction (see `Slice.checkCompObj`).
+  `C.Step.initString`, whose raw string step takes a raw integer element
+  type. A static one, standalone or a member, has startup bytes in the
+  semantics (`C.initBytes`; its layout is `C.objSize`'s since
+  docs/design/ENUMS.md E1b). <a id="c17-139"></a>*Less defined than C17
+  (6.7.9p15, 6.7.2.2p4), for the automatic one; an intake restriction
+  for the static ones: kept out by* `slice.init` (`Slice.strArrOk` for an
+  automatic array, `Slice.checkGlobalEnumStr` for a static object that
+  is or holds one; tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`).
+  A string the frontend has expanded into scalar code-unit initialisers
+  (a later designator overriding one of its elements) is a list of
+  scalar stores at the enumerated type, which the semantics defines, and
+  is in.
 * A literal as an expression in a function body is in the intake: the
   compiler gives each of a unit's `StringData` entries that survive
   `Slice.prune` a read-only object of the unit (`Lower.strGlobal`, of
@@ -12351,16 +12497,19 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. No rule loads through a non-bit-field lvalue of
-enumerated type (a character lvalue reads a member's representation,
-6.5p7), though an enumerated value is carried through its compatible
-integer type
-(*Restrictions*). A complex member has
+`-fshort-enums`. A multi-byte enumerated object has its compatible
+integer type's access (`C.chunkOf`); a one-byte, bit-precise or
+incomplete one has none, nor has an enumerated bit-field (a character
+lvalue reads a member's representation, 6.5p7; *Restrictions*). A
+multi-byte GNU enumeration with a constant outside `int` and no fixed
+underlying type has an access but stays outside the intake until
+docs/design/ENUMS.md E3b (`Slice.gnuWideEnum`). A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
 (*Atomics*), but complex and atomic types stay outside the intake,
 ahead of compiler support. So the intake still refuses a structure or
-union reaching an enumerated, complex or atomic member from any symbol
+union reaching an enumerated member outside the slice
+(`Slice.memberEnumOk`), or a complex or atomic member, from any symbol
 a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
@@ -12370,8 +12519,31 @@ which the driver's post-link gate runs, and `--check-image` over its
 `Driver/CheckImage.lean`; issues #91, #1177). An enumerated type elsewhere in a
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
-and the intake refuses it in a declaration the unit uses or defines, as
-an enumerated type is not a type of the slice. The member-type guard is a
+and the intake refuses it, or a type holding one through pointers and
+arrays (`enum e *`, `Slice.CType.enumHeld`), as a parameter or result in
+a declaration the unit uses or defines and in any function type of the
+slice (`Slice.enumSigReject`, `Slice.sigPart?`, until docs/design/ENUMS.md
+E3-ii): the intake's and the typing's call checks compare function
+types with `C.funCompat`, which has no enum table (`Typed.calleeCompat`,
+`Slice.unprotoCallOk`; the semantics' own call rules compare at the
+units' tables, `L.CompatTy` with `L.enumRel`), so `enum e *` and its
+compatible `unsigned int *` would differ there although C17 6.7.2.2p4
+makes them compatible. For the same reason the intake refuses an
+implicit conversion between pointers to types compatible only through an
+enumerated type (`Slice.enumPtrCompat`: `p == q`, `q = p`, a
+conditional's arms, an argument or a return, for `enum e *p` and
+`unsigned int *q`), until E3-ii. `enumPtrCompat` is a structural test;
+compatibility is the frontend's, on the paths it guards. A comparison of
+compatible pointers needs no conversion (C17 6.5.9p2, p5), and an
+assignment, an initialisation, an argument or a return converts to the
+destination type (6.5.16.1p2, 6.7.9p11, 6.5.2.2p7, 6.8.6.4p3), keeping
+the value and representation between compatible types (6.3p2). But the
+frontend marks a conversion (`pointerToPointer`), which
+`C.Red.convQualImplicit` keeps only between pointers to the same type, so
+the semantics would take it as `C.Conv.ptrToPtr`, whose alignment
+premises make a misaligned pointer's use undefined. A cast between them
+is in, but it is C17 6.3.2.3p7's conversion, with that alignment
+requirement, so it is no drop-in replacement for a misaligned pointer. The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
 `wfCore` checks soundly but not completely. An unused declaration is
 not refused. That leaves a gap: two units whose unused declarations of
@@ -14661,6 +14833,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions as values](#c17-23) | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | [Structures and unions as values](#c17-24) | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | [Structures and unions as values](#c17-25) | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
+| [Structures and unions as values](#c17-1544-3) | 6.3.2.3p5, p6 | assuming that the return of an internal call leaves unexposed the object a pointer member of the result points to (`Step.retInternalMem` exposes the stored bytes' fragments, `Mem.ExposeFrags`) |
 | [Bit-fields](#c17-26) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Bit-fields](#c17-27) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model |
 | [Bit-fields](#c17-28) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |
@@ -14824,16 +14997,15 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
-| [Variadic functions (`va_copy` of a list whose `gp_offset` is indeterminate)](#c17-167) | 7.16.1.2p2 | `slice.expr` (tests/intake/reject/va-copy-env.c); fix: [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975) |
 | [Intake refusals for VLAs (forming addresses inside the hypothetical element of an empty flexible array member at or past its block's end: `&e->x` at the end, refused by the composite fit alone, and `&e->y`, `q + 1` past it)](#c17-1037-2) | 6.7.2.1p18 | blocking: [#1061](https://github.com/kim-em/lean-verified-c-compiler/issues/1061), the semantic fix (a fit rule that does not ask the whole element within the block, which alone admits `&e->x` at the block's end; for addresses past the block's end such as `&e->y` and `q + 1`, `Mem.PtrAdd` admitting them and the bridge's `PtrTgt` widened); with the object placed so that nothing starts where it ends, or the pointer's recorded choice its block; reached only through a pointer from foreign code while the intake refuses flexible-array structures; [#1067](https://github.com/kim-em/lean-verified-c-compiler/issues/1067)'s lifts keep the formations refused |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read with no access, one-byte, bit-precise or incomplete, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the decay of a VLA pointer at an empty flexible array member's as-if element, the pointer from foreign code (6.7.2.1p18, case 6 there); and the evaluated `sizeof *p` operand over shorter live storage (case 3 of that list, [c17-1084-2](#c17-1084-2), its own row below; the `sizeof *p` elision, lean-c-frontend #219, is gone from the pinned frontend) |
 | [Intake refusals for VLAs (the evaluated `sizeof *p` operand over shorter live storage)](#c17-1084-2) | 6.3.2.1p3, 6.5.3.4p2 | `slice.vla`, which refuses every `vlaSizeof` today (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard (on the witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`); 7b, which admits the VLA types and conversions, needs a guard on the operand's extent: `char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` reaches `.wrong` (the decay asks the row's three bytes of the two-byte `a`; `SemTestsVla.vla_sizeof_deref_short_ub`), where, on the entry's reading of the designation, C17 exempts the operand from decay and computes the size from the type, reading no byte |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
-| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: automatic (see `C.Step.initString`): `slice.init` (`Slice.strArrOk`); static, standalone or a member (an intake restriction): `slice.init` (`Slice.checkGlobalEnumStr`) (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c; `d72_union_unseq`, `d72_union_unseq_members`; 6.5p7 for the character access) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin`, in a unit (`Slice.checkTwins`) and across the units of a link (`CLinkCheck.twinUnitsOK`) (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c; tests/link-units/twin-get.c, twin-flex-get.c; tests/lean/IntakeTests.lean, twins; DriverTests `link_twins`) |
@@ -15727,17 +15899,63 @@ over-approximation, and refuses more than the programs it is for:
   tests/intake/accept/union-addr-confined.c,
   tests/intake/accept/union-addr-rooted.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
-* `[slice.union-unseq]`: a full expression with two or more member
-  accesses to unions and a write, other than at its root, to an lvalue
-  through a member of a union (`(g.i = 1) + g.u`, `g.i = (g.u++ != 0)`,
-  `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u != 0)`, `g.i += (g.u != 0)`,
-  `g.u++`) is sequenced after its operands' value computations, and is
-  admitted (*Union members of the same size at the same offset*). Also a
-  full expression with a member access to a union, a dereference, and a
-  write, other than at its root, through a union member or a dereference
-  (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
-  `g`'s byte member that the environment computed from `&g`, which the
-  units' code cannot see. Test: tests/intake/reject/union-unseq.c.
+* `[slice.union-unseq]`: a full expression whose member accesses to
+  unions select at least two distinct `(composite, member index)` pairs
+  across the expression (counted across all unions, so `a[0].i` and
+  `a[1].i` count once, and so `(b.a.i = 1) + b.u` with a union
+  nested in another counts both) and a write, other than at its root, to
+  an lvalue through a member of a union (`(g.i = 1) + g.u`, `g.i =
+  (g.u++ != 0)`, `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u !=
+  0)`, `g.i += (g.u != 0)`, `g.u++`) is sequenced after its operands'
+  value computations, and is admitted (*Union members of the same size
+  at the same offset*). Since d72-unions U1, an expression whose member
+  accesses all select one member is exempt from this clause (zlib's
+  `tree[n].Dad = tree[m].Dad = (ush)node`, a nested write): two scalar
+  accesses through them to the same bytes are to one object, and an
+  unsequenced pair is undefined in C17 too (a whole structure access
+  beside its member's, `(g.s = src, g.s.x)`, is kept placed by
+  `Slice.checkAggPlaced` and sequenced), except where pointers to two
+  distinct instances of one union type that overlap inside another
+  object reach the expression, `(p->x = 1u) + (q->x = 2u)` with `union I
+  { unsigned x; int y; }`. Such accesses are not rooted (`C.rootedLv`),
+  so since UA1′, in a block with a declared layout, they are `opaque` on
+  the bytes two members share and conflict with nothing
+  ([c17-1519-1](#c17-1519-1)); the pair stays undefined only in storage
+  with no declared layout (allocated storage or a foreign component's
+  private union; [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)),
+  reached through a pointer the environment hands over (*Not yet kept
+  out*, *Pointers the environment hands over*, #1097) or that the program
+  converts (#455); it may still meet the next clause (`(p->c = 1) +
+  p->c` with a character member). Also a full expression with a member
+  access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
+  pointer `a`), a dereference, a write, other than at its root, through
+  a union member or a dereference, and an access of character type or of
+  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
+  `p` may point into storage with no declared layout, where `q` may be
+  the address of a byte member of the union that the environment
+  computed or the program converted, which the units' code cannot see,
+  and a character access through it is a representation access (a
+  `_Bool` access counts as one, `Touch.Same` taking it as a byte
+  access). Since UA4′ (folded into d72-unions U1) a full expression
+  whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
+  is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
+  a rooted lvalue names part of a variable, whose block has a declared
+  layout (`Linked.declTy`; a compound-literal lvalue is outside the slice), so
+  an access through a pointer that meets it is `opaque` on the bytes two
+  members share and conflicts with nothing (c17-1519-1), and a rooted
+  dereference (`*&g.c`, `g.b[0]`) names its member as a member access
+  does, which the first clause sees. Without a character or `_Bool`
+  access (`((p->l = 2) != 0) + (long)*q` with a `long long *q`, `p`
+  pointing into allocated storage holding a `union { long l; long long
+  ll; }`), the expression conflates two members only through a pointer
+  the environment hands over, or one the program converts, or obtains by
+  reinterpreting or copying the representation of a pointer to the
+  union, into storage with no declared layout, and is admitted since U1
+  (*Not yet kept out*, *Pointers the environment hands over*; #455,
+  #1507). Tests:
+  tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c,
+  tests/lean/StructsTests `d72_union_unseq_members`.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin in a
   full expression with a `++`, `--` or compound assignment, other than
   at its root, of an lvalue the builtin may reach: any but an automatic
@@ -16734,8 +16952,9 @@ profile refusal):
   `opaque` and conflicts with nothing: that covers a union of the units
   whose address crosses the boundary and an `extern` union of another
   component that the units name. What remains is storage with no declared
-  layout in the semantics (a foreign component's private union, whose
-  block is `unknown`, and allocated storage, `untyped`;
+  layout in the semantics (the model's `unknown` and `untyped` blocks: a
+  foreign component's private union, the environment's allocations,
+  `EnvOps.alloc`, and the units' allocated storage;
   [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)), of which the examples below are the first:
   `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
   spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
@@ -16776,6 +16995,71 @@ profile refusal):
   `int f(const float *p, unsigned *q) { return ((*q = 0x3f800000U) != 0)
   + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
   unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
+  Since d72-unions U1, also beside an access to a member of a union the
+  units name through an lvalue that is not rooted, where
+  `slice.union-unseq` no longer refuses a dereference without an access
+  of character or `_Bool` type (coordinator ruling on U1, option (a);
+  the entry widened, no refusal added), in storage with no declared
+  layout: with `union U { long l; long long ll; } *p` pointing into
+  allocated storage, `((p->l = 2) != 0) + (long)*q` for a `long long *q`
+  holding `&p->ll`. Beside a rooted access (`g.l` for a variable `g`)
+  the access through `q` is `opaque` on the shared bytes since UA1′, and
+  the expression is defined ([c17-1519-1](#c17-1519-1)); since UA4′ such
+  an expression is admitted with a character access too (`((g.i = 2) !=
+  0) + *q` for an `unsigned char *q`), for the same reason. The corpus
+  shapes U1 admits (WjCryptLib's SHA-1 `z += v + (block->l[i & 15] =
+  rol(block->l[(i + 13) & 15] ^ ..., 1))`, zlib's `tree[n].Dad =
+  tree[m].Dad = (ush)node` in trees.c, SQLite's `pLoop->u.btree.nEq =
+  pLoop->nLTerm = nKeyCol` and `pOut->u.i =
+  p->apCsr[pOp->p1]->seqCount++`) are admitted by the rule
+  (`slice.union-unseq`) and defined in their programs; they would reach
+  this gap only if a pointer they dereference designated another member
+  of the union they name in storage with no declared layout. The
+  direction is the entry's: the semantics takes two members with the
+  same bytes for one object (`Touch.Same`) and the expression for
+  undefined, where C17 has two objects. It applies only when such a
+  pointer designates a member other than the one the expression names or
+  writes, in storage with no declared layout (in a block with one, the
+  access through the pointer is `opaque` on the shared bytes, c17-1519-1;
+  [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)):
+  a pointer the environment hands over (ruling 7 of #1042), or a pointer
+  the program converts, or obtains by reinterpreting or copying the
+  representation of a pointer to the union (6.7.2.1p16 and, for an
+  enclosing structure, p15; 6.3.2.3p1 from `void *`; 6.3.2.3p5 and p6
+  through an integer, implementation-defined and kept by GCC; 6.5.2.3p3
+  through another union's member; `__builtin_memcpy` or a byte copy;
+  each on the supported x86-64 GCC profile, where the result is a valid
+  pointer to the member, 6.2.5p28 not guaranteeing it in general), the
+  gap of a member reached through a converted pointer (#455, ruling on
+  #1086 round 1: `*(long *)(unsigned long)&p->u + (p->u.ll = 1)`, `long
+  *q = (long *)&p->u; ... *q + (p->u.ll = 1)`, and `x.pu = &p->u; long
+  *q = x.pl; ... *q + (p->u.ll = 1)` for `union P { union U *pu; long
+  *pl; } x`, with `p` pointing into allocated storage; with a variable
+  `g` for `p->u` they are defined since UA1′, `SemTestsOpaque`; the
+  IntakeTests pins check their admission only).
+  In such an expression, one with a member access to a union whose
+  lvalue is not rooted, a dereference and a write not at its root
+  through a union member or a dereference, a
+  character or `_Bool` access through a union member or a dereference (a
+  representation access, *A byte member reached through a pointer*)
+  stays refused, as do two distinct members named by the expression
+  beside a write not at its root through a union member;
+  with no member access, character writes through converted pointers
+  were already admitted (the #455 entries of tests/lean/IntakeTests).
+  The same holds for two instances of one union type the units name,
+  handed over from inside a union the environment defines in storage
+  with no declared layout (a foreign component's private `union { union
+  I a; union I b; } u` passing `&u.a` and `&u.b` to a function with
+  `(p->x = 1u) + (q->x = 2u)`, `x` an `unsigned`): every member access
+  selects `(I, x)`, which `slice.union-unseq` admits, yet the two stores
+  are to distinct overlapping objects (digest-185 second opinion, finding
+  3; a type-classed `Touch.Same` does not separate them, the types being
+  equal; for a union with a symbol the units name the stores are
+  `opaque` since UA1′). A `_Bool` access counts as a character one there
+  (finding 2: `(p->x = 1u) + (*q = 0)` with a `_Bool *q` holding `&u.b`
+  of `union { union I i; _Bool b; } u` stays refused).
+  Fix issue: #1097 (a type-classed `Touch.Same`, and object identity for
+  the same-type spelling).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -17283,10 +17567,13 @@ enumeration with a fixed underlying type has the enumerated type (C23,
 *Enumeration specifiers*), and so have all the constants of one without
 a fixed type once one of them is outside the range of `int` (C23; the
 frontend does this in GNU17 too, with a warning), so
-`enum count : unsigned int { N = 1 };` or
 `enum count { N = 1, WIDE = 4294967296UL };` and
-`__builtin_memcpy(d, s, N)` is refused from source too, and the
-restriction stays until the slice has enumerated types), and a
+`__builtin_memcpy(d, s, N)` is refused from source, a GNU-wide
+enumeration being outside the slice (E3b); since docs/design/ENUMS.md
+E3-i an enumerated type of the slice is a length, through the
+conversion arm, as for `enum count : unsigned int { N = 1 };`, whose C23
+syntax the frontend's tests reach although the driver accepts no C23
+input), and a
 `__builtin_memcpy` whose own type is not `void *` (`slice.expr`; the
 judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,
@@ -17848,7 +18135,7 @@ refusal.
   a producer using `touchKindAt`, `aggKindAt` or (since UA2′) `asmKindAt` is `opaque`
   on such bytes in a block with a declared layout, and conflicts with
   nothing ([c17-1519-1](#c17-1519-1)); the entry remains for rooted accesses (`u.a`,
-  `u.b`), for direct bit-field accesses even through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take through an lvalue whose syntax does not name a declared object, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  `u.b`), for direct bit-field accesses even through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference, such a write through either and a member access to a union whose lvalue is not rooted (since UA4′), one is beside a character or `_Bool` access through a pointer or a union member; the full predicates are in *The decision-72 refusals*), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take through an lvalue whose syntax does not name a declared object, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
@@ -18111,7 +18398,10 @@ refusal.
   (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
   case, as for a structure pointer), a pointer to a `va_list` object
   excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
-  enumerated, atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
+  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit,
+  incomplete or GNU-wide, `enumSliceKind?`; the others are in since
+  docs/design/ENUMS.md E3-i and judged at the value as an integer
+  pointee is), atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
   the entry on `void *` round trips below).
@@ -18704,9 +18994,12 @@ refusal.
   environment is not covered (`DefCovered`) and is its violation,
   `callInUncovered`. A parameter whose enumerated type has a chunk
   (complete, wider than a byte, not bit-precise) is bound (ENUMS.md E2c, *Enumerated types at the
-  boundary*). The intake refuses enumerated types, so no compiled
-  program meets it; stage E5 of docs/design/ENUMS.md, which gives the
-  remaining enumerated objects their rules, lifts it.
+  boundary*). The intake refuses enumerated parameters and results
+  (`Slice.enumSigReject`; their objects are in since
+  docs/design/ENUMS.md E3-i), so no compiled program meets it. Stage
+  E3-ii lifts that refusal for the parameters with a chunk, which
+  E2c's binding already covers; stage E5, which gives the remaining
+  enumerated types (no chunk, atomic) their rules, lifts this entry.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the
@@ -19283,45 +19576,6 @@ refusal.
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.
-
-* <a id="ki-va-env-list"></a>**`va_arg` on a list the environment wrote can be undefined where C17
-  defines it** (ledger 214 C, Kim's choice (a): the rule stays).
-  `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some
-  placement of the addresses its reads reveal (`Mem.RevealMore`), *some*
-  reading of the list fails its rule's checks (`VaArgRead`, `¬ Ck`). A
-  list written as integer bytes by the environment holds
-  `overflow_arg_area` and `reg_save_area` as integers, which
-  `Mem.IntToPtr` decodes. Where one exposed object ends at the address
-  another starts, `.two` gives one ambiguous pointer with both
-  candidates, which the register rule's check already considers. The
-  readings diverge only when a further viable pair is there, such as a
-  zero-size block at the address: `Red` then steps through one decoding
-  while `vaArgBad` fires through the other, even with no new placement.
-  That is less defined than C17 (7.16.1.1p2). `vaArgBad_harmless`
-  (C/VaArgBadHarmless.lean) proves that case (i) is never affected: a
-  list of `OrdList`'s shape (integer offsets, a whole pointer into a
-  block as `overflow_arg_area`, a whole pointer as `reg_save_area`) whose
-  slot meets `SlotOK` (no piece of a pointer to an object without an
-  address in a slot recorded at an integer type). A list a compiled
-  unit's `va_start` wrote, and a copy of one by `va_copy` or as bytes,
-  reading an area a call laid out, is such a list. Case (ii) is this one,
-  a list the environment wrote as integer bytes (a copy of such a list
-  keeps them). No compiled `va_arg` reads such a list. It is *kept out by*:
-  - `slice.abi`, which refuses `va_list` parameters
-    (tests/intake/reject/valist-param.c);
-  - `CallInTarget`, which allows no call in to a variadic definition
-    (`SemTestsCallSpec.callInTarget_not_variadic`);
-  - `slice.va-arg-list`, under which `va_arg` reads only an automatic
-    `va_list` of its own function, named directly and used only as the
-    operand of `va_start`, `va_end` and `va_arg`
-    (tests/intake/reject/va-arg-list-{shared,addr,decay}.c).
-
-  See *Variadic functions*. **Admitting `va_list` parameters requires
-  fixing this first.** So does admitting `va_arg` through `va_list *`, or
-  a shared or static list. The fix is the any-reading rule: `vaArgBad`
-  fires only when *every* reading that `Red`'s rules accept at that
-  placement fails the check. It also needs `vaArgBad_harmless` case (ii)
-  to be proved.
 
 ## Validation
 

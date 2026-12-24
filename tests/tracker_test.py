@@ -19,6 +19,7 @@ import html
 import io
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -63,7 +64,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("memflip", "provenance"), ("vcopy", "varargs-defs"), ("tagsort", "aggregates"),
+        ("memflip", "provenance"), ("vpoints", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
@@ -101,7 +102,8 @@ DEMOS = {
 # option; constcommon took the common demo's role over; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
 # volatile read-modify-write, the demo now; vsum: va_arg, varargs-defs
-# PR 2, vcopy.c, a va_copy, the demo now; membyte: a byte view of a
+# PR 2; vcopy: va_copy, varargs-defs PR 3, vpoints.c, a va_arg of a
+# structure pointer, the demo now; membyte: a byte view of a
 # member read inline, the slice.pun read lift, memflip.c, a store through
 # one, the demo now; wordbytes: a union member's address taken from the
 # declared union, d72-unions UA2', wordptr.c, the address through a
@@ -111,7 +113,7 @@ DEMOS = {
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "membyte", "wordbytes"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -973,10 +975,10 @@ check("classify: a function pointer refused for a qualifier or an array of array
 check("classify: va_arg, va_copy and the va_start/va_end placement and operand limits are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start, va_end or va_copy other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.va-arg-comp", "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.va-list-init", "an automatic va_list object with an initialiser is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
 # Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
@@ -1009,9 +1011,15 @@ d72_msgs = [
      "a call or another lvalue whose syntax does not name a declared object: the semantics cannot tell an access "
      "through it from one to the representation of the union's other members, where C17 has distinct objects "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
-    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
-     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
-     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member, and member accesses selecting "
+     "two distinct members of unions: the semantics takes two members with the same bytes for one object, "
+     "where C17 has two, and the check does not tell whether the accesses overlap or are sequenced "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a member access to a union reached through a pointer, a call or a conversion "
+     "rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the "
+     "semantics may take such a byte access for one to the representation of another member, where C17 has "
+     "distinct objects, and the check does not tell whether the accesses overlap or are sequenced "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
      "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
      "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
@@ -1312,7 +1320,7 @@ try:
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     # trace, the former varargs-defs demo, stays a library row: compiled
-    # alone, neither linked nor run, with no witness (vcopy.c is the demo).
+    # alone, neither linked nor run, with no witness (vpoints.c is the demo).
     check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
           {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
           == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
@@ -1946,7 +1954,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "vsum", "membyte", "wordbytes"]:
+                                      "trace-va", "trace", "ticks", "vsum", "vcopy", "membyte", "wordbytes"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -2767,6 +2775,7 @@ try:
     # The rows are selected by program and kind, not by position.
     gsrc_ = next(r_ for r_ in trows0_ if r_.get("kind", "sample") == "sample")
     gprog_ = gsrc_["program"]
+    gkind0_ = {r_["program"]: r_.get("kind", "sample") for r_ in trows0_}
     gen0_ = {k_: v_ for k_, v_ in gsrc_.items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
     def with_gen_(**kv_):
         return [dict(dict(gen0_, kind="general"), **kv_) if r_ is gsrc_ else r_ for r_ in trows0_]
@@ -2799,8 +2808,12 @@ try:
           and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
           and mix_ is not None and "two rows share a program" in mix_
           and len(glg_) == 1 and glg_[0]["kind"] == "general" and glg_[0]["libc"] == []
-          and gls_ and all(r_["kind"] == "sample" for r_ in gls_)
-          and gprog_ not in gpage_ and all(r_["program"] in gpage_ for r_ in gls_))
+          # The other rows keep their committed kinds (nauty-canonio is a
+          # committed general row); the page shows each sample row and no
+          # general row.
+          and gls_ and all(r_["kind"] == gkind0_[r_["program"]] for r_ in gls_)
+          and gprog_ not in gpage_
+          and all((r_["program"] in gpage_) == (r_["kind"] == "sample") for r_ in gls_))
     # The statement lists' one grammar (scripts/list_grammar.py, through
     # externalrows.read_list, which theorem-proofs.py reads them with): fields separated by spaces and
     # tabs; a CRLF line end or a non-breaking space refused.
@@ -2914,13 +2927,18 @@ try:
                    unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs], build=ap_.describe())
         if gen.theorem_of(att_thms_, ae_) is None:
             att_miss_.append(n_)
-    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
+    # nauty-canon16, the first row of several units, cannot attach until
+    # theorem_of matches a multi-unit build (#1534; ledger 220): exactly that
+    # row is exempt, and it must not attach, so this fails once #1534 works.
+    att_exempt_ = ["nauty-canon16"]
+    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected,"
+          f" but {', '.join(att_exempt_)} (#1534), which does not",
           len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
                                                                os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
                                  if r_["kind"] != theoremrows.GENERAL])
-          and len(att_thms_) > 0 and not att_miss_)
-    if att_miss_:
-        print(f"  not attached: {att_miss_}")
+          and len(att_thms_) > 0 and all(n_ in att_thms_ for n_ in att_exempt_) and att_miss_ == att_exempt_)
+    if att_miss_ != att_exempt_:
+        print(f"  not attached: {att_miss_} (exempt, and expected not to attach: {att_exempt_})")
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
     # As collect.py records a build of this repository's c/rgb.c (source()).
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
@@ -8829,9 +8847,54 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.init", SUBINIT_.format("volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
       and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      # docs/design/ENUMS.md E3-i: the intake spells an enumerated type by
+      # its tag, or as anonymous; tagged, anonymous and nested forms.
+      and ca_("slice.init", SUBINIT_.format("enum light")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("array of an anonymous enumerated type")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'volatile enum light', outside the slice") == ["volatile", "enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'array of array of enum light', outside the slice") == ["enums-abi", "aggregates"]
+      and ca_("slice.type", "'x' in 'main' has type 'pointer to an anonymous enumerated type', outside the slice") == ["enums-abi"]
+      and ca_("slice.conv", "a integer promotion from 'enum light' to 'int' is outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum light' values outside the supported integer and pointer comparisons") == ["enums-abi"]
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# docs/design/ENUMS.md E3-i, Codex round 1: the enum-specific refusals
+# (lean-cc's messages, from source, IntakeTests `ei_*`) are enums-abi's.
+# A call without a prototype through a pointer with an argument holding an
+# enumerated type (`Slice.checkUnprotoCall`), ahead of fn-ptr's rule, whose
+# own message stays fn-ptr's; the implicit conversion between pointers
+# differing through an enumerated type (`Slice.enumPtrCompat`); a string
+# initialiser of a structure holding an enum array (`Slice.checkGlobalEnumStr`);
+# and tags the frontend accepts beyond ASCII letters (`enum É`, from a
+# universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
+UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
+                 "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
+                 "at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call "
+                 "checks compare function types without the enum table)")
+VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
+                "enumerated type to a variadic function or a function without a prototype)")
+check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",
+      ca_("slice.call", UNPROTO_ENUM_.format("pointer to enum e")) == ["enums-abi"]
+      and gen.classify("slice.call", UNPROTO_ENUM_.format("pointer to enum e"), rules) == "enums-abi"
+      and gen.classify("slice.call", "a call without a prototype through a pointer to a function type is in the slice "
+                       "only with at most 22 arguments, each a pointer to an object type or to void (not to one holding "
+                       "an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is "
+                       "outside the slice", rules) == "fn-ptr"
+      and ca_("slice.conv", "an implicit conversion from 'pointer to enum E' to 'pointer to unsigned int', pointers to "
+              "compatible types that differ through an enumerated type, is outside the slice until "
+              "docs/design/ENUMS.md E3-ii") == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum \u00c9t\u00e9")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum $t")) == ["enums-abi"]
+      and ca_("slice.conv", VARARG_ENUM_.format("enum _$9")) == ["enums-abi"]
+      and ca_("slice.type", "'x' in 'main' has type 'enum \u00c9', outside the slice") == ["enums-abi"]
+      and ca_("slice.expr", "a comparison of 'enum $t' values outside the supported integer and pointer comparisons")
+      == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("enum \u00c9")) == ["enums-abi"]
+      and ca_("slice.init", "a string initialiser of the global 's', of type 'a structure or union type', which "
+              "holds an array of an enumerated type ('array of enum E'), is outside the slice (only arrays of a "
+              "known length of a non-enumerated integer type)") == ["enums-abi"])
 # #1034 (Codex #1016 round 4): floats is credited for a refused floating
 # type, not for a float or double beside a volatile pointee, an array
 # shape, or the words listing what the slice takes. Some messages are
@@ -9064,6 +9127,279 @@ check("programs.toml: nauty-dreadnaut-dense-w64 is nauty-dreadnaut-dense with WO
       and prow_["nauty-dreadnaut-dense-w64"]["defs"] == ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
       and not any(d_.startswith("-DMAXN") for d_ in prow_["nauty-dreadnaut-dense-w64"]["defs"])
       and "| `nauty-dreadnaut-dense-w64` | `[nauty]` |" in rdoc_)
+# nauty's canonical-labelling driver's graphs: canon16.h is what
+# canon16.py writes from dreadnaut-dense.dre (it checks the graphs too).
+c16_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "canon16.py")
+c16_gen_ = subprocess.run([sys.executable, "-I", c16_, "--check"], capture_output=True, text=True)
+check("packages: canon16.h is, byte for byte, what canon16.py writes from dreadnaut-dense.dre", c16_gen_.returncode == 0)
+# ... and the generator refuses what it should, on copies of its inputs.
+# Under $TMPDIR when it is set (/var/tmp otherwise: /tmp is RAM on the shared host).
+c16_dir_ = tempfile.mkdtemp(prefix="vcc-tracker-canon16-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+def c16_run_(dre, hdr, arg="--check"):
+    for f_, t_ in (("canon16.py", None), ("dreadnaut-dense.dre", dre), ("canon16.h", hdr)):
+        with open(os.path.join(os.path.dirname(c16_), f_), "rb") as f:
+            b_ = f.read()
+        with open(os.path.join(c16_dir_, f_), "wb") as f:
+            f.write(t_(b_) if t_ else b_)
+    return subprocess.run([sys.executable, "-I", os.path.join(c16_dir_, "canon16.py")] + ([arg] if arg else []),
+                          capture_output=True, text=True)
+c16_rook_ = re.search(rb"rook's graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_shr_ = re.search(rb"Shrikhande graph:\\n\"\n\(([^)]*)\)", open(os.path.join(os.path.dirname(c16_), "dreadnaut-dense.dre"), "rb").read())
+c16_cases_ = [
+    ("its own inputs pass", None, None, 0),
+    ("a header with CRLF line ends fails", None, lambda b: b.replace(b"\n", b"\r\n"), 1),
+    ("a changed header fails", None, lambda b: b.replace(b"0x7888", b"0x7889", 1), 1),
+    # The two graphs swapped: the rook's graph then has no 4-clique.
+    ("the two graphs swapped fail", lambda b: b.replace(c16_rook_.group(1), b"\0").replace(c16_shr_.group(1), c16_rook_.group(1))
+     .replace(b"\0", c16_shr_.group(1)), None, 1),
+    # One edge of the rook's graph toggled (the low bit of its second adjacency
+    # character, still in graph6's alphabet): no longer srg(16, 6, 2, 2).
+    ("a graph that is not srg(16, 6, 2, 2) fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:2]
+     + bytes([c16_rook_.group(1)[2] ^ 1]) + c16_rook_.group(1)[3:]), None, 1),
+    # graph6's alphabet and length: a character 64 below its own, and one extra character.
+    ("a character outside graph6's alphabet fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
+     + bytes([c16_rook_.group(1)[1] - 64]) + c16_rook_.group(1)[2:]), None, 1),
+    ("an overlong graph6 string fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1) + b"?"), None, 1)]
+check("packages: dreadnaut-dense.dre has the rook's and the Shrikhande graphs' titled graph6 strings",
+      c16_rook_ is not None and c16_shr_ is not None)
+for d_, dre_, hdr_, want_ in c16_cases_ if c16_rook_ is not None and c16_shr_ is not None else ():
+    r_ = c16_run_(dre_, hdr_)
+    check(f"packages: canon16.py --check: {d_}", r_.returncode == want_)
+# The graph checks themselves, run without --check (which also fails on the
+# header being stale): each refusal is the generator's own diagnostic.
+for d_, dre_, why_ in ((c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, not 8"),
+                       (c16_cases_[4][0], c16_cases_[4][1], "rook: not srg(16, 6, 2, 2)")) \
+        if c16_rook_ is not None and c16_shr_ is not None else ():
+    r_ = c16_run_(dre_, None, arg=None)
+    check(f"packages: canon16.py: {d_}, with its diagnostic", r_.returncode == 1 and r_.stdout == "" and why_ in r_.stderr)
+shutil.rmtree(c16_dir_)
+# The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
+# lvccrng.c in place of nauty's naurng.c (its licence is unverified,
+# tests/MANIFEST). Their outputs must not depend on which: both drivers,
+# built with gcc as the rows build them (-std=gnu17 -O1, the rows' defs)
+# from the nauty record (verified: bench/fetch.sh --verify-only) with
+# naurng.c and with lvccrng.c, each run once per input, succeed and give
+# byte for byte the same output: canon16 "different\n", and canonio on
+# its run's input (canonio-rook.in, checked to be canon16.h's rook's
+# graph) and on 14 graphs of 1 to 320 vertices (one to five setwords a
+# row; at 320 nauty frees its work arrays as it goes), symmetric ones and
+# each also relabelled. canonio's output is decoded and checked: a
+# permutation `lab` of the vertices, then the input relabelled by it (row
+# i is lab[i]'s, column j lab[j]'s), the same canonical graph for a graph
+# and its relabelling. canonio refuses, status 1 and nothing written, an
+# order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
+# Only where the bench cache has the nauty record (bench/fetch.sh nauty;
+# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
+rng_cache_ = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
+# The run's input is canon16.h's rook's graph (no gcc or record needed).
+rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()
+rng_rook_h_ = re.search(r"static graph rook\[16\] = \{([^}]*)\}", open(os.path.join(rng_pkg_, "canon16.h")).read())
+check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its rows)",
+      rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
+          int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1))))
+rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
+if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
+    rng_bad_ = []
+    with tempfile.TemporaryDirectory(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp") as rng_dir_:
+        rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)
+        if not rng_ver_ok_:
+            rng_bad_.append("bench/fetch.sh --verify-only refuses the nauty record")
+        # Each row's registered include directories, in its order
+        # (programs.toml: repo_incs, then incs).
+        rng_incs_ = {"canon16": ["-I", rng_pkg_, "-I", rng_root_], "canonio": ["-I", rng_root_]}
+        for drv_ in ("canon16", "canonio") if rng_ver_ok_ else ():
+            for rng_ in ("naurng", "lvccrng"):
+                cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+                        + rng_incs_[drv_] + ["-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
+                        + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
+                        + [os.path.join(rng_root_ if rng_ == "naurng" else rng_pkg_, rng_ + ".c"),
+                           os.path.join(rng_pkg_, drv_ + ".c")])
+                try:
+                    r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
+                    if r_.returncode != 0:
+                        rng_bad_.append(f"gcc of {drv_} with {rng_}.c (status {r_.returncode}): "
+                                        + r_.stderr.decode(errors="replace")[-400:])
+                except subprocess.TimeoutExpired:
+                    rng_bad_.append(f"gcc of {drv_} with {rng_}.c timed out")
+
+        def rng_input_(n_, edges_):
+            m_ = (n_ + 63) // 64
+            rows_ = [[0] * m_ for _ in range(n_)]
+            for a_, b_ in edges_:
+                if a_ != b_:
+                    rows_[a_][b_ // 64] |= 1 << (63 - b_ % 64)
+                    rows_[b_][a_ // 64] |= 1 << (63 - a_ % 64)
+            return n_.to_bytes(4, "little") + b"".join(w_.to_bytes(8, "little") for r_ in rows_ for w_ in r_)
+
+        def rng_adj_(n_, body_):
+            """The adjacency sets of the packed graph BODY of N_ vertices."""
+            m_ = (n_ + 63) // 64
+            words_ = [int.from_bytes(body_[8 * k_:8 * k_ + 8], "little") for k_ in range(n_ * m_)]
+            return [{j_ for j_ in range(n_) if words_[i_ * m_ + j_ // 64] >> (63 - j_ % 64) & 1} for i_ in range(n_)]
+
+        def rng_decode_(inp_, out_):
+            """canonio's output for the input INP_ checked: (lab, canonical
+            graph bytes), or None if it is not a permutation and the input
+            relabelled by it."""
+            n_ = int.from_bytes(inp_[:4], "little")
+            m_ = (n_ + 63) // 64
+            if len(out_) != 4 * n_ + 8 * n_ * m_:
+                return None
+            lab_ = [int.from_bytes(out_[4 * i_:4 * i_ + 4], "little") for i_ in range(n_)]
+            if sorted(lab_) != list(range(n_)):
+                return None
+            g_, c_ = rng_adj_(n_, inp_[4:]), out_[4 * n_:]
+            inv_ = {v_: i_ for i_, v_ in enumerate(lab_)}
+            # The input relabelled, repacked (padding bits 0), byte for byte.
+            if c_ != rng_input_(n_, [(i_, inv_[w_]) for i_ in range(n_) for w_ in g_[lab_[i_]]])[4:]:
+                return None
+            return lab_, c_
+        rng_rand_ = random.Random(1224)
+        pet_ = [(i_, (i_ + 1) % 5) for i_ in range(5)] + [(5 + i_, 5 + (i_ + 2) % 5) for i_ in range(5)] \
+            + [(i_, 5 + i_) for i_ in range(5)]
+        rng_graphs_ = [
+            (1, []), (70, []), (65, [(i_, j_) for i_ in range(65) for j_ in range(i_ + 1, 65)]),
+            (100, [(i_, (i_ + 1) % 100) for i_ in range(100)]),
+            (73, [(i_, 33 + j_) for i_ in range(33) for j_ in range(40)]),
+            (128, [(i_, i_ ^ (1 << k_)) for i_ in range(128) for k_ in range(7)]),
+            (130, [(a_ + 10 * k_, b_ + 10 * k_) for k_ in range(13) for a_, b_ in pet_]),
+            (101, [(i_, j_) for i_ in range(101) for j_ in range(i_ + 1, 101) if pow((j_ - i_) % 101, 50, 101) == 1]),
+            (320, [(i_, (i_ + 1) % 320) for i_ in range(320)] + [(i_, (i_ + 7) % 320) for i_ in range(0, 320, 5)])] + [
+            (n_, [(i_, j_) for i_ in range(n_) for j_ in range(i_ + 1, n_) if rng_rand_.random() < 0.3])
+            for n_ in (30, 64, 65, 129, 200)]
+        rng_pairs_ = []
+        for n_, e_ in rng_graphs_:
+            p_ = list(range(n_))
+            rng_rand_.shuffle(p_)
+            rng_pairs_.append((f"n={n_}", rng_input_(n_, e_), rng_input_(n_, [(p_[a_], p_[b_]) for a_, b_ in e_])))
+        rook_p_ = list(range(16))
+        rng_rand_.shuffle(rook_p_)
+        rook_e_ = [(i_, j_) for i_, row_ in enumerate(rng_adj_(16, rng_rook_in_[4:])) for j_ in row_ if i_ < j_]
+        rng_pairs_.append(("rook", rng_rook_in_, rng_input_(16, [(rook_p_[a_], rook_p_[b_]) for a_, b_ in rook_e_])))
+
+        def rng_out_(exe_, stdin_):
+            try:
+                r_ = procgroup.run_group([os.path.join(rng_dir_, exe_)], 120, input=stdin_, tmpdir=rng_dir_)
+                return r_.returncode, r_.stdout
+            except subprocess.TimeoutExpired:
+                return "timeout", b""
+        if not rng_bad_:
+            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-lvccrng", b"")
+            if not (a_ == b_ == (0, b"different\n")):
+                rng_bad_.append(f"canon16: naurng {a_!r}, lvccrng {b_!r}")
+            for d_, i1_, i2_ in rng_pairs_:
+                canons_ = []
+                for i_ in (i1_, i2_):
+                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-lvccrng", i_)
+                    dec_ = rng_decode_(i_, b_[1]) if a_ == b_ and a_[0] == 0 else None
+                    if dec_ is None:
+                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, lvccrng status {b_[0]}"
+                                        + (", outputs differ" if a_[1] != b_[1] else ", not the input relabelled"))
+                        break
+                    canons_.append(dec_[1])
+                else:
+                    if canons_[0] != canons_[1]:
+                        rng_bad_.append(f"canonio on {d_}: the relabelled graph's canonical graph differs")
+            for d_, i_ in (("n = 0", (0).to_bytes(4, "little")),
+                           ("n = 2^23 + 1", (2 ** 23 + 1).to_bytes(4, "little") + bytes(64)),
+                           ("a 3-byte header", (16).to_bytes(4, "little")[:3]),
+                           ("an input one byte short", rng_rook_in_[:-1])):
+                for exe_ in ("canonio-naurng", "canonio-lvccrng"):
+                    r_ = rng_out_(exe_, i_)
+                    if r_ != (1, b""):
+                        rng_bad_.append(f"{exe_} on {d_}: {r_[0]}, {len(r_[1])} bytes written, not 1 and none")
+            # The drivers' own branches, through stubs (-O0, so that glibc's
+            # extern-inline putchar is not used): canonio.c and canon16.c
+            # built with malloc, densenauty and putchar renamed to wrappers
+            # (the driver alone: nauty's own calls are not renamed) that make
+            # reaching allocation exit status 3 (LVCC_T_NOALLOC), return null
+            # at the Nth allocation (LVCC_T_NULL_AT), set stats.errstatus at
+            # the Nth densenauty call and exit 4 at a call after it
+            # (LVCC_T_ERR_AT), or return EOF at the Nth putchar, writing
+            # nothing (LVCC_T_EOF_AT) or its byte (LVCC_T_EOF_WRITTEN_AT; both
+            # Libc.putcharS's EOF responses), and exit 5 at a putchar after it.
+            # The parent's LVCC_T_* variables are not passed on.
+            with open(os.path.join(rng_dir_, "stub.c"), "w") as f:
+                f.write("#include <stdio.h>\n#include <stdlib.h>\n#include \"nauty.h\"\n"
+                        "static long dn, pc, ma, erred;\n"
+                        "void *lvcc_t_malloc(size_t n) {\n  const char *e = getenv(\"LVCC_T_NULL_AT\");\n"
+                        "  if (getenv(\"LVCC_T_NOALLOC\")) exit(3);\n"
+                        "  if (e && atol(e) == ++ma) return NULL;\n  return malloc(n);\n}\n"
+                        "void lvcc_t_densenauty(graph *g, int *lab, int *ptn, int *orbits, optionblk *o, statsblk *st,"
+                        " int m, int n, graph *h) {\n  const char *e = getenv(\"LVCC_T_ERR_AT\");\n"
+                        "  if (erred) exit(4);\n"
+                        "  densenauty(g, lab, ptn, orbits, o, st, m, n, h);\n"
+                        "  if (e && atol(e) == ++dn) { st->errstatus = 1; erred = 1; }\n}\n"
+                        "int lvcc_t_putchar(int c) {\n  const char *e = getenv(\"LVCC_T_EOF_AT\");\n"
+                        "  const char *w = getenv(\"LVCC_T_EOF_WRITTEN_AT\");\n  ++pc;\n"
+                        "  if (e && atol(e) == pc) return EOF;\n"
+                        "  if (w && atol(w) == pc) { putchar(c); return EOF; }\n"
+                        "  if ((e && atol(e) < pc) || (w && atol(w) < pc)) exit(5);\n"
+                        "  return putchar(c);\n}\n")
+            for drv_ in ("canon16", "canonio"):
+                gcc_ = ["gcc", "-std=gnu17", "-O0", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"] \
+                    + rng_incs_[drv_]
+                # Only the driver is compiled with the renames.
+                for what_, cmd_ in (("compile", gcc_ + ["-Dmalloc=lvcc_t_malloc", "-Ddensenauty=lvcc_t_densenauty",
+                                                       "-Dputchar=lvcc_t_putchar", "-c", "-o",
+                                                       os.path.join(rng_dir_, f"{drv_}-stub.o"),
+                                                       os.path.join(rng_pkg_, drv_ + ".c")]),
+                                    ("link", gcc_ + ["-o", os.path.join(rng_dir_, f"{drv_}-stub")]
+                                     + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c",
+                                                                             "schreier.c")]
+                                     + [os.path.join(rng_pkg_, "lvccrng.c"), os.path.join(rng_dir_, "stub.c"),
+                                        os.path.join(rng_dir_, f"{drv_}-stub.o")])):
+                    try:
+                        r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
+                        if r_.returncode != 0:
+                            rng_bad_.append(f"gcc of the {drv_} stub ({what_}, status {r_.returncode}): "
+                                            + r_.stderr.decode(errors="replace")[-400:])
+                            break
+                    except subprocess.TimeoutExpired:
+                        rng_bad_.append(f"gcc of the {drv_} stub ({what_}) timed out")
+                        break
+
+            def rng_stub_(exe_, stdin_, **env_):
+                try:
+                    base_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("LVCC_T_")}
+                    r_ = procgroup.run_group([os.path.join(rng_dir_, exe_)], 120, input=stdin_, tmpdir=rng_dir_,
+                                             env=dict(base_, **env_))
+                    return r_.returncode, r_.stdout
+                except subprocess.TimeoutExpired:
+                    return "timeout", b""
+            full_ = rng_out_("canonio-lvccrng", rng_rook_in_)[1]
+            for d_, exe_, i_, env_, want_ in (
+                    ("canon16, nauty's error at its first call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "1"}, (1, b"")),
+                    ("canon16, nauty's error at its second call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "2"}, (1, b"")),
+                    ("canon16, no error", "canon16-stub", b"", {}, (0, b"different\n")),
+                    ("canonio, nauty's error", "canonio-stub", rng_rook_in_, {"LVCC_T_ERR_AT": "1"}, (1, b"")),
+                    ("canonio, EOF at a label byte", "canonio-stub", rng_rook_in_, {"LVCC_T_EOF_AT": "2"},
+                     (1, full_[:1])),
+                    ("canonio, EOF at a graph byte", "canonio-stub", rng_rook_in_, {"LVCC_T_EOF_AT": "70"},
+                     (1, full_[:69])),
+                    ("canonio, EOF after writing a label byte", "canonio-stub", rng_rook_in_,
+                     {"LVCC_T_EOF_WRITTEN_AT": "2"}, (1, full_[:2])),
+                    ("canonio, EOF after writing a graph byte", "canonio-stub", rng_rook_in_,
+                     {"LVCC_T_EOF_WRITTEN_AT": "70"}, (1, full_[:70])),
+                    *((f"canonio, allocation {k_} of 5 null", "canonio-stub", rng_rook_in_, {"LVCC_T_NULL_AT": str(k_)},
+                       (1, b"")) for k_ in range(1, 6)),
+                    ("canonio, no error", "canonio-stub", rng_rook_in_, {}, (0, full_)),
+                    ("canonio, n = 2^23 reaches allocation", "canonio-stub", (2 ** 23).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (3, b"")),
+                    ("canonio, n = 2^23 + 1 does not", "canonio-stub", (2 ** 23 + 1).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (1, b"")),
+                    ("canonio, n = 0 does not", "canonio-stub", (0).to_bytes(4, "little"),
+                     {"LVCC_T_NOALLOC": "1"}, (1, b""))):
+                if not rng_bad_ or not rng_bad_[-1].startswith("gcc of the"):
+                    r_ = rng_stub_(exe_, i_, **env_)
+                    if r_ != want_ or len(full_) != 4 * 16 + 8 * 16:
+                        rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
+    check(f"packages: nauty's theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output"
+          f" (canon16 different; canonio on {len(rng_pairs_)} graphs, the rook's fixture among them, each also"
+          f" relabelled, with the same canonical graph) and refuse 4 bad inputs; through stubs, their error,"
+          f" EOF and order-bound branches"
+          + (f": {'; '.join(rng_bad_[:3])}" if rng_bad_ else ""), not rng_bad_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -9256,20 +9592,37 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
               lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) the five new tool records are fetched only by the tracker workflow:
-# not by the gate, CI, the nightly job or tests/run.sh.
+# not by the gate, CI, the nightly job or tests/run.sh, with one exception.
+# tests/run.sh's theorems area fetches nauty (bench/fetch.sh --kind=tool --
+# nauty, verified against tests/MANIFEST), because nauty-canon16 and
+# nauty-canonio are the first theorem rows on a fetched record, and their
+# parse trees' replay (theorem-ast.py --check) must stay byte for byte
+# under the gate (ledger 217 c). The exception is that one command, of that
+# one record, inside that area, once; nothing else mentions a record.
 others_ = {}
 for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
     if rel_.endswith("tracker.yml"):
         continue
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
-      all(r_ in fetch_ for r_ in PACKAGE_RECORDS)
+THEOREM_FETCH = 'bash "$root/bench/fetch.sh" --kind=tool -- nauty'
+run_thm_ = re.search(r"(?ms)^if area theorems; then\n(.*?)^fi # theorems$", others_["tests/run.sh"])
+fetch_once_ = others_["tests/run.sh"].count(THEOREM_FETCH) == 1 and run_thm_ is not None \
+    and THEOREM_FETCH in run_thm_.group(1)
+others_["tests/run.sh"] = others_["tests/run.sh"].replace(THEOREM_FETCH, "")
+others_["tests/run.sh"] = re.sub(r"theorem rows' record nauty|the record nauty", "", others_["tests/run.sh"])
+check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job"
+      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record)",
+      all(r_ in fetch_ for r_ in PACKAGE_RECORDS) and fetch_once_
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
                if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
-# (1) our stand-ins, drivers and steps say they copy nothing.
+# (1) our stand-ins, drivers and steps say they copy nothing. Binary data
+# files, which cannot carry a header, are listed here one by one, each with
+# the check that pins its content: nauty-canonio's stdin is canon16.h's
+# rook's graph ("canonio-rook.in is canon16.h's rook's graph", above).
+PACKAGE_BINARY_DATA = ["scripts/tracker/packages/nauty/canonio-rook.in"]
 pk_ = sorted(x for x in glob.glob(os.path.join(ROOT, "scripts", "tracker", "packages", "**", "*"), recursive=True)
-             if os.path.isfile(x))
+             if os.path.isfile(x) and os.path.relpath(x, ROOT) not in PACKAGE_BINARY_DATA)
 def head_(x):
     """X's first lines, with comment line breaks (`\\n *`, `\\n#`) as spaces."""
     with open(x, encoding="utf-8") as f:

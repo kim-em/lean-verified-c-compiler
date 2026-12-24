@@ -387,8 +387,8 @@ theorem noVolMem_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m')
   | litZeroBF _ _ _ _ _ hw => exact noVolMem_bfWrite hw hp
   | vaStart => exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit hp _ _) _ _ _)
   | vaEnd => exact NoVolMem.of_blocks rfl (noVolMem_commit hp _ _)
-  | vaCopy _ hg =>
-    exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit (noVolMem_vaListGet hg hp) _ _) _ _ _)
+  | vaCopy =>
+    exact NoVolMem.of_blocks rfl (noVolMem_setAt (noVolMem_commit (noVolMem_commit hp _ _) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl =>
     exact noVolMem_setAt (noVolMem_load hl (noVolMem_commitAdd (noVolMem_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl _ _ _ _ _ hn =>

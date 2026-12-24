@@ -104,7 +104,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
       simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk
-    | internalVa hp hv _ hn hb' _ hk =>
+    | internalVa hp hv _ hn hb' _ hk | internalMem hp hv _ hn hb' _ hk | internalMemVol hp hv _ hn hb' _ hk =>
       rcases ready1_plug hp with ⟨he, -⟩ | ⟨w, fp, he⟩ <;> cases he
       simp [valsOf] at hv; obtain ⟨⟨rfl, -⟩, -⟩ := hv
       simp [Mem.norm] at hn; obtain ⟨rfl, rfl⟩ := hn; rw [hb] at hb'; cases hb'; rw [hkd] at hk; cases hk

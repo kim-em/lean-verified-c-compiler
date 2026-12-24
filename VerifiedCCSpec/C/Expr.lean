@@ -2512,10 +2512,10 @@ format has no rule). -/
   `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
   `va_start` or `va_copy` then applies its own rule to the memory as it
   is then, as to any other: reading the bytes as a list (`VaListGet`, or
-  `VaListGetFp` for the SSE class) is a premise of `va_arg` and
-  `va_copy`, not their only one, and one of `va_end`'s two alternatives,
-  the other a set mark (with its object's resolution and writable bytes
-  either way). A `va_arg` also needs a next argument in a unit's area
+  `VaListGetFp` for the SSE class) is a premise of `va_arg`, not its
+  only one, and one of `va_end`'s two alternatives, the other a set
+  mark (with its object's resolution and writable bytes either way);
+  `va_copy` copies the bytes as they are. A `va_arg` also needs a next argument in a unit's area
   (7.16.1.1p2; a slot of an environment's area may still be read,
   `VaEnvArea`, docs/C-SEMANTICS.md, c17-55). A refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
@@ -2530,28 +2530,28 @@ format has no rule). -/
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         ((m.commit p true).setLive b off false)
-  /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
-  read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
-  pointer member a pointer or never written); otherwise, as for an
-  indeterminate one, there is no step. Its pointers are not asked
-  provenance: an external variadic function with no variadic argument
-  may leave both unwritten, or leave the null pointers of a `static
-  va_list` it started, in storage of either side, and the semantics has
-  no record of the environment's `va_start` (`Mem.vaLive` is the units').
-  So a zero `va_list` never started is copied too, though C makes that
-  undefined (`src` not initialised): a refinement, as GCC's `va_copy`
-  copies the bytes. Its bytes are copied into the structure `dest` points
-  to, a live writable object, so that `dest` reads the same arguments
+  /-- `va_copy(dest, src)` (C11 7.16.1.2): the 24 bytes of the structure
+  `src` points to, a live object in bounds and aligned (`Mem.Resolve`, as
+  for an access), are copied as they are into the structure `dest`
+  points to, a live writable object, which is then recorded as
+  initialised (`Mem.setLive`), so that `dest` reads the same arguments
   from the same one on (the psABI's `va_list` holds no pointer to
-  itself, so a copy of its bytes is a copy of its state). Reinitialising
+  itself, so a copy of its bytes is a copy of its state). No member is
+  decoded, as GCC's `va_copy` loads none: an environment's list may leave
+  `gp_offset` unwritten (an SSE `va_arg` does not need it) or both
+  pointers unwritten, and is copied all the same, as C17 asks only an
+  initialised `src`. So a `src` never initialised is copied too, though C
+  makes that undefined (7.16.1.2p2): a refinement. Both pointers are
+  resolved in the memory before the step, and their resolutions are then
+  committed (`Mem.commit`), `src`'s first, as `Red.memcpy` does. Reinitialising
   a `dest` without a `va_end` in between (7.16.1.2p2) is defined, as with
   GCC. -/
-  | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
-      VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
-      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
+  | vaCopy {args nm fe ty d s f₁ f₂ m bs os sblk bd od dblk} : NoConflict [f₁, f₂] →
+      m.Resolve (m.norm s) vaListSize 8 bs os → m.blocks bs = some sblk →
+      m.Resolve (m.norm d) vaListSize 8 bd od → m.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
-        (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
+        ((((m.commit s true).commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
   /-- `va_arg(ap, T)` (C11 7.16.1.1) for `T` of the INTEGER class, from the
   register save area, as GCC's expansion reads it (psABI §3.5.7, *The
   va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of `w`
@@ -3838,15 +3838,22 @@ inductive VaArgLoad (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Chunk → Bl
 matching rule (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`)
 then asks of the values read: the slot's record (`Mem.vaSlots` at the
 cursor `VaCursor`) and the type check (`VaArgOK`), or an environment's
-area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`). -/
+area (`VaEnvArea`), and for an INTEGER `T` the shape check (`VaShape`).
+For the register rules the slot's record is matched by any decoding of
+`overflow_arg_area` that the same reading of the structure admits
+(`ovf'`): a list the environment wrote as integer bytes may decode
+ambiguously (`Mem.IntToPtr`'s `.two`), and the step needs only one
+decoding to match (`Red.vaArgReg` picks it), so the checks fail only when
+every decoding of it fails, with the reading's decoding of
+`reg_save_area` fixed. -/
 inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Prop
   | reg {w c b off m₁ gp ovf reg q bq oq m₂ v} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
-        ((∃ bo oo u t sf, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧
-            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
+        ((∃ ovf' bo oo u t sf, (VaListGet m p b off m₁ gp ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧
+            m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) ∧
           (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') → VaShape X.act m ty.ty t'))
   | ovf {w c b off m₁ gp ovf reg bo oo blo o' bq oq m₂ v} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
@@ -3862,8 +3869,8 @@ inductive VaArgRead (X : Ctx) (m : Mem) (p : Ptr) (ty : QualType) : Prop → Pro
       VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
       m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
       VaArgRead X m p ty
-        (∃ bo oo u t sg, (VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
-            VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
+        (∃ ovf' bo oo u t sg, (VaListGetFp m p b off m₁ fo ovf' reg ∧ VaCursor m₁ ovf' bo oo ∧
+            m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq)
   | sseOvf {c b off m₁ fo ovf reg bo oo bq oq m₂ v} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
@@ -4167,14 +4174,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the list or in the argument's slot, which only a program's writes
   produce (7.16p3 gives that storage no meaning): such a `va_arg` is so
   judged at each placement. A list the environment wrote as integer
-  bytes, whose addresses may decode ambiguously (`Mem.IntToPtr`'s
-  `.two`), may be judged undefined where `Red` steps: less defined than
-  C17 (docs/C-SEMANTICS.md, *Known imprecisions*), kept out by
-  `slice.va-arg-list` (`va_arg` reads only an automatic list of its own
-  function that does not escape; another function's `va_start` and
-  `va_copy` are matched by a `va_end` there, C17 7.16.1.2p2, 7.16.1.3p2),
-  `slice.abi` and `CallInTarget` (docs/C-SEMANTICS.md, *Variadic
-  functions*). -/
+  bytes may decode its `overflow_arg_area` ambiguously (`Mem.IntToPtr`'s
+  `.two`). The checks of the register rules accept any decoding of it
+  (`VaArgRead`), and in the overflow rules every decoding with a load
+  reads the same slot (in a memory with a consistent placement in which
+  no live block records a death, no two live objects of nonzero size
+  share an address), so this rule then judges only the placement, not
+  the decoding (`vaArgBad_harmless_env`, under those hypotheses). In a
+  memory without them, either pointer member can decode to two such
+  objects at one address, and this rule may judge a reading `Red` does
+  not take (docs/C-SEMANTICS.md, *Variadic functions*, the caveat). -/
   | vaArgBad {ap ty p fp m m₁ Ck} : Mem.RevealMore m m₁ → VaArgRead X m₁ p ty Ck → ¬ Ck →
       RedInSlice X.L.target (X.L.enums X.act.unit) (.op (.vaArg ap) ty [.val (.ptr p) fp]) →
       RedUB X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m

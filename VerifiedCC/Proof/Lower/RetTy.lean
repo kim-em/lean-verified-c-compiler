@@ -63,39 +63,42 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     rcases hinv.1 with h | ⟨h, -⟩
     · exact h
     · cases h
-  obtain ⟨P₀, _, _, hc, -⟩ := hinv'
+  obtain ⟨P₀, hP₀, _, hc, -⟩ := hinv'
+  have hPP : P = P₀ := Option.some.inj (hA.prog.symm.trans hP₀)
+  subst hPP
   have h := hc e rfl
   have hT : X.E.T = Target.x86_64_linux := by rw [hX]; rfl
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
   have hRet : ∀ k, a.fn.type.ret.ty ≠ .composite k := ret_notComp_of_val h hnc
   have hrm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = false := C.retInMem_of_notComp hRet
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.
-    have h' : Typed.expr (actY P₀ a) e false false vo = true ∧
-        (Slice.QualType.sliceAt? vo a.fn.type.ret).isSome = true ∧
-        Typed.tyOf e vo = Slice.QualType.sliceAt? vo a.fn.type.ret := by
+    have h' : Typed.expr (actY P a) e false false vo = true ∧
+        (Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∧
+        Typed.tyOf P.enums e vo = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret := by
       cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
     obtain ⟨he, hs, hty⟩ := h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn hrm).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
-    have hty' : Slice.QualType.sliceAt? vo e.ty = some τ := (tyOf_eq e vo).symm.trans (hty.trans hτ)
-    obtain ⟨v, rfl, hv⟩ := lowR_valOkAt hT e hl he τ hty'
+    have hty' : Slice.QualType.sliceAt? P.enums vo e.ty = some τ := (tyOf_eq (es := P.enums) e vo).symm.trans (hty.trans hτ)
+    obtain ⟨v, rfl, hv⟩ := lowR_valOkAt hT hE e hl he τ hty'
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
   | true =>
-    have h' : Typed.expr (actY P₀ a) e true false vo = true ∧
-        ((Slice.QualType.sliceAt? vo a.fn.type.ret).isSome = true ∨ (Slice.QualType.flt? a.fn.type.ret).isSome = true) ∧
-        Slice.QualType.sliceAt? vo e.ty = Slice.QualType.sliceAt? vo a.fn.type.ret ∧
+    have h' : Typed.expr (actY P a) e true false vo = true ∧
+        ((Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∨ (Slice.QualType.flt? a.fn.type.ret).isSome = true) ∧
+        Slice.QualType.sliceAt? P.enums vo e.ty = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret ∧
         Slice.QualType.flt? e.ty = Slice.QualType.flt? a.fn.type.ret := by
       cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, Bool.or_eq_true,
         Typed.sameVal, beq_iff_eq,
         fltKind_beq] at h; exact ⟨h.1.1, h.1.2, h.2.1, h.2.2⟩)
     obtain ⟨he, hs, hsl, hfl⟩ := h'
-    have hsl' : Slice.QualType.sliceAt? vo a.fn.type.ret = Slice.QualType.sliceAt? vo e.ty := hsl.symm
-    have hok := valOkTAt_congr hsl' hfl.symm (lowR_valOkTAt hT e hl he)
+    have hsl' : Slice.QualType.sliceAt? P.enums vo a.fn.type.ret = Slice.QualType.sliceAt? P.enums vo e.ty := hsl.symm
+    have hok := valOkTAt_congr hsl' hfl.symm (lowR_valOkTAt hT hE e hl he)
     have hsig := sigOf?_ret_of (func_inv hA.fn hrm).2.1
     rcases hs with hs | hs
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      have hτ' : Slice.QualType.sliceAt? vo a.fn.type.ret = some τ := hτ
+      have hτ' : Slice.QualType.sliceAt? P.enums vo a.fn.type.ret = some τ := hτ
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [sliceAt_voidTy hv] at hτ'; cases hτ'
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ'
       rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, styOf?_sliceAtFl hτ', ← hv1]
