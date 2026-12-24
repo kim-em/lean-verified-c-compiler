@@ -17,10 +17,14 @@ scope (`scE`) and bound, and whose globals the unit uses, is `GE`
 as a value is not a designator (`notLv_of_expr`).
 
 The same at the flag `vla` (`ge_exprAt`, VLA PR 2b-p-2a,
-docs/design/VLA.md section 10): at `vla := true`, of an expression without
-the forms the progress invariant excludes at `va` (`Expr.hasVlaStore`),
-whose values may be of variably modified types (`int (*)[n]`). `ge_expr`
-is its instance at `vla := false`.
+docs/design/VLA.md section 10), with the same premises (the context
+`SCtx`: the target, the names in scope bound, the used globals resolved
+in `L`, the string literals' blocks, the unit's tables; `scE`; the
+references used): at `vla := true`, of an expression without the forms
+the progress invariant excludes at `va` (`Expr.hasVlaStore`), some of
+whose values may be of variably modified types (`int (*)[n]`).
+`ge_expr`, `ge_nodeF`, `ge_node`, `ge_lvalue`, `ge_args` and `ge_list`
+are the instances at `vla := false`.
 
 Owner: lane A.
 -/
@@ -679,7 +683,9 @@ theorem volOK_facts {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty q : 
 
 /-! ### The variably modified views (`vla := true`)
 
-At `vla := true`, `Typed.node'` gives a value its variably modified view
+At `vla := true`, the arms of `Typed.node'` that consult it (the lvalue
+conversion, the assignment of a scalar, the pointer conversions and
+comparisons) give a value its variably modified view
 (`Slice.QualType.vmSlice?`): an integer or enumerated type of the slice,
 or a pointer, to a variable length array too (`int (*)[n]`). -/
 
@@ -851,9 +857,10 @@ theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (h : Typed.e
   obtain ⟨n, ty, c, l⟩ := e
   cases fl <;> cases vo <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
 
-/-- At `vla := true`, of an expression without a type name's bound
-(`vlaBoundExpr`, whose `rest` may be a designator; the guard
-`Expr.hasVlaStore` excludes it). -/
+/-- At `vla := true`, of an expression that is not a type name's bound
+(`vlaBoundExpr`): `NotLv` does not hold of that wrapper before its
+`rest` is evaluated, whatever `rest` is; the guard `Expr.hasVlaStore`
+excludes it. -/
 theorem notLv_of_exprAt {X : Typed.Ctx} {e : Ast.Expr} {fl vl vo : Bool} (h : Typed.expr X e fl vl vo = true)
     (hg : vl = true → Expr.hasVlaStore e = false) : NotLv (.src e) := by
   cases vl
@@ -1391,8 +1398,9 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
       simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
       (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
   | fl, true, vo, _, _, _, .call fn args fty _, h₁, hg, h₂, h₃ => by
-    -- With `vla`, of a named function only, through a type with variably
-    -- modified parameters (`funTypeOkV`), its arguments at their views.
+    -- With `vla`, of a named function only, through a type that may have
+    -- variably modified parameters (`funTypeOkV`), its arguments at their
+    -- views.
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -1651,5 +1659,14 @@ theorem ge_args (hc : SCtx L a P B) (fl vo : Bool) (args : Array Ast.Expr) (qs :
       (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e :=
   ge_argsAt hc fl false vo args qs h₁ (fun h => absurd h Bool.false_ne_true)
 
+theorem ge_nodeF (hc : SCtx L a P B) (vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode)
+    (h₁ : Typed.nodeF (ctxOf P a) ty n false vo = true) : scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
+      GE L a (.mk n ty c l) :=
+  ge_nodeFAt hc false vo ty c l n h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_list (hc : SCtx L a P B) (fl vo : Bool) (es : List Ast.Expr) (qs : List QualType)
+    (h₁ : Typed.argList (ctxOf P a) es qs fl false vo = true) : scList P.enums B es = true →
+      (∀ s ∈ exprListRefs es, s ∈ usedSyms P) → ∀ e ∈ es, GE L a e :=
+  ge_listAt hc fl false vo es qs h₁ (fun h => absurd h Bool.false_ne_true)
 
 end VerifiedCC.Proof.Progress
